@@ -472,4 +472,4 @@ reopen them:
 
 The owner's global `CLAUDE.md` (user-level Claude Code instructions) governs git: work and commit
 on the checked-out branch, no new branches or worktrees unless the owner asks, push only when the
-owner says so. Several sessions edit this repo: claim files before editing.
+owner says so.
