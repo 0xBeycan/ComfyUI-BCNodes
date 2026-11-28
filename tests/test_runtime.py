@@ -9,6 +9,7 @@ No server is started and no browser is needed; only core CPU nodes are used.
 
 import asyncio
 import copy
+import gc
 import json
 import logging
 import math
@@ -84,6 +85,11 @@ def executed_nodes(server):
 
 async def run(prompt, label, extra_data=None, server=None):
     """-> (outputs by node id or None, validation tuple). Pass `server` to read its events after."""
+    # The earlier prompts' unreachable models go first. ComfyUI's free_memory (comfy/model_management.py)
+    # indexes current_loaded_models while each entry's weakref finalizer (cleanup_models) can shrink that
+    # list: a garbage collection inside it that finalizes a model an earlier prompt left in a reference
+    # cycle raises IndexError (seen on CUDA in Qwen Image Shift's dynamic runs). Nothing reachable is touched.
+    gc.collect()
     prompt_id = str(uuid.uuid4())
     valid = await execution.validate_prompt(prompt_id, prompt, None)
     if not valid[0]:
@@ -101,6 +107,7 @@ async def run_twice(prompt, label, extra_data=None):
     """The same prompt queued twice on one executor, a fresh copy each time as
     the server sends it (IS_CHANGED is memoized on the node dict).
     -> (outputs of run 1 or None, node ids executed on run 2 or None)"""
+    gc.collect()  # as run(): the earlier prompts' unreachable models go first
     server = Server()
     # With a client id the executor announces every node it runs as "executing".
     extra_data = {**(extra_data or {}), "client_id": "test"}
