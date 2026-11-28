@@ -1,7 +1,8 @@
 """libs/sage_attention.py: the override's layouts against a reference with ComfyUI's attention
 contract, every reason a call goes to the original attention, the kernel error and NaN paths, the
 chain to an override the model already had, the once / verbose logs, the per-run summary, and
-`resolve` / `probe` up to the GPU (the package, its version, the compute capability, the test call).
+`resolve` / `probe` up to the GPU (the package, its version, the compute capability, the test call), and
+the check the node makes once per session with the error it stops with (`checked`, `failure_message`).
 
 The kernel is a stand-in: SDPA on CPU with SageAttention's signature (tensor_layout, sm_scale), in an
 Active whose device type is "cpu", so the kernel path runs here; the real kernels are measured on a
@@ -420,3 +421,30 @@ def test_probe_runs_one_call_and_checks_it(sa):
     assert sa.probe(active(sa, call=wrong_shape), cpu) == "its test call on CPU returned shape (1, 1, 256, 128) for (1, 2, 256, 128)"
     got = sa.probe(active(sa, call=garbage), cpu)
     assert got.startswith("its test call on CPU is off from torch SDPA (cosine 0.") and got.endswith(", under 0.98)")
+
+
+def test_failure_message_says_what_to_change(sa, fake_gpu, monkeypatch, bcnodes):
+    head = "[BCNodes] Patch Sage Attention: why."
+    assert sa.failure_message("why", "auto", torch.device("cpu")) == (
+        f"{head} SageAttention runs on CUDA GPUs only: set mode to disabled for this model.")
+    fake_gpu["capability"] = (8, 0)  # the fp8 kernels are built for 8.9 and newer
+    assert sa.failure_message("why", "sageattn_qk_int8_pv_fp8_cuda", "cuda:0") == (
+        f"{head} Set mode to a kernel this GPU runs (the Modes table in docs/model.md), or to disabled.")
+    fake_gpu["capability"] = (12, 0)
+    assert sa.failure_message("why", "sageattn3 (experimental)", "cuda:0").startswith(
+        f"{head} sageattn3 is built from SageAttention's sageattention3_blackwell/")
+    seen = []
+    monkeypatch.setattr(bcnodes["libs.sage_wheels"], "install_advice", lambda capability: seen.append(capability) or ["advice"])
+    assert sa.failure_message("why", "auto", "cuda:0") == f"{head}\nadvice" and seen == ["12.0"]
+
+
+def test_checked_resolves_once_per_session(sa, monkeypatch):
+    monkeypatch.setattr(sa, "_CHECKED", {})
+    calls, active = [], object()  # resolve's Active; a str is its reason
+    monkeypatch.setattr(sa, "resolve", lambda mode, quant, device: calls.append(mode) or ("no" if mode == "auto" else active))
+    monkeypatch.setattr(sa, "failure_message", lambda reason, mode, device: f"stop: {reason}")
+    for _ in range(2):
+        with pytest.raises(RuntimeError, match="^stop: no$"):
+            sa.checked("auto", "auto", "cuda:0")
+        assert sa.checked("sageattn_qk_int8_pv_fp16_cuda", "auto", "cuda:0") is active
+    assert calls == ["auto", "sageattn_qk_int8_pv_fp16_cuda"]

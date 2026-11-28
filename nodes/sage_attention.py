@@ -6,10 +6,10 @@ libs/sage_attention.SageOverride as its transformer_options' optimized_attention
 0.3.60+), so the patch lives and dies with the clone; nothing global is touched. Two patcher
 callbacks frame each sampling run: ON_PRE_RUN logs the kernel, the GPU and the package version,
 ON_CLEANUP (run in the sampler's finally) logs how many attention calls ran the kernel and how many
-went to the original attention, by reason.
+went to the original attention, by reason. When the kernel cannot run here (checked once per session),
+the node stops the workflow with the reason and, for a missing or broken SageAttention 2.2, how to
+install it.
 """
-
-import logging
 
 
 class PatchSageAttention:
@@ -24,8 +24,8 @@ class PatchSageAttention:
                 "mode": (list(MODES), {"default": "auto", "tooltip":
                          "disabled: the clone, unpatched (for A/B in the same workflow). auto: the most accurate kernel, "
                          "INT8 QK with fp16 PV (CUDA), on Ampere, Ada, Hopper and Blackwell; never triton, fp8 PV or "
-                         "sageattn3. The other modes name one kernel; one this GPU or the installed package cannot run "
-                         "leaves the model on ComfyUI's attention, with the reason in the console."}),
+                         "sageattn3. The other modes name one kernel. A kernel this GPU or the installed package cannot run "
+                         "stops the workflow with the reason and how to fix it."}),
                 "qk_quant": (list(QUANTS), {"default": "auto", "tooltip":
                              "How Q and K are quantized to INT8, for auto, fp16_cuda, fp8_cuda and fp8_cuda++ (the Triton "
                              "kernel and sageattn3 ignore it). per_thread: one scale per thread's tokens, the most accurate; "
@@ -51,7 +51,8 @@ class PatchSageAttention:
                    "quantized (per_thread or per_warp). A call the kernel cannot take (a mask, fp32, a head size over "
                    "128, a non-CUDA tensor, core's low_precision_attention=False, offsets past the kernel's indexing), a "
                    "kernel error and, with nan_guard, a NaN / inf output run the original attention instead. The console "
-                   "names the kernel at each run's start and counts the calls per path at its end.")
+                   "names the kernel at each run's start and counts the calls per path at its end. When SageAttention "
+                   "cannot run here at all, the workflow stops with the reason and how to install it.")
 
     def patch(self, model, mode, qk_quant, nan_guard, log_level):
         # as the pack's other MODEL nodes: nothing to patch
@@ -67,12 +68,9 @@ class PatchSageAttention:
                                "update ComfyUI.")
         from comfy.patcher_extension import CallbacksMP
 
-        from ..libs.sage_attention import PREFIX, SageOverride, resolve
+        from ..libs.sage_attention import SageOverride, checked
 
-        active = resolve(mode, qk_quant, patched.load_device)
-        if isinstance(active, str):
-            logging.warning("%s %s; the model keeps ComfyUI's attention.", PREFIX, active)
-            return (patched,)
+        active = checked(mode, qk_quant, patched.load_device)
         options = patched.model_options["transformer_options"]
         override = SageOverride(active, options.get("optimized_attention_override"), nan_guard, log_level == "verbose")
         options["optimized_attention_override"] = override

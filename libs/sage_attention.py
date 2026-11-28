@@ -158,6 +158,42 @@ def resolve(mode, quant, device):
     return f"{label}: " + "; ".join(refused)
 
 
+# Patch Sage Attention's checks, one per (mode, qk_quant, device) per ComfyUI session: the Active, or
+# the message the node stops with.
+_CHECKED = {}
+
+
+def checked(mode, quant, device):
+    """resolve() once per session for these arguments: -> Active, else RuntimeError(failure_message)."""
+    key = (mode, quant, str(device))
+    if key not in _CHECKED:
+        active = resolve(mode, quant, device)
+        _CHECKED[key] = failure_message(active, mode, device) if isinstance(active, str) else active
+    if isinstance(_CHECKED[key], str):
+        raise RuntimeError(_CHECKED[key])
+    return _CHECKED[key]
+
+
+def failure_message(reason, mode, device):
+    """The error for `resolve`'s reason: what to change when the mode cannot run on this device, and
+    when SageAttention 2.2 is missing, too old, broken or without kernels for this GPU, the
+    environment, the prebuilt wheels and the way to install one (libs/sage_wheels.install_advice)."""
+    kernel = KERNELS[AUTO if mode == "auto" else mode]
+    device = torch.device(device)
+    head = f"{PREFIX} {reason}."
+    if device.type != "cuda":
+        return f"{head} SageAttention runs on CUDA GPUs only: set mode to disabled for this model."
+    capability = tuple(torch.cuda.get_device_capability(device)) if torch.cuda.is_available() else None
+    if capability is not None and capability not in kernel.capabilities:
+        return f"{head} Set mode to a kernel this GPU runs (the Modes table in docs/model.md), or to disabled."
+    if kernel.package != "sageattention":
+        return (f"{head} sageattn3 is built from SageAttention's sageattention3_blackwell/ (docs/model.md, Install); "
+                "or set mode to another kernel.")
+    from .sage_wheels import install_advice
+
+    return "\n".join([head] + install_advice("{}.{}".format(*capability) if capability else None))
+
+
 def probe(active, device):
     """One small call (1, 2, 256, 128) bf16 HND on the device: None when it runs and gives a
     finite output of the right shape within PROBE_MIN_COSINE of torch SDPA, else the reason. A

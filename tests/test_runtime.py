@@ -1327,7 +1327,8 @@ async def sage_attention():
     ComfyUI's device) -> Patch Sage Attention -> KSampler (2 steps, cfg 1: 2 attention calls per step). With the
     kernel path every call runs the stand-in and the run summary says so; with every call declined the
     summary is a warning naming the reason, and the latent is bit-identical to mode "disabled"; the
-    real resolve here (no sageattention, or no CUDA under --cpu) leaves the model unpatched with a warning."""
+    real check stops the run with the node's error where SageAttention cannot run (no sageattention, or
+    no CUDA under --cpu), and patches the model where it runs."""
     import importlib
 
     import comfy.ldm.modules.attention as attention
@@ -1399,7 +1400,7 @@ async def sage_attention():
         }
 
     async def sample(mode, active=None):
-        """-> (the latent or None, our console lines with their levels)."""
+        """-> (the latent or None, our console lines with their levels, the run's execution errors)."""
         lines = []
 
         class Ours(logging.Handler):
@@ -1416,21 +1417,25 @@ async def sage_attention():
         if active is not None:
             lib.resolve = lambda mode, quant, device: active
         kept.clear()
+        lib._CHECKED.clear()  # the node checks once per session; each sample here checks again
+        server = Server()
         try:
-            out, _ = await run(prompt(mode), f"sage-{mode}")
+            # with a client id the executor sends its execution_error event to the server
+            out, _ = await run(prompt(mode), f"sage-{mode}", extra_data={"client_id": "test"}, server=server)
         finally:
             lib.resolve = real_resolve
             root_logger.removeHandler(handler)
             root_logger.setLevel(level)
-        return (kept[0] if out is not None and kept else None), lines
+        errors = [data.get("exception_message", "") for event, data in server.events if event == "execution_error"]
+        return (kept[0] if out is not None and kept else None), lines, errors
 
     device = comfy.model_management.get_torch_device().type  # where KSampler runs the model
     other = "cpu" if device == "cuda" else "cuda"
     try:
-        base, base_lines = await sample("disabled")
-        ran, ran_lines = await sample("auto", stand_in(device))
-        declined, declined_lines = await sample("auto", stand_in(other))
-        real, real_lines = await sample("auto")
+        base, base_lines, _ = await sample("disabled")
+        ran, ran_lines, _ = await sample("auto", stand_in(device))
+        declined, declined_lines, _ = await sample("auto", stand_in(other))
+        real, real_lines, real_errors = await sample("auto")
     finally:
         del nodes.NODE_CLASS_MAPPINGS["BCTest_WanCond"], nodes.NODE_CLASS_MAPPINGS["BCTest_KeepLatent"]
     check("PatchSageAttention: mode disabled samples, no console line", base is not None and base_lines == [], f"{base_lines}")
@@ -1445,9 +1450,14 @@ async def sage_attention():
           declined_lines[-1:] == [("WARNING", "run summary: 4 attention calls, 0 ran stand-in, 4 ran the original "
                                               f"attention (not on {other.upper()}: 4)")]
           and declined is not None and base is not None and torch.equal(declined, base), f"{declined_lines}")
-    check("PatchSageAttention: the real resolve without sageattention / CUDA leaves the model unpatched with a warning",
-          len(real_lines) == 1 and real_lines[0][0] == "WARNING" and real_lines[0][1].endswith("the model keeps ComfyUI's attention.")
-          and real is not None and base is not None and torch.equal(real, base), f"{real_lines}")
+    expected = lib.resolve("auto", "auto", comfy.model_management.get_torch_device())
+    if isinstance(expected, str):
+        check("PatchSageAttention: the real check where SageAttention cannot run (no sageattention, or no CUDA under "
+              "--cpu) stops the run with the node's error, which starts with the reason",
+              real is None and len(real_errors) == 1 and real_errors[0].startswith(f"{lib.PREFIX} {expected}."), f"{real_errors}")
+    else:
+        check("PatchSageAttention: the real check where SageAttention runs patches the model and the run completes",
+              real is not None and real_errors == [], f"{real_errors} {real_lines}")
 
 
 async def detail_boost():

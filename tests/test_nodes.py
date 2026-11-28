@@ -229,7 +229,6 @@ def main():
 
     # Patch Sage Attention: a stand-in patcher; ComfyUI's attention module (0.3.60+, wrap_attn) and
     # patcher_extension as stubs; sageattention reported missing whatever this Python has installed.
-    import logging
     import types
 
     class Patcher:
@@ -258,22 +257,19 @@ def main():
     def unpatched_clone(out):
         return out is not model and "optimized_attention_override" not in out.model_options["transformer_options"]
 
-    class Warnings(logging.Handler):
-        def __init__(self):
-            super().__init__(logging.WARNING)
-            self.lines = []
+    def stops_with(prefix):
+        try:
+            psa.patch(model, "auto", "auto", True, "once")
+        except RuntimeError as e:
+            return str(e).startswith(prefix)
+        return False
 
-        def emit(self, record):
-            self.lines.append(record.getMessage())
-
-    warnings = Warnings()
-    logging.getLogger().addHandler(warnings)
+    m["libs.sage_wheels"].fetch_manifest = lambda timeout=20: {"wheels": []}  # no network here
     check("PatchSageAttention no model -> None", lambda: psa.patch(None, "auto", "auto", True, "once") == (None,) or _fail())
     check("PatchSageAttention disabled -> an unpatched clone", lambda: unpatched_clone(psa.patch(model, "disabled", "auto", True, "once")[0]) or _fail())
-    check("PatchSageAttention without sageattention -> an unpatched clone and a warning, no error",
-          lambda: (unpatched_clone(psa.patch(model, "auto", "auto", True, "once")[0])
-                   and warnings.lines[-1].endswith("sageattention is not installed; the model keeps ComfyUI's attention.")) or _fail())
-    logging.getLogger().removeHandler(warnings)
+    check("PatchSageAttention without sageattention -> stops with the reason and the environment",
+          lambda: stops_with("[BCNodes] Patch Sage Attention: auto (sageattn_qk_int8_pv_fp16_cuda): sageattention is not "
+                             "installed.\nEnvironment: Python ") or _fail())
 
     ae = m["everywhere"].AnythingEverywhere()
     check("AnythingEverywhere noop", lambda: ae.noop(anything=None) == () or _fail())

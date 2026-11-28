@@ -25,8 +25,8 @@ Optional packages, in no requirements file:
 
 | Package | Enables | Without it |
 | --- | --- | --- |
-| SageAttention 2.2.x ([install](docs/model.md#install)) | Patch Sage Attention | the model keeps ComfyUI's attention; the console says why |
-| `sageattn3` | Patch Sage Attention's `sageattn3 (experimental)` mode | the same |
+| SageAttention 2.2.x (the pack's `install.py` installs a prebuilt wheel when one matches; [install](docs/model.md#install)) | Patch Sage Attention | Patch Sage Attention stops the workflow with the reason and the command that installs it |
+| `sageattn3` | Patch Sage Attention's `sageattn3 (experimental)` mode | that mode stops the workflow with the reason |
 | `nvidia-vfx` (with an NVIDIA RTX GPU) | Image Resize's `nvidia_rtx_vsr` | that method stops with an install message |
 | `pillow-avif-plugin`, `pillow-jxl-plugin` | Save Image's `.avif` and `.jxl` | those extensions are not offered |
 | `nvidia-ml-py` | the Process Monitor's GPU load meter | no GPU load meter; on CUDA the device-wide VRAM comes from `cudaMemGetInfo` |

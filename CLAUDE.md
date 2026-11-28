@@ -158,9 +158,17 @@ libs/lora_keys.py             LoRA keys core's loader leaves out (.diff_m, PEFT 
 libs/lm_lora.py               LM LoRA files (PEFT, core's names) -> the tensors core applies: the alpha resolved, the
                               base-model and tied-head check; the LoRA folder listing
 libs/sage_attention.py        Patch Sage Attention: SageAttention kernels as core's optimized_attention_override (the
-                              kernel table from the official code, resolve + one test call, core's layouts, the calls
-                              that run the original attention, nan_guard, the per-run counts); the node hangs it on a
-                              model clone with ON_PRE_RUN / ON_CLEANUP callbacks
+                              kernel table from the official code, resolve + one test call, checked once per session
+                              with the error the node stops with, core's layouts, the calls that run the original
+                              attention, nan_guard, the per-run counts); the node hangs it on a model clone with
+                              ON_PRE_RUN / ON_CLEANUP callbacks
+libs/sage_wheels.py           the prebuilt SageAttention 2.2 wheels (beycanai/sageattention-wheels): the manifest, this
+                              environment's key (platform, Python, torch minor, CUDA build), the install advice in
+                              Patch Sage Attention's error; stdlib only at module level, loaded by path by install.py
+install.py                    run by ComfyUI-Manager with ComfyUI's Python: the matching prebuilt SageAttention wheel,
+                              sha256-checked, --no-deps; never compiles, never fails the pack's install
+tools/install_sageattention.sh   builds SageAttention 2.2 against ComfyUI's torch where no wheel matches; never run
+                              automatically
 libs/sampling.py              ksampler: one sampler run as core's common_ksampler (Detailer, Dual Sampler)
 libs/flow_shift.py            the official Qwen-Image flow shift: image_seq_len (the latent's 2x2-patch tokens), mu
                               (diffusers' calculate_shift line), stretch_to_terminal (the schedule's stretch to a

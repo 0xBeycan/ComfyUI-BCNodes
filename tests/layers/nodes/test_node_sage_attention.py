@@ -1,8 +1,9 @@
 """Patch Sage Attention (nodes/sage_attention.py): the output is always a clone and the input model is
-never changed; "disabled" and a kernel that cannot run leave the clone unpatched (the latter with a
-console warning, no error); a resolved kernel puts a SageOverride on the clone's transformer_options,
-chained to the override the model already had, and the two run callbacks on the clone only; a
-ComfyUI without the per-model attention override is an error naming the version.
+never changed; "disabled" leaves the clone unpatched; a kernel that cannot run stops the workflow with
+libs/sage_attention.failure_message, checked once per session; a resolved kernel puts a SageOverride
+on the clone's transformer_options, chained to the override the model already had, and the two run
+callbacks on the clone only; a ComfyUI without the per-model attention override is an error naming the
+version.
 
 The patcher is a stand-in with ModelPatcher's clone semantics for model_options and callbacks
 (comfy.utils.deepcopy_list_dict copies dicts and lists, not their leaves); ComfyUI's attention
@@ -54,8 +55,11 @@ def node(bcnodes):
 
 
 @pytest.fixture
-def sa(bcnodes):
-    return bcnodes["libs.sage_attention"]
+def sa(bcnodes, monkeypatch):
+    """The lib with a fresh per-session check cache, so no test sees another's result."""
+    lib = bcnodes["libs.sage_attention"]
+    monkeypatch.setattr(lib, "_CHECKED", {})
+    return lib
 
 
 def stand_in(sa):
@@ -85,14 +89,19 @@ def test_no_model_passes_through(node):
     assert node.patch(None, "auto", "auto", True, "once") == (None,)
 
 
-def test_missing_sageattention_warns_and_leaves_the_clone_unpatched(node, sa, comfy_api, monkeypatch, caplog):
-    monkeypatch.setattr(sa, "_installed", lambda package: None)
+def test_a_kernel_that_cannot_run_stops_the_workflow_once_checked_per_session(node, sa, comfy_api, monkeypatch):
+    calls = []
+    monkeypatch.setattr(sa, "resolve", lambda mode, quant, device: calls.append(mode) or "auto (k): sageattention is not installed")
+    monkeypatch.setattr(sa, "failure_message", lambda reason, mode, device: f"{reason} | {mode} | {device}")
     model = Patcher()
-    with caplog.at_level(logging.WARNING):
-        (out,) = node.patch(model, "auto", "auto", True, "once")
-    assert out is not model and "optimized_attention_override" not in out.model_options["transformer_options"]
-    assert caplog.records[-1].getMessage() == ("[BCNodes] Patch Sage Attention: auto (sageattn_qk_int8_pv_fp16_cuda): "
-                                               "sageattention is not installed; the model keeps ComfyUI's attention.")
+    for _ in range(2):
+        with pytest.raises(RuntimeError) as error:
+            node.patch(model, "auto", "auto", True, "once")
+        assert str(error.value) == "auto (k): sageattention is not installed | auto | cuda:0"
+    assert calls == ["auto"] and model.model_options["transformer_options"] == {}
+    with pytest.raises(RuntimeError):
+        node.patch(model, "auto", "per_warp", True, "once")  # another qk_quant is another check
+    assert calls == ["auto", "auto"]
 
 
 def test_a_resolved_kernel_patches_the_clone_only(node, sa, comfy_api, monkeypatch, caplog):
