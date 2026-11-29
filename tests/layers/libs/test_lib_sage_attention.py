@@ -4,7 +4,9 @@ chain to an override the model already had, the once / verbose logs, the per-run
 `resolve` / `probe` up to the GPU (the package, its version, the compute capability, the test call), and
 the check the node makes once per session with the error it stops with (`checked`, `failure_message`);
 nan_guard's one check per model call (`apply_model`) and the Triton cache folder set for the kernel's
-own calls only (`kernel_call`).
+own calls only (`kernel_call`); LSE calls (`attend_with_lse`): the output and its LSE against a
+hand-written reference, key groups combined by their LSE equal to one call, and the same reasons,
+checks and counts as a plain call.
 
 The kernel is a stand-in: SDPA on CPU with SageAttention's signature (tensor_layout, sm_scale), in an
 Active whose device type is "cpu", so the kernel path runs here; the real kernels are measured on a
@@ -27,12 +29,17 @@ def sa(bcnodes):
     return bcnodes["libs.sage_attention"]
 
 
-def sdpa_kernel(q, k, v, tensor_layout="HND", is_causal=False, sm_scale=None, **kwargs):
-    """SageAttention's call signature over torch SDPA."""
+def sdpa_kernel(q, k, v, tensor_layout="HND", is_causal=False, sm_scale=None, return_lse=False, **kwargs):
+    """SageAttention's call signature over torch SDPA; with return_lse also the float32 natural-log
+    logsumexp of q·k·sm_scale over the keys, (B, H, N), as the official kernels return it."""
     if tensor_layout == "NHD":
         q, k, v = (t.transpose(1, 2) for t in (q, k, v))
     out = F.scaled_dot_product_attention(q.float(), k.float(), v.float(), scale=sm_scale).to(q.dtype)
-    return out.transpose(1, 2) if tensor_layout == "NHD" else out
+    out = out.transpose(1, 2) if tensor_layout == "NHD" else out
+    if not return_lse:
+        return out
+    scale = q.shape[-1] ** -0.5 if sm_scale is None else sm_scale
+    return out, torch.logsumexp(q.float() @ k.float().transpose(-2, -1) * scale, dim=-1)
 
 
 def hnd_kernel(q, k, v, is_causal=False, **kwargs):
@@ -613,3 +620,256 @@ def test_resolve_carries_the_triton_cache_into_the_test_call(sa, fake_gpu, monke
     monkeypatch.setattr(sa, "probe", lambda active, device: probed.append(active.triton_cache))
     got = sa.resolve("auto", "auto", torch.device("cuda", 0), "/cache")
     assert got.triton_cache == "/cache" and probed == ["/cache"]
+
+
+# LSE calls: SageOverride.attend_with_lse, for a caller that combines key groups by their log-sum-exp.
+
+def lse_reference(q, k, v, heads, skip_reshape, scale=None, bias=None):
+    """attend_with_lse's contract written out in float32: q, k, v as (B, H, N, D); logits q·k·scale
+    (scale 1 / sqrt(head_dim) by default), plus `bias`, one value per key; lse = max + log(sum(exp(
+    logits - max))) over the keys, (B, H, N); out = exp(logits - lse)·v in float32, the heads split in
+    the call's token layout ((B, H, N, D) with skip_reshape, else (B, N, H, D))."""
+    if not skip_reshape:
+        b, _, inner = q.shape
+        q, k, v = (t.reshape(b, -1, heads, inner // heads).transpose(1, 2) for t in (q, k, v))
+    scale = q.shape[-1] ** -0.5 if scale is None else scale
+    logits = (q.float() @ k.float().transpose(-2, -1)) * scale
+    if bias is not None:
+        logits = logits + bias
+    top = logits.amax(dim=-1, keepdim=True)
+    lse = top + (logits - top).exp().sum(dim=-1, keepdim=True).log()
+    out = (logits - lse).exp() @ v.float()
+    return (out if skip_reshape else out.transpose(1, 2)), lse.squeeze(-1)
+
+
+def test_lse_support_follows_the_official_code(sa):
+    """sageattention/core.py's fp16 CUDA, fp8 CUDA and Triton functions take return_lse;
+    sageattn3_blackwell takes it in **kwargs and returns its output alone."""
+    assert {mode: kernel.supports_lse for mode, kernel in sa.KERNELS.items()} == {
+        "sageattn_qk_int8_pv_fp16_cuda": True, "sageattn_qk_int8_pv_fp16_triton": True, "sageattn_qk_int8_pv_fp8_cuda": True,
+        "sageattn_qk_int8_pv_fp8_cuda++": True, "sageattn3 (experimental)": False}
+
+
+@pytest.mark.parametrize("skip_reshape", [False, True])
+@pytest.mark.parametrize("scale", [None, 0.05])
+@pytest.mark.parametrize("kv_n", [96, 40])
+def test_attend_with_lse_gives_the_output_and_its_lse(sa, skip_reshape, scale, kv_n):
+    q, k, v = qkv(skip_reshape, kv_n=kv_n)
+    override = sa.SageOverride(active(sa), None, True, False)
+    kwargs = {} if scale is None else {"scale": scale}
+    out, lse = override.attend_with_lse(q, k, v, 4, skip_reshape=skip_reshape, transformer_options={}, **kwargs)
+    want_out, want_lse = lse_reference(q, k, v, 4, skip_reshape, scale)
+    assert out.shape == want_out.shape == ((2, 4, 96, 64) if skip_reshape else (2, 96, 4, 64)) and out.dtype == q.dtype
+    assert lse.shape == (2, 4, 96) and lse.dtype == torch.float32
+    torch.testing.assert_close(out.float(), want_out, atol=2e-2, rtol=2e-2)
+    torch.testing.assert_close(lse, want_lse, atol=1e-5, rtol=1e-5)
+    assert (override.stats.sage, override.stats.lse, override.stats.fallbacks) == (0, 1, {})
+
+
+@pytest.mark.parametrize("skip_reshape", [False, True])
+@pytest.mark.parametrize("bias", [0.0, -1.3])
+def test_key_groups_combined_by_their_lse_equal_one_call(sa, skip_reshape, bias):
+    """The contract the caller relies on: the keys split into two groups, one LSE call each, the second
+    group's LSE plus a logit bias, combined in float32 (lse = logaddexp of the groups' LSEs, out = the
+    groups' outputs weighted by exp(group lse - lse)), equal one call over all keys with that bias on
+    the second group's keys; fp16 inputs, within fp16's rounding of the groups' outputs."""
+    q, k, v = qkv(skip_reshape, dtype=torch.float16)
+    tokens = 2 if skip_reshape else 1
+    override = sa.SageOverride(active(sa), None, True, False)
+    groups = [override.attend_with_lse(q, k_group, v_group, 4, skip_reshape=skip_reshape)
+              for k_group, v_group in zip(k.split((40, 56), tokens), v.split((40, 56), tokens))]
+    lses = (groups[0][1], groups[1][1] + bias)
+    lse = torch.logaddexp(*lses)
+    weights = [torch.exp(group_lse - lse) for group_lse in lses]  # (B, H, N)
+    out = sum(group_out.float() * (w if skip_reshape else w.transpose(1, 2)).unsqueeze(-1)
+              for (group_out, _), w in zip(groups, weights))
+    key_bias = torch.zeros(96)
+    key_bias[40:] = bias
+    want_out, want_lse = lse_reference(q, k, v, 4, skip_reshape, bias=key_bias)
+    torch.testing.assert_close(lse, want_lse, atol=1e-5, rtol=1e-5)
+    torch.testing.assert_close(out, want_out, atol=1e-3, rtol=1e-3)
+    assert (override.stats.lse, override.stats.fallbacks) == (2, {})
+
+
+def test_return_lse_reaches_the_kernel_only_when_asked(sa):
+    """A plain call's kernel arguments carry no return_lse at all; an LSE call's are the same plus return_lse=True."""
+    seen = []
+
+    def kernel(*args, **kw):
+        seen.append(kw)
+        return sdpa_kernel(*args, **kw)
+
+    q, k, v = qkv(False)
+    override = sa.SageOverride(active(sa, call=kernel), None, True, False)
+    override(reference, q, k, v, 4)
+    override.attend_with_lse(q, k, v, 4)
+    assert "return_lse" not in seen[0] and seen[1] == {**seen[0], "return_lse": True}
+
+
+@pytest.mark.parametrize("case", [c for c in declined_cases() if c[1] != "sageattn3 (experimental)"],  # sageattn3: no LSE
+                         ids=lambda c: c[0])
+def test_attend_with_lse_declines_what_a_plain_call_declines(sa, case):
+    _, mode, device_type, (q, k, v), kwargs, reason = case
+    kernel_calls = []
+
+    def kernel(*args, **kw):
+        kernel_calls.append(1)
+        return sdpa_kernel(*args, **kw)
+
+    override = sa.SageOverride(active(sa, mode, kernel, device_type), None, True, False)
+    assert override.attend_with_lse(q, k, v, 2 if reason == "head_dim 256" else 4, transformer_options={}, **kwargs) == reason
+    assert kernel_calls == [] and override.stats.fallbacks == {reason: 1}
+    assert (override.stats.sage, override.stats.lse) == (0, 0)
+
+
+@pytest.mark.parametrize("mode, quant, offset, reason", [
+    (None, "per_thread", 2**32, "offsets past 2**32"),
+    (None, "per_warp", 2**32, "offsets past 2**32"),
+    ("sageattn_qk_int8_pv_fp16_triton", None, 2**31, "offsets past 2**31"),
+])
+def test_attend_with_lse_declines_offsets_past_the_kernels_indexing(sa, monkeypatch, mode, quant, offset, reason):
+    monkeypatch.setattr(sa, "max_offset", lambda *tensors: offset)
+    calls = []
+    kernel = sa.KERNELS[mode or sa.AUTO]
+    a = sa.Active(kernel, "stand-in", recording(calls), kernel.arguments(quant), "CPU", (8, 6), "2.2.0", device_type="cpu")
+    override = sa.SageOverride(a, None, True, False)
+    assert override.attend_with_lse(*qkv(False), 4) == reason
+    assert calls == [] and override.stats.fallbacks == {reason: 1} and override.stats.lse == 0
+
+
+def test_a_kernel_without_lse_is_never_called(sa, caplog):
+    """sageattn3 gives no LSE: every LSE call goes back to its caller, checked before any other reason
+    (a custom scale, which sageattn3 declines too), counted and logged once per run."""
+    calls = []
+
+    def kernel(*args, **kw):
+        calls.append(1)
+        return hnd_kernel(*args, **kw)
+
+    q, k, v = qkv(True)
+    override = sa.SageOverride(active(sa, "sageattn3 (experimental)", kernel), None, True, False)
+    with caplog.at_level(logging.INFO):
+        assert override.attend_with_lse(q, k, v, 4, skip_reshape=True) == "no LSE from this kernel"
+        assert override.attend_with_lse(q, k, v, 4, skip_reshape=True, scale=0.1) == "no LSE from this kernel"
+    assert calls == [] and override.stats.fallbacks == {"no LSE from this kernel": 2} and override.stats.lse == 0
+    assert [(r.levelno, r.getMessage()) for r in caplog.records] == [(logging.INFO, (
+        "[BCNodes] Patch Sage Attention: original attention for q (2, 4, 96, 64) bfloat16: no LSE from this kernel; "
+        "logged once per run, counted in the run summary"))]
+
+
+def test_an_lse_kernel_error_goes_back_to_the_caller_and_is_a_warning(sa, caplog):
+    def broken(*args, **kw):
+        raise RuntimeError("no kernel image is available for execution on the device")
+
+    override = sa.SageOverride(active(sa, call=broken), None, True, False)
+    with caplog.at_level(logging.INFO):
+        assert override.attend_with_lse(*qkv(False), 4) == "kernel error RuntimeError"
+    assert override.stats.fallbacks == {"kernel error RuntimeError": 1} and override.stats.lse == 0
+    record = caplog.records[-1]
+    assert record.levelno == logging.WARNING and "no kernel image" in record.getMessage()
+
+
+def lse_poisoned(where, n=1):
+    """A kernel whose every n-th call gives a NaN in its output (`where` "out") or its LSE ("lse")."""
+    calls = []
+
+    def kernel(*args, **kw):
+        calls.append(1)
+        result = sdpa_kernel(*args, **kw)
+        if len(calls) % n == 0:
+            poisoned = result[0 if where == "out" else 1]
+            poisoned[(0,) * poisoned.ndim] = float("nan")
+        return result
+    return kernel
+
+
+@pytest.mark.parametrize("where", ["out", "lse"])
+def test_nan_guard_checks_an_lse_call_and_its_lse(sa, isfinite_calls, where):
+    q, k, v = qkv(False)
+    guarded = sa.SageOverride(active(sa, call=lse_poisoned(where)), None, True, False)
+    assert guarded.attend_with_lse(q, k, v, 4) == "non-finite output" and len(isfinite_calls) == 1
+    assert (guarded.stats.lse, guarded.stats.fallbacks) == (0, {"non-finite output": 1})
+    unguarded = sa.SageOverride(active(sa, call=lse_poisoned(where)), None, False, False)
+    out, lse = unguarded.attend_with_lse(q, k, v, 4)
+    assert torch.isnan(out if where == "out" else lse).any() and unguarded.stats.lse == 1
+
+
+@pytest.mark.parametrize("where", ["out", "lse"])
+def test_a_non_finite_lse_call_runs_its_model_call_again(sa, isfinite_calls, where):
+    """Inside a model call an LSE call's sums wait for the call's end; a NaN in the third LSE call's
+    output or LSE drops the model call's counts (its LSE calls' too) and runs it again with each
+    call checked, that call going back to its caller."""
+    q, k, v = qkv(False)
+    override = sa.SageOverride(active(sa, call=lse_poisoned(where, 3)), None, True, False)
+    runs, results = [], []
+
+    def executor():
+        runs.append(1)
+        results[:] = [override.attend_with_lse(q, k, v, 4) for _ in range(3)]
+        return torch.zeros(1)
+
+    override.apply_model(executor)
+    assert len(runs) == 2 and isinstance(results[0], tuple) and isinstance(results[1], tuple)
+    assert results[2] == "non-finite output"
+    assert (override.stats.lse, override.stats.fallbacks, override.stats.reruns) == (2, {"non-finite output": 1}, 1)
+    assert len(isfinite_calls) == 1 + 3 + 1  # the first pass's total, each call of the rerun, the rerun's output
+
+
+def test_an_lse_call_past_int32_offsets_runs_per_warp(sa, monkeypatch, caplog):
+    """thu-ml/SageAttention#386 holds for LSE calls too: per_thread past 2**31 runs per_warp, counted
+    with the plain calls' switches and logged once per run."""
+    monkeypatch.setattr(sa, "max_offset", lambda *tensors: 2**31)
+    calls = []
+    q, k, v = qkv(False)
+    override = sa.SageOverride(active(sa, call=recording(calls)), None, True, False)
+    with caplog.at_level(logging.INFO):
+        out, lse = override.attend_with_lse(q, k, v, 4)
+        override(reference, q, k, v, 4)
+    torch.testing.assert_close(lse, lse_reference(q, k, v, 4, False)[1], atol=1e-5, rtol=1e-5)
+    assert calls == ["per_warp", "per_warp"] and override.active.kwargs["qk_quant_gran"] == "per_thread"
+    assert (override.stats.sage, override.stats.lse, override.stats.per_warp) == (1, 1, 2)
+    assert len([r for r in caplog.records if "per_warp for q" in r.getMessage()]) == 1
+    assert override.stats.summary("stand-in") == (
+        "[BCNodes] Patch Sage Attention: run summary: 2 attention calls, 2 ran stand-in (1 of them with LSE, key groups "
+        "their caller combines; 2 of them per_warp: offsets past 2**31), 0 ran the original attention")
+
+
+@pytest.mark.parametrize("sage, lse, per_warp, ran", [
+    (3, 0, 0, "3 ran k"),
+    (3, 0, 1, "3 ran k (1 of them per_warp: offsets past 2**31)"),
+    (1, 2, 0, "3 ran k (2 of them with LSE, key groups their caller combines)"),
+    (0, 3, 2, "3 ran k (3 of them with LSE, key groups their caller combines; 2 of them per_warp: offsets past 2**31)"),
+])
+def test_run_summary_lines(sa, sage, lse, per_warp, ran):
+    stats = sa.RunStats(False)
+    stats.sage, stats.lse, stats.per_warp, stats.fallbacks = sage, lse, per_warp, {"mask": 2}
+    assert stats.summary("k") == (
+        f"[BCNodes] Patch Sage Attention: run summary: 5 attention calls, {ran}, 2 ran the original attention (mask: 2)")
+
+
+def test_a_run_of_lse_calls_ran_the_kernel(sa, caplog):
+    """The run's end counts LSE calls with the calls that ran the kernel: a run of LSE calls alone is
+    no warning; the counts start fresh after it."""
+    q, k, v = qkv(False)
+    override = sa.SageOverride(active(sa), None, True, False)
+    with caplog.at_level(logging.INFO):
+        override.start_run()
+        for _ in range(2):
+            override(reference, q, k, v, 4)
+        for _ in range(3):
+            override.attend_with_lse(q, k, v, 4)
+        override.attend_with_lse(q, k, v, 4, mask=torch.zeros(2, 1, 96))
+        override.end_run()
+        summary = caplog.records[-1]
+        assert summary.levelno == logging.INFO and summary.getMessage() == (
+            "[BCNodes] Patch Sage Attention: run summary: 6 attention calls, 5 ran stand-in (3 of them with LSE, key "
+            "groups their caller combines), 1 ran the original attention (mask: 1)")
+        override.start_run()
+        for _ in range(4):
+            override.attend_with_lse(q, k, v, 4)
+        override.end_run()
+        summary = caplog.records[-1]
+        assert summary.levelno == logging.INFO and summary.getMessage() == (
+            "[BCNodes] Patch Sage Attention: run summary: 4 attention calls, 4 ran stand-in (4 of them with LSE, key "
+            "groups their caller combines), 0 ran the original attention")
+    assert (override.stats.sage, override.stats.lse, override.stats.fallbacks) == (0, 0, {})

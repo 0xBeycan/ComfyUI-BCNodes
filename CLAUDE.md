@@ -162,8 +162,11 @@ libs/sage_attention.py        Patch Sage Attention: SageAttention kernels as cor
                               with the error the node stops with, core's layouts, the calls that run the original
                               attention, nan_guard (fp32 sums, checked once per model call by an APPLY_MODEL wrapper;
                               a non-finite one runs again checked call by call), the Triton cache folder set for the
-                              kernel's own calls only, the per-run counts); the node hangs it on a model clone with
-                              ON_PRE_RUN / ON_CLEANUP callbacks and, with nan_guard, the APPLY_MODEL wrapper
+                              kernel's own calls only, the per-run counts; attend_with_lse: the kernel with
+                              return_lse for another pack's caller that combines key groups by their LSE, found by
+                              duck typing, the same checks and counts, a kernel without LSE declined); the node hangs
+                              it on a model clone with ON_PRE_RUN / ON_CLEANUP callbacks and, with nan_guard, the
+                              APPLY_MODEL wrapper
 libs/sage_wheels.py           the prebuilt SageAttention 2.2 wheels (beycanai/sageattention-wheels): the manifest, this
                               environment's key (platform, Python, torch minor, CUDA build), the install advice in
                               Patch Sage Attention's error; stdlib only at module level, loaded by path by install.py
@@ -351,6 +354,14 @@ where it is.
 
 ## Coding style
 
+- A MODEL the pack samples with is one clone below a model ComfyUI keeps alive (the node's
+  input, a cached output): clone once and patch that clone in place, never a clone of a clone
+  the pack made itself. ComfyUI's record of a loaded model (`model_management.LoadedModel`)
+  follows a dead patcher to its parent only while the parent lives; an interrupt frees the
+  patcher through the garbage collector, a temporary parent dies in the same collection, and
+  every later model load then warns "memory leak with model ..." and runs a full collection
+  (~0.35 s each on a 5090; found in ComfyUI-BCVideoNodes' long-video samplers). Test it with
+  core's own ModelPatcher and LoadedModel.
 - Before writing new code, search the pack for code that already does the same work (grep for
   the operation, not only the name). If it exists, call it. If the same code would end up in
   two places, move it into one function and call that from both. Never write a second copy.
@@ -438,7 +449,7 @@ python -m pytest tests -q                             # layer rule, unit tests
 - `tests/parity_seedvr2_video.py` compares the SeedVR2 nodes with ComfyUI's own and needs a GPU
   for the VAE; it is not part of the suite.
 - `tests/compare_sage_attention.py` measures Patch Sage Attention's kernels against torch SDPA on a
-  CUDA GPU (no ComfyUI needed; SKIP without CUDA); it is not part of the suite.
+  CUDA GPU, LSE calls included (no ComfyUI needed; SKIP without CUDA); it is not part of the suite.
 
 ## Compatibility locks
 

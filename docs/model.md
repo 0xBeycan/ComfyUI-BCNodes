@@ -67,6 +67,7 @@ With a kernel active, a call runs the original attention (the override the model
 | `dtype …`, `mixed dtypes` | the kernels take fp16 or bf16 |
 | `head_dim …` | a head size over 128 (SageAttention3: 256 and over) |
 | `custom scale` | SageAttention3 only: its softmax scale is fixed |
+| `no LSE from this kernel` | an [LSE call](#lse-calls) on `sageattn3 (experimental)`, which gives no LSE |
 | `offsets past 2**32`, `offsets past 2**31` | the tensors reach past the kernel's 32-bit indexing (see Long sequences) |
 | `kernel error …` | the kernel raised; a warning with its message |
 | `non-finite output` | `nan_guard` on and the output of a call checked on its own holds a NaN or inf (see `nan_guard`): the call runs again with the original attention; a warning |
@@ -80,6 +81,12 @@ On (default): every kernel output is checked for a NaN or inf through its sum in
 The check sees a NaN or inf where the kernel makes it, before the model's own clamps can hide it: in fp16, core's Flux and Lumina turn a NaN into 0 and Qwen-Image 2.1 clamps an inf to ±65504. The fp16-PV kernels turn V into fp16 even for a bf16 model, so a value beyond ±65504 becomes inf: the guard catches that call. Off: nothing is checked, and a NaN goes into the result.
 
 Reading one attention output on an RTX PRO 4500 Blackwell: `torch.isfinite(out).all()` takes 0.457 ms at 9811 Qwen-Image tokens and 1.392 ms at 24787 and holds a boolean copy of the output; the fp32 sum takes 0.052 ms and 0.216 ms. `tests/compare_sage_attention.py` measures the guard's cost on your card, per call and inside a model call.
+
+### LSE calls
+
+Another pack can run this node's kernel with its log-sum-exp (LSE): ComfyUI-BCVideoNodes' Wan Animate 2 sampler splits one attention call's keys into groups, runs the kernel on each group and combines the groups exactly by their LSE, to add a logit bias to one group without a mask and to fuse a per-frame attention loop. It finds the override's `attend_with_lse` by its name and never imports this pack. An LSE call takes the arguments and layouts of any other call and gives the kernel's output with the heads split and the LSE of each query over that call's keys, (B, H, N) float32 in natural log, as the official kernels return it with `return_lse=True`. The fp16 CUDA, fp8 CUDA and Triton kernels give it; `sageattn3 (experimental)` does not (its function takes `return_lse` and returns the output alone), so there every LSE call is declined with `no LSE from this kernel`.
+
+Every reason of the table above applies to an LSE call too, and a `per_thread` one past 2^31 runs `per_warp` like any call (Long sequences). A declined call, a kernel error and a non-finite output go back to the caller, which runs its own attention; they are logged as the other calls and counted with the calls that ran the original attention. `nan_guard` checks the LSE with the output: its fp32 sum is added to the output's, so a NaN or inf in either is caught, once per model call as for any call. The run summary counts the LSE calls among the calls that ran the kernel: `1200 ran auto (sageattn_qk_int8_pv_fp16_cuda) (360 of them with LSE, key groups their caller combines)`, and with `per_warp` calls `(360 of them with LSE, key groups their caller combines; 30 of them per_warp: offsets past 2**31)`. A run without LSE calls keeps the summary it always had.
 
 ### `triton_cache`
 
@@ -114,7 +121,7 @@ The `per_thread` quantization (which `qk_quant` `auto` tries first) and the `sag
 
 Two branches from the same model loader: one Patch Sage Attention on `disabled`, one on `auto`, each feeding its own sampler with the same seed, sampler, scheduler, steps, prompt and image inputs. Compare the two results side by side (Image Comparer), and read the run summary of the `auto` branch: it says how many attention calls ran the kernel. One branch works too: switch `mode` between two queues of the same workflow.
 
-To measure the kernels themselves on a GPU (accuracy against torch SDPA at Qwen-Image and Wan shapes, `smooth_k` on and off, `per_thread` against `per_warp`, time per call, the fallbacks, the cost of `nan_guard`, and fused QKV views past 2^31), run `python tests/compare_sage_attention.py` from the pack's directory; it needs no ComfyUI.
+To measure the kernels themselves on a GPU (accuracy against torch SDPA at Qwen-Image and Wan shapes, `smooth_k` on and off, `per_thread` against `per_warp`, time per call, the fallbacks, the cost of `nan_guard`, LSE calls at a Wan Animate 2 720p shape (the LSE against float32, three key groups combined by their LSE with a bias on one against masked SDPA, and their time), and fused QKV views past 2^31), run `python tests/compare_sage_attention.py` from the pack's directory; it needs no ComfyUI.
 
 ## `BC_DetailBoost` — Detail Boost
 

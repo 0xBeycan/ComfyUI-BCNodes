@@ -15,6 +15,14 @@ GPU and checked once at the call's end, one GPU sync per model call; a non-finit
 model call again with each attention call checked, and the rest of the run too. A call outside a
 model call is checked on its own.
 
+`SageOverride.attend_with_lse` runs the kernel with `return_lse=True` for a caller that splits one
+attention call's keys into groups and combines the groups exactly by their log-sum-exp (ComfyUI-
+BCVideoNodes' Wan Animate 2 sampler: a logit bias on one key group without a mask, a per-frame
+attention loop fused); the caller finds it on the model's override by duck typing. It gives the
+output with the heads split and the (B, H, N) float32 natural-log LSE, or the reason it does not take
+the call; the checks, the per_warp switch, nan_guard (the LSE's sum too) and the counts are a plain
+call's.
+
 Triton code in a kernel's calls (per_thread's quantization, the Triton kernel) compiles into the
 node's cache folder: `kernel_call` sets TRITON_CACHE_DIR for its call only and puts it back after,
 so no other code's Triton kernels move there.
@@ -66,6 +74,7 @@ class Kernel:
     max_head_dim: int = 128      # larger head dims raise in the kernel
     takes_scale: bool = True     # takes sm_scale; sageattn3 fixes the scale at 1 / sqrt(head_dim)
     triton: bool = False         # a Triton kernel, compiled on its first call
+    supports_lse: bool = True    # return_lse=True gives (o, lse); sageattn3 takes it in **kwargs and gives o alone
 
     def arguments(self, quant):
         kwargs = dict(self.kwargs)
@@ -85,6 +94,10 @@ _SM100_BUILD = ((10, 0), (12, 0), (12, 1))
 
 # Index widths: csrc/qattn and csrc/fused take uint32 strides and offsets; sageattention/triton
 # computes offsets from int32 program ids and aranges.
+# LSE: sageattention/core.py's fp16 CUDA, fp8 CUDA and Triton functions take return_lse and return
+# (o, lse / 1.44269504 + lse_correction * sm_scale) with smooth_k, the natural-log logsumexp of
+# q·k·sm_scale over the keys, [batch, num_qo_heads, qo_len] float32; sageattention3_blackwell/
+# sageattn3/api.py's sageattn3_blackwell takes **kwargs and returns o alone.
 KERNELS = {k.mode: k for k in (
     Kernel("sageattn_qk_int8_pv_fp16_cuda", "sageattention", "sageattn_qk_int8_pv_fp16_cuda", _SM80_BUILD,
            kwargs=(("pv_accum_dtype", "fp32"), ("smooth_k", True)), takes_quant=True, index_bits=32),
@@ -97,7 +110,7 @@ KERNELS = {k.mode: k for k in (
     Kernel("sageattn_qk_int8_pv_fp8_cuda++", "sageattention", "sageattn_qk_int8_pv_fp8_cuda", _SM89_BUILD,
            kwargs=(("pv_accum_dtype", "fp32+fp16"), ("smooth_k", True)), takes_quant=True, index_bits=32),
     Kernel("sageattn3 (experimental)", "sageattn3", "sageattn3_blackwell", _SM100_BUILD,
-           kwargs=(("per_block_mean", True),), hnd_only=True, max_head_dim=255, takes_scale=False),
+           kwargs=(("per_block_mean", True),), hnd_only=True, max_head_dim=255, takes_scale=False, supports_lse=False),
 )}
 MODES = ("disabled", "auto") + tuple(KERNELS)
 
@@ -240,16 +253,17 @@ def probe(active, device):
     return None
 
 
-def kernel_call(active, q, k, v, layout, scale):
-    """The kernel on q, k, v already in `layout` ("HND" or "NHD"). When its calls run Triton code,
-    TRITON_CACHE_DIR is active.triton_cache for this call only and is put back after it (Triton reads
-    it at each compile), so only this node's Triton kernels compile into that folder."""
+def kernel_call(active, q, k, v, layout, scale, return_lse=False):
+    """The kernel on q, k, v already in `layout` ("HND" or "NHD"); with return_lse its (o, lse). When
+    its calls run Triton code, TRITON_CACHE_DIR is active.triton_cache for this call only and is put
+    back after it (Triton reads it at each compile), so only this node's Triton kernels compile into
+    that folder."""
     if active.triton_cache is None or not active.uses_triton:
-        return _kernel(active, q, k, v, layout, scale)
+        return _kernel(active, q, k, v, layout, scale, return_lse)
     before = os.environ.get(TRITON_CACHE_ENV)
     os.environ[TRITON_CACHE_ENV] = active.triton_cache
     try:
-        return _kernel(active, q, k, v, layout, scale)
+        return _kernel(active, q, k, v, layout, scale, return_lse)
     finally:
         if before is None:
             os.environ.pop(TRITON_CACHE_ENV, None)
@@ -257,10 +271,11 @@ def kernel_call(active, q, k, v, layout, scale):
             os.environ[TRITON_CACHE_ENV] = before
 
 
-def _kernel(active, q, k, v, layout, scale):
+def _kernel(active, q, k, v, layout, scale, return_lse):
+    kwargs = dict(active.kwargs, return_lse=True) if return_lse else active.kwargs  # return_lse only when asked
     if active.kernel.hnd_only:
-        return active.call(q, k, v, is_causal=False, **active.kwargs)
-    return active.call(q, k, v, tensor_layout=layout, is_causal=False, sm_scale=scale, **active.kwargs)
+        return active.call(q, k, v, is_causal=False, **kwargs)
+    return active.call(q, k, v, tensor_layout=layout, is_causal=False, sm_scale=scale, **kwargs)
 
 
 def max_offset(*tensors):
@@ -298,8 +313,10 @@ def decline(active, q, k, v, heads, mask, attn_precision, skip_reshape, kwargs, 
     return None
 
 
-def attend(active, q, k, v, heads, skip_reshape, skip_output_reshape, scale):
-    """The kernel with ComfyUI's attention layouts in and out."""
+def attend(active, q, k, v, heads, skip_reshape, skip_output_reshape, scale, return_lse=False):
+    """The kernel with ComfyUI's attention layouts in and out. With return_lse the kernel's (o, lse):
+    o with the heads split in the call's token layout, (B, H, N, D) with skip_reshape, else (B, N, H, D);
+    lse (B, H, N). An hnd_only kernel gives no LSE (supports_lse False), so its transpose never runs then."""
     if skip_reshape:  # (B, H, N, D)
         b, _, _, dim_head = q.shape
         layout = "HND"
@@ -311,6 +328,8 @@ def attend(active, q, k, v, heads, skip_reshape, skip_output_reshape, scale):
     if active.kernel.hnd_only and layout == "NHD":
         q, k, v = (t.transpose(1, 2).contiguous() for t in (q, k, v))
         layout = "HND"
+    if return_lse:
+        return kernel_call(active, q, k, v, layout, scale, return_lse=True)
     out = kernel_call(active, q, k, v, layout, scale)
     if layout == "HND":
         return out if skip_output_reshape else out.transpose(1, 2).reshape(b, -1, heads * dim_head)
@@ -318,10 +337,10 @@ def attend(active, q, k, v, heads, skip_reshape, skip_output_reshape, scale):
 
 
 class RunStats:
-    """One sampling run's attention calls: how many ran the kernel (and how many of those per_warp
-    in place of per_thread), how many went to the original attention and why, and how many model
-    calls nan_guard ran again. Each reason is logged the first time in a run, or on every call
-    (verbose)."""
+    """One sampling run's attention calls: how many ran the kernel (plain calls in `sage`, LSE calls
+    in `lse`; how many of either per_warp in place of per_thread), how many went to the original
+    attention (or an LSE call's caller's) and why, and how many model calls nan_guard ran again. Each
+    reason is logged the first time in a run, or on every call (verbose)."""
 
     def __init__(self, verbose):
         self.verbose = verbose
@@ -329,23 +348,27 @@ class RunStats:
 
     def reset(self):
         self.sage = 0
+        self.lse = 0
         self.per_warp = 0
         self.fallbacks = {}
         self.reruns = 0
 
     def snapshot(self):
-        return self.sage, self.per_warp, dict(self.fallbacks)
+        return self.sage, self.lse, self.per_warp, dict(self.fallbacks)
 
     def restore(self, snapshot):
         """Back to `snapshot`: the calls of a model call whose result was dropped are not counted."""
-        self.sage, self.per_warp, self.fallbacks = snapshot
+        self.sage, self.lse, self.per_warp, self.fallbacks = snapshot
 
     def _log(self, line, count, level):
         if self.verbose or count == 1:
             level(line if self.verbose else line + "; logged once per run, counted in the run summary")
 
-    def ran(self, q, switched):
-        self.sage += 1
+    def ran(self, q, switched, lse=False):
+        if lse:
+            self.lse += 1
+        else:
+            self.sage += 1
         if switched:
             self.per_warp += 1
             self._log(f"{PREFIX} per_warp for q {_tensor(q)}: offsets past 2**{PER_THREAD_BITS}, where per_thread's "
@@ -358,13 +381,16 @@ class RunStats:
         self._log(line, count, logging.warning if problem else logging.info)
 
     def summary(self, kernel_label):
-        total = self.sage + sum(self.fallbacks.values())
+        ran = self.sage + self.lse
+        total = ran + sum(self.fallbacks.values())
         reasons = ", ".join(f"{reason}: {n}" for reason, n in sorted(self.fallbacks.items(), key=lambda item: -item[1]))
-        switched = f" ({self.per_warp} of them per_warp: offsets past 2**{PER_THREAD_BITS})" if self.per_warp else ""
+        parts = ([f"{self.lse} of them with LSE, key groups their caller combines"] if self.lse else []) + (
+            [f"{self.per_warp} of them per_warp: offsets past 2**{PER_THREAD_BITS}"] if self.per_warp else [])
+        notes = f" ({'; '.join(parts)})" if parts else ""
         reruns = (f"; {self.reruns} model call{'s' if self.reruns != 1 else ''} ran again with each attention call "
                   "checked (non-finite output)") if self.reruns else ""
-        return (f"{PREFIX} run summary: {total} attention calls, {self.sage} ran {kernel_label}{switched}, "
-                f"{total - self.sage} ran the original attention" + (f" ({reasons})" if reasons else "") + reruns)
+        return (f"{PREFIX} run summary: {total} attention calls, {ran} ran {kernel_label}{notes}, "
+                f"{total - ran} ran the original attention" + (f" ({reasons})" if reasons else "") + reruns)
 
 
 def _tensor(q):
@@ -374,7 +400,8 @@ def _tensor(q):
 class SageOverride:
     """ComfyUI's optimized_attention_override for one patched model. `previous` is the override
     the model carried before (None: ComfyUI's own `func`); it gets every call this one declines.
-    With nan_guard on, `apply_model` is the model's APPLY_MODEL wrapper."""
+    With nan_guard on, `apply_model` is the model's APPLY_MODEL wrapper. `attend_with_lse` is the
+    kernel with its LSE, for a caller that combines key groups (found by duck typing)."""
 
     def __init__(self, active: Active, previous: Optional[Callable], nan_guard: bool, verbose: bool):
         self.active = active
@@ -390,6 +417,34 @@ class SageOverride:
 
     def __call__(self, func, q, k, v, heads, mask=None, attn_precision=None, skip_reshape=False,
                  skip_output_reshape=False, **kwargs):
+        out = self._kernel_or_reason(q, k, v, heads, mask, attn_precision, skip_reshape, skip_output_reshape, kwargs)
+        if not isinstance(out, str):
+            return out
+        options = dict(mask=mask, attn_precision=attn_precision, skip_reshape=skip_reshape,
+                       skip_output_reshape=skip_output_reshape, **kwargs)
+        if self.previous is not None:
+            return self.previous(func, q, k, v, heads, **options)
+        return func(q, k, v, heads, **options)
+
+    def attend_with_lse(self, q, k, v, heads, mask=None, attn_precision=None, skip_reshape=False, **kwargs):
+        """The kernel with return_lse=True, for a caller that splits one attention call's keys into
+        groups and combines the groups by their log-sum-exp; it finds this method by duck typing.
+        Arguments and layouts as __call__ takes them. -> (out, lse), or the reason (a str) the kernel
+        does not take the call, counted and logged as __call__'s; the caller then runs its own
+        attention. out: q's dtype, the heads split, in the call's token layout ((B, H, N, D) with
+        skip_reshape, else (B, N, H, D)); lse: (B, H, N) float32, the natural-log logsumexp of
+        q·k·scale over this call's keys (scale: kwargs' scale, else 1 / sqrt(head_dim)), as the
+        official kernels return it."""
+        if not self.active.kernel.supports_lse:
+            reason = "no LSE from this kernel"
+            self.stats.fallback(reason, "", q)
+            return reason
+        return self._kernel_or_reason(q, k, v, heads, mask, attn_precision, skip_reshape, False, kwargs, return_lse=True)
+
+    def _kernel_or_reason(self, q, k, v, heads, mask, attn_precision, skip_reshape, skip_output_reshape, kwargs,
+                          return_lse=False):
+        """One call on the kernel: attend's result, or the reason (a str, counted and logged) the call
+        goes back to its caller's attention. With nan_guard an LSE call's LSE is checked with its output."""
         detail = ""
         offset = max_offset(q, k, v)
         reason = decline(self.active, q, k, v, heads, mask, attn_precision, skip_reshape, kwargs, offset)
@@ -397,27 +452,25 @@ class SageOverride:
             switched = self.per_warp is not None and offset >= 2**PER_THREAD_BITS
             active = self.per_warp if switched else self.active
             try:
-                out = attend(active, q, k, v, heads, skip_reshape, skip_output_reshape, kwargs.get("scale"))
-            except Exception as e:  # whatever the kernel raises, this call runs the original attention
+                result = attend(active, q, k, v, heads, skip_reshape, skip_output_reshape, kwargs.get("scale"), return_lse)
+            except Exception as e:  # whatever the kernel raises, this call runs the caller's attention
                 reason, detail = f"kernel error {type(e).__name__}", str(e)
             else:
                 if self.nan_guard:
                     # fp32: an fp16 output's own sum overflows long before any element does
-                    total = out.sum(dtype=torch.float32)  # NaN or inf when any element is
+                    total = (result[0] if return_lse else result).sum(dtype=torch.float32)  # NaN or inf when any element is
+                    if return_lse:  # a NaN or inf LSE would poison the caller's combination
+                        total = total + result[1].sum(dtype=torch.float32)
                     if self.in_model_call and not self.each_call:  # checked once, at the model call's end
                         self.pending = total if self.pending is None else self.pending + total
                     elif not bool(torch.isfinite(total)):  # checked now: one GPU sync
                         reason = "non-finite output"
                 if reason is None:
-                    self.stats.ran(q, switched)
-                    return out
-                del out
+                    self.stats.ran(q, switched, return_lse)
+                    return result
+                del result
         self.stats.fallback(reason, detail, q)
-        options = dict(mask=mask, attn_precision=attn_precision, skip_reshape=skip_reshape,
-                       skip_output_reshape=skip_output_reshape, **kwargs)
-        if self.previous is not None:
-            return self.previous(func, q, k, v, heads, **options)
-        return func(q, k, v, heads, **options)
+        return reason
 
     def apply_model(self, executor, *args, **kwargs):
         """The model's APPLY_MODEL wrapper (nan_guard on): one GPU sync per model call instead of one per
@@ -457,6 +510,6 @@ class SageOverride:
         """A sampling run ended (the patcher's ON_CLEANUP, also after an error): the summary, then
         fresh counts. A warning when no call ran the kernel."""
         line = self.stats.summary(self.active.label)
-        (logging.warning if self.stats.sage == 0 else logging.info)(line)
+        (logging.warning if self.stats.sage + self.stats.lse == 0 else logging.info)(line)
         self.stats.reset()
         self.each_call = False
