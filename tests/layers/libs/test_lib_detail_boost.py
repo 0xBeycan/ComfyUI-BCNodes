@@ -3,8 +3,9 @@
 closed forms (flow and other models), eta 0 leaving every mode at the call's sigma, the cap for a flow
 model and the formulas with no real answer; where a call sits in the run (schedule points, calls between
 them, half-precision sigmas, outside the run); the step range, the run's first call and the weight blend
-(on a flow model over the noise-to-signal ratio, never below 0 and never at 1 or over); and the flow
-latent's scale, which gives it the told sigma's image strength.
+(on a flow model over the noise-to-signal ratio, never below 0 and never at 1 or over); smooth's bell
+over the step range (calls between points, end_step -1); and the flow latent's scale, which gives it the
+told sigma's image strength.
 """
 
 import math
@@ -31,6 +32,7 @@ AT_04_AFTER_05 = {
     "hard_var": 0.4,  # 0.4 > (sqrt(1 + 4 * 0.5) - 1) / 2: not a late step
     "er4": 0.3970748645020685,
     "vpsde": 0.39687500000000003,
+    "smooth": 0.3660254037844387,  # hard's: lowered_sigma gives the bell's peak
 }
 
 
@@ -53,6 +55,7 @@ AT_3_AFTER_6_OTHER = {
     "hard_var": 2.8722813232646622,  # a late step: s <= (sqrt(1 + 4p) - 1) / 2 = 0.3127
     "er4": 2.9181161195771304,
     "vpsde": 14.25,
+    "smooth": 2.598076211353316,
 }
 
 
@@ -194,6 +197,43 @@ def test_no_real_answer_keeps_sigma_at_any_weight(db):
     # softer at eta 3 has no real answer at 0.2 after 0.5 (sqrt(1 - 9 * 0.84)): the very sigma, whatever the weight
     st = db.Settings(weight=2.0, mode="softer", eta=3.0, start_step=0, end_step=-1)
     assert db.model_sigma(st, 0.2, SCHEDULE, True, 1.0) == 0.2
+
+
+def smooth(db, start=3, end=10):
+    return db.Settings(weight=1.0, mode="smooth", eta=0.5, start_step=start, end_step=end)
+
+
+def test_smooth_bell_over_the_step_range(db):
+    schedule = [1.0 - i / 20 for i in range(21)]
+    bell = [math.sin(math.pi * k / 8) ** 2 for k in range(1, 8)]  # 0.15, 0.50, 0.85, 1, 0.85, 0.50, 0.15
+    for i, s in enumerate(schedule[:-1]):
+        told = db.model_sigma(smooth(db), s, schedule, True, 1.0)
+        if 3 <= i < 10:
+            expected = db.lowered_sigma("hard", s, schedule[i - 1], 0.5 * bell[i - 3], True, 1.0)
+            assert told == pytest.approx(expected, rel=1e-12) and told < s, i
+        else:
+            assert told == s, i
+    # the peak (step 6) is hard's own cut
+    assert db.model_sigma(smooth(db), schedule[6], schedule, True, 1.0) == pytest.approx(
+        db.model_sigma(settings(db), schedule[6], schedule, True, 1.0), rel=1e-12)
+
+
+def test_smooth_call_between_points(db):
+    # a call midway between points 5 and 6 sits at step 5.5 of the bell: sin^2(pi 3.5 / 8)
+    schedule = [1.0 - i / 20 for i in range(21)]
+    sigma = (schedule[5] + schedule[6]) / 2
+    expected = db.lowered_sigma("hard", sigma, schedule[5], 0.5 * math.sin(math.pi * 3.5 / 8) ** 2, True, 1.0)
+    assert db.model_sigma(smooth(db), sigma, schedule, True, 1.0) == pytest.approx(expected, rel=1e-12)
+
+
+def test_smooth_to_the_end_of_the_run(db):
+    # end_step -1: the bell runs over steps 3 to 19 of a 20-step run, its peak midway (step 11)
+    schedule = [1.0 - i / 20 for i in range(21)]
+    told = [db.model_sigma(smooth(db, 3, -1), s, schedule, True, 1.0) for s in schedule[:-1]]
+    cut = [s - t for s, t in zip(schedule, told)]
+    assert all(c == 0 for c in cut[:3]) and all(c > 0 for c in cut[3:])
+    peak = db.lowered_sigma("hard", schedule[11], schedule[10], 0.5, True, 1.0)
+    assert told[11] == pytest.approx(peak, rel=1e-12)
 
 
 def test_flow_input_scale(db):

@@ -36,6 +36,10 @@ hard_var's base, er4's root and vpsde take sigma and sigma_prev as they are:
     hard_var     eta, base sqrt(sigma_prev - sigma), where s <= (sqrt(1 + 4p) - 1) / 2; else 0
     er4          sqrt(sigma^2 - sigma_prev^2 (n(s) / n(p))^2) / sigma, n(v) = v (e^(v^eta) + 10)
     vpsde        no ratio: the lowered sigma is sigma - eta / 4 * sigma_prev (1 - sigma_prev) (sigma_prev - sigma)
+    smooth       eta * sin(pi u)^2, u = (position - start_step + 1) / (end_step - start_step + 1): a bell over the
+                 step range, 0 just outside it at both ends and eta midway; position is the call's step, a call
+                 between two schedule points placed between their steps by its sigma; end_step -1 is the run's
+                 step count. lowered_sigma gives its peak (hard's); model_sigma applies the bell
 For a flow model an `up` at or above the call's sigma is capped to eta * sigma (0.9999 * sigma from eta 1
 on); a formula with no real answer (a negative square root, an `up` over the sigma of another model)
 leaves the call's sigma as it is.
@@ -47,7 +51,8 @@ import dataclasses
 import math
 from typing import Optional, Sequence
 
-MODES = ("hard", "soft", "softer", "soft-linear", "sinusoidal", "eps", "exp", "lorentzian", "hard_var", "er4", "vpsde")
+MODES = ("hard", "soft", "softer", "soft-linear", "sinusoidal", "eps", "exp", "lorentzian", "hard_var", "er4", "vpsde",
+         "smooth")
 # A call sigma within this relative distance of a schedule sigma is that schedule point: a half-precision
 # latent rounds the sampler's sigma to 11 bits (4.9e-4 relative).
 MATCH_TOLERANCE = 1e-3
@@ -74,7 +79,7 @@ def lowered_sigma(mode: str, sigma: float, prev: float, eta: float, flow: bool, 
         return low if math.isfinite(low) else sigma
     s, p = sigma / sigma_max, prev / sigma_max
     base = sigma
-    if mode == "hard":
+    if mode in ("hard", "smooth"):
         ratio = eta
     elif mode == "soft":
         ratio = eta * (1 + s / p)
@@ -139,7 +144,14 @@ def model_sigma(settings: Settings, sigma: float, schedule: Sequence[float], flo
     step, prev = found
     if prev is None or step < settings.start_step or (settings.end_step != -1 and step >= settings.end_step):
         return sigma
-    low = lowered_sigma(settings.mode, sigma, prev, settings.eta, flow, sigma_max)
+    eta = settings.eta
+    if settings.mode == "smooth":
+        position = step
+        if prev == schedule[step]:  # a call between points step and step + 1
+            position += (schedule[step] - sigma) / (schedule[step] - schedule[step + 1])
+        end = len(schedule) - 1 if settings.end_step == -1 else settings.end_step
+        eta *= math.sin(math.pi * (position - settings.start_step + 1) / (end - settings.start_step + 1)) ** 2
+    low = lowered_sigma(settings.mode, sigma, prev, eta, flow, sigma_max)
     if low == sigma:
         return sigma
     if flow:

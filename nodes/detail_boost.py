@@ -58,7 +58,9 @@ class DetailBoost:
                          "(middle steps). lorentzian: eta of sigma_max * s / sqrt(s^2 + 1), weaker at high sigma. "
                          "hard_var: eta of sqrt(sigma_prev - sigma), only in the late steps where s <= "
                          "(sqrt(1 + 4p) - 1) / 2. er4: eta is an exponent of its noise scaler. vpsde: a flow-model "
-                         "formula, sigma - eta/4 * sigma_prev(1 - sigma_prev)(sigma_prev - sigma)."}),
+                         "formula, sigma - eta/4 * sigma_prev(1 - sigma_prev)(sigma_prev - sigma). smooth: hard with "
+                         "eta on a bell over [start_step, end_step): rising from start_step, eta midway, falling "
+                         "toward end_step, so the boost fades in and out instead of switching on and off."}),
                 "eta": ("FLOAT", {"default": 0.5, "min": 0.0, "max": 10.0, "step": 0.01, "tooltip":
                         "The mode's strength (no noise is added). 0: the model is not patched. hard on a flow model: "
                         "0.5 tells the model noise/signal x 0.866; from 1 on the cut is capped (x 0.014)."}),

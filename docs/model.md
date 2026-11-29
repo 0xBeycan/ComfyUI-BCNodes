@@ -123,7 +123,7 @@ To measure the kernels themselves on a GPU (accuracy against torch SDPA at Qwen-
 | Widget | Default | Range | Meaning |
 | --- | --- | --- | --- |
 | `weight` | 1.0 | −10 to 10, step 0.01 | the blend toward the lowered sigma (`weight` and `eta` below); 0: the model is not patched |
-| `mode` | `hard` | the 11 modes below | how much noise the model is told is gone |
+| `mode` | `hard` | the 12 modes below | how much noise the model is told is gone |
 | `eta` | 0.5 | 0 to 10, step 0.01 | the mode's strength; 0: the model is not patched |
 | `start_step` | 3 | 0 to 10000 | the first step boosted, counted from 0 in each sampler run |
 | `end_step` | 10 | −1 to 10000 | the step the boost stops at, not boosted itself; −1: to the end of the run |
@@ -178,6 +178,9 @@ Each mode takes noise out of the call's sigma: an amount of ratio × base, the b
 | `hard_var` | eta, of the base √(sigma_prev − sigma) | only the late steps, where s ≤ (√(1 + 4p) − 1) / 2 |
 | `er4` | √(s² − p² (n(s) / n(p))²) / s, with n(v) = v (e^(v^eta) + 10) | `eta` is an exponent |
 | `vpsde` | none: the model is told sigma − eta / 4 · sigma_prev (1 − sigma_prev)(sigma_prev − sigma) | a flow-model formula, a small cut there; on another model a `sigma_prev` over 1 raises the sigma |
+| `smooth` | eta sin²(π u), u = (step − `start_step` + 1) / (`end_step` − `start_step` + 1) | a bell over the step range: `hard`'s cut fading in from `start_step`, full `eta` midway, fading out toward `end_step` (with `end_step` −1, the run's last step); a call between two schedule points sits between their steps |
+
+`smooth` replaces the on/off switch at `start_step` and `end_step` with a gradual rise and fall over the same steps. At `start_step` 3 and `end_step` 10, steps 3 to 9 get `eta` × 0.15, 0.50, 0.85, 1, 0.85, 0.50, 0.15; a wider range spreads the same bell over more steps.
 
 On a flow model an amount at or over the call's sigma is capped to eta × sigma (0.9999 × sigma from `eta` 1 on). A formula with no real answer (a negative square root, an amount over the sigma of another model) leaves the call's sigma as it is.
 
