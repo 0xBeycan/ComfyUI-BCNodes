@@ -2,15 +2,17 @@
 never changed; "disabled" leaves the clone unpatched; a kernel that cannot run stops the workflow with
 libs/sage_attention.failure_message, checked once per session; a resolved kernel puts a SageOverride
 on the clone's transformer_options, chained to the override the model already had, and the two run
-callbacks on the clone only; a ComfyUI without the per-model attention override is an error naming the
-version.
+callbacks on the clone only, with nan_guard the APPLY_MODEL wrapper too; the Triton cache folder the
+check gets (triton_cache on: ComfyUI's user folder; off: none, Triton's own); a ComfyUI without the
+per-model attention override is an error naming the version.
 
-The patcher is a stand-in with ModelPatcher's clone semantics for model_options and callbacks
-(comfy.utils.deepcopy_list_dict copies dicts and lists, not their leaves); ComfyUI's attention
+The patcher is a stand-in with ModelPatcher's clone semantics for model_options, callbacks and
+wrappers (comfy.utils.deepcopy_list_dict copies dicts and lists, not their leaves); ComfyUI's attention
 module and patcher_extension are stubs.
 """
 
 import logging
+import os
 import sys
 import types
 
@@ -22,15 +24,23 @@ class Patcher:
         self.load_device = "cuda:0"
         self.model_options = {"transformer_options": dict(transformer_options or {})}
         self.callbacks = {}
+        self.wrappers = {}
 
     def clone(self):
         n = Patcher()
         n.model_options = {"transformer_options": dict(self.model_options["transformer_options"])}
         n.callbacks = {k: {k1: list(c) for k1, c in v.items()} for k, v in self.callbacks.items()}
+        n.wrappers = {k: {k1: list(w) for k1, w in v.items()} for k, v in self.wrappers.items()}
         return n
 
     def add_callback(self, call_type, callback):
         self.callbacks.setdefault(call_type, {}).setdefault(None, []).append(callback)
+
+    def add_wrapper_with_key(self, wrapper_type, key, wrapper):
+        self.wrappers.setdefault(wrapper_type, {}).setdefault(key, []).append(wrapper)
+
+    def remove_wrappers_with_key(self, wrapper_type, key):
+        self.wrappers.get(wrapper_type, {}).pop(key, None)
 
 
 @pytest.fixture
@@ -41,6 +51,7 @@ def comfy_api(monkeypatch, comfy_stubs):
     attention.wrap_attn = lambda func: func
     extension = types.ModuleType("comfy.patcher_extension")
     extension.CallbacksMP = types.SimpleNamespace(ON_PRE_RUN="on_pre_run", ON_CLEANUP="on_cleanup")
+    extension.WrappersMP = types.SimpleNamespace(APPLY_MODEL="apply_model")
     modules.attention = attention
     monkeypatch.setitem(sys.modules, "comfy.ldm.modules", modules)
     monkeypatch.setitem(sys.modules, "comfy.ldm.modules.attention", attention)
@@ -75,6 +86,9 @@ def test_mode_combo_and_defaults(node, sa):
     assert required["qk_quant"][0] == ["auto", "per_thread", "per_warp"] and required["qk_quant"][1]["default"] == "auto"
     assert required["nan_guard"][1]["default"] is True
     assert required["log_level"][0] == ["once", "verbose"] and required["log_level"][1]["default"] == "once"
+    optional = node.INPUT_TYPES()["optional"]  # after the required inputs: saved workflows keep their values
+    assert list(optional) == ["triton_cache"] and optional["triton_cache"][0] == "BOOLEAN"
+    assert optional["triton_cache"][1]["default"] is True
     assert (node.RETURN_TYPES, node.CATEGORY) == (("MODEL",), "BCNodes/model")
 
 
@@ -82,7 +96,7 @@ def test_disabled_returns_an_unpatched_clone(node):
     model = Patcher()
     (out,) = node.patch(model, "disabled", "auto", True, "once")
     assert out is not model and "optimized_attention_override" not in out.model_options["transformer_options"]
-    assert out.callbacks == {}
+    assert out.callbacks == {} and out.wrappers == {}
 
 
 def test_no_model_passes_through(node):
@@ -91,7 +105,7 @@ def test_no_model_passes_through(node):
 
 def test_a_kernel_that_cannot_run_stops_the_workflow_once_checked_per_session(node, sa, comfy_api, monkeypatch):
     calls = []
-    monkeypatch.setattr(sa, "resolve", lambda mode, quant, device: calls.append(mode) or "auto (k): sageattention is not installed")
+    monkeypatch.setattr(sa, "resolve", lambda mode, quant, device, cache: calls.append(mode) or "auto (k): sageattention is not installed")
     monkeypatch.setattr(sa, "failure_message", lambda reason, mode, device: f"{reason} | {mode} | {device}")
     model = Patcher()
     for _ in range(2):
@@ -104,15 +118,17 @@ def test_a_kernel_that_cannot_run_stops_the_workflow_once_checked_per_session(no
     assert calls == ["auto", "auto"]
 
 
-def test_a_resolved_kernel_patches_the_clone_only(node, sa, comfy_api, monkeypatch, caplog):
+def test_a_resolved_kernel_patches_the_clone_only(node, sa, comfy_api, comfy_stubs, monkeypatch, caplog):
     seen = []
-    monkeypatch.setattr(sa, "resolve", lambda mode, quant, device: seen.append((mode, quant, device)) or stand_in(sa))
+    monkeypatch.setattr(sa, "resolve", lambda mode, quant, device, cache: seen.append((mode, quant, device, cache)) or stand_in(sa))
     earlier = object()
     model = Patcher({"optimized_attention_override": earlier})
     (out,) = node.patch(model, "auto", "per_warp", False, "verbose")
     override = out.model_options["transformer_options"]["optimized_attention_override"]
-    assert isinstance(override, sa.SageOverride) and seen == [("auto", "per_warp", "cuda:0")]
+    default_cache = os.path.join(comfy_stubs, "user", "BCNodes", "triton_cache")
+    assert isinstance(override, sa.SageOverride) and seen == [("auto", "per_warp", "cuda:0", default_cache)]
     assert override.previous is earlier and override.nan_guard is False and override.stats.verbose is True
+    assert out.wrappers == {}  # nan_guard off: no wrapper
     assert model.model_options["transformer_options"] == {"optimized_attention_override": earlier} and model.callbacks == {}
     with caplog.at_level(logging.INFO):
         (start,) = out.callbacks["on_pre_run"][None]
@@ -130,3 +146,22 @@ def test_a_comfyui_without_the_override_is_an_error(node, comfy_api, monkeypatch
     monkeypatch.delattr(comfy_api, "wrap_attn")
     with pytest.raises(RuntimeError, match="ComfyUI 0.3.60 or newer"):
         node.patch(Patcher(), "auto", "auto", True, "once")
+
+
+def test_nan_guard_puts_the_check_per_model_call_on_the_clone(node, sa, comfy_api, monkeypatch):
+    monkeypatch.setattr(sa, "resolve", lambda mode, quant, device, cache: stand_in(sa))
+    model = Patcher()
+    (out,) = node.patch(model, "auto", "auto", True, "once")
+    override = out.model_options["transformer_options"]["optimized_attention_override"]
+    assert out.wrappers == {"apply_model": {sa.WRAPPER_KEY: [override.apply_model]}} and model.wrappers == {}
+    (again,) = node.patch(out, "auto", "auto", True, "once")  # a second patch replaces the first one's wrapper
+    second = again.model_options["transformer_options"]["optimized_attention_override"]
+    assert again.wrappers == {"apply_model": {sa.WRAPPER_KEY: [second.apply_model]}} and second.previous is override
+
+
+def test_the_triton_cache_folder_the_check_gets(node, sa, comfy_api, comfy_stubs, monkeypatch):
+    seen = []
+    monkeypatch.setattr(sa, "resolve", lambda mode, quant, device, cache: seen.append(cache) or stand_in(sa))
+    node.patch(Patcher(), "auto", "auto", True, "once", True)
+    node.patch(Patcher(), "auto", "auto", True, "once", False)  # off: Triton's own folder
+    assert seen == [os.path.join(comfy_stubs, "user", "BCNodes", "triton_cache"), None]

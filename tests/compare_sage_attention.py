@@ -19,7 +19,9 @@ Without a CUDA GPU it prints SKIP and exits 0. Not part of the test suite.
    node's arguments (marked "node"), with smooth_k flipped, and with the other qk_quant_gran.
    Random inputs give flatter attention than a real model; an image A/B is the final check.
 3. The override's fallbacks on the auto kernel: a masked call and a kernel output with an injected
-   NaN both run the original attention (exit 1 if not); the cost of nan_guard per call.
+   NaN both run the original attention, and a NaN inside a model call (the node's APPLY_MODEL
+   wrapper) runs the model call again with each NaN call on the original attention (exit 1 if not);
+   the cost of nan_guard per attention call, checked on its own and inside a model call.
 4. Fused QKV views on the auto kernel: q / k / v as non-contiguous views into one fused buffer
    (sequence stride 3 x 56 x 128), under and over the length where the Triton per_thread quant's
    int32 offsets pass 2**31 (thu-ml/SageAttention#386); per_thread and per_warp, each also on
@@ -43,6 +45,7 @@ WAN = [("Wan 14B 480p 81f", 1, 40, 32760), ("Wan 14B 720p 81f", 1, 40, 75600)]
 HEAD_DIM = 128
 K_OFFSET = 4.0  # std of the per-channel offset added to K in the second input set
 ITERS = 3       # timed calls per row, after one warm-up call
+MODEL_CALL = 10  # attention calls per model call in nan_guard's cost (one check at its end)
 FUSED_HEADS = 56                   # the fused-QKV case: #386's geometry, 56 heads x 128
 FUSED_LENGTHS = (90_000, 110_000)  # under / over 2**31 // (3 x 56 x 128) = 99864 tokens
 
@@ -257,23 +260,44 @@ def fallback_checks(sa, auto, device):
     unguarded = sa.SageOverride(dataclasses.replace(auto, call=poisoned), None, False, False)
     check("the same NaN comes through with nan_guard off (the injection works)",
           bool(torch.isnan(unguarded(comfy_sdpa, q, k, v, h, skip_reshape=True)).any()))
+    in_call = sa.SageOverride(dataclasses.replace(auto, call=poisoned), None, True, False)
+    runs = []
+
+    def executor():
+        runs.append(1)
+        return torch.stack([in_call(comfy_sdpa, q, k, v, h, skip_reshape=True) for _ in range(3)])
+
+    out = in_call.apply_model(executor)
+    check("a NaN inside a model call: the model call runs again, each NaN call on the original attention",
+          len(runs) == 2 and in_call.stats.reruns == 1 and in_call.stats.fallbacks == {"non-finite output": 3}
+          and bool(torch.isfinite(out).all()), f"{len(runs)} {in_call.stats.fallbacks}")
     plain = sa.SageOverride(auto, None, True, False)
     out = plain(comfy_sdpa, q, k, v, h, skip_reshape=True)
     check("an unmasked call runs the kernel", plain.stats.sage == 1 and plain.stats.fallbacks == {}, f"{plain.stats.fallbacks}")
     print("\nThe run summary the console shows for the NaN case: " + guarded.stats.summary(auto.label))
     del q, k, v, mask, out
 
-    print("\n-- nan_guard cost (auto through the override, plain randn)\n")
+    print(f"\n-- nan_guard cost per attention call (auto through the override, plain randn; in a model call: "
+          f"{MODEL_CALL} attention calls, one check)\n")
+
+    def model_call(override, *args, **kwargs):
+        def executor():
+            for _ in range(MODEL_CALL):
+                override(*args, **kwargs)
+        override.apply_model(executor)
+
     rows = []
     for (name, b, h, n), hnd in [(QWEN[0], True), (QWEN[-1], True), (WAN[-1], False)]:
         q, k, v = make_inputs(b, h, n, hnd, False, device)
         on, off = (sa.SageOverride(auto, None, guard, False) for guard in (True, False))
         ms_on = time_ms(lambda: on(comfy_sdpa, q, k, v, h, skip_reshape=hnd))
         ms_off = time_ms(lambda: off(comfy_sdpa, q, k, v, h, skip_reshape=hnd))
-        rows.append([name, f"{ms_off:.2f}", f"{ms_on:.2f}", f"{ms_on - ms_off:+.2f}"])
+        ms_in = time_ms(lambda: model_call(on, comfy_sdpa, q, k, v, h, skip_reshape=hnd)) / MODEL_CALL
+        rows.append([name, f"{ms_off:.2f}", f"{ms_on:.2f}", f"{ms_on - ms_off:+.2f}", f"{ms_in:.2f}", f"{ms_in - ms_off:+.2f}"])
         del q, k, v
         torch.cuda.empty_cache()
-    print(table(["shape", "ms nan_guard off", "ms nan_guard on", "difference"], rows))
+    print(table(["shape", "ms nan_guard off", "ms on, checked alone", "difference", "ms on, in a model call",
+                 "difference"], rows))
     return failures
 
 

@@ -160,8 +160,10 @@ libs/lm_lora.py               LM LoRA files (PEFT, core's names) -> the tensors 
 libs/sage_attention.py        Patch Sage Attention: SageAttention kernels as core's optimized_attention_override (the
                               kernel table from the official code, resolve + one test call, checked once per session
                               with the error the node stops with, core's layouts, the calls that run the original
-                              attention, nan_guard, the per-run counts); the node hangs it on a model clone with
-                              ON_PRE_RUN / ON_CLEANUP callbacks
+                              attention, nan_guard (fp32 sums, checked once per model call by an APPLY_MODEL wrapper;
+                              a non-finite one runs again checked call by call), the Triton cache folder set for the
+                              kernel's own calls only, the per-run counts); the node hangs it on a model clone with
+                              ON_PRE_RUN / ON_CLEANUP callbacks and, with nan_guard, the APPLY_MODEL wrapper
 libs/sage_wheels.py           the prebuilt SageAttention 2.2 wheels (beycanai/sageattention-wheels): the manifest, this
                               environment's key (platform, Python, torch minor, CUDA build), the install advice in
                               Patch Sage Attention's error; stdlib only at module level, loaded by path by install.py

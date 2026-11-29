@@ -244,6 +244,7 @@ def main():
     attention.wrap_attn = lambda func: func
     extension = types.ModuleType("comfy.patcher_extension")
     extension.CallbacksMP = types.SimpleNamespace(ON_PRE_RUN="on_pre_run", ON_CLEANUP="on_cleanup")
+    extension.WrappersMP = types.SimpleNamespace(APPLY_MODEL="apply_model")
     sys.modules["comfy.ldm.modules"] = types.ModuleType("comfy.ldm.modules")
     sys.modules["comfy.ldm.modules"].attention = attention
     sys.modules["comfy.ldm"].modules = sys.modules["comfy.ldm.modules"]

@@ -4,7 +4,7 @@ The model nodes patch a model between its loader (and its LoRA loaders) and the 
 
 ## `BC_PatchSageAttention` — Patch Sage Attention
 
-`model` (`MODEL`) + `mode` + `qk_quant` + `nan_guard` + `log_level` → `MODEL`: a clone of the model whose attention runs one SageAttention kernel. The input model is never changed.
+`model` (`MODEL`) + `mode` + `qk_quant` + `nan_guard` + `log_level` + optional `triton_cache` → `MODEL`: a clone of the model whose attention runs one SageAttention kernel. The input model is never changed.
 
 ### One model, one workflow
 
@@ -69,22 +69,36 @@ With a kernel active, a call runs the original attention (the override the model
 | `custom scale` | SageAttention3 only: its softmax scale is fixed |
 | `offsets past 2**32`, `offsets past 2**31` | the tensors reach past the kernel's 32-bit indexing (see Long sequences) |
 | `kernel error …` | the kernel raised; a warning with its message |
-| `non-finite output` | `nan_guard` on and the output holds a NaN or inf: the call runs again with the original attention; a warning |
+| `non-finite output` | `nan_guard` on and the output of a call checked on its own holds a NaN or inf (see `nan_guard`): the call runs again with the original attention; a warning |
 
 Qwen-Image's text encoder drops its mask when no token of the prompt is padding, so a prompt encoded on its own brings none and its calls run the kernel; a mask comes in when texts of different lengths are padded into one batch. The run summary counts the calls it hits.
 
 ### `nan_guard`
 
-On (default): every kernel output is checked with `torch.isfinite`, and a call with a NaN or inf runs again with the original attention. The check reads one value back from the GPU, so it costs one GPU sync per attention call; `tests/compare_sage_attention.py` measures that cost on your card. The fp16-PV kernels turn V into fp16 even for a bf16 model, so a value beyond ±65504 becomes inf: the guard catches that call. Off: no sync, and a NaN goes into the result.
+On (default): every kernel output is checked for a NaN or inf through its sum in fp32, which is a NaN or inf whenever an element is (fp32, so an fp16 output's own sum cannot overflow). Inside a model call (one forward of the model; the node puts an `APPLY_MODEL` wrapper on the clone) the sums are added up on the GPU and read back once, at the call's end: one GPU sync per model call, not one per attention call. When that total is a NaN or inf, the model call's result and counts are dropped and the call runs again with each attention call checked on its own, a non-finite one running the original attention; every later model call of that run is checked call by call too. A warning says so and the run summary counts the model calls run again. If the model call still gives a NaN or inf with every SageAttention call checked, a second warning says it does not come from SageAttention. An attention call outside a model call is checked on its own. When nothing is non-finite, the result is the one `nan_guard` off gives.
+
+The check sees a NaN or inf where the kernel makes it, before the model's own clamps can hide it: in fp16, core's Flux and Lumina turn a NaN into 0 and Qwen-Image 2.1 clamps an inf to ±65504. The fp16-PV kernels turn V into fp16 even for a bf16 model, so a value beyond ±65504 becomes inf: the guard catches that call. Off: nothing is checked, and a NaN goes into the result.
+
+Reading one attention output on an RTX PRO 4500 Blackwell: `torch.isfinite(out).all()` takes 0.457 ms at 9811 Qwen-Image tokens and 1.392 ms at 24787 and holds a boolean copy of the output; the fp32 sum takes 0.052 ms and 0.216 ms. `tests/compare_sage_attention.py` measures the guard's cost on your card, per call and inside a model call.
+
+### `triton_cache`
+
+`per_thread`'s quantization (which `qk_quant` `auto` tries first) and the `sageattn_qk_int8_pv_fp16_triton` kernel are Triton kernels: Triton compiles them on their first call in a ComfyUI session and keeps the result in a cache folder. Triton's own folder is `~/.triton/cache` (or `TRITON_CACHE_DIR`), which a cloud pod whose container disk is wiped on restart (RunPod's) loses each time, and a serverless worker on each cold start.
+
+On (default): the node's kernels compile into ComfyUI's `user/BCNodes/triton_cache` and later sessions load them from there. The folder is set for the node's own calls only: `TRITON_CACHE_DIR` is set for the length of each kernel call and put back right after it, so no other node's Triton kernels move there. Where ComfyUI's user folder is not kept (a serverless worker with ComfyUI in its image), start ComfyUI with `--user-directory` on the network volume. Off: Triton's own folder.
+
+Triton keys each entry by the GPU architecture and the ptxas version and writes it atomically, so GPUs of different architectures and several workers can share one folder. Measured on an RTX PRO 4500 Blackwell (Triton 3.6): the first `per_thread` use in a session takes about 1.5 s with an empty folder (two Triton helpers built with gcc, and six kernel variants over the test call and Qwen-Image's shapes) and about 0.36 s with a filled one; `per_warp` compiles nothing. The console's kernel line names the folder when the kernel runs Triton code.
 
 ### Console
 
 - At the start of each sampling run, the kernel, its arguments, the GPU, its compute capability, the package version and `nan_guard`:
-  `[BCNodes] Patch Sage Attention: auto (sageattn_qk_int8_pv_fp16_cuda) [pv_accum_dtype=fp32, smooth_k=True, qk_quant_gran=per_thread] on NVIDIA GeForce RTX 5090 (sm_120), sageattention 2.2.0, nan_guard on`
+  `[BCNodes] Patch Sage Attention: auto (sageattn_qk_int8_pv_fp16_cuda) [pv_accum_dtype=fp32, smooth_k=True, qk_quant_gran=per_thread] on NVIDIA GeForce RTX 5090 (sm_120), sageattention 2.2.0, Triton cache <ComfyUI>/user/BCNodes/triton_cache, nan_guard on`
+  (the Triton cache only when the kernel runs Triton code)
 - A call that runs the original attention, or a `per_thread` call that runs `per_warp` (Long sequences): with `log_level` `once`, one line per reason per run; with `verbose`, one line per call.
 - At the end of each run (also when the run fails), every call counted:
   `[BCNodes] Patch Sage Attention: run summary: 1240 attention calls, 1200 ran auto (sageattn_qk_int8_pv_fp16_cuda) (30 of them per_warp: offsets past 2**31), 40 ran the original attention (low_precision_attention=False: 40)`.
-  A run in which no call ran the kernel is a warning, so a reason that hits every call (a mask on every Qwen-Image call, a dtype) stands out.
+  A run in which no call ran the kernel is a warning, so a reason that hits every call (a mask on every Qwen-Image call, a dtype) stands out. A run in which `nan_guard` ran model calls again ends the summary with `; 1 model call ran again with each attention call checked (non-finite output)`.
+- A model call whose attention gave a NaN or inf (`nan_guard`): a warning, once per run.
 
 ### Install
 
@@ -94,7 +108,7 @@ The wheels are for Linux x86_64 and Python 3.12, with kernels for sm_80, sm_86, 
 
 The `sageattn3 (experimental)` mode needs the `sageattn3` package too, built from SageAttention's `sageattention3_blackwell/` (Python 3.13+, torch 2.8+, CUDA 12.8+); neither installer covers it. Neither package is in this pack's `requirements.txt`.
 
-The `per_thread` quantization (which `qk_quant` `auto` tries first) and the `sageattn_qk_int8_pv_fp16_triton` kernel are Triton kernels, so both need Triton in ComfyUI's Python. The pack imports neither Triton nor SageAttention when it loads: the node imports `sageattention` when it runs, before patching. An import that fails is reported as `sageattention <version> has no usable <function> (<the error>)`, and the model keeps ComfyUI's attention. With `qk_quant` `auto`, a `per_thread` test call that fails moves to `per_warp` (the `qk_quant` table).
+The `per_thread` quantization (which `qk_quant` `auto` tries first) and the `sageattn_qk_int8_pv_fp16_triton` kernel are Triton kernels, so both need Triton in ComfyUI's Python. The pack imports neither Triton nor SageAttention when it loads: the node imports `sageattention` when it runs, before patching. An import that fails is reported as `sageattention <version> has no usable <function> (<the error>)`, and the model keeps ComfyUI's attention. With `qk_quant` `auto`, a `per_thread` test call that fails moves to `per_warp` (the `qk_quant` table). The compiled Triton code is kept in the node's own folder (`triton_cache`).
 
 ### A/B test
 

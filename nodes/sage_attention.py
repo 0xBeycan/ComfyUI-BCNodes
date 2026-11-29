@@ -6,9 +6,11 @@ libs/sage_attention.SageOverride as its transformer_options' optimized_attention
 0.3.60+), so the patch lives and dies with the clone; nothing global is touched. Two patcher
 callbacks frame each sampling run: ON_PRE_RUN logs the kernel, the GPU and the package version,
 ON_CLEANUP (run in the sampler's finally) logs how many attention calls ran the kernel and how many
-went to the original attention, by reason. When the kernel cannot run here (checked once per session),
-the node stops the workflow with the reason and, for a missing or broken SageAttention 2.2, how to
-install it.
+went to the original attention, by reason. With nan_guard on, an APPLY_MODEL wrapper on the clone
+checks the kernel outputs once per model call (SageOverride.apply_model). With triton_cache on, the
+kernels' Triton code compiles into ComfyUI's user/BCNodes/triton_cache during their calls only.
+When the kernel cannot run here (checked once per session), the node stops the workflow with the
+reason and, for a missing or broken SageAttention 2.2, how to install it.
 """
 
 
@@ -33,11 +35,19 @@ class PatchSageAttention:
                              "when its test call passes on this GPU, else per_warp. A per_thread call on tensors past 2^31 "
                              "elements of offset (long video, fused QKV) runs per_warp: per_thread's indexing wraps there."}),
                 "nan_guard": ("BOOLEAN", {"default": True, "tooltip":
-                              "Check every kernel output for NaN / inf and run that call again with the original attention "
-                              "when it has any. Costs one GPU sync per attention call."}),
+                              "Check every kernel output for NaN / inf. The outputs are summed on the GPU and checked once "
+                              "per model call (one GPU sync); a NaN or inf runs that model call again with each attention "
+                              "call checked, a non-finite one running the original attention, and the rest of the run "
+                              "too."}),
                 "log_level": (["once", "verbose"], {"default": "once", "tooltip":
                               "once: each reason a call goes to the original attention is logged once per run (the run "
                               "summary counts them all). verbose: every such call is logged."}),
+            },
+            "optional": {
+                "triton_cache": ("BOOLEAN", {"default": True, "tooltip":
+                                 "On: per_thread's quantization and the Triton kernel compile once into ComfyUI's "
+                                 "user/BCNodes/triton_cache (this node's calls only) and later sessions load them from "
+                                 "there. Off: Triton's own cache folder."}),
             },
         }
 
@@ -54,7 +64,7 @@ class PatchSageAttention:
                    "names the kernel at each run's start and counts the calls per path at its end. When SageAttention "
                    "cannot run here at all, the workflow stops with the reason and how to install it.")
 
-    def patch(self, model, mode, qk_quant, nan_guard, log_level):
+    def patch(self, model, mode, qk_quant, nan_guard, log_level, triton_cache=True):
         # as the pack's other MODEL nodes: nothing to patch
         if model is None:
             return (model,)
@@ -66,16 +76,20 @@ class PatchSageAttention:
         if not hasattr(attention, "wrap_attn"):
             raise RuntimeError("Patch Sage Attention needs ComfyUI 0.3.60 or newer (the per-model attention override); "
                                "update ComfyUI.")
-        from comfy.patcher_extension import CallbacksMP
+        from comfy.patcher_extension import CallbacksMP, WrappersMP
 
-        from ..libs.sage_attention import SageOverride, checked
+        from ..libs.download import user_file
+        from ..libs.sage_attention import WRAPPER_KEY, SageOverride, checked
 
-        active = checked(mode, qk_quant, patched.load_device)
+        active = checked(mode, qk_quant, patched.load_device, user_file("triton_cache") if triton_cache else None)
         options = patched.model_options["transformer_options"]
         override = SageOverride(active, options.get("optimized_attention_override"), nan_guard, log_level == "verbose")
         options["optimized_attention_override"] = override
         patched.add_callback(CallbacksMP.ON_PRE_RUN, lambda _patcher: override.start_run())
         patched.add_callback(CallbacksMP.ON_CLEANUP, lambda _patcher: override.end_run())
+        if nan_guard:
+            patched.remove_wrappers_with_key(WrappersMP.APPLY_MODEL, WRAPPER_KEY)
+            patched.add_wrapper_with_key(WrappersMP.APPLY_MODEL, WRAPPER_KEY, override.apply_model)
         return (patched,)
 
 

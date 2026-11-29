@@ -9,6 +9,16 @@ output is not finite back to the original attention: the override that was on th
 it, else `func`. Layouts follow ComfyUI's own attention: `skip_reshape` hands (B, H, N, D) in (HND),
 otherwise (B, N, H*D) (NHD); `skip_output_reshape` asks for (B, H, N, D) back, otherwise (B, N, H*D).
 
+nan_guard checks each kernel output through its fp32 sum, NaN or inf when any element is. Inside a
+model call (the node's APPLY_MODEL wrapper, `SageOverride.apply_model`) the sums are added up on the
+GPU and checked once at the call's end, one GPU sync per model call; a non-finite total runs the
+model call again with each attention call checked, and the rest of the run too. A call outside a
+model call is checked on its own.
+
+Triton code in a kernel's calls (per_thread's quantization, the Triton kernel) compiles into the
+node's cache folder: `kernel_call` sets TRITON_CACHE_DIR for its call only and puts it back after,
+so no other code's Triton kernels move there.
+
 Kernel facts come from the official code, thu-ml/SageAttention 2.2.0 (`sageattention`) and its
 `sageattn3` 1.0.0: the compute capabilities each kernel is built for (setup.py), the arguments of
 each function, and the integer width each kernel indexes elements in (the CUDA kernels uint32, the
@@ -22,12 +32,16 @@ takes per_warp on sm_120 / sm_121 only because Triton did not run there when it 
 import dataclasses
 import importlib
 import logging
+import os
 from typing import Callable, Optional
 
 import torch
 
 PREFIX = "[BCNodes] Patch Sage Attention:"
 AUTO = "sageattn_qk_int8_pv_fp16_cuda"
+# The node's APPLY_MODEL wrapper (nan_guard's check per model call) on the model clone.
+WRAPPER_KEY = "bcnodes_sage_attention"
+TRITON_CACHE_ENV = "TRITON_CACHE_DIR"
 # The node's qk_quant: auto takes per_thread when its test call passes, else per_warp.
 QUANTS = ("auto", "per_thread", "per_warp")
 # per_thread's Triton quantization indexes in int32: element offsets from 2**31 on wrap and corrupt
@@ -51,6 +65,7 @@ class Kernel:
     hnd_only: bool = False       # takes (B, H, N, D) only, no tensor_layout argument
     max_head_dim: int = 128      # larger head dims raise in the kernel
     takes_scale: bool = True     # takes sm_scale; sageattn3 fixes the scale at 1 / sqrt(head_dim)
+    triton: bool = False         # a Triton kernel, compiled on its first call
 
     def arguments(self, quant):
         kwargs = dict(self.kwargs)
@@ -74,7 +89,7 @@ KERNELS = {k.mode: k for k in (
     Kernel("sageattn_qk_int8_pv_fp16_cuda", "sageattention", "sageattn_qk_int8_pv_fp16_cuda", _SM80_BUILD,
            kwargs=(("pv_accum_dtype", "fp32"), ("smooth_k", True)), takes_quant=True, index_bits=32),
     Kernel("sageattn_qk_int8_pv_fp16_triton", "sageattention", "sageattn_qk_int8_pv_fp16_triton", _TRITON,
-           kwargs=(("smooth_k", True),), index_bits=31),
+           kwargs=(("smooth_k", True),), index_bits=31, triton=True),
     # SageAttention2: fp8 PV accumulated in fp32 into an fp32 buffer
     Kernel("sageattn_qk_int8_pv_fp8_cuda", "sageattention", "sageattn_qk_int8_pv_fp8_cuda", _SM89_BUILD,
            kwargs=(("pv_accum_dtype", "fp32+fp32"), ("smooth_k", True)), takes_quant=True, index_bits=32),
@@ -99,11 +114,18 @@ class Active:
     version: str
     device_type: str = "cuda"
     note: str = ""               # why per_thread was refused when auto took per_warp
+    triton_cache: Optional[str] = None  # the folder its Triton code compiles into; None: Triton's own
+
+    @property
+    def uses_triton(self):
+        """Triton code runs in its calls: the Triton kernel, or per_thread's quantization."""
+        return self.kernel.triton or self.kwargs.get("qk_quant_gran") == "per_thread"
 
     def describe(self):
         args = ", ".join(f"{k}={v}" for k, v in self.kwargs.items())
+        cache = f", Triton cache {self.triton_cache}" if self.uses_triton and self.triton_cache else ""
         return (f"{self.label} [{args}] on {self.device_name} (sm_{self.capability[0]}{self.capability[1]}), "
-                f"{self.kernel.package} {self.version}" + (f" ({self.note})" if self.note else ""))
+                f"{self.kernel.package} {self.version}" + (f" ({self.note})" if self.note else "") + cache)
 
 
 def _installed(package):
@@ -120,12 +142,13 @@ def _sm(capabilities):
     return ", ".join(f"sm_{major}{minor}" for major, minor in capabilities)
 
 
-def resolve(mode, quant, device):
+def resolve(mode, quant, device, triton_cache=None):
     """-> Active, or the reason (a str) the model keeps ComfyUI's attention. `mode` is a kernel
     mode or "auto" (the fp16-PV CUDA kernel, the most accurate one; never triton, fp8 or
     sageattn3); `quant` one of QUANTS, for the kernels that take qk_quant_gran (auto: per_thread,
-    then per_warp). Checks the package, its version, the GPU's compute capability, then runs one
-    small test call on the device per quantization tried."""
+    then per_warp); `triton_cache` the folder its Triton code compiles into (the test call's too).
+    Checks the package, its version, the GPU's compute capability, then runs one small test call on
+    the device per quantization tried."""
     kernel = KERNELS[AUTO if mode == "auto" else mode]
     label = f"auto ({kernel.mode})" if mode == "auto" else mode
     version = _installed(kernel.package)
@@ -150,7 +173,8 @@ def resolve(mode, quant, device):
         quants = ("per_thread", "per_warp") if quant == "auto" else (quant,)
     refused = []
     for gran in quants:
-        active = Active(kernel, label, call, kernel.arguments(gran), name, capability, version, note="; ".join(refused))
+        active = Active(kernel, label, call, kernel.arguments(gran), name, capability, version, note="; ".join(refused),
+                        triton_cache=triton_cache)
         reason = probe(active, device)
         if reason is None:
             return active
@@ -158,16 +182,16 @@ def resolve(mode, quant, device):
     return f"{label}: " + "; ".join(refused)
 
 
-# Patch Sage Attention's checks, one per (mode, qk_quant, device) per ComfyUI session: the Active, or
-# the message the node stops with.
+# Patch Sage Attention's checks, one per (mode, qk_quant, device, Triton cache) per ComfyUI session:
+# the Active, or the message the node stops with.
 _CHECKED = {}
 
 
-def checked(mode, quant, device):
+def checked(mode, quant, device, triton_cache=None):
     """resolve() once per session for these arguments: -> Active, else RuntimeError(failure_message)."""
-    key = (mode, quant, str(device))
+    key = (mode, quant, str(device), triton_cache)
     if key not in _CHECKED:
-        active = resolve(mode, quant, device)
+        active = resolve(mode, quant, device, triton_cache)
         _CHECKED[key] = failure_message(active, mode, device) if isinstance(active, str) else active
     if isinstance(_CHECKED[key], str):
         raise RuntimeError(_CHECKED[key])
@@ -217,7 +241,23 @@ def probe(active, device):
 
 
 def kernel_call(active, q, k, v, layout, scale):
-    """The kernel on q, k, v already in `layout` ("HND" or "NHD")."""
+    """The kernel on q, k, v already in `layout` ("HND" or "NHD"). When its calls run Triton code,
+    TRITON_CACHE_DIR is active.triton_cache for this call only and is put back after it (Triton reads
+    it at each compile), so only this node's Triton kernels compile into that folder."""
+    if active.triton_cache is None or not active.uses_triton:
+        return _kernel(active, q, k, v, layout, scale)
+    before = os.environ.get(TRITON_CACHE_ENV)
+    os.environ[TRITON_CACHE_ENV] = active.triton_cache
+    try:
+        return _kernel(active, q, k, v, layout, scale)
+    finally:
+        if before is None:
+            os.environ.pop(TRITON_CACHE_ENV, None)
+        else:
+            os.environ[TRITON_CACHE_ENV] = before
+
+
+def _kernel(active, q, k, v, layout, scale):
     if active.kernel.hnd_only:
         return active.call(q, k, v, is_causal=False, **active.kwargs)
     return active.call(q, k, v, tensor_layout=layout, is_causal=False, sm_scale=scale, **active.kwargs)
@@ -279,8 +319,9 @@ def attend(active, q, k, v, heads, skip_reshape, skip_output_reshape, scale):
 
 class RunStats:
     """One sampling run's attention calls: how many ran the kernel (and how many of those per_warp
-    in place of per_thread), how many went to the original attention and why. Each reason is logged
-    the first time in a run, or on every call (verbose)."""
+    in place of per_thread), how many went to the original attention and why, and how many model
+    calls nan_guard ran again. Each reason is logged the first time in a run, or on every call
+    (verbose)."""
 
     def __init__(self, verbose):
         self.verbose = verbose
@@ -290,6 +331,14 @@ class RunStats:
         self.sage = 0
         self.per_warp = 0
         self.fallbacks = {}
+        self.reruns = 0
+
+    def snapshot(self):
+        return self.sage, self.per_warp, dict(self.fallbacks)
+
+    def restore(self, snapshot):
+        """Back to `snapshot`: the calls of a model call whose result was dropped are not counted."""
+        self.sage, self.per_warp, self.fallbacks = snapshot
 
     def _log(self, line, count, level):
         if self.verbose or count == 1:
@@ -312,8 +361,10 @@ class RunStats:
         total = self.sage + sum(self.fallbacks.values())
         reasons = ", ".join(f"{reason}: {n}" for reason, n in sorted(self.fallbacks.items(), key=lambda item: -item[1]))
         switched = f" ({self.per_warp} of them per_warp: offsets past 2**{PER_THREAD_BITS})" if self.per_warp else ""
+        reruns = (f"; {self.reruns} model call{'s' if self.reruns != 1 else ''} ran again with each attention call "
+                  "checked (non-finite output)") if self.reruns else ""
         return (f"{PREFIX} run summary: {total} attention calls, {self.sage} ran {kernel_label}{switched}, "
-                f"{total - self.sage} ran the original attention" + (f" ({reasons})" if reasons else ""))
+                f"{total - self.sage} ran the original attention" + (f" ({reasons})" if reasons else "") + reruns)
 
 
 def _tensor(q):
@@ -322,7 +373,8 @@ def _tensor(q):
 
 class SageOverride:
     """ComfyUI's optimized_attention_override for one patched model. `previous` is the override
-    the model carried before (None: ComfyUI's own `func`); it gets every call this one declines."""
+    the model carried before (None: ComfyUI's own `func`); it gets every call this one declines.
+    With nan_guard on, `apply_model` is the model's APPLY_MODEL wrapper."""
 
     def __init__(self, active: Active, previous: Optional[Callable], nan_guard: bool, verbose: bool):
         self.active = active
@@ -332,6 +384,9 @@ class SageOverride:
         # per_thread's stand-in for a call whose offsets its Triton quantization cannot index
         self.per_warp = (dataclasses.replace(active, kwargs={**active.kwargs, "qk_quant_gran": "per_warp"})
                          if active.kwargs.get("qk_quant_gran") == "per_thread" else None)
+        self.in_model_call = False  # inside apply_model: outputs summed into `pending`, checked at its end
+        self.pending = None         # the fp32 sum of this model call's kernel outputs so far (a GPU scalar)
+        self.each_call = False      # after a non-finite model call: each call checked, to the run's end
 
     def __call__(self, func, q, k, v, heads, mask=None, attn_precision=None, skip_reshape=False,
                  skip_output_reshape=False, **kwargs):
@@ -346,10 +401,16 @@ class SageOverride:
             except Exception as e:  # whatever the kernel raises, this call runs the original attention
                 reason, detail = f"kernel error {type(e).__name__}", str(e)
             else:
-                if not self.nan_guard or bool(torch.isfinite(out).all()):
+                if self.nan_guard:
+                    # fp32: an fp16 output's own sum overflows long before any element does
+                    total = out.sum(dtype=torch.float32)  # NaN or inf when any element is
+                    if self.in_model_call and not self.each_call:  # checked once, at the model call's end
+                        self.pending = total if self.pending is None else self.pending + total
+                    elif not bool(torch.isfinite(total)):  # checked now: one GPU sync
+                        reason = "non-finite output"
+                if reason is None:
                     self.stats.ran(q, switched)
                     return out
-                reason = "non-finite output"
                 del out
         self.stats.fallback(reason, detail, q)
         options = dict(mask=mask, attn_precision=attn_precision, skip_reshape=skip_reshape,
@@ -358,9 +419,38 @@ class SageOverride:
             return self.previous(func, q, k, v, heads, **options)
         return func(q, k, v, heads, **options)
 
+    def apply_model(self, executor, *args, **kwargs):
+        """The model's APPLY_MODEL wrapper (nan_guard on): one GPU sync per model call instead of one per
+        attention call. The kernel outputs' sums are added up during the call and checked at its end; a
+        NaN or inf drops the call's result and counts and runs it again with each attention call checked
+        (a non-finite one runs the original attention), as is every later model call of the run."""
+        if self.in_model_call or self.each_call:
+            return executor(*args, **kwargs)
+        counts = self.stats.snapshot()
+        self.in_model_call, self.pending = True, None
+        try:
+            out = executor(*args, **kwargs)
+            total = self.pending
+        finally:
+            self.in_model_call, self.pending = False, None
+        if total is None or bool(torch.isfinite(total)):
+            return out
+        del out
+        self.stats.restore(counts)
+        self.stats.reruns += 1
+        self.each_call = True
+        logging.warning("%s a NaN or inf in this model call's attention: it runs again with each attention call "
+                        "checked, and so does the rest of this run", PREFIX)
+        out = executor(*args, **kwargs)
+        if isinstance(out, torch.Tensor) and not bool(torch.isfinite(out).all()):
+            logging.warning("%s the model call still gives a NaN or inf with each attention call checked: it does "
+                            "not come from SageAttention", PREFIX)
+        return out
+
     def start_run(self):
         """A sampling run starts (the patcher's ON_PRE_RUN): the kernel line, fresh counts."""
         self.stats.reset()
+        self.each_call = False
         logging.info("%s %s, nan_guard %s", PREFIX, self.active.describe(), "on" if self.nan_guard else "off")
 
     def end_run(self):
@@ -369,3 +459,4 @@ class SageOverride:
         line = self.stats.summary(self.active.label)
         (logging.warning if self.stats.sage == 0 else logging.info)(line)
         self.stats.reset()
+        self.each_call = False

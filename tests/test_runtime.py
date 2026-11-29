@@ -1422,7 +1422,7 @@ async def sage_attention():
         root_logger.setLevel(logging.INFO)
         real_resolve = lib.resolve
         if active is not None:
-            lib.resolve = lambda mode, quant, device: active
+            lib.resolve = lambda mode, quant, device, cache=None: active
         kept.clear()
         lib._CHECKED.clear()  # the node checks once per session; each sample here checks again
         server = Server()

@@ -2,14 +2,18 @@
 contract, every reason a call goes to the original attention, the kernel error and NaN paths, the
 chain to an override the model already had, the once / verbose logs, the per-run summary, and
 `resolve` / `probe` up to the GPU (the package, its version, the compute capability, the test call), and
-the check the node makes once per session with the error it stops with (`checked`, `failure_message`).
+the check the node makes once per session with the error it stops with (`checked`, `failure_message`);
+nan_guard's one check per model call (`apply_model`) and the Triton cache folder set for the kernel's
+own calls only (`kernel_call`).
 
 The kernel is a stand-in: SDPA on CPU with SageAttention's signature (tensor_layout, sm_scale), in an
 Active whose device type is "cpu", so the kernel path runs here; the real kernels are measured on a
 GPU by tests/compare_sage_attention.py.
 """
 
+import dataclasses
 import logging
+import os
 import sys
 import types
 
@@ -441,10 +445,171 @@ def test_failure_message_says_what_to_change(sa, fake_gpu, monkeypatch, bcnodes)
 def test_checked_resolves_once_per_session(sa, monkeypatch):
     monkeypatch.setattr(sa, "_CHECKED", {})
     calls, active = [], object()  # resolve's Active; a str is its reason
-    monkeypatch.setattr(sa, "resolve", lambda mode, quant, device: calls.append(mode) or ("no" if mode == "auto" else active))
+    monkeypatch.setattr(sa, "resolve", lambda mode, quant, device, cache: calls.append((mode, cache)) or ("no" if mode == "auto" else active))
     monkeypatch.setattr(sa, "failure_message", lambda reason, mode, device: f"stop: {reason}")
     for _ in range(2):
         with pytest.raises(RuntimeError, match="^stop: no$"):
             sa.checked("auto", "auto", "cuda:0")
         assert sa.checked("sageattn_qk_int8_pv_fp16_cuda", "auto", "cuda:0") is active
-    assert calls == ["auto", "sageattn_qk_int8_pv_fp16_cuda"]
+    assert calls == [("auto", None), ("sageattn_qk_int8_pv_fp16_cuda", None)]
+    assert sa.checked("sageattn_qk_int8_pv_fp16_cuda", "auto", "cuda:0", "/cache") is active  # another folder, another check
+    assert calls[-1] == ("sageattn_qk_int8_pv_fp16_cuda", "/cache")
+
+
+# nan_guard per model call: SageOverride.apply_model, the model's APPLY_MODEL wrapper.
+
+def every_nth(n, value):
+    """A kernel that puts `value` into the first element of every n-th output it gives (the n-th, 2n-th, ...)."""
+    calls = []
+
+    def kernel(*args, **kw):
+        calls.append(1)
+        out = sdpa_kernel(*args, **kw)
+        if len(calls) % n == 0:
+            out.view(-1)[0] = value
+        return out
+    return kernel
+
+
+def model_call(override, q, k, v, calls=3, after=None):
+    """One model call through the wrapper: `calls` attention calls; -> (its output, how many times the model ran)."""
+    runs = []
+
+    def executor():
+        runs.append(1)
+        out = torch.stack([override(reference, q, k, v, 4) for _ in range(calls)])
+        return out if after is None else after(out)
+    return override.apply_model(executor), len(runs)
+
+
+@pytest.fixture
+def isfinite_calls(monkeypatch):
+    """How many times torch.isfinite ran: each is one GPU sync in nan_guard's checks."""
+    calls = []
+    real = torch.isfinite
+    monkeypatch.setattr(torch, "isfinite", lambda t: calls.append(1) or real(t))
+    return calls
+
+
+def test_a_model_call_is_checked_once_not_per_attention_call(sa, isfinite_calls):
+    q, k, v = qkv(False)
+    override = sa.SageOverride(active(sa), None, True, False)
+    out, runs = model_call(override, q, k, v, calls=5)
+    assert runs == 1 and len(isfinite_calls) == 1
+    assert (override.stats.sage, override.stats.fallbacks, override.stats.reruns) == (5, {}, 0)
+    assert (override.in_model_call, override.pending, override.each_call) == (False, None, False)
+    override(reference, q, k, v, 4)  # a call outside a model call is checked on its own
+    assert len(isfinite_calls) == 2
+
+
+@pytest.mark.parametrize("value", [float("nan"), float("inf"), float("-inf")])
+def test_a_non_finite_model_call_runs_again_with_each_call_checked(sa, caplog, value):
+    """The third attention call of each model call gives a NaN / inf: the model call's result and
+    counts are dropped, it runs again with that call on the original attention, and the rest of the
+    run checks each call."""
+    q, k, v = qkv(False)
+    override = sa.SageOverride(active(sa, call=every_nth(3, value)), None, True, False)
+    with caplog.at_level(logging.INFO):
+        override.start_run()
+        out, runs = model_call(override, q, k, v)
+        assert runs == 2 and torch.isfinite(out).all()
+        assert torch.equal(out[2], reference(q, k, v, 4))  # the poisoned call ran the original attention
+        assert (override.stats.sage, override.stats.fallbacks, override.stats.reruns) == (2, {"non-finite output": 1}, 1)
+        assert override.each_call
+        warnings = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
+        assert warnings[0] == ("[BCNodes] Patch Sage Attention: a NaN or inf in this model call's attention: it runs again "
+                               "with each attention call checked, and so does the rest of this run")
+        out, runs = model_call(override, q, k, v)  # the run's next model call: checked call by call, run once
+        assert runs == 1 and torch.isfinite(out).all()
+        assert (override.stats.sage, override.stats.fallbacks, override.stats.reruns) == (4, {"non-finite output": 2}, 1)
+        override.end_run()
+        assert caplog.records[-1].getMessage() == (
+            "[BCNodes] Patch Sage Attention: run summary: 6 attention calls, 4 ran stand-in, 2 ran the original "
+            "attention (non-finite output: 2); 1 model call ran again with each attention call checked (non-finite output)")
+    assert not override.each_call  # the next run starts deferred again
+
+
+def test_a_model_call_still_non_finite_after_the_rerun_is_not_sages(sa, caplog):
+    q, k, v = qkv(False)
+    override = sa.SageOverride(active(sa, call=every_nth(3, float("nan"))), None, True, False)
+    with caplog.at_level(logging.WARNING):
+        out, runs = model_call(override, q, k, v, after=lambda out: out * float("nan"))
+    assert runs == 2 and torch.isnan(out).all()
+    assert caplog.records[-1].getMessage() == (
+        "[BCNodes] Patch Sage Attention: the model call still gives a NaN or inf with each attention call checked: "
+        "it does not come from SageAttention")
+
+
+def test_a_model_call_that_raises_leaves_nothing_pending(sa):
+    q, k, v = qkv(False)
+    override = sa.SageOverride(active(sa), None, True, False)
+
+    def executor():
+        override(reference, q, k, v, 4)
+        raise RuntimeError("interrupted")
+
+    with pytest.raises(RuntimeError, match="interrupted"):
+        override.apply_model(executor)
+    assert (override.in_model_call, override.pending) == (False, None)
+
+
+def test_the_check_sums_in_fp32_so_large_fp16_outputs_pass(sa):
+    """An fp16 output of finite values whose fp16 sum would overflow is not taken for a NaN or inf."""
+    def large(q, k, v, **kw):
+        return torch.full_like(sdpa_kernel(q, k, v, **kw), 60000.0)
+
+    q, k, v = qkv(False, dtype=torch.float16)
+    assert torch.isinf(torch.full((2, 96, 256), 60000.0, dtype=torch.float16).sum())
+    override = sa.SageOverride(active(sa, call=large), None, True, False)
+    override(reference, q, k, v, 4)
+    model_call(override, q, k, v)
+    assert (override.stats.sage, override.stats.fallbacks, override.stats.reruns) == (4, {}, 0)
+
+
+# The Triton cache folder: the node's Triton code compiles there, during its own calls only.
+
+def env_at_call(seen, raises=False):
+    def kernel(*args, **kw):
+        seen.append(os.environ.get("TRITON_CACHE_DIR"))
+        if raises:
+            raise RuntimeError("boom")
+        return sdpa_kernel(*args, **kw)
+    return kernel
+
+
+@pytest.mark.parametrize("before", [None, "/theirs"])
+def test_kernel_call_sets_the_triton_cache_for_its_call_only(sa, monkeypatch, before):
+    if before is None:
+        monkeypatch.delenv("TRITON_CACHE_DIR", raising=False)
+    else:
+        monkeypatch.setenv("TRITON_CACHE_DIR", before)
+    q, k, v = qkv(True)
+    seen = []
+    a = dataclasses.replace(active(sa, call=env_at_call(seen)), triton_cache="/cache")
+    sa.kernel_call(a, q, k, v, "HND", None)
+    assert seen == ["/cache"] and os.environ.get("TRITON_CACHE_DIR") == before
+    with pytest.raises(RuntimeError, match="boom"):
+        sa.kernel_call(dataclasses.replace(a, call=env_at_call(seen, raises=True)), q, k, v, "HND", None)
+    assert seen[-1] == "/cache" and os.environ.get("TRITON_CACHE_DIR") == before
+    # no Triton code in the call (per_warp's CUDA quantization), or no folder: the environment is left alone
+    per_warp = dataclasses.replace(a, kwargs=dict(a.kwargs, qk_quant_gran="per_warp"))
+    sa.kernel_call(per_warp, q, k, v, "HND", None)
+    sa.kernel_call(dataclasses.replace(a, triton_cache=None), q, k, v, "HND", None)
+    assert seen[-2:] == [before, before]
+
+
+def test_which_calls_run_triton_code_and_the_kernel_line(sa):
+    a = dataclasses.replace(active(sa), triton_cache="/cache")  # per_thread
+    assert a.uses_triton and a.describe().endswith("sageattention 2.2.0, Triton cache /cache")
+    per_warp = dataclasses.replace(a, kwargs=dict(a.kwargs, qk_quant_gran="per_warp"))
+    assert not per_warp.uses_triton and per_warp.describe().endswith("sageattention 2.2.0")
+    triton = sa.KERNELS["sageattn_qk_int8_pv_fp16_triton"]
+    assert dataclasses.replace(a, kernel=triton, kwargs=triton.arguments(None)).uses_triton
+    assert not dataclasses.replace(a, triton_cache=None).describe().endswith("/cache")
+
+
+def test_resolve_carries_the_triton_cache_into_the_test_call(sa, fake_gpu, monkeypatch):
+    probed = []
+    monkeypatch.setattr(sa, "probe", lambda active, device: probed.append(active.triton_cache))
+    got = sa.resolve("auto", "auto", torch.device("cuda", 0), "/cache")
+    assert got.triton_cache == "/cache" and probed == ["/cache"]
