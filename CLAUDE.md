@@ -182,7 +182,8 @@ libs/dype/                    DyPE's 1-D rotary frequency tables (vision_yarn, y
                               which each model's embedder subclasses); derived from ComfyUI-DyPE, Apache-2.0, LICENSE +
                               NOTICE
 libs/detail_boost.py          Detail Boost: the sigma a model call is told (each mode's lowered sigma, where the call
-                              sits in the run's schedule, the step range, the weight blend); the node hangs it on a
+                              sits in the run's schedule, the step range, the weight blend), flow_input_scale (a flow
+                              model's latent scaled to the told sigma's image strength); the node hangs it on a
                               model clone as a PREDICT_NOISE wrapper
 web/js/preflight.js           PreFlight Outcome's record list: GET /bcnodes/preflight/records on creation / load, the
                               bcnodes.preflight.records event after Report logs; a saved value never rewritten

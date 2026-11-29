@@ -4,10 +4,11 @@ MODEL -> a clone of it that is told a lower noise level than the sampler's in a 
 less noise there and keeps more fine detail (libs/detail_boost.py has the formulas). The clone carries a
 PREDICT_NOISE wrapper (ComfyUI's patcher wrappers): every model call of a sampling run passes through it
 with the sigma the sampler calls at and the run's schedule (transformer_options["sample_sigmas"]), and
-the wrapper hands the call on with the lowered sigma. Below it everything sees that sigma: the cond
-batches, a model_function_wrapper the model already has, apply_model (input scaling and the denoised
-output), the CFG functions. The sampler steps with its own sigmas. Core chains wrappers, so the model's
-other patches stay; a weight or eta of 0 leaves the clone unpatched.
+the wrapper hands the call on with the lowered sigma, and on a flow model with the latent scaled to that
+sigma's image strength (flow_input_scale: without it the colours drift). Below it everything sees that
+sigma and latent: the cond batches, a model_function_wrapper the model already has, apply_model (input
+scaling and the denoised output), the CFG functions. The sampler steps with its own sigmas and latent.
+Core chains wrappers, so the model's other patches stay; a weight or eta of 0 leaves the clone unpatched.
 """
 
 
@@ -20,7 +21,7 @@ class Boost:
     def __call__(self, executor, x, timestep, model_options, seed):
         from comfy.model_sampling import CONST
 
-        from ..libs.detail_boost import model_sigma
+        from ..libs.detail_boost import flow_input_scale, model_sigma
 
         sampling = executor.class_obj.inner_model.model_sampling  # as patched for this run (shift nodes included)
         flow = isinstance(sampling, CONST)
@@ -29,6 +30,8 @@ class Boost:
         told = model_sigma(self.settings, sigma, schedule, flow, float(sampling.sigma_max))
         if told != sigma:
             timestep = timestep * (told / sigma)
+            if flow:
+                x = x * flow_input_scale(told, sigma)
         return executor(x, timestep, model_options, seed)
 
 
@@ -42,8 +45,9 @@ class DetailBoost:
                 "model": ("MODEL", {"tooltip": "The model to boost. The input model is not changed; the output is a patched clone."}),
                 "weight": ("FLOAT", {"default": 1.0, "min": -10.0, "max": 10.0, "step": 0.01, "tooltip":
                            "How far the sigma the model is told moves toward the lowered one: sigma + weight * (lowered - "
-                           "sigma). 1: the mode's full effect; positive values add fine detail, negative values soften. "
-                           "0: the model is not patched (the output is bit-identical to the input model's)."}),
+                           "sigma); on a flow model the same blend on the noise-to-signal ratio sigma / (1 - sigma), "
+                           "never below 0. 1: the mode's full effect; positive values add fine detail, negative values "
+                           "soften. 0: the model is not patched (the output is bit-identical to the input model's)."}),
                 "mode": (list(MODES), {"default": "hard", "tooltip":
                          "How much noise the model is told is gone, with sigma the call's sigma, sigma_prev the "
                          "schedule sigma before it, and s and p the two over the model's sigma_max (1 on a flow "
@@ -74,8 +78,10 @@ class DetailBoost:
     SEARCH_ALIASES = ["BCNodes", "detail boost", "detail", "micro texture", "sigma"]
     DESCRIPTION = ("Tells the model a lower noise level than the sampler's in the steps [start_step, end_step) of each "
                    "sampling run, so it removes less noise there and keeps more fine detail (skin pores, hair, stone); "
-                   "the sampler keeps its own sigmas and adds no noise. Works with KSampler and KSamplerAdvanced (no "
-                   "custom sampler); the model's other patches stay. weight 0 or eta 0: the model is not patched.")
+                   "the sampler keeps its own sigmas and adds no noise. On a flow model (Qwen-Image, Flux, Wan) the "
+                   "latent the model sees is scaled to the lowered sigma too, so the colours stay. Works with KSampler "
+                   "and KSamplerAdvanced (no custom sampler); the model's other patches stay. weight 0 or eta 0: the "
+                   "model is not patched.")
 
     def patch(self, model, weight, mode, eta, start_step, end_step):
         # as the pack's other MODEL nodes: nothing to patch

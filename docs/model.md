@@ -134,6 +134,12 @@ An `end_step` at or below `start_step` (other than −1) stops the node with an 
 
 A sampler calls the model at each step's sigma and steps with the prediction it gets back. In the steps `start_step` to `end_step` the node tells the model a lower sigma: the model takes the latent for less noisy than it is and removes less noise, so the fine structure a step would smooth away (skin pores, fine hair, stone grain) stays. The sampler's own sigmas, its noise and its steps are unchanged, and nothing is added to the latent. That is the difference from raising `s_noise` on an SDE sampler, which adds noise the model then has to remove again.
 
+### Flow models keep their colours
+
+A flow model (Qwen-Image, Flux, Wan) has no input scaling: its latent is (1 − sigma) × image + sigma × noise, and the model reads the image's strength from the sigma it is told. Told a lower sigma, it expects a stronger image, (1 − told) × image, than the latent holds. Given the latent as it is, it reads the image as fainter than it is, and each boosted step pulls its prediction toward the latent's zero point: the colours drift toward that point's colour and part of the boost goes into that drift instead of detail. So on a flow model the node also scales the latent the model sees by (1 − told) / (1 − sigma) for each boosted call: the image part is then exactly what the told sigma has, and only the noise is more than the model expects, which it leaves as detail. The sampler keeps its own latent. It costs one multiplication per call, no extra model call. Other models (SD 1.x, SDXL) scale their input from the sigma they are told themselves and need nothing.
+
+The same `weight` and `eta` therefore add more detail on a flow model than a lowered sigma alone, with the colours of the image without the node. Settings tuned on the lowered sigma alone may be too strong: lower `eta` or `weight` from there.
+
 Put the node between the model loader (and its LoRA loaders) and the sampler: KSampler or KSamplerAdvanced, no custom sampler. In a two-pass workflow give it only to the pass that should get the detail (for example the second pass at denoise 0.45); each pass is a run of its own.
 
 ### Steps
@@ -142,7 +148,7 @@ Steps are counted from 0 in each sampler run; with denoise below 1 they are the 
 
 ### `weight` and `eta`
 
-`eta` is the mode's strength (no noise is added); `weight` blends: the model is told sigma + weight × (lowered sigma − sigma). 1 is the mode's full effect; negative values move the other way (the model is told more noise: softer, smoother). `weight` 0 or `eta` 0 leaves the model unpatched: the output is bit-identical to the model without the node.
+`eta` is the mode's strength (no noise is added); `weight` blends: the model is told sigma + weight × (lowered sigma − sigma). On a flow model the blend runs on the noise-to-signal ratio sigma / (1 − sigma) instead, and stops at 0 (the model told no noise is left), so the told sigma stays below 1 for every weight. 1 is the mode's full effect; negative values move the other way (the model is told more noise: softer, smoother). `weight` 0 or `eta` 0 leaves the model unpatched: the output is bit-identical to the model without the node.
 
 `hard` on a flow model (Qwen-Image, Flux, Wan) multiplies the noise-to-signal ratio sigma / (1 − sigma) the model is told by √(1 − eta²). At `eta` 0.5 and `weight` 1:
 
@@ -177,7 +183,7 @@ On a flow model an amount at or over the call's sigma is capped to eta × sigma 
 
 ### Other patches
 
-The node puts a `PREDICT_NOISE` wrapper on the clone (ComfyUI's patcher wrappers). ComfyUI chains wrappers, so the model's other wrappers and a `model_function_wrapper` it already has stay, and run inside it with the sigma the model is told; two Detail Boost nodes in a row both apply. With an inpaint noise mask, the masked area is re-noised at the sampler's own sigma (that happens before the wrapper).
+The node puts a `PREDICT_NOISE` wrapper on the clone (ComfyUI's patcher wrappers). ComfyUI chains wrappers, so the model's other wrappers and a `model_function_wrapper` it already has stay, and run inside it with the sigma the model is told (and on a flow model the scaled latent); two Detail Boost nodes in a row both apply. With an inpaint noise mask, the masked area is re-noised at the sampler's own sigma (that happens before the wrapper).
 
 ### A/B test
 

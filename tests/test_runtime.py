@@ -1473,7 +1473,9 @@ async def detail_boost():
     run's schedule) -> Detail Boost -> KSampler (dpmpp_2m_sde, beta, 20 steps, cfg 2, denoise 0.45), through
     validate_prompt + PromptExecutor. Without the node and with weight 0 the model gets the schedule's sigmas
     and the latents are bit-identical; with weight 1 (hard, eta 0.5, steps 3 to 10) the model_function_wrapper
-    still runs, the model gets the lowered sigma at steps 3 to 9 only, and the latent differs."""
+    still runs, the model gets the lowered sigma at steps 3 to 9 only, at step 3 (the first boosted call, the
+    latent so far the same as without the node) the latent scaled by (1 - told) / (1 - sigma), and the latent
+    differs."""
     import importlib
 
     import torch
@@ -1482,6 +1484,7 @@ async def detail_boost():
     lib = importlib.import_module(node_class.__module__.rsplit(".", 2)[0] + ".libs.detail_boost")
     kept = tiny_wan("tiny_boost_wan.safetensors")
     seen = []  # (sigma the model got, the run's schedule) per model call
+    inputs = []  # the latent the model got, per model call
 
     class RecordSigma:
         """A test-only node: a model_function_wrapper recording each model call's sigma and schedule."""
@@ -1496,6 +1499,7 @@ async def detail_boost():
         def patch(self, model):
             def record(apply_model, args):
                 seen.append((float(args["timestep"].max()), args["c"]["transformer_options"]["sample_sigmas"].tolist()))
+                inputs.append(args["input"].detach().clone())
                 return apply_model(args["input"], args["timestep"], **args["c"])
 
             patched = model.clone()
@@ -1519,16 +1523,17 @@ async def detail_boost():
         }
 
     async def sample(weight):
-        """-> (the latent or None, [(sigma, schedule)] per model call)."""
+        """-> (the latent or None, [(sigma, schedule)] per model call, [the latent the model got] per call)."""
         kept.clear()
         seen.clear()
+        inputs.clear()
         out, _ = await run(prompt(weight), f"detail-boost-{weight}")
-        return (kept[0] if out is not None and kept else None), list(seen)
+        return (kept[0] if out is not None and kept else None), list(seen), list(inputs)
 
     try:
-        base, base_calls = await sample(None)
-        off, off_calls = await sample(0.0)
-        on, on_calls = await sample(1.0)
+        base, base_calls, base_inputs = await sample(None)
+        off, off_calls, _ = await sample(0.0)
+        on, on_calls, on_inputs = await sample(1.0)
     finally:
         for key in ("BCTest_WanCond", "BCTest_KeepLatent", "BCTest_RecordSigma"):
             del nodes.NODE_CLASS_MAPPINGS[key]
@@ -1551,6 +1556,12 @@ async def detail_boost():
           len(on_calls) == len(base_calls) and len(got) == 20
           and all(math.isclose(g, e, rel_tol=1e-5) for g, e in zip(got, expected))
           and all(g < s for g, s in zip(got[3:10], schedule[3:10])), f"{got} {expected}")
+    first = 3 * per_step  # steps 0 to 2 are not boosted: the latent at step 3 is the same as without the node
+    scale = (1 - expected[3]) / (1 - schedule[3])
+    check("DetailBoost: weight 1: at step 3 the flow model gets the latent scaled by (1 - told) / (1 - sigma)",
+          len(on_inputs) == len(base_inputs) == len(base_calls) and scale > 1
+          and all(torch.equal(a, b) for a, b in zip(on_inputs[:first], base_inputs[:first]))
+          and torch.allclose(on_inputs[first], base_inputs[first] * scale, rtol=1e-5, atol=0), f"{scale}")
     check("DetailBoost: weight 1: the latent differs", on is not None and base is not None and not torch.equal(on, base))
 
 

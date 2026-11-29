@@ -2,8 +2,9 @@
 (sigma_max 14.6146: s and p divided by it, hard_var's base and vpsde on the sigmas as they are), hard's
 closed forms (flow and other models), eta 0 leaving every mode at the call's sigma, the cap for a flow
 model and the formulas with no real answer; where a call sits in the run (schedule points, calls between
-them, half-precision sigmas, outside the run); and the step range, the run's first call and the weight
-blend.
+them, half-precision sigmas, outside the run); the step range, the run's first call and the weight blend
+(on a flow model over the noise-to-signal ratio, never below 0 and never at 1 or over); and the flow
+latent's scale, which gives it the told sigma's image strength.
 """
 
 import math
@@ -154,8 +155,51 @@ def test_first_call_of_the_run(db):
     assert db.model_sigma(settings(db, 0, -1), 0.9, SCHEDULE, True, 1.0) < 0.9
 
 
-def test_weight_blend(db):
+def test_weight_blend_flow(db):
+    # the blend runs on the noise-to-signal ratio: 0.5 -> 1, the lowered sigma's ratio 1 * sqrt(1 - 0.25)
     low = db.lowered_sigma("hard", 0.5, 0.8, 0.5, True, 1.0)
-    for weight in (2.0, 0.5, -1.0):
-        assert db.model_sigma(settings(db, 0, -1, weight), 0.5, SCHEDULE, True, 1.0) == pytest.approx(0.5 + weight * (low - 0.5))
+    ratio, low_ratio = 1.0, low / (1 - low)
+    assert low_ratio == pytest.approx(math.sqrt(0.75), rel=1e-12)
+    for weight in (2.0, 1.0, 0.5, -1.0):
+        told = ratio + weight * (low_ratio - ratio)
+        assert db.model_sigma(settings(db, 0, -1, weight), 0.5, SCHEDULE, True, 1.0) == pytest.approx(told / (1 + told), rel=1e-12)
     assert db.model_sigma(settings(db, 0, -1, -1.0), 0.5, SCHEDULE, True, 1.0) > 0.5
+
+
+def capped(db, weight):
+    # eta 1 on a flow model: the cut is capped, the lowered sigma near 0 (0.9 -> 0.113)
+    return db.Settings(weight=weight, mode="hard", eta=1.0, start_step=0, end_step=-1)
+
+
+def test_weight_blend_flow_stays_below_one(db):
+    # on the sigma itself 0.9 - 0.5 * (0.113 - 0.9) would be 1.29: past a flow model's whole range
+    for weight in (-0.5, -3.0, -10.0):
+        told = db.model_sigma(capped(db, weight), 0.9, [1.0, 0.95, 0.9, 0.0], True, 1.0)
+        assert 0.9 < told < 1.0, weight
+
+
+def test_weight_blend_flow_stops_at_zero(db):
+    # a weight past the lowered ratio would take the ratio below 0: the model is told no noise is left
+    assert db.model_sigma(capped(db, 2.0), 0.9, [1.0, 0.95, 0.9, 0.0], True, 1.0) == 0.0
+
+
+def test_weight_blend_other_models(db):
+    low = db.lowered_sigma("hard", 3.0, 6.0, 0.5, False, 14.6146)
+    other = [14.6146, 6.0, 3.0, 0.0]
+    for weight in (2.0, 0.5, -1.0):
+        assert db.model_sigma(settings(db, 0, -1, weight), 3.0, other, False, 14.6146) == pytest.approx(3.0 + weight * (low - 3.0), rel=1e-12)
+
+
+def test_no_real_answer_keeps_sigma_at_any_weight(db):
+    # softer at eta 3 has no real answer at 0.2 after 0.5 (sqrt(1 - 9 * 0.84)): the very sigma, whatever the weight
+    st = db.Settings(weight=2.0, mode="softer", eta=3.0, start_step=0, end_step=-1)
+    assert db.model_sigma(st, 0.2, SCHEDULE, True, 1.0) == 0.2
+
+
+def test_flow_input_scale(db):
+    for sigma, told in ((0.6, 0.565), (0.2, 0.178), (0.9, 0.95), (0.5, 0.0)):
+        scale = db.flow_input_scale(told, sigma)
+        assert scale == pytest.approx((1 - told) / (1 - sigma), rel=1e-12)
+        # a flow latent (1 - sigma) x0 + sigma noise, scaled: the image part is the told sigma's (1 - told) x0
+        assert (1 - sigma) * scale == pytest.approx(1 - told, rel=1e-12)
+    assert db.flow_input_scale(0.4, 0.4) == 1.0

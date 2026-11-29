@@ -10,7 +10,17 @@ The lowered sigma is the sigma left after taking noise of size `up` out of the c
 the mode's ratio times a base sigma (the call's own, unless the mode says otherwise). For a flow model
 (ComfyUI's CONST: x = (1 - sigma) x0 + sigma noise) what is left is renormalised by the signal, so the
 noise-to-signal ratio sigma / (1 - sigma) shrinks by sqrt(1 - (up / sigma)^2); for any other model the
-sigma itself does. `weight` blends: the model is told sigma + weight * (lowered - sigma).
+sigma itself does. `weight` blends the same quantity: on a flow model the told ratio is ratio + weight *
+(lowered ratio - ratio), never below 0, so the told sigma stays in [0, 1) for every weight; on any other
+model the told sigma is sigma + weight * (lowered - sigma).
+
+A flow model told a lower sigma also expects a stronger image in its input: (1 - told) x0 where the latent
+holds (1 - sigma) x0. Its latent is therefore scaled by (1 - told) / (1 - sigma) for that call
+(flow_input_scale): the image part is then what the told sigma has and only the noise is more than the
+model expects, which it leaves as detail. Unscaled, the model reads the image as fainter than it is and
+each boosted step pulls its prediction toward the latent's zero point, the image's colours drifting toward
+that point's colour. Any other model scales its input from the sigma it is told (c_in), so its latent
+needs nothing.
 
 Modes, with sigma the call's sigma and sigma_prev the schedule sigma before it, and s and p the two
 divided by the model's sigma_max (1 for a flow model); the ratio applies to sigma unless a base is given.
@@ -130,4 +140,16 @@ def model_sigma(settings: Settings, sigma: float, schedule: Sequence[float], flo
     if prev is None or step < settings.start_step or (settings.end_step != -1 and step >= settings.end_step):
         return sigma
     low = lowered_sigma(settings.mode, sigma, prev, settings.eta, flow, sigma_max)
+    if low == sigma:
+        return sigma
+    if flow:
+        ratio = sigma / (1 - sigma)
+        told = max(ratio + settings.weight * (low / (1 - low) - ratio), 0.0)
+        return told / (1 + told)
     return sigma + settings.weight * (low - sigma)
+
+
+def flow_input_scale(told: float, sigma: float) -> float:
+    """The factor a flow model's latent at `sigma` is scaled by for a call told `told`: its image part
+    (1 - sigma) x0 becomes the (1 - told) x0 a latent at `told` holds."""
+    return (1 - told) / (1 - sigma)

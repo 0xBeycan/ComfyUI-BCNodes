@@ -2,7 +2,8 @@
 changed; weight 0 or eta 0 leave the clone unpatched; otherwise the clone carries one PREDICT_NOISE
 wrapper beside the wrappers and the model_function_wrapper the model already had; end_step at or under
 start_step is an error. The wrapper hands every call on, with the timestep scaled to the lowered sigma
-inside the step range and the very same timestep tensor outside it.
+inside the step range (on a flow model the latent scaled to that sigma's image strength too, on another
+model the very same latent) and the very same timestep and latent outside it.
 
 The patcher is a stand-in with ModelPatcher's clone semantics for wrappers (each list copied);
 comfy.patcher_extension and comfy.model_sampling are stubs. The wrapper chain through ComfyUI's own
@@ -99,9 +100,13 @@ def test_none_model(node):
     assert run(node, None) is None
 
 
+class EPS:
+    sigma_max = torch.tensor(14.6146)
+
+
 class Executor:
-    def __init__(self):
-        self.class_obj = types.SimpleNamespace(inner_model=types.SimpleNamespace(model_sampling=CONST()))
+    def __init__(self, sampling=CONST):
+        self.class_obj = types.SimpleNamespace(inner_model=types.SimpleNamespace(model_sampling=sampling()))
         self.calls = []
 
     def __call__(self, x, timestep, model_options, seed):
@@ -113,16 +118,33 @@ def test_wrapper_scales_the_timestep_in_range(node, comfy_api, db):
     boost = run(node, Patcher()).wrappers["predict_noise"]["bcnodes_detail_boost"][0]
     schedule = torch.tensor([1.0 - i / 20 for i in range(21)])
     options = {"transformer_options": {"sample_sigmas": schedule}}
-    x = torch.zeros(2, 4)
+    x = torch.full((2, 4), 0.25)
     for step in (2, 3, 9, 10):
         ex = Executor()
         timestep = schedule[step] * torch.ones(2)
         assert boost(ex, x, timestep, options, 7) == "out"
         got_x, got_t, got_options, seed = ex.calls[0]
-        assert got_x is x and got_options is options and seed == 7
+        assert len(ex.calls) == 1 and got_options is options and seed == 7
         if 3 <= step < 10:
             sigma, prev = schedule[step].item(), schedule[step - 1].item()
             expected = db.lowered_sigma("hard", sigma, prev, 0.5, True, 1.0)
             assert torch.allclose(got_t, torch.full((2,), expected)) and got_t.dtype == timestep.dtype
+            # the latent at the told sigma's image strength: (1 - told) / (1 - sigma)
+            scale = (1 - expected) / (1 - sigma)
+            assert scale > 1 and torch.allclose(got_x, x * scale) and got_x.dtype == x.dtype
         else:
-            assert got_t is timestep
+            assert got_t is timestep and got_x is x
+
+
+def test_wrapper_leaves_another_models_latent(node, comfy_api, db):
+    # a model that is not a flow model scales its input from the sigma it is told: the latent goes on as it is
+    boost = run(node, Patcher()).wrappers["predict_noise"]["bcnodes_detail_boost"][0]
+    schedule = torch.tensor([14.6146 * (1 - i / 20) for i in range(21)])
+    options = {"transformer_options": {"sample_sigmas": schedule}}
+    x = torch.full((2, 4), 0.25)
+    ex = Executor(EPS)
+    timestep = schedule[5] * torch.ones(2)
+    boost(ex, x, timestep, options, 7)
+    got_x, got_t, _, _ = ex.calls[0]
+    expected = db.lowered_sigma("hard", schedule[5].item(), schedule[4].item(), 0.5, False, 14.6146)
+    assert got_x is x and torch.allclose(got_t, torch.full((2,), expected))
