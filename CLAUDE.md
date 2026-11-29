@@ -425,6 +425,13 @@ where it is.
 
 ## Tests and gates
 
+A change runs the tests it can affect, not the whole suite: the test files of the modules it
+touches and of the modules that import them (grep for the import), plus a gate below only when
+the change reaches what that gate checks (imports: test_import_time; node surface: test_nodes;
+the executor path: test_runtime). The whole suite runs only for a change to shared code
+(`libs/`, `models/common/`, `nodes/common.py`) or one that spans many modules. A docs-only
+change runs nothing.
+
 `postfx`, `caption-audit` and `anthropic` must be importable: `pip install -r requirements.txt`, or
 `PYTHONPATH=/path/to/postfx:/path/to/caption-audit` for local checkouts of the first two (without
 `anthropic`, `tests/test_runtime.py` fails at its Claude sections and pytest skips the Claude tests).
