@@ -152,7 +152,7 @@ def main():
         "BC_JoinImageLists", "BC_BiRefNetRemoveBackground", "BC_DepthAnythingV2", "BC_AutoModelDownloader",
         "BC_MathExpression", "BC_PromptList", "BC_AspectPromptList", "BC_AnySwitch", "BC_SelectSwitch", "BC_Seed", "BC_ShowText",
         "BC_QwenLM", "BC_LMConfig", "BC_LMLoader", "BC_Claude", "BC_ClaudeConfig",
-        "BC_ImageComparer", "BC_PowerLoraLoader", "BC_LoraLoaderKeyFix", "BC_VAELoader", "BC_LatentUpscale", "BC_PatchSageAttention", "BC_DetailBoost", "BC_QwenImageShift", "BC_DualSamplingShift", "BC_DyPEPatcher", "BC_DyPEConfig", "BC_DualSampler", "BC_AnythingEverywhere", "BC_FastGroupsBypasser",
+        "BC_ImageComparer", "BC_PowerLoraLoader", "BC_QuantizedPowerLoraLoader", "BC_LoraLoaderKeyFix", "BC_QuantizedLoraLoader", "BC_VAELoader", "BC_LatentUpscale", "BC_PatchSageAttention", "BC_DetailBoost", "BC_QwenImageShift", "BC_DualSamplingShift", "BC_DyPEPatcher", "BC_DyPEConfig", "BC_DualSampler", "BC_AnythingEverywhere", "BC_FastGroupsBypasser",
         "BC_CondPipePack", "BC_CondPipeUnpack",
         "BC_SeedVR2Resize", "BC_SeedVR2VAEEncode", "BC_SeedVR2VAEDecode", "BC_SeedVR2PostProcess",
         "BC_SeedVR2PreprocessCompact", "BC_SeedVR2PostProcessCompact", "BC_SeedVR2FramingDownscale", "BC_SeedVR2ChunkSize",

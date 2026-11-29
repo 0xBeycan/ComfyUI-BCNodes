@@ -61,8 +61,9 @@ pipelines/save_image.py       name grammar, PROMPT walking, job JSON, save loop;
                               caption extension check, save loop
 pipelines/depth_anything.py   Depth Anything: output size (short side, or cover + centre crop), per-frame
                               normalisation, one depth-family predict per frame
-pipelines/lora.py             apply_lora: a LoRA file through core's conversion, libs/lora_keys' renames and core's
-                              loader; Lora Loader (Key Fix) and each Power Lora Loader row
+pipelines/lora.py             a LoRA file through core's conversion and libs/lora_keys' renames, then apply_lora (core's
+                              loader, merged: Lora Loader (Key Fix), each Power Lora Loader row) or apply_bypass_lora
+                              (libs/bypass_lora: Quantized Lora Loader, each Quantized Power Lora Loader row)
 pipelines/lm.py               the LM flow: one LM node run (family, catalog, model file found or downloaded, LoRA,
                               sampling, images, backend; keep_model_loaded off unloads in a finally); LMSpec (the
                               BC_LM value: family, model, precision, lora, lora_strength, keep_model_loaded; no
@@ -157,6 +158,10 @@ libs/lora_keys.py             LoRA keys core's loader leaves out (.diff_m, PEFT 
                               "first five, then ..." list of names in messages)
 libs/lm_lora.py               LM LoRA files (PEFT, core's names) -> the tensors core applies: the alpha resolved, the
                               base-model and tied-head check; the LoRA folder listing
+libs/bypass_lora.py           LoRA adapters beside their weights (bypass mode, for quantized models) over core's bypass
+                              hook: a fused weight's slices (Z-Image's q / k / v on attention.qkv), any number of
+                              adapters per module, one injection per model that chains loaders (ejected in reverse),
+                              the adapters' device copies dropped on eject
 libs/sage_attention.py        Patch Sage Attention: SageAttention kernels as core's optimized_attention_override (the
                               kernel table from the official code, resolve + one test call, checked once per session
                               with the error the node stops with, core's layouts, the calls that run the original

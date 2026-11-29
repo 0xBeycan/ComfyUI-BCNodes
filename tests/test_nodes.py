@@ -217,6 +217,12 @@ def main():
     check("LoraLoaderKeyFix no model -> None", lambda: lkf.load(None, "missing.safetensors", 1.0) == (None,) or _fail())
     check("LoraLoaderKeyFix strength 0 -> model untouched, no file read", lambda: lkf.load("M", "missing.safetensors", 0.0) == ("M",) or _fail())
     check("LoraLoaderKeyFix INPUT_TYPES with no LoRA on disk", lambda: lkf.INPUT_TYPES()["required"]["lora_name"][0] == [] or _fail())
+    qpl = m["power_lora_loader"].QuantizedPowerLoraLoader()
+    check("QuantizedPowerLoraLoader no model", lambda: qpl.load_loras() == (None,) or _fail())
+    check("QuantizedPowerLoraLoader rows all off / missing file -> model untouched", lambda: qpl.load_loras(model="M", lora_1={"on": False, "lora": "x", "strength": 1}, lora_2={"on": True, "lora": "missing.safetensors", "strength": 1}) == ("M",) or _fail())
+    qlk = m["lora_key_fix"].QuantizedLoraLoader()
+    check("QuantizedLoraLoader no model -> None", lambda: qlk.load(None, "missing.safetensors", 1.0) == (None,) or _fail())
+    check("QuantizedLoraLoader strength 0 -> model untouched, no file read", lambda: qlk.load("M", "missing.safetensors", 0.0) == ("M",) or _fail())
 
     vl_inputs = m["vae_loader"].VAELoader.INPUT_TYPES()["required"]
     check("VAELoader INPUT_TYPES with no VAE on disk: the VAE family's models, Wan 2.1 first",

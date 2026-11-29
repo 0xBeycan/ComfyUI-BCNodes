@@ -1,7 +1,7 @@
 import { app } from "../../../scripts/app.js";
 import { api } from "../../../scripts/api.js";
 
-// Power Lora Loader — one row per LoRA, drawn as a single canvas widget:
+// Power Lora Loader and Quantized Power Lora Loader — one row per LoRA, drawn as a single canvas widget:
 //   [●] lora file name ............ [◀ 1.00 ▶]
 // Click the dot to toggle, the name to pick a file, the arrows to step the
 // strength by 0.05, the number to type it. "+ Add LoRA" appends a row; a
@@ -12,7 +12,7 @@ import { api } from "../../../scripts/api.js";
 // frontends route widget renames through a store that silently refuses a
 // name already in use, so rows are never renamed.
 
-const NODE_TYPE = "BC_PowerLoraLoader";
+const NODE_TYPES = new Set(["BC_PowerLoraLoader", "BC_QuantizedPowerLoraLoader"]);
 const ROW_TYPE = "BC_LORA_ROW";
 const STEP = 0.05;
 const NONE = "None";
@@ -239,7 +239,7 @@ app.registerExtension({
 	name: "BCNodes.PowerLoraLoader",
 
 	beforeRegisterNodeDef(nodeType, nodeData) {
-		if (nodeData?.name !== NODE_TYPE) return;
+		if (!NODE_TYPES.has(nodeData?.name)) return;
 
 		const onNodeCreated = nodeType.prototype.onNodeCreated;
 		nodeType.prototype.onNodeCreated = function (...args) {

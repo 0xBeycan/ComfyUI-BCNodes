@@ -1,4 +1,4 @@
-"""BC_PowerLoraLoader (Power Lora Loader)
+"""BC_PowerLoraLoader (Power Lora Loader), BC_QuantizedPowerLoraLoader (Quantized Power Lora Loader)
 
 A MODEL in, any number of LoRA rows, a MODEL out. Each row is
 {"on": bool, "lora": file name, "strength": float}; the rows are edited on
@@ -11,6 +11,12 @@ console line names a row's LoRA only when a key was renamed or matches no
 module of the model. Unlike Lora Loader (Key Fix), the node attaches no LoRA
 metadata to the model, as it never did: core's Get IC-LoRA Parameters reads
 that attachment, and a row's file would replace what an earlier loader set.
+
+Quantized Power Lora Loader: the same rows (the same frontend), each applied
+in bypass mode as Quantized Lora Loader applies its LoRA
+(pipelines/lora.apply_bypass_lora): the adapters run beside the weights, so a
+quantized weight is never requantized with a LoRA merged into it, and the rows'
+adapters may share a layer.
 """
 
 import re
@@ -48,6 +54,7 @@ class PowerLoraLoader:
     FUNCTION = "load_loras"
     CATEGORY = "BCNodes/loaders"
     SEARCH_ALIASES = ['BCNodes', 'power lora loader', 'lora loader', 'multiple loras']
+    LOG_NAME = "Power Lora Loader"  # the node in its console lines
 
     def load_loras(self, model=None, **kwargs):
         if model is None:
@@ -61,18 +68,38 @@ class PowerLoraLoader:
                 continue
             path = _lora_path(row["lora"])
             if path is None:
-                print(f"[BCNodes] Power Lora Loader: LoRA not found, skipping: {row['lora']}")
+                print(f"[BCNodes] {self.LOG_NAME}: LoRA not found, skipping: {row['lora']}")
                 continue
-            from ..pipelines.lora import apply_lora
-
-            model = apply_lora(model, path, strength, "Power Lora Loader", row["lora"], log_clean=False, with_metadata=False)
+            model = self._apply(model, path, strength, row["lora"])
         return (model,)
+
+    def _apply(self, model, path, strength, lora_name):
+        from ..pipelines.lora import apply_lora
+
+        return apply_lora(model, path, strength, self.LOG_NAME, lora_name, log_clean=False, with_metadata=False)
+
+
+class QuantizedPowerLoraLoader(PowerLoraLoader):
+    SEARCH_ALIASES = ['BCNodes', 'quantized power lora loader', 'power lora loader', 'bypass lora', 'nvfp4 lora',
+                      'int8 lora', 'mxfp8 lora', 'fp8 lora', 'multiple loras']
+    LOG_NAME = "Quantized Power Lora Loader"
+    DESCRIPTION = ("Power Lora Loader for quantized models (NVFP4, MXFP8, INT8, FP8): each row's LoRA runs beside the "
+                   "layers instead of being merged into them, as Quantized Lora Loader applies its LoRA, so no LoRA is "
+                   "requantized into the model's coarse grid. Rows may share a layer, and keys on a slice of a fused "
+                   "layer (Z-Image's to_q / to_k / to_v) add to their slice only.")
+
+    def _apply(self, model, path, strength, lora_name):
+        from ..pipelines.lora import apply_bypass_lora
+
+        return apply_bypass_lora(model, path, strength, self.LOG_NAME, lora_name, log_clean=False, with_metadata=False)
 
 
 NODE_CLASS_MAPPINGS = {
     "BC_PowerLoraLoader": PowerLoraLoader,
+    "BC_QuantizedPowerLoraLoader": QuantizedPowerLoraLoader,
 }
 
 NODE_DISPLAY_NAME_MAPPINGS = {
     "BC_PowerLoraLoader": "Power Lora Loader",
+    "BC_QuantizedPowerLoraLoader": "Quantized Power Lora Loader",
 }

@@ -170,6 +170,19 @@ class Lines(logging.Handler):
         self.lines.append(record.getMessage())
 
 
+def logged(fn):
+    """fn()'s result and the console lines it logged, INFO and up."""
+    lines, root_logger = Lines(), logging.getLogger()
+    level = root_logger.level
+    root_logger.addHandler(lines)
+    root_logger.setLevel(logging.INFO)
+    try:
+        return fn(), lines.lines
+    finally:
+        root_logger.removeHandler(lines)
+        root_logger.setLevel(level)
+
+
 async def unused_submit(ex, prompt, via_server=True, edit_after=None):
     """-> (the stamp, runs of node 2, the frame count node 5 shows or None, IMAGE's shape in the
     cache or "evicted")."""
@@ -537,6 +550,7 @@ async def main():
         "ImageResize": {"1": image, "2": N("BC_ImageResize", image=["1", 0], width=8, height=8, upscale_method="bilinear", keep_proportion="stretch",
                                            pad_color="0, 0, 0", crop_position="center", divisible_by=2), "3": N("BC_MathExpression", expression="a.width", a=["2", 0])},
         "PowerLoraLoader": {"1": N("BC_PowerLoraLoader"), "2": N("PreviewAny", source=["1", 0])},
+        "QuantizedPowerLoraLoader": {"1": N("BC_QuantizedPowerLoraLoader"), "2": N("PreviewAny", source=["1", 0])},
         "AnythingEverywhere / FastGroupsBypasser": {"1": N("BC_MathExpression", expression="3"), "2": N("BC_AnythingEverywhere", anything=["1", 0]), "3": N("BC_FastGroupsBypasser"), "4": N("PreviewAny", source=["1", 0])},
     }
     for name, prompt in deterministic.items():
@@ -771,6 +785,7 @@ async def main():
 
     await cond_pipe()
     await lora_key_fix()
+    await quantized_lora()
     await vae_loader()
     await latent_upscale()
     await sage_attention()
@@ -978,18 +993,6 @@ async def lora_key_fix():
             return type(a) is type(b) and same(vars(a), vars(b))
         return a == b
 
-    def logged(fn):
-        """fn()'s result and the console lines it logged, INFO and up."""
-        lines, root_logger = Lines(), logging.getLogger()
-        level = root_logger.level
-        root_logger.addHandler(lines)
-        root_logger.setLevel(logging.INFO)
-        try:
-            return fn(), lines.lines
-        finally:
-            root_logger.removeHandler(lines)
-            root_logger.setLevel(level)
-
     # A LoRA core loads whole as it is (Wan Fun's lora_unet__ keys, which core's conversion renames, a
     # PEFT pair, a .diff and a .diff_b), saved with metadata. Before the key fix Power Lora Loader
     # handed core the loaded file and no metadata; its patches now are exactly those.
@@ -1057,6 +1060,169 @@ async def lora_key_fix():
                    "[BCNodes] Lora Loader (Key Fix): peft.safetensors: 4 keys, 4 renamed (0 .diff_m -> .modulation.diff, "
                    "4 given the diffusion_model. prefix), 0 match no module of this model"]
           and not any(line.startswith("lora key not loaded") for line in lines.lines), f"{lines.lines}")
+
+
+async def quantized_lora():
+    """Quantized Lora Loader and Quantized Power Lora Loader on a tiny real Z-Image (tiny_zimage: core's ZImage config,
+    Lumina 2 NextDiT) with diffusers-named LoRAs: to_q / to_k / to_v, which core's key map points at slices of the
+    fused attention.qkv weight, to_out.0 on the plain out Linear, and a .diff on attention_norm1 (not an adapter).
+
+    Core's bypass loader (comfy.sd.load_bypass_lora_for_models, 0.44.0) drops the three slice keys. Through the node
+    every adapter runs beside its weight: injected, qkv and out give what their weights with the LoRA merged give
+    (each slice its own LoRA), the .diff is a merged patch, no weight changes, and an eject gives the base outputs back
+    exactly, twice over; the adapters' device copies are dropped on eject. A second loader on the first's output adds
+    its LoRA to the same slice (both apply), the first loader's model keeps its own LoRA only, and Quantized Power Lora
+    Loader's two rows give the chained loaders' outputs. ComfyUI's model management switches between them
+    (load_models_gpu detaches the loaded clone and injects the one it loads). An adapter with its own forward
+    (GLoRA-like: it shifts the input) changes its slice only.
+
+    The tiny model runs on the CPU, so core's compute device is the CPU here: core's bypass hook puts the adapter weights
+    on comfy.model_management.get_torch_device() (as the bypass test of Comfy-Org/ComfyUI PR #17247 does)."""
+    import comfy.model_management
+    import torch
+
+    real_device = comfy.model_management.get_torch_device
+    comfy.model_management.get_torch_device = lambda: torch.device("cpu")
+    try:
+        quantized_lora_checks()
+    finally:
+        comfy.model_management.get_torch_device = real_device
+
+
+def quantized_lora_checks():
+    """quantized_lora's checks, on the CPU."""
+    import importlib
+
+    import comfy.model_management
+    import comfy.sd
+    import folder_paths
+    import torch
+    import torch.nn.functional as F
+    from comfy.weight_adapter import WeightAdapterBase
+    from safetensors.torch import save_file
+
+    root = tempfile.mkdtemp(prefix="bcnodes_qlora_")
+    os.makedirs(os.path.join(root, "loras"))
+    folder_paths.add_model_folder_path("loras", os.path.join(root, "loras"))
+    patcher = tiny_zimage()
+    attention = patcher.model.diffusion_model.layers[0].attention
+    qkv, out = attention.qkv, attention.out
+    dim = out.weight.shape[0]
+    prefix = "diffusion_model.layers.0.attention"
+    generator = torch.Generator().manual_seed(3)
+
+    def pairs(names):
+        """A LoRA pair (down, up) per module, x 0.1; to_k with an alpha of 2 (scale 2 / rank 4)."""
+        lora = {}
+        for name in names:
+            lora[f"{prefix}.{name}.lora_A.weight"] = torch.randn(4, dim, generator=generator) * 0.1
+            lora[f"{prefix}.{name}.lora_B.weight"] = torch.randn(dim, 4, generator=generator) * 0.1
+        if "to_k" in names:
+            lora[f"{prefix}.to_k.alpha"] = torch.tensor(2.0)
+        return lora
+
+    first = pairs(("to_q", "to_k", "to_v", "to_out.0"))
+    first["diffusion_model.layers.0.attention_norm1.diff"] = torch.randn(dim, generator=generator) * 0.1
+    second = pairs(("to_q",))
+    save_file(first, os.path.join(root, "loras", "zimage_qkv.safetensors"))
+    save_file(second, os.path.join(root, "loras", "zimage_q.safetensors"))
+
+    def delta(lora, name, strength):
+        down, up = lora[f"{prefix}.{name}.lora_A.weight"], lora[f"{prefix}.{name}.lora_B.weight"]
+        alpha = lora.get(f"{prefix}.{name}.alpha")
+        return strength * (alpha.item() / down.shape[0] if alpha is not None else 1.0) * up @ down
+
+    x = torch.randn(2, 5, dim, generator=generator)
+    base_qkv, base_out = qkv(x), out(x)
+    weights = qkv.weight.clone(), out.weight.clone()
+    one_qkv = F.linear(x, qkv.weight + torch.cat([delta(first, p, 0.7) for p in ("to_q", "to_k", "to_v")]))
+    one_out = F.linear(x, out.weight + delta(first, "to_out.0", 0.7), out.bias)
+    two_qkv = F.linear(x, qkv.weight + torch.cat([delta(first, "to_q", 0.7) + delta(second, "to_q", 0.5),
+                                                  delta(first, "to_k", 0.7), delta(first, "to_v", 0.7)]))
+
+    def injected(model, module):
+        """`module`'s output on x with `model` injected, then ejected."""
+        model.inject_model()
+        try:
+            return module(x)
+        finally:
+            model.eject_model()
+
+    def base_back():
+        return torch.equal(qkv(x), base_qkv) and torch.equal(out(x), base_out)
+
+    _, printed = logged(lambda: comfy.sd.load_bypass_lora_for_models(patcher, None, dict(first), 0.7, 0))
+    dropped = [line for line in printed if line.startswith("[BypassLoRA] Adapter key not in model state_dict")]
+    check("QuantizedLoraLoader: core's bypass loader drops the three q / k / v slice keys", len(dropped) == 3, f"{printed}")
+
+    loader = nodes.NODE_CLASS_MAPPINGS["BC_QuantizedLoraLoader"]()
+    (one,), printed = logged(lambda: loader.load(patcher, "zimage_qkv.safetensors", 0.7))
+    check("QuantizedLoraLoader: four adapters beside their weights, three on qkv slices, the .diff merged",
+          set(one.patches) == {"diffusion_model.layers.0.attention_norm1.weight"}
+          and printed[-1] == "[BCNodes] Quantized Lora Loader: zimage_qkv.safetensors: 4 adapters beside their weights "
+                             "(3 on a slice of a fused weight), 1 patches merged"
+          and not any("not loaded" in line.lower() for line in printed), f"{sorted(one.patches)} {printed}")
+    cycles = []
+    for _ in range(2):
+        cycles.append(torch.allclose(injected(one, qkv), one_qkv, atol=1e-5) and torch.allclose(injected(one, out), one_out, atol=1e-5)
+                      and base_back())
+    check("QuantizedLoraLoader: injected, each qkv slice and out give their merged weights' outputs; ejected, the base ones "
+          "exactly (twice); no weight changed",
+          cycles == [True, True] and torch.equal(qkv.weight, weights[0]) and torch.equal(out.weight, weights[1]), f"{cycles}")
+
+    held = one.get_injections("bc_bypass_lora")[0].adapters
+    stored = [a.adapter.weights for a in held]
+    one.inject_model()
+    moved = [a.adapter.weights for a in held]
+    one.eject_model()
+    check("QuantizedLoraLoader: an adapter's device copy is made on inject and dropped on eject",
+          all(m is not s for m, s in zip(moved, stored)) and all(a.adapter.weights is s for a, s in zip(held, stored)))
+
+    (two,), _ = logged(lambda: loader.load(one, "zimage_q.safetensors", 0.5))
+    check("QuantizedLoraLoader: chained, both LoRAs on the q slice and the first's k / v / out; the first loader's model "
+          "keeps its own LoRA only",
+          torch.allclose(injected(two, qkv), two_qkv, atol=1e-5) and torch.allclose(injected(two, out), one_out, atol=1e-5)
+          and base_back() and torch.allclose(injected(one, qkv), one_qkv, atol=1e-5) and base_back())
+
+    power = nodes.NODE_CLASS_MAPPINGS["BC_QuantizedPowerLoraLoader"]()
+    (rows,), printed = logged(lambda: power.load_loras(model=patcher, lora_1={"on": True, "lora": "zimage_qkv.safetensors", "strength": 0.7},
+                                                       lora_2={"on": True, "lora": "zimage_q.safetensors", "strength": 0.5}))
+    check("QuantizedPowerLoraLoader: two rows give the chained loaders' outputs, no console line for clean rows",
+          torch.allclose(injected(rows, qkv), two_qkv, atol=1e-5) and torch.allclose(injected(rows, out), one_out, atol=1e-5)
+          and base_back() and not any(line.startswith("[BCNodes]") for line in printed), f"{printed}")
+
+    mm = comfy.model_management
+    try:
+        mm.load_models_gpu([two])
+        loaded_two = qkv(x)
+        mm.load_models_gpu([patcher])
+        loaded_base = qkv(x)
+        mm.load_models_gpu([one])
+        loaded_one = qkv(x)
+    finally:
+        mm.unload_all_models()
+    check("QuantizedLoraLoader: load_models_gpu switches the LoRA stacks of one model (two -> base -> one -> unloaded)",
+          torch.allclose(loaded_two, two_qkv, atol=1e-5) and torch.equal(loaded_base, base_qkv)
+          and torch.allclose(loaded_one, one_qkv, atol=1e-5) and base_back())
+
+    lib = importlib.import_module(type(loader).__module__.rsplit(".", 2)[0] + ".libs.bypass_lora")
+
+    class Shift(WeightAdapterBase):
+        """An adapter with its own bypass forward that changes the module's input, as GLoRA does: f(x + a) + b."""
+
+        def __init__(self, a, b):
+            self.loaded_keys, self.weights, self.a, self.b = set(), (), a, b
+
+        def bypass_forward(self, org_forward, x, *args, **kwargs):
+            return org_forward(x + self.a, *args, **kwargs) + self.b
+
+    a, b = torch.randn(dim, generator=generator), torch.randn(dim, generator=generator)
+    shifted = patcher.clone()
+    lib.add_bypass(shifted, {("diffusion_model.layers.0.attention.qkv.weight", (0, dim, dim)): Shift(a, b)}, 1.0)
+    expected = base_qkv.clone()
+    expected[..., dim:2 * dim] = F.linear(x + a, qkv.weight[dim:2 * dim]) + b
+    check("QuantizedLoraLoader: an adapter with its own forward (GLoRA-like) on the k slice changes that slice only",
+          torch.allclose(injected(shifted, qkv), expected, atol=1e-5) and base_back())
 
 
 async def vae_loader():

@@ -35,7 +35,9 @@ Nodes:
     BC_ClaudeConfig              the Claude node's other settings (model ID, stop sequences, fallback, ...)
     BC_ImageComparer             two images, divider comparison on the node
     BC_PowerLoraLoader           MODEL + LoRA rows -> MODEL (no CLIP)
+    BC_QuantizedPowerLoraLoader  Power Lora Loader's rows in bypass mode (quantized models: LoRAs beside the weights)
     BC_LoraLoaderKeyFix          MODEL + one LoRA -> MODEL, keys core's loader drops renamed first
+    BC_QuantizedLoraLoader       Lora Loader (Key Fix) in bypass mode: LoRA beside the weights, fused-weight slices too
     BC_VAELoader                 VAE file for the model picked; Wan 2.1's packed-decoder (upscale 2x) VAEs decode larger
     BC_LatentUpscale             LATENT -> a model-upscaled LATENT (Wan 2.1 2x: Wan 2.1, Wan 2.2 A14B, Qwen-Image)
     BC_PatchSageAttention        MODEL -> MODEL whose attention runs one SageAttention kernel, per model

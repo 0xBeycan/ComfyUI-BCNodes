@@ -8,6 +8,12 @@ Each row is one line on the node: a toggle dot, the LoRA file (click to pick fro
 
 Each row goes through the key fix of [Lora Loader (Key Fix)](#bc_loraloaderkeyfix--lora-loader-key-fix): the keys ComfyUI's own loader would leave out are renamed first, and a LoRA it already loads whole reaches it unchanged. A row gets that node's console line (with `Power Lora Loader` and the row's LoRA) only when a key was renamed or still matches no module of the model; unlike that node, no LoRA metadata is attached to the model, as before.
 
+## `BC_QuantizedPowerLoraLoader` — Quantized Power Lora Loader
+
+Power Lora Loader for quantized models: the same rows, the same menus and the same `{on, lora, strength}` rows in the workflow, but each row's LoRA is applied as [Quantized Lora Loader](#bc_quantizedloraloader--quantized-lora-loader) applies its LoRA, beside the weights instead of merged into them. The rows' LoRAs may share a layer (two character LoRAs on the same `attention.qkv`, say); each adds its own part.
+
+Each row goes through the key fix too. A row gets console lines (named `Quantized Power Lora Loader`) only when a key was renamed, matches no module, or is applied neither way, and the DoRA warning when its file has one; no LoRA metadata is attached to the model.
+
 ## `BC_LoraLoaderKeyFix` — Lora Loader (Key Fix)
 
 `model` (`MODEL`) + `lora_name` (a file in `models/loras`) + `strength` → `MODEL`. No `CLIP`: the LoRA is applied to the model only, through ComfyUI's own loader (`load_lora_for_models(model, None, …)`), so the node chains like *LoraLoaderModelOnly*. Strength 0 returns the model untouched.
@@ -22,6 +28,29 @@ ComfyUI's loader applies a LoRA tensor only when its key names a module it maps 
 A key ComfyUI already maps is never touched, and a key is renamed only when ComfyUI maps the new name and no other tensor of the file holds it. The LoRA goes through ComfyUI's own format conversion first, so the renames see the keys its loader sees.
 
 Each run prints one console line: the keys, the renames per kind and the keys that still match no module of the model, e.g. `my_lora.safetensors: 1500 keys, 41 renamed (41 .diff_m -> .modulation.diff, 0 given the diffusion_model. prefix), 0 match no module of this model`. When some keys match no module (a LoRA made for another model, the image branch of a Wan 2.1 I2V LoRA on Wan 2.2, a LoRA's text-encoder keys) the line is a warning naming the first five, and ComfyUI's own `lora key not loaded` lines name each one. A key of a mapped module in a format ComfyUI does not read counts as matched; ComfyUI's line names it.
+
+## `BC_QuantizedLoraLoader` — Quantized Lora Loader
+
+`model` (`MODEL`) + `lora_name` (a file in `models/loras`) + `strength` (default 1.0) → `MODEL`. The widgets and the key fix are [Lora Loader (Key Fix)](#bc_loraloaderkeyfix--lora-loader-key-fix)'s; the LoRA is applied in bypass mode: each LoRA module runs beside its layer and its output is added to the layer's output. The layer's weight is never changed. Strength 0 returns the model untouched. Meant for quantized models (NVFP4, MXFP8, INT8, FP8); on a bf16 model it gives the merged LoRA's result too.
+
+Why: ComfyUI's own loader merges a LoRA into the weights. On a quantized weight it dequantizes the weight, adds the LoRA's difference and quantizes the sum again with stochastic rounding. That keeps the difference on average, but each value either stays where it was or moves by a whole step of the format's grid. On a coarse grid (NVFP4: 8 magnitudes per block of 16 values) a LoRA's difference is often a fraction of a step, and the merge then adds rounding noise larger than the LoRA itself. In bypass mode the quantized layer runs as it is and the LoRA runs next to it in the activations' precision.
+
+What it does that ComfyUI's *Load LoRA (Bypass)* (0.44.0) does not:
+
+| | ComfyUI's bypass loader | Quantized Lora Loader |
+| --- | --- | --- |
+| A key on a slice of a fused layer: Z-Image's `to_q` / `to_k` / `to_v` on `attention.qkv`, a diffusers-named Flux LoRA's q / k / v | left out (`Adapter key not in model state_dict`) | adds to its own slice of the layer's output |
+| Several LoRA modules on one layer | one per layer: q, k and v replace each other | any number |
+| Two loaders chained | the second replaces the first | both apply; the first loader's output keeps its own LoRA only |
+| LoRA weights on the GPU | kept while the model lives in the cache, loaded or not | only while the model is loaded |
+
+Patches that are not LoRA modules (`.diff`, a bias difference, lightx2v's `.diff_m` after the key fix) are merged as ComfyUI merges them.
+
+Each run prints, after the key fix's line, one more: `my_lora.safetensors: 240 adapters beside their weights (90 on a slice of a fused weight), 2 patches merged`. Keys applied neither way make it a warning naming the first five. A DoRA LoRA (`.dora_scale` keys) gets a warning of its own: bypass mode has no weight to take DoRA's magnitude from, so those modules get the plain LoRA.
+
+Cost: each adapted layer runs two extra small matmuls per model call (the LoRA's down and up projections). The LoRA's weights sit on the GPU while the model is loaded, outside ComfyUI's memory estimate.
+
+Do not chain it with ComfyUI's *Load LoRA (Bypass)* on one model: ComfyUI ejects the two in the order it injected them, which leaves a layer both touch with a stale forward (an error on the next run).
 
 ## `BC_VAELoader` — VAE Loader
 
