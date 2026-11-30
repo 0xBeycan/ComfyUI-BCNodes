@@ -339,7 +339,9 @@ where it is.
   `models/common/registry.py`.
 - A `models/<name>/` package: architecture, weights (a file in a ComfyUI model folder through
   `models.common.download.model_file`, any other download through `fetch_with_progress`), a single-slot cache as in
-  `models/birefnet/loader.py` with its `unload()` (drops the slot, returns {name: bytes of its
+  `models/birefnet/loader.py`: the module in a ModelPatcher (core's `CoreModelPatcher`, the compute device and
+  `unet_offload_device`) that `load_models_gpu` loads before every use, so ComfyUI's free and its memory pressure can
+  offload it (never a module moved to the GPU by hand), with its `unload()` (drops the slot, returns {name: bytes of its
   weights} through `libs/tensor_census.module_bytes`, {} when empty), which the full clear calls (add
   it to `release_pack_models` in `pipelines/process_monitor/clear.py`), model-specific
   pre/post-processing.

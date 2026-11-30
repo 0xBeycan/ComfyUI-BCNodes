@@ -60,6 +60,7 @@ def stub_comfy(tmp):
     import torch
 
     mm.get_torch_device = lambda: torch.device("cpu")
+    mm.unet_offload_device = lambda: torch.device("cpu")
     mm.vae_device = lambda: torch.device("cpu")
     mm.soft_empty_cache = lambda: None
     mm.load_models_gpu = lambda models, **kw: None
@@ -102,6 +103,16 @@ def stub_comfy(tmp):
     samplers.KSampler = type("KSampler", (), {"SAMPLERS": ["euler"], "SCHEDULERS": ["simple"]})
     comfy.samplers = samplers
     sys.modules["comfy.samplers"] = samplers
+    # comfy.model_patcher: what the pack's own model caches read of the ModelPatcher they keep their module in.
+    model_patcher = types.ModuleType("comfy.model_patcher")
+
+    class ModelPatcher:
+        def __init__(self, model, load_device, offload_device, size=0, **kwargs):
+            self.model, self.load_device, self.offload_device = model, load_device, offload_device
+
+    model_patcher.ModelPatcher = model_patcher.CoreModelPatcher = ModelPatcher
+    comfy.model_patcher = model_patcher
+    sys.modules["comfy.model_patcher"] = model_patcher
     comfy.model_management = mm
     comfy.utils = cu
     comfy.cli_args = cli_args

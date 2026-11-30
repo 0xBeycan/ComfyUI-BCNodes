@@ -13,7 +13,8 @@ predictor and the loader, without the real weights (no downloads).
     the authors' bilinear resize (align_corners=True);
   - the depth family lists v2-small first, then the four v3 models;
   - loader: the weights come from models/geometry_estimation through torch.load(weights_only=True),
-    a strict load, one load for two calls; without the file the authors' HF URL is fetched.
+    a strict load, one load for two calls; the module kept in one ModelPatcher that ComfyUI's
+    load_models_gpu loads at every call; without the file the authors' HF URL is fetched.
 """
 
 import os
@@ -139,8 +140,7 @@ def weights_dir(loader, monkeypatch, tmp_path):
     fp = __import__("sys").modules["folder_paths"]
     monkeypatch.setattr(fp, "models_dir", str(tmp_path / "models"), raising=True)
     monkeypatch.setattr(fp, "folder_names_and_paths", {}, raising=True)
-    monkeypatch.setattr(loader._Loaded, "model", None, raising=True)
-    monkeypatch.setattr(loader._Loaded, "device", None, raising=True)
+    monkeypatch.setattr(loader._Loaded, "patcher", None, raising=True)
     return tmp_path / "models" / "geometry_estimation"
 
 
@@ -161,12 +161,18 @@ def test_loader_reads_geometry_estimation_folder(weights_dir, arch, loader, monk
 
     monkeypatch.setattr(torch, "load", fake_load, raising=True)
     monkeypatch.setattr(arch, "DepthAnythingV2", _Tiny, raising=True)
+    loads = []
+    monkeypatch.setattr(__import__("sys").modules["comfy.model_management"], "load_models_gpu",
+                        lambda models, **kw: loads.append((models, kw)), raising=True)
     model, device = loader.load()
     again, _ = loader.load()
     assert again is model
     assert calls == [("depth_anything_v2_vits.pth", "geometry_estimation", "cpu", True)]
     assert float(model.w.detach()) == 1.0 and not model.training
     assert device == torch.device("cpu")
+    # kept in one ModelPatcher, loaded through ComfyUI's model management at every call
+    patcher = loader._Loaded.patcher
+    assert patcher.model is model and loads == [([patcher], {"force_full_load": True})] * 2
 
 
 def test_weights_download_url(weights_dir, arch, loader, bcnodes, monkeypatch):

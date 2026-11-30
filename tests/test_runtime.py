@@ -788,6 +788,7 @@ async def main():
     await quantized_lora()
     await vae_loader()
     await latent_upscale()
+    pack_models_managed()
     await sage_attention()
     await detail_boost()
     await qwen_image_shift()
@@ -1520,6 +1521,123 @@ async def latent_upscale():
     check("LatentUpscale: the latent's other fields are kept",
           kept["video"]["batch_index"] == [0] and {k for k in kept["image"] if k != "samples"} == {k for k in kept["image_in"] if k != "samples"},
           f"{set(kept['image'])} {set(kept['image_in'])}")
+
+
+def pack_models_managed():
+    """BiRefNet, Depth Anything V2 Small and the Wan 2.1 latent upscaler under ComfyUI's model management: each cache
+    keeps its module in a ModelPatcher that load_models_gpu loads at every call, so current_loaded_models holds it,
+    a second call keeps it loaded, ComfyUI's unload_all_models (its free; its memory pressure frees through the same
+    unload) takes it out, and the next call brings the same module back. Every output equals the path before (the
+    module moved to the device in its dtype by the cache itself), bit for bit. Stand-in architectures (one
+    convolution) for BiRefNet and Depth Anything, the upscaler's own LatentModel3d, seeded weights in temp files;
+    on the CPU the device and the offload device are one, so the move itself is core's."""
+    import importlib
+
+    import comfy.model_management as mm
+    import torch
+    from safetensors.torch import save_file
+
+    pkg = nodes.NODE_CLASS_MAPPINGS["BC_Detailer"].__module__.rsplit(".", 2)[0]
+    root = tempfile.mkdtemp(prefix="bcnodes_managed_")
+    device = mm.get_torch_device()
+
+    class Matting(torch.nn.Module):
+        """BiRefNet's place: (B, 3, res, res) -> (B, 1, res, res) logits."""
+
+        def __init__(self, backbone=None):
+            super().__init__()
+            self.conv = torch.nn.Conv2d(3, 1, 3, padding=1)
+
+        def forward(self, x):
+            return self.conv(x)
+
+    class Depth(Matting):
+        """Depth Anything V2's place: (B, 3, H, W) -> (B, H, W)."""
+
+        def forward(self, x):
+            return self.conv(x)[:, 0]
+
+    def reference(cls, state, dtype):
+        """The module as the cache built it before: loaded, eval, moved to the device in its dtype."""
+        net = cls()
+        net.load_state_dict(state)
+        return net.eval().to(device=device, dtype=dtype)
+
+    def managed(patcher):
+        return any(lm.model is patcher for lm in mm.current_loaded_models)
+
+    def cycle(label, loader, run, before):
+        """`run()` through the cache twice, then after unload_all_models; `before()` the output of the path before."""
+        first = run()
+        patcher = loader._Loaded.patcher
+        module, loaded = patcher.model, managed(patcher)
+        second = run()
+        kept = loader._Loaded.patcher is patcher and managed(patcher)
+        mm.unload_all_models()
+        freed = not managed(patcher)
+        again = run()
+        back = loader._Loaded.patcher is patcher and patcher.model is module and managed(patcher)
+        check(f"{label}: the module in a ModelPatcher in ComfyUI's loaded models, kept loaded by a second call, taken out by "
+              "unload_all_models, the same module loaded back by the next call",
+              loaded and kept and freed and back, f"{loaded} {kept} {freed} {back}")
+        check(f"{label}: the output equals the path before, bit for bit, every time",
+              torch.equal(first, before()) and torch.equal(second, first) and torch.equal(again, first))
+        loader.unload()
+
+    torch.manual_seed(5)
+    rgb = torch.rand(2, 48, 64, 3)
+
+    birefnet = {name: importlib.import_module(f"{pkg}.models.birefnet.{name}") for name in ("loader", "inference", "arch")}
+    state = Matting().state_dict()
+    save_file(state, os.path.join(root, "birefnet.safetensors"))
+    held = birefnet["loader"].weights_path, birefnet["arch"].BiRefNet, birefnet["inference"].load
+    birefnet["loader"].weights_path, birefnet["arch"].BiRefNet = (lambda name: os.path.join(root, "birefnet.safetensors")), Matting
+    try:
+        def before():
+            birefnet["inference"].load = lambda name: (reference(Matting, state, torch.float32), device, torch.float32)
+            try:
+                return torch.stack(list(birefnet["inference"].matte("BiRefNet_lite", rgb)))
+            finally:
+                birefnet["inference"].load = held[2]
+
+        cycle("BiRefNet", birefnet["loader"], lambda: torch.stack(list(birefnet["inference"].matte("BiRefNet_lite", rgb))), before)
+    finally:
+        birefnet["loader"].weights_path, birefnet["arch"].BiRefNet, birefnet["inference"].load = held
+
+    depth = {name: importlib.import_module(f"{pkg}.models.depth_anything_v2.{name}") for name in ("loader", "inference", "arch")}
+    state = Depth().state_dict()
+    torch.save(state, os.path.join(root, "depth.pth"))
+    held = depth["loader"].weights_path, depth["arch"].DepthAnythingV2, depth["inference"].load
+    depth["loader"].weights_path, depth["arch"].DepthAnythingV2 = (lambda: os.path.join(root, "depth.pth")), Depth
+    try:
+        def before():
+            depth["inference"].load = lambda: (reference(Depth, state, torch.float32), device)
+            try:
+                return depth["inference"].predictor()(rgb[0], 28, (48, 64))
+            finally:
+                depth["inference"].load = held[2]
+
+        cycle("Depth Anything V2 Small", depth["loader"], lambda: depth["inference"].predictor()(rgb[0], 28, (48, 64)), before)
+    finally:
+        depth["loader"].weights_path, depth["arch"].DepthAnythingV2, depth["inference"].load = held
+
+    upscaler = {name: importlib.import_module(f"{pkg}.models.wan_latent_upscale.{name}") for name in ("loader", "inference", "arch")}
+    state = upscaler["arch"].LatentModel3d().state_dict()
+    path = os.path.join(root, "upscaler.safetensors")
+    save_file({key: t.contiguous() for key, t in state.items()}, path)
+    latent = torch.randn(1, 16, 2, 6, 8, generator=torch.Generator().manual_seed(6))
+    held = upscaler["inference"].load
+    try:
+        def before():
+            upscaler["inference"].load = lambda path: (reference(upscaler["arch"].LatentModel3d, state, torch.float32), device)
+            try:
+                return upscaler["inference"].upscale(latent, path)
+            finally:
+                upscaler["inference"].load = held
+
+        cycle("Wan 2.1 2x latent upscaler", upscaler["loader"], lambda: upscaler["inference"].upscale(latent, path), before)
+    finally:
+        upscaler["inference"].load = held
 
 
 def tiny_wan(name):
