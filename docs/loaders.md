@@ -2,7 +2,7 @@
 
 ## `BC_PowerLoraLoader` — Power Lora Loader
 
-`model` (`MODEL`) + LoRA rows → `MODEL`. No `CLIP` in or out: each LoRA is applied to the model only (`load_lora_for_models(model, None, …)`), which is what you want for models that do not take a CLIP LoRA anyway.
+`model` (`MODEL`) + LoRA rows → `MODEL`. No `CLIP` in or out: each LoRA is applied to the model only, as ComfyUI's own loader applies it with no CLIP (`load_lora_for_models(model, None, …)`: its key map, `load_lora` and `add_patches`), which is what you want for models that do not take a CLIP LoRA anyway. Every row goes onto one copy of the model, in row order, the same patches a chain of loaders gives; the output is one copy below the model connected, so ComfyUI keeps track of it when a sampling of it is interrupted.
 
 Each row is one line on the node: a toggle dot, the LoRA file (click to pick from `models/loras` — the list has a filter box), and one strength (`◀ ▶` steps by 0.05, click the number to type). `➕ Add LoRA` appends a row; a right click on a row opens its menu: *Toggle On/Off*, *Move Up*, *Move Down*, *Remove*. The node's own menu holds the same menu per row (*LoRA N: file*), which is where it is in the Vue node renderer. Rows are saved with the workflow as `{on, lora, strength}` and reach the backend as `lora_N` in row order; a row that is off, at strength 0, or whose file is missing is skipped (missing files are reported in the console).
 
@@ -10,13 +10,13 @@ Each row goes through the key fix of [Lora Loader (Key Fix)](#bc_loraloaderkeyfi
 
 ## `BC_QuantizedPowerLoraLoader` — Quantized Power Lora Loader
 
-Power Lora Loader for quantized models: the same rows, the same menus and the same `{on, lora, strength}` rows in the workflow, but each row's LoRA is applied as [Quantized Lora Loader](#bc_quantizedloraloader--quantized-lora-loader) applies its LoRA, beside the weights instead of merged into them. The rows' LoRAs may share a layer (two character LoRAs on the same `attention.qkv`, say); each adds its own part.
+Power Lora Loader for quantized models: the same rows, the same menus and the same `{on, lora, strength}` rows in the workflow, all on one copy of the model as there, but each row's LoRA is applied as [Quantized Lora Loader](#bc_quantizedloraloader--quantized-lora-loader) applies its LoRA, beside the weights instead of merged into them. The rows' LoRAs may share a layer (two character LoRAs on the same `attention.qkv`, say); each adds its own part.
 
 Each row goes through the key fix too. A row gets console lines (named `Quantized Power Lora Loader`) only when a key was renamed, matches no module, or is applied neither way, and the DoRA warning when its file has one; no LoRA metadata is attached to the model.
 
 ## `BC_LoraLoaderKeyFix` — Lora Loader (Key Fix)
 
-`model` (`MODEL`) + `lora_name` (a file in `models/loras`) + `strength` → `MODEL`. No `CLIP`: the LoRA is applied to the model only, through ComfyUI's own loader (`load_lora_for_models(model, None, …)`), so the node chains like *LoraLoaderModelOnly*. Strength 0 returns the model untouched.
+`model` (`MODEL`) + `lora_name` (a file in `models/loras`) + `strength` → `MODEL`. No `CLIP`: the LoRA is applied to the model only, as ComfyUI's own loader applies it with no CLIP (`load_lora_for_models(model, None, …)`: its key map, `load_lora` and `add_patches` on a copy of the model), so the node chains like *LoraLoaderModelOnly*. Strength 0 returns the model untouched.
 
 ComfyUI's loader applies a LoRA tensor only when its key names a module it maps for the model; any other key is left out, with a `lora key not loaded` line in the console and nothing else. Two kinds of LoRA lose tensors that way, and this node renames their keys before it hands the LoRA to ComfyUI:
 

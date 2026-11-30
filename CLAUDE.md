@@ -61,9 +61,10 @@ pipelines/save_image.py       name grammar, PROMPT walking, job JSON, save loop;
                               caption extension check, save loop
 pipelines/depth_anything.py   Depth Anything: output size (short side, or cover + centre crop), per-frame
                               normalisation, one depth-family predict per frame
-pipelines/lora.py             a LoRA file through core's conversion and libs/lora_keys' renames, then apply_lora (core's
-                              loader, merged: Lora Loader (Key Fix), each Power Lora Loader row) or apply_bypass_lora
-                              (libs/bypass_lora: Quantized Lora Loader, each Quantized Power Lora Loader row)
+pipelines/lora.py             a LoRA file through core's conversion and libs/lora_keys' renames, then add_lora (the model
+                              half of core's load_lora_for_models, merged: Lora Loader (Key Fix), each Power Lora Loader
+                              row) or add_bypass_lora (libs/bypass_lora: Quantized Lora Loader, each Quantized Power Lora
+                              Loader row), in place on the one clone the node makes for all its rows
 pipelines/lm.py               the LM flow: one LM node run (family, catalog, model file found or downloaded, LoRA,
                               sampling, images, backend; keep_model_loaded off unloads in a finally); LMSpec (the
                               BC_LM value: family, model, precision, lora, lora_strength, keep_model_loaded; no

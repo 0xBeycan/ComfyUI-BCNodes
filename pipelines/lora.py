@@ -1,12 +1,17 @@
-"""A LoRA file applied to a MODEL (no CLIP) after the keys core would leave out are renamed
+"""A LoRA file added to a MODEL (no CLIP) after the keys core would leave out are renamed
 (libs/lora_keys.py). The LoRA goes through core's format conversion first, so the renames see the
-keys core's loader sees. Two ways in:
+keys core's loader sees. Two ways in, each adding onto a clone the node made, in place:
 
-- `apply_lora`: core's own loader (`load_lora_for_models`), which merges every patch into its
-  weight; Lora Loader (Key Fix) and each row of Power Lora Loader;
-- `apply_bypass_lora`: every adapter on a module's weight runs beside the weight instead
+- `add_lora`: what core's own loader (`load_lora_for_models`) does to the clone it makes, which
+  merges every patch into its weight; Lora Loader (Key Fix) and each row of Power Lora Loader;
+- `add_bypass_lora`: every adapter on a module's weight runs beside the weight instead
   (libs/bypass_lora.py), so a quantized weight is never requantized with the LoRA in it; Quantized
   Lora Loader and each row of Quantized Power Lora Loader.
+
+A node makes one clone of the model connected and adds every LoRA it applies onto it, in row
+order: the MODEL it returns is one clone below the model ComfyUI keeps alive. ComfyUI's record of a
+loaded model (model_management.LoadedModel) follows a freed clone to its parent only while that
+parent lives; a clone per row would chain temporary clones the garbage collector can free together.
 
 ComfyUI is imported inside the functions.
 """
@@ -44,24 +49,32 @@ def _fixed_lora(model, path, node, lora_name, log_clean):
     return lora, metadata, key_map
 
 
-def apply_lora(model, path, strength, node, lora_name, *, log_clean, with_metadata):
-    """`model` (a ModelPatcher) patched with the LoRA file at `path` at `strength` through core's
-    loader, with the key fix's console line (`_fixed_lora`). `with_metadata` hands the file's
-    metadata to core, which attaches it to the patched model (core's Get IC-LoRA Parameters reads it
-    there); the patches do not depend on it."""
-    import comfy.sd
+def add_lora(model, path, strength, node, lora_name, *, log_clean, with_metadata):
+    """The LoRA file at `path` added at `strength` onto `model`, a ModelPatcher clone the node made,
+    in place, after the key fix's console line (`_fixed_lora`): the model half of core's loader
+    (comfy.sd.load_lora_for_models) on that clone, its conversion, core's load_lora with the model's
+    key map (model_lora_keys_unet, `_fixed_lora`'s), add_patches at `strength` and core's "NOT
+    LOADED" line for each patch no weight took. `with_metadata` attaches the file's metadata as core
+    does (core's Get IC-LoRA Parameters reads it there); the patches do not depend on it."""
+    import comfy.lora
+    import comfy.lora_convert
 
-    lora, metadata, _ = _fixed_lora(model, path, node, lora_name, log_clean)
-    model, _ = comfy.sd.load_lora_for_models(model, None, lora, strength, 0,
-                                             lora_metadata=metadata if with_metadata else None)
-    return model
+    lora, metadata, key_map = _fixed_lora(model, path, node, lora_name, log_clean)
+    loaded = comfy.lora.load_lora(comfy.lora_convert.convert_lora(lora), key_map)
+    applied = set(model.add_patches(loaded, strength))
+    if with_metadata and metadata:
+        model.set_attachments("lora_metadata", metadata)
+    for key in loaded:
+        if key not in applied:
+            logging.warning("NOT LOADED {}".format(key))
 
 
-def apply_bypass_lora(model, path, strength, node, lora_name, *, log_clean, with_metadata):
-    """`model` (a ModelPatcher) cloned and given the LoRA file at `path` at `strength`: every adapter
-    on a module's weight beside the weight, a slice of a fused weight included, on top of the bypass
-    adapters earlier loaders put on the model; every other patch merged as core merges it
-    (libs/bypass_lora.add_bypass). `log_clean` and `with_metadata` as in `apply_lora`.
+def add_bypass_lora(model, path, strength, node, lora_name, *, log_clean, with_metadata):
+    """The LoRA file at `path` added at `strength` onto `model`, a ModelPatcher clone the node made,
+    in place: every adapter on a module's weight beside the weight, a slice of a fused weight
+    included, on top of the bypass adapters already on the model (earlier rows, earlier loaders);
+    every other patch merged as core merges it (libs/bypass_lora.add_bypass). `log_clean` and
+    `with_metadata` as in `add_lora`.
 
     After the key fix's line, one more: how many adapters run beside their weights (how many of them
     on a slice) and how many patches are merged; a warning naming the first five keys applied
@@ -74,7 +87,6 @@ def apply_bypass_lora(model, path, strength, node, lora_name, *, log_clean, with
 
     lora, metadata, key_map = _fixed_lora(model, path, node, lora_name, log_clean)
     patches = comfy.lora.load_lora(lora, key_map)
-    model = model.clone()
     applied = add_bypass(model, patches, strength)
     if with_metadata and metadata:
         model.set_attachments("lora_metadata", metadata)
@@ -88,4 +100,3 @@ def apply_bypass_lora(model, path, strength, node, lora_name, *, log_clean, with
     if dora:
         logging.warning("[BCNodes] %s: %s: %d modules carry a DoRA magnitude (.dora_scale), which bypass mode leaves out: "
                         "they get the plain LoRA", node, lora_name, dora)
-    return model

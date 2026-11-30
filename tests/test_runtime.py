@@ -891,6 +891,39 @@ def pack_module(suffix):
     return next(m for name, m in sys.modules.items() if name.endswith(suffix))
 
 
+def same(a, b):
+    """Equal patch structures: tensors of one dtype and shape with every value equal, adapters of
+    one type with equal fields, dicts with the same keys in the same order."""
+    import torch
+    from comfy.weight_adapter import WeightAdapterBase
+
+    if isinstance(a, torch.Tensor):
+        return isinstance(b, torch.Tensor) and a.dtype == b.dtype and a.shape == b.shape and torch.equal(a, b)
+    if isinstance(a, dict):
+        return isinstance(b, dict) and list(a) == list(b) and all(same(a[k], b[k]) for k in a)
+    if isinstance(a, (list, tuple)):
+        return type(a) is type(b) and len(a) == len(b) and all(same(x, y) for x, y in zip(a, b))
+    if isinstance(a, WeightAdapterBase):
+        return type(a) is type(b) and same(vars(a), vars(b))
+    return a == b
+
+
+def tracked_after_gc(make, connected):
+    """(the model ComfyUI's record (comfy.model_management.LoadedModel) of the MODEL `make()` returns tracks once that
+    MODEL is freed by the garbage collector, as an interrupted sampling leaves it: held by a reference cycle; whether
+    that MODEL was a clone of `connected`). Core moves a record to the parent of a freed clone only while that parent
+    lives: one clone below the model connected keeps it, a temporary clone between them dies in the same collection."""
+    import comfy.model_management as mm
+
+    out = make()
+    below, record = out.parent is connected, mm.LoadedModel(out)
+    cycle = [out]
+    cycle.append(cycle)
+    del out, cycle
+    gc.collect()
+    return record.model, below
+
+
 async def lora_key_fix():
     """Lora Loader (Key Fix) against core's own LoRA loader, on a real Wan 2.1 T2V model (2 blocks, dim
     128, random weights) built by core from a synthetic file, with two synthetic LoRA files holding the
@@ -901,7 +934,9 @@ async def lora_key_fix():
 
     Power Lora Loader applies its rows through the same path: a LoRA with nothing to rename gives
     exactly the patches its code before the key fix gave (core's load_lora_for_models on the file as
-    loaded, no metadata attached), and the two LoRAs above give the key-fix node's patches."""
+    loaded, no metadata attached), and the two LoRAs above give the key-fix node's patches. Its rows go
+    onto one clone of the model connected: the patches of core's loader chained row by row, and a record
+    of the output that survives the garbage collector (the chain's does not)."""
     import importlib
 
     import comfy.lora
@@ -912,7 +947,6 @@ async def lora_key_fix():
     import folder_paths
     import torch
     from comfy.ldm.wan.model import WanModel
-    from comfy.weight_adapter import WeightAdapterBase
     from safetensors.torch import save_file
 
     root = tempfile.mkdtemp(prefix="bcnodes_lora_")
@@ -981,19 +1015,6 @@ async def lora_key_fix():
                              + 0.5 * peft[f"blocks.{i}.cross_attn.k.lora_B.default.weight"] @ peft[f"blocks.{i}.cross_attn.k.lora_A.default.weight"],
                              atol=1e-5) for i in range(2)))
 
-    def same(a, b):
-        """Equal patch structures: tensors of one dtype and shape with every value equal, adapters of
-        one type with equal fields, dicts with the same keys in the same order."""
-        if isinstance(a, torch.Tensor):
-            return isinstance(b, torch.Tensor) and a.dtype == b.dtype and a.shape == b.shape and torch.equal(a, b)
-        if isinstance(a, dict):
-            return isinstance(b, dict) and list(a) == list(b) and all(same(a[k], b[k]) for k in a)
-        if isinstance(a, (list, tuple)):
-            return type(a) is type(b) and len(a) == len(b) and all(same(x, y) for x, y in zip(a, b))
-        if isinstance(a, WeightAdapterBase):
-            return type(a) is type(b) and same(vars(a), vars(b))
-        return a == b
-
     # A LoRA core loads whole as it is (Wan Fun's lora_unet__ keys, which core's conversion renames, a
     # PEFT pair, a .diff and a .diff_b), saved with metadata. Before the key fix Power Lora Loader
     # handed core the loaded file and no metadata; its patches now are exactly those.
@@ -1035,6 +1056,34 @@ async def lora_key_fix():
               "4 given the diffusion_model. prefix), 0 match no module of this model"]
           and not any(line.startswith("lora key not loaded") for line in printed), f"{printed}")
 
+    # Every row goes onto one clone of the model connected. Its patches are those of core's own loader chained row by
+    # row (one load_lora_for_models per row on the previous row's clone, the node's structure before): each key's
+    # patches in row order with their strengths, so the same merged weights; and ComfyUI's record of the output
+    # survives the garbage collector freeing it, where the chain's temporary row clone dies with it.
+    def chained():
+        last = patcher
+        for name in ("distill", "peft"):
+            lora = comfy.lora_convert.convert_lora(comfy.utils.load_torch_file(os.path.join(root, "loras", f"{name}.safetensors"), safe_load=True))
+            renamed = fix_keys(lora, key_map).renamed
+            last = comfy.sd.load_lora_for_models(last, None, {renamed.get(k, k): v for k, v in lora.items()}, 0.5, 0)[0]
+        return last
+
+    chain = chained()
+    check("PowerLoraLoader: the rows on one clone give the patches of core's loader chained row by row (each key's patches in "
+          "row order, the strengths) and the same merged weights, bit for bit",
+          same(chain.patches, power_fixed.patches) and all(
+              torch.equal(comfy.lora.calculate_weight(chain.patches[k], base(k).clone(), k),
+                          comfy.lora.calculate_weight(power_fixed.patches[k], base(k).clone(), k)) for k in chain.patches),
+          f"{sorted(chain.patches)} {sorted(power_fixed.patches)}")
+    del chain
+    rows = {"lora_1": {"on": True, "lora": "distill.safetensors", "strength": 0.5}, "lora_2": {"on": True, "lora": "peft.safetensors", "strength": 0.5}}
+    tracked, below = tracked_after_gc(lambda: power.load_loras(model=patcher, **rows)[0], patcher)
+    check("PowerLoraLoader: two rows, one clone below the model connected; ComfyUI's record of it follows it there when the "
+          "garbage collector frees it", below and tracked is patcher, f"{below} {tracked}")
+    tracked, below = tracked_after_gc(chained, patcher)
+    check("PowerLoraLoader, control: core's loader chained row by row loses the record", not below and tracked is None,
+          f"{below} {tracked}")
+
     # Through the executor: core's UNETLoader, then two key-fix loaders chained; the console lines
     # count the renames, core reports no key left out, and the second queue is served from the cache.
     lines = Lines()
@@ -1073,7 +1122,8 @@ async def quantized_lora():
     (each slice its own LoRA), the .diff is a merged patch, no weight changes, and an eject gives the base outputs back
     exactly, twice over; the adapters' device copies are dropped on eject. A second loader on the first's output adds
     its LoRA to the same slice (both apply), the first loader's model keeps its own LoRA only, and Quantized Power Lora
-    Loader's two rows give the chained loaders' outputs. ComfyUI's model management switches between them
+    Loader's two rows give the chained loaders' outputs, on one clone of the model connected (the clone-per-row chain's
+    adapters, patches and outputs bit for bit; a record of the output that survives the garbage collector). ComfyUI's model management switches between them
     (load_models_gpu detaches the loaded clone and injects the one it loads). An adapter with its own forward
     (GLoRA-like: it shifts the input) changes its slice only.
 
@@ -1094,8 +1144,11 @@ def quantized_lora_checks():
     """quantized_lora's checks, on the CPU."""
     import importlib
 
+    import comfy.lora
+    import comfy.lora_convert
     import comfy.model_management
     import comfy.sd
+    import comfy.utils
     import folder_paths
     import torch
     import torch.nn.functional as F
@@ -1192,6 +1245,43 @@ def quantized_lora_checks():
           torch.allclose(injected(rows, qkv), two_qkv, atol=1e-5) and torch.allclose(injected(rows, out), one_out, atol=1e-5)
           and base_back() and not any(line.startswith("[BCNodes]") for line in printed), f"{printed}")
 
+    # The two rows go onto one clone of the model connected: the adapters, merged patches and outputs of the structure
+    # before (a clone per row, each row's adapters added onto the previous row's clone), and a record of the output that
+    # survives the garbage collector freeing it, where the chain's temporary row clone dies with it.
+    pkg = type(loader).__module__.rsplit(".", 2)[0]
+    lib, fix_keys = importlib.import_module(pkg + ".libs.bypass_lora"), importlib.import_module(pkg + ".libs.lora_keys").fix_keys
+    key_map = comfy.lora.model_lora_keys_unet(patcher.model, {})
+
+    def chained():
+        last = patcher
+        for name, strength in (("zimage_qkv", 0.7), ("zimage_q", 0.5)):
+            lora = comfy.lora_convert.convert_lora(comfy.utils.load_torch_file(os.path.join(root, "loras", f"{name}.safetensors"),
+                                                                               safe_load=True))
+            renamed = fix_keys(lora, key_map).renamed
+            last = last.clone()
+            lib.add_bypass(last, comfy.lora.load_lora({renamed.get(k, k): v for k, v in lora.items()}, key_map), strength)
+        return last
+
+    chain = chained()
+    outputs = [torch.equal(injected(rows, m), injected(chain, m)) for m in (qkv, out)]
+    # compared once both were injected: core's hook sets fields on an adapter at its first inject
+    held, chain_held = rows.get_injections("bc_bypass_lora")[0].adapters, chain.get_injections("bc_bypass_lora")[0].adapters
+    adapters = len(held) == len(chain_held) == 5 and all(
+        a.module is b.module and (a.strength, a.offset) == (b.strength, b.offset) and same(a.adapter, b.adapter)
+        for a, b in zip(held, chain_held))
+    check("QuantizedPowerLoraLoader: the rows on one clone give the clone-per-row chain's adapters (module, strength, slice, "
+          "weights, in row order), its merged patches and its outputs, bit for bit",
+          adapters and same(rows.patches, chain.patches) and outputs == [True, True] and base_back(),
+          f"adapters {adapters} ({len(held)}, {len(chain_held)}), patches {same(rows.patches, chain.patches)}, outputs {outputs}")
+    del chain
+    power_rows = {"lora_1": {"on": True, "lora": "zimage_qkv.safetensors", "strength": 0.7},
+                  "lora_2": {"on": True, "lora": "zimage_q.safetensors", "strength": 0.5}}
+    tracked, below = tracked_after_gc(lambda: power.load_loras(model=patcher, **power_rows)[0], patcher)
+    check("QuantizedPowerLoraLoader: two rows, one clone below the model connected; ComfyUI's record of it follows it there "
+          "when the garbage collector frees it", below and tracked is patcher, f"{below} {tracked}")
+    tracked, below = tracked_after_gc(chained, patcher)
+    check("QuantizedPowerLoraLoader, control: a clone per row loses the record", not below and tracked is None, f"{below} {tracked}")
+
     mm = comfy.model_management
     try:
         mm.load_models_gpu([two])
@@ -1205,8 +1295,6 @@ def quantized_lora_checks():
     check("QuantizedLoraLoader: load_models_gpu switches the LoRA stacks of one model (two -> base -> one -> unloaded)",
           torch.allclose(loaded_two, two_qkv, atol=1e-5) and torch.equal(loaded_base, base_qkv)
           and torch.allclose(loaded_one, one_qkv, atol=1e-5) and base_back())
-
-    lib = importlib.import_module(type(loader).__module__.rsplit(".", 2)[0] + ".libs.bypass_lora")
 
     class Shift(WeightAdapterBase):
         """An adapter with its own bypass forward that changes the module's input, as GLoRA does: f(x + a) + b."""

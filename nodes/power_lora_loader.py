@@ -6,7 +6,8 @@ the node (web/js/power_lora_loader.js) and arrive as inputs lora_N through
 the flexible optional mapping, in row order (the prompt keeps the widget
 order and the numbers may have gaps). There is no CLIP in or out: LoRAs are
 applied to the model only, each through pipelines/lora.py, the path of Lora
-Loader (Key Fix): the keys core's loader would leave out are renamed first. A
+Loader (Key Fix): the keys core's loader would leave out are renamed first.
+Every row goes onto one clone of the model connected, in row order. A
 console line names a row's LoRA only when a key was renamed or matches no
 module of the model. Unlike Lora Loader (Key Fix), the node attaches no LoRA
 metadata to the model, as it never did: core's Get IC-LoRA Parameters reads
@@ -14,7 +15,7 @@ that attachment, and a row's file would replace what an earlier loader set.
 
 Quantized Power Lora Loader: the same rows (the same frontend), each applied
 in bypass mode as Quantized Lora Loader applies its LoRA
-(pipelines/lora.apply_bypass_lora): the adapters run beside the weights, so a
+(pipelines/lora.add_bypass_lora): the adapters run beside the weights, so a
 quantized weight is never requantized with a LoRA merged into it, and the rows'
 adapters may share a layer.
 """
@@ -60,6 +61,7 @@ class PowerLoraLoader:
         if model is None:
             return (None,)
         rows = [v for k, v in kwargs.items() if _ROW.match(k) and isinstance(v, dict)]
+        patched = None  # one clone of the model connected for every row (pipelines/lora.py), made at the first LoRA
         for row in rows:
             if not row.get("on") or not row.get("lora"):
                 continue
@@ -70,13 +72,16 @@ class PowerLoraLoader:
             if path is None:
                 print(f"[BCNodes] {self.LOG_NAME}: LoRA not found, skipping: {row['lora']}")
                 continue
-            model = self._apply(model, path, strength, row["lora"])
-        return (model,)
+            if patched is None:
+                patched = model.clone()
+            self._apply(patched, path, strength, row["lora"])
+        return (model if patched is None else patched,)
 
     def _apply(self, model, path, strength, lora_name):
-        from ..pipelines.lora import apply_lora
+        """Adds one row's LoRA onto `model`, the node's clone, in place."""
+        from ..pipelines.lora import add_lora
 
-        return apply_lora(model, path, strength, self.LOG_NAME, lora_name, log_clean=False, with_metadata=False)
+        add_lora(model, path, strength, self.LOG_NAME, lora_name, log_clean=False, with_metadata=False)
 
 
 class QuantizedPowerLoraLoader(PowerLoraLoader):
@@ -89,9 +94,9 @@ class QuantizedPowerLoraLoader(PowerLoraLoader):
                    "layer (Z-Image's to_q / to_k / to_v) add to their slice only.")
 
     def _apply(self, model, path, strength, lora_name):
-        from ..pipelines.lora import apply_bypass_lora
+        from ..pipelines.lora import add_bypass_lora
 
-        return apply_bypass_lora(model, path, strength, self.LOG_NAME, lora_name, log_clean=False, with_metadata=False)
+        add_bypass_lora(model, path, strength, self.LOG_NAME, lora_name, log_clean=False, with_metadata=False)
 
 
 NODE_CLASS_MAPPINGS = {

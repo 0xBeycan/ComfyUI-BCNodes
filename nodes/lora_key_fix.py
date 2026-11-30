@@ -1,14 +1,14 @@
 """BC_LoraLoaderKeyFix (Lora Loader (Key Fix)), BC_QuantizedLoraLoader (Quantized Lora Loader)
 
-Lora Loader (Key Fix): MODEL + one LoRA file -> MODEL, applied through core's own loader
-(`load_lora_for_models`, no CLIP) after the keys core would leave out are renamed
+Lora Loader (Key Fix): MODEL + one LoRA file -> MODEL, applied as core's own loader applies it
+(the model half of `load_lora_for_models`, no CLIP) after the keys core would leave out are renamed
 (libs/lora_keys.py: lightx2v's `.diff_m` modulation differences, PEFT keys without the
 `diffusion_model.` prefix), by pipelines/lora.py, the path Power Lora Loader's rows take too. The
 LoRA goes through core's format conversion first, so the renames see the keys core's loader sees.
 One console line says how many keys were renamed and how many still match no module of the model.
 
 Quantized Lora Loader: the same surface and key fix, but every adapter on a module's weight runs
-beside the weight in bypass mode (pipelines/lora.apply_bypass_lora), so a quantized weight (NVFP4,
+beside the weight in bypass mode (pipelines/lora.add_bypass_lora), so a quantized weight (NVFP4,
 MXFP8, INT8) is never requantized with the LoRA merged into it; adapters on a slice of a fused
 weight (Z-Image's to_q / to_k / to_v on attention.qkv) are applied to their slice.
 """
@@ -45,11 +45,12 @@ class LoraLoaderKeyFix:
             return (model,)
         import folder_paths
 
-        from ..pipelines.lora import apply_lora
+        from ..pipelines.lora import add_lora
 
         path = folder_paths.get_full_path_or_raise("loras", lora_name)
-        model = apply_lora(model, path, strength, "Lora Loader (Key Fix)", lora_name, log_clean=True, with_metadata=True)
-        return (model,)
+        patched = model.clone()
+        add_lora(patched, path, strength, "Lora Loader (Key Fix)", lora_name, log_clean=True, with_metadata=True)
+        return (patched,)
 
 
 class QuantizedLoraLoader(LoraLoaderKeyFix):
@@ -68,10 +69,12 @@ class QuantizedLoraLoader(LoraLoaderKeyFix):
             return (model,)
         import folder_paths
 
-        from ..pipelines.lora import apply_bypass_lora
+        from ..pipelines.lora import add_bypass_lora
 
         path = folder_paths.get_full_path_or_raise("loras", lora_name)
-        return (apply_bypass_lora(model, path, strength, "Quantized Lora Loader", lora_name, log_clean=True, with_metadata=True),)
+        patched = model.clone()
+        add_bypass_lora(patched, path, strength, "Quantized Lora Loader", lora_name, log_clean=True, with_metadata=True)
+        return (patched,)
 
 
 NODE_CLASS_MAPPINGS = {
