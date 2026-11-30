@@ -6,9 +6,13 @@ longer side is `size` px, sampled, shrunk back and pasted through the region's o
   more is left as it is.
 - Sampling: the model with core's Differential Diffusion (a clone), core's inpaint conditioning of the
   crop with the region's mask, softened at its edge, as the noise mask, every ControlNet's hint cut to the
-  crop (conditioning.py: those in the conditioning, and core's model-patch ControlNets on a clone of the model
-  per region; a ControlNet it cannot cut is an error). One sampling at `denoise`; at 0 no region is detailed
-  (run): nothing is encoded, sampled, decoded or pasted, and no region is marked.
+  crop (conditioning.py: those in the conditioning, and core's model-patch ControlNets on a Differential
+  Diffusion clone of the model per region; a ControlNet it cannot cut is an error). One sampling at `denoise`;
+  at 0 no region is detailed (run): nothing is encoded, sampled, decoded or pasted, and no region is marked.
+- Every model sampled is one clone below the model connected, which ComfyUI keeps alive: ComfyUI's record of
+  a loaded model (model_management.LoadedModel) follows a freed clone to its parent only while that parent
+  lives, and an interrupt leaves the sampled clone to the garbage collector (the traceback holds the frames),
+  where a parent the detailer made dies in the same collection.
 - The paste: the decoded crop shrunk back, its colour matched to the image's in the mask's edge band
   (libs/color.match_band), Laplacian-pyramid blended under the mask softened inward (libs/blend), and
   only the pixels inside the mask taken: every other pixel keeps its exact value.
@@ -86,19 +90,22 @@ def _soft(hard):
     return gauss_reflect(hard[None, None].float(), FEATHER * min(hard.shape))[0, 0]
 
 
-def _sample(base, region, crop, model, s, image_width, image_height):
+def _sample(base, region, crop, model, sampler, s, image_width, image_height):
     """The crop `base` (3, h, w) of an image_width x image_height image sampled at crop.width x
-    crop.height with the region `region` (h, w bool) as its mask, shrunk back to (3, h, w)."""
+    crop.height with the region `region` (h, w bool) as its mask, shrunk back to (3, h, w). Sampled with
+    `sampler` (differential(model)), or, when model-patch ControlNets patch `model`, with a Differential
+    Diffusion clone of `model` holding them cut to the crop: a sibling of `sampler`, never a clone of it."""
     pixels = _resize(base[None], crop.height, crop.width).movedim(1, -1)
     enlarged = F.interpolate(region[None, None].float(), size=(crop.height, crop.width), mode="bilinear") > 0.5
     noise_mask = _soft(enlarged[0, 0])[None, None]
     done = {}
     positive = crop_conditioning(s.positive, crop, image_width, image_height, done)
     negative = crop_conditioning(s.negative, crop, image_width, image_height, done)
-    model = crop_model(model, crop, image_width, image_height)  # before the encode: a ControlNet it cannot cut raises
+    # before the encode: a ControlNet it cannot cut raises
+    cut = crop_model(model, crop, image_width, image_height, differential)
     positive, negative, latent = inpaint(positive, negative, s.vae, pixels, noise_mask)
-    latent = ksampler(model, s.seed, s.steps, s.cfg, s.sampler_name, s.scheduler, positive, negative,
-                      {"samples": latent, "noise_mask": noise_mask}, s.denoise)["samples"]
+    latent = ksampler(sampler if cut is model else cut, s.seed, s.steps, s.cfg, s.sampler_name, s.scheduler, positive,
+                      negative, {"samples": latent, "noise_mask": noise_mask}, s.denoise)["samples"]
     images = s.vae.decode(latent)
     image = images.reshape(-1, *images.shape[-3:])[:1]  # a video VAE decodes (B, T, H, W, C)
     return _resize(image[..., :3].movedim(-1, 1).float().cpu(), base.shape[-2], base.shape[-1])[0]
@@ -114,13 +121,14 @@ def paste(base, patch, hard):
     return torch.where(hard, laplacian_blend(base, patch, weight).clamp(0, 1), base)
 
 
-def detail(frame, located, model, s):
-    """Samples the region `located` (from locate) of `frame` (H, W, C float32) with `model` (made by
-    differential) and pastes it into `frame` in place."""
+def detail(frame, located, model, sampler, s):
+    """Samples the region `located` (from locate) of `frame` (H, W, C float32) and pastes it into `frame` in
+    place: `model` the model connected, `sampler` its Differential Diffusion clone (differential), as _sample
+    takes them."""
     crop, region = located
     window = frame[crop.y0:crop.y1, crop.x0:crop.x1, :3]
     base = window.permute(2, 0, 1)
-    patch = _sample(base, region, crop, model, s, frame.shape[1], frame.shape[0])
+    patch = _sample(base, region, crop, model, sampler, s, frame.shape[1], frame.shape[0])
     window.copy_(paste(base, patch, region).permute(1, 2, 0))
 
 
@@ -156,6 +164,6 @@ def run(image, masks, model, s, max_size, want_image=True):
         for i in range(b):
             frame = working_frame(image[i])
             for located in regions:
-                detail(frame, located, sampler, s)
+                detail(frame, located, model, sampler, s)
             out[i] = frame
     return out, changed

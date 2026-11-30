@@ -143,12 +143,13 @@ def _slots(model):
     return [(c, key) for c in containers for key in (list(c) if isinstance(c, dict) else range(len(c)))]
 
 
-def crop_model(model, crop, image_width, image_height):
-    """`model` itself when no model-patch ControlNet patches it; otherwise a clone of it (Differential
-    Diffusion and every other patch kept) with each one replaced by its copy cut to `crop` (_crop_patch), the
-    same copy wherever the patch is reached: in every list that holds it, behind a bound method of it, and
-    in a copy of each SATELLITES object that reaches it. The input model and its patches are left as they
-    are. A patch of an UNCUT kind is an error.
+def crop_model(model, crop, image_width, image_height, clone=None):
+    """`model` itself when no model-patch ControlNet patches it; otherwise a clone of it, `clone(model)`
+    (`model.clone()` when not given; the detailer's: a Differential Diffusion clone), every other patch kept,
+    with each one replaced by its copy cut to `crop` (_crop_patch), the same copy wherever the patch is
+    reached: in every list that holds it, behind a bound method of it, and in a copy of each SATELLITES
+    object that reaches it. The input model and its patches are left as they are. A patch of an UNCUT kind
+    is an error.
 
     Patches are found by their class name: core loads each comfy_extras module under its file path
     (nodes.py load_custom_node), so an import of comfy_extras.nodes_model_patch would make a second class
@@ -178,10 +179,10 @@ def crop_model(model, crop, image_width, image_height):
         swap(container[key])
     if not done:
         return model
-    clone = model.clone()
-    for container, key in _slots(clone):
+    out = model.clone() if clone is None else clone(model)
+    for container, key in _slots(out):
         container[key] = swap(container[key])
-    return clone
+    return out
 
 
 def inpaint(positive, negative, vae, pixels, mask):

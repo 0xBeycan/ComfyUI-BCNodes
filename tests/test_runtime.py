@@ -797,6 +797,7 @@ async def main():
     detailer_qwen21_patch()
     detailer_controlnet_kinds()
     detailer_model_patch_kinds()
+    detailer_model_record()
     lm_core()
     await lm_nodes()
     await claude_nodes()
@@ -2967,6 +2968,80 @@ def detailer_model_patch_kinds():
     except ValueError as e:
         error = str(e)
     check("Detailer SUPIR: core's SUPIRPatch on the model is an error that names it", "SUPIRPatch" in error and "cannot use" in error, error)
+
+
+def detailer_model_record():
+    """The model the Detailer samples a region with is one clone below the model connected, so ComfyUI's record of it
+    (comfy.model_management.LoadedModel) survives an interrupt. ComfyUI's executor leaves an interrupted node's frames
+    in a reference cycle, so the sampled patcher is freed by the garbage collector, and the record follows a freed
+    patcher to its parent only while that parent lives: the model connected does (ComfyUI's cache holds it), a clone
+    the Detailer made dies in the same collection, and the record is then dead (every later model load warns "memory
+    leak with model ..." and runs a full collection). Core's own ModelPatcher, LoadedModel, Differential Diffusion and
+    DiffSynth ControlNet node (a model-patch ControlNet: each crop gets a clone of its own) on CPU, no weights; the
+    sampler is a stand-in that takes the record and raises core's interrupt. A model without a model-patch ControlNet
+    samples the run's Differential Diffusion clone, one with it the crop's own. Control: a clone of the run's
+    Differential Diffusion clone, the structure the Detailer had, loses the record."""
+    import gc
+    import importlib
+
+    import comfy.model_management as mm
+    import torch
+
+    pkg = nodes.NODE_CLASS_MAPPINGS["BC_Detailer"].__module__.rsplit(".", 2)[0]
+    core = importlib.import_module(f"{pkg}.pipelines.detailer.core")
+    cond = importlib.import_module(f"{pkg}.pipelines.detailer.conditioning")
+    crop = importlib.import_module(f"{pkg}.pipelines.detailer.region").Crop(32, 16, 96, 80, 512, 512)
+
+    class VAE:
+        """Qwen-Image's VAE as the patch and the inpaint conditioning see it: 8x, a (B, 16, 1, h, w) latent."""
+
+        def encode(self, pixels):
+            return torch.zeros(pixels.shape[0], 16, 1, pixels.shape[1] // 8, pixels.shape[2] // 8)
+
+        def spacial_compression_encode(self):
+            return 8
+
+    def tracked_after_an_interrupt(sample, connected):
+        """(the model the record tracks once the sampling `sample()` runs is interrupted and its frames are freed by
+        the garbage collector, whether the model sampled was a clone of `connected`)."""
+        seen = {}
+
+        def interrupted(model, *args, **kwargs):  # libs/sampling.ksampler's place: core's sampler loads `model`
+            seen["record"], seen["below"] = mm.LoadedModel(model), model.parent is connected
+            raise mm.InterruptProcessingException()
+
+        held, core.ksampler = core.ksampler, interrupted
+        try:
+            sample()
+        except mm.InterruptProcessingException as e:
+            cycle = [e]  # the traceback and its frames in a reference cycle, as ComfyUI's executor leaves them
+            cycle.append(cycle)
+            del cycle
+        finally:
+            core.ksampler = held
+        gc.collect()
+        return seen["record"].model, seen["below"]
+
+    image, mask = torch.rand(1, 96, 128, 3), torch.zeros(1, 96, 128)
+    mask[:, 40:60, 50:70] = 1.0
+    s = core.Settings(vae=VAE(), positive=[[torch.zeros(1, 2, 4), {}]], negative=[[torch.zeros(1, 2, 4), {}]], seed=0, steps=1,
+                      cfg=1.0, sampler_name="euler", scheduler="simple", denoise=0.5, size=64, crop_size=128)
+    diffsynth = types.SimpleNamespace(model=types.SimpleNamespace(additional_in_dim=4, process_input_latent_image=lambda x: x))
+    patched = nodes.NODE_CLASS_MAPPINGS["QwenImageDiffsynthControlnet"]().diffsynth_controlnet(detailer_model(), diffsynth, VAE(),
+                                                                                                image, 0.8)[0]
+    for label, connected in (("a model without a model-patch ControlNet (the run's Differential Diffusion clone)", detailer_model()),
+                             ("a model with core's DiffSynth ControlNet (the crop's own Differential Diffusion clone)", patched)):
+        tracked, below = tracked_after_an_interrupt(lambda: core.run(image, mask, connected, s, 64), connected)
+        check(f"Detailer, {label}: one clone below the model connected; after an interrupt ComfyUI's record of it follows it "
+              "to the model connected", below and tracked is connected, f"{below} {tracked}")
+
+    def clone_of_the_runs_clone():
+        sampler = core.differential(patched)
+        core.ksampler(cond.crop_model(sampler, crop, 128, 96))
+
+    tracked, below = tracked_after_an_interrupt(clone_of_the_runs_clone, patched)
+    check("Detailer, control: a clone of the run's Differential Diffusion clone loses ComfyUI's record after an interrupt",
+          not below and tracked is None, f"{below} {tracked}")
 
 
 def lm_core():

@@ -67,12 +67,13 @@ def find_part(sam, cond, frame, face, threshold):
     return part if bool(part.any()) else None
 
 
-def _detail(frame, region, sampler, s, changed):
-    """One pass of the core on `region` (H, W bool) of `frame`, its pixels marked in `changed`; nothing
-    when its longer side is s.size px or more."""
+def _detail(frame, region, model, sampler, s, changed):
+    """One pass of the core on `region` (H, W bool) of `frame` (`model` the model connected, `sampler` its
+    Differential Diffusion clone), its pixels marked in `changed`; nothing when its longer side is s.size px
+    or more."""
     located = locate(region, s)
     if located is not None:
-        detail(frame, located, sampler, s)
+        detail(frame, located, model, sampler, s)
         mark(changed, located)
 
 
@@ -88,7 +89,8 @@ def run(image, model, model_no_lora, face_s, eye_s, sam3_model, threshold, selec
     sam, clip = load(sam3_model)
     face_cond = text_condition(clip, FACE_PROMPT)
     eyes_cond = text_condition(clip, EYES_PROMPT) if eyes_pass else None
-    main, other = differential(model), None if model_no_lora is None else differential(model_no_lora)
+    main = (model, differential(model))
+    other = None if model_no_lora is None else (model_no_lora, differential(model_no_lora))
     out = torch.empty((b, h, w, c), dtype=output_dtype(image))
     changed = torch.zeros((b, h, w), dtype=output_dtype(image))
     for i in range(b):
@@ -98,15 +100,15 @@ def run(image, model, model_no_lora, face_s, eye_s, sam3_model, threshold, selec
         order = [] if chosen is None else [(faces[chosen], main)]
         if other is not None:
             order += [(face, other) for n, face in enumerate(faces) if n != chosen]
-        for face, sampler in order:
+        for face, (connected, sampler) in order:
             _, top, _, bottom = bounds(face)
             if bottom - top < MIN_FACE_HEIGHT:
                 continue
             if face_pass and bottom - top <= max_height:
-                _detail(frame, face, sampler, face_s, changed[i])
+                _detail(frame, face, connected, sampler, face_s, changed[i])
             if eyes_pass:
                 eyes = find_part(sam, eyes_cond, frame, face, threshold)
                 if eyes is not None:
-                    _detail(frame, eyes, sampler, eye_s, changed[i])
+                    _detail(frame, eyes, connected, sampler, eye_s, changed[i])
         out[i] = frame
     return out, changed

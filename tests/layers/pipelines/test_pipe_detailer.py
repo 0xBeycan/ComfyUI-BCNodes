@@ -12,11 +12,12 @@ VAE, Differential Diffusion and node_helpers:
     error, before any encode;
   - core's model-patch ControlNets, one stand-in per kind (each with the fields core's class sets): Z-Image's
     Fun ControlNet (hint, inpaint image and mask cut with the centre cut, no encoded hint kept, one copy per
-    region on a clone of the Differential Diffusion clone), the DiffSynth ControlNet (the mask scaled as it
-    is, the encode's size dropped), Qwen-Image 2.1's Fun ControlNet (scaled as it is; its wrapper and block
-    patches pointed at the copy, two stacked), Wan's Uni3C, Anima's LLLite (its attention and MLP patches
-    pointed at the copy) and MiniMax H3's Fun ControlNet; every other setting kept, the model connected and
-    its patches untouched; a model without any sampled as it is; SUPIR's patch an error, before any encode;
+    region on a Differential Diffusion clone of the model connected, never a clone of the run's Differential
+    Diffusion clone), the DiffSynth ControlNet (the mask scaled as it is, the encode's size dropped),
+    Qwen-Image 2.1's Fun ControlNet (scaled as it is; its wrapper and block patches pointed at the copy, two
+    stacked), Wan's Uni3C, Anima's LLLite (its attention and MLP patches pointed at the copy) and MiniMax
+    H3's Fun ControlNet; every other setting kept, the model connected and its patches untouched; a model
+    without any sampled as it is; SUPIR's patch an error, before any encode;
   - core's inpaint conditioning: the pixels under the rounded mask grey in the concat latent, the mask
     as concat_mask, the latent of the pixels;
   - the paste: every pixel outside the mask keeps its exact value, a colour drift is matched away, the
@@ -545,9 +546,10 @@ def test_paste_changes_only_the_mask(det):
 
 def test_one_sampling_on_a_differential_diffusion_clone(det, sampled):
     image, mask = picture(2), square()
-    out, changed = det.core.run(image, mask, "model", settings(det), 64)
+    model = FakeModel()
+    out, changed = det.core.run(image, mask, model, settings(det), 64)
     assert [(c["denoise"], c["seed"]) for c in sampled] == [(0.5, 7)]  # one call: no second pass
-    assert sampled[0]["model"].tag == ("dd", "model", 1.0)
+    assert sampled[0]["model"].tag == ("dd", model, 1.0)
     assert (sampled[0]["steps"], sampled[0]["cfg"], sampled[0]["sampler_name"], sampled[0]["scheduler"]) == (3, 2.5, "euler", "simple")
     noise_mask = sampled[0]["noise_mask"]
     assert noise_mask.shape == (1, 1, 128, 128)
@@ -575,7 +577,7 @@ def test_denoise_zero_leaves_every_region_as_it_is(det, sampled, monkeypatch):
     masks = torch.cat([square(top=4, left=4, size=8), square(top=40, left=40, size=8)])
     for dtype in (torch.float32, torch.float16):
         image = picture(2).repeat(2, 1, 1, 1).to(dtype)
-        out, changed = det.core.run(image, masks.to(dtype), "model", settings(det, vae=UnusedVAE(), denoise=0.0), 64)
+        out, changed = det.core.run(image, masks.to(dtype), FakeModel(), settings(det, vae=UnusedVAE(), denoise=0.0), 64)
         # no encode, sampling, decode or paste: every pixel keeps its exact value, and no region is marked
         assert sampled == [] and out.dtype == dtype and torch.equal(out, image)
         assert changed.dtype == dtype and changed.shape == (2, 64, 64) and not bool(changed.any())
@@ -583,7 +585,7 @@ def test_denoise_zero_leaves_every_region_as_it_is(det, sampled, monkeypatch):
 
 def test_only_masked_pixels_change(det, sampled):
     image, mask = picture(3), square()
-    out, changed = det.core.run(image, mask, "model", settings(det), 64)
+    out, changed = det.core.run(image, mask, FakeModel(), settings(det), 64)
     inside = mask[0] > 0.5
     assert torch.equal(out[0][~inside], image[0][~inside])
     assert not torch.allclose(out[0][inside], image[0][inside], atol=1e-3)
@@ -592,7 +594,7 @@ def test_only_masked_pixels_change(det, sampled):
 
 def test_controlnet_hint_reaches_the_sampler_cut(det, sampled):
     control = FakeControl(hint(64, 64))
-    det.core.run(picture(2), square(), "model", settings(det, positive=[[torch.zeros(1), {"control": control}]]), 64)
+    det.core.run(picture(2), square(), FakeModel(), settings(det, positive=[[torch.zeros(1), {"control": control}]]), 64)
     # Crop(19, 15, 39, 35): box (24, 20, 34, 30) times 2 around its centre
     cut = sampled[0]["positive"][0][1]["control"]
     assert torch.equal(cut.cond_hint_original, hint(64, 64)[..., 15:35, 19:39])
@@ -605,21 +607,24 @@ def zimage_model(patch, other=None):
     return FakeModel({"noise_refiner": [patch], "double_block": [patch] + ([] if other is None else [other])})
 
 
-def test_zimage_patch_cut_on_a_clone(det, sampled):
+def test_zimage_patch_cut_on_a_clone(det, sampled, monkeypatch):
     patch, other = ZImageControlPatch(hwc(64, 64), inpaint_image=hwc(64, 64), mask=hint(64, 64)[:, :1, None]), types.SimpleNamespace()
     image, inpaint_image, mask, encoded = patch.image, patch.inpaint_image, patch.mask, patch.encoded_image
     model = zimage_model(patch, other)
+    made, differential = [], det.core.differential  # every DD clone, in order: the run's, then the region's
+    monkeypatch.setattr(det.core, "differential", lambda m: made.append(differential(m)) or made[-1])
     det.core.run(picture(2), square(), model, settings(det), 64)
     m = sampled[0]["model"]
-    assert len(sampled) == 1 and m.parent.tag == ("dd", model, 1.0)  # a clone of the DD clone
+    # the region's own DD clone of the model connected, one clone below it: never a clone of the run's DD clone
+    assert len(sampled) == 1 and len(made) == 2 and m is made[1] and m.tag == ("dd", model, 1.0) and m.parent is model
     patches = m.model_options["transformer_options"]["patches"]
     cut = patches["noise_refiner"][0]
     assert cut is not patch and patches["double_block"][0] is cut and patches["double_block"][1] is other
     # Crop(19, 15, 39, 35), as for the ControlNet's hint above
     assert torch.equal(cut.image, hwc(64, 64)[:, 15:35, 19:39]) and torch.equal(cut.inpaint_image, hwc(64, 64)[:, 15:35, 19:39])
     assert torch.equal(cut.mask, hint(64, 64)[:, :1, None, 15:35, 19:39]) and cut.encoded_image is None
-    # the model connected and the DD clone keep the patch, and the patch keeps its hint and its encode
-    for kept in (model, m.parent):
+    # the model connected and the run's DD clone keep the patch, and the patch keeps its hint and its encode
+    for kept in (model, made[0]):
         lists = kept.model_options["transformer_options"]["patches"]
         assert lists["noise_refiner"] == [patch] and lists["double_block"][0] is patch and lists["double_block"][1] is other
     assert patch.image is image and patch.inpaint_image is inpaint_image and patch.mask is mask and patch.encoded_image is encoded
@@ -650,7 +655,7 @@ def test_a_model_without_the_zimage_patch_is_sampled_as_it_is(det, sampled):
 @pytest.mark.parametrize("where", ["conditioning", "model"])
 def test_a_controlnet_it_cannot_cut_stops_the_run_before_any_encode(det, sampled, where):
     positive = [[torch.zeros(1), {"control": OtherControl(hint(64, 64))}]] if where == "conditioning" else None
-    model = FakeModel({"middle_block_after_patch": [SUPIR.middle_after]}) if where == "model" else "model"
+    model = FakeModel({"middle_block_after_patch": [SUPIR.middle_after]}) if where == "model" else FakeModel()
     with pytest.raises(ValueError, match="OtherControl" if where == "conditioning" else "SUPIRPatch"):
         det.core.run(picture(2), square(), model, settings(det, vae=UnusedVAE(), positive=positive), 64)
     assert sampled == []
@@ -659,7 +664,7 @@ def test_a_controlnet_it_cannot_cut_stops_the_run_before_any_encode(det, sampled
 def test_regions_in_batch_order_and_skipped_when_too_large(det, sampled):
     image = picture(4)
     masks = torch.cat([square(top=4, left=4, size=8), square(top=40, left=40, size=8), torch.ones(1, 64, 64)])
-    out, changed = det.core.run(image, masks, "model", settings(det), 64)
+    out, changed = det.core.run(image, masks, FakeModel(), settings(det), 64)
     assert len(sampled) == 2  # one call per region; the whole-image mask is 64 px, the size: left as it is
     assert torch.equal(changed[0], (masks[0] + masks[1]).clamp(0, 1))
     assert torch.equal(out[0][changed[0] == 0], image[0][changed[0] == 0])
@@ -667,25 +672,25 @@ def test_regions_in_batch_order_and_skipped_when_too_large(det, sampled):
 
 def test_region_over_max_size_left_as_it_is(det, sampled):
     masks = torch.cat([square(top=4, left=4, size=8), square(top=40, left=40, size=10)])
-    out, changed = det.core.run(picture(4), masks, "model", settings(det), 9)  # the 10 px region just over max_size: skipped
+    out, changed = det.core.run(picture(4), masks, FakeModel(), settings(det), 9)  # the 10 px region just over max_size: skipped
     assert len(sampled) == 1 and torch.equal(changed[0], masks[0])
     sampled.clear()
-    out, changed = det.core.run(picture(4), masks, "model", settings(det), 10)  # at exactly max_size: detailed
+    out, changed = det.core.run(picture(4), masks, FakeModel(), settings(det), 10)  # at exactly max_size: detailed
     assert len(sampled) == 2 and torch.equal(changed[0], (masks[0] + masks[1]).clamp(0, 1))
 
 
 def test_image_unlinked_samples_nothing(det, sampled):
     image, mask = picture(5).repeat(2, 1, 1, 1), square()
-    full_out, full_changed = det.core.run(image, mask, "model", settings(det), 64)
+    full_out, full_changed = det.core.run(image, mask, FakeModel(), settings(det), 64)
     sampled.clear()
-    out, changed = det.core.run(image, mask, "model", settings(det), 64, want_image=False)
+    out, changed = det.core.run(image, mask, FakeModel(), settings(det), 64, want_image=False)
     assert sampled == [] and out.shape == (0, 64, 64, 3) and torch.equal(changed, full_changed)
     assert full_out.shape == (2, 64, 64, 3) and torch.equal(full_changed[1], mask[0])
 
 
 def test_half_precision_in_and_out(det, sampled):
     image = picture(6).half()
-    out, changed = det.core.run(image, square().half(), "model", settings(det), 64)
+    out, changed = det.core.run(image, square().half(), FakeModel(), settings(det), 64)
     assert out.dtype == torch.float16 and changed.dtype == torch.float16
     inside = square()[0] > 0.5
     assert torch.equal(out[0][~inside], image[0][~inside])

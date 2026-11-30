@@ -61,7 +61,8 @@ class World:
         make = self.parts.get(cond)
         return (make(image.shape[1], image.shape[2]) if make else torch.zeros(0, image.shape[1], image.shape[2])), None
 
-    def detail(self, frame, located, sampler, s):
+    def detail(self, frame, located, model, sampler, s):
+        assert sampler == ("dd", model)  # the model connected and its Differential Diffusion clone
         crop, region = located
         rows, cols = torch.where(region)
         self.calls.append(("detail", sampler, (crop.x0 + int(cols.min()), crop.y0 + int(rows.min()),

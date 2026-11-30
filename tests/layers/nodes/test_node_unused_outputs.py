@@ -419,7 +419,7 @@ DETAILER_WIDGETS = dict(model=None, vae=None, positive=[], negative=[], seed=0, 
 def test_detailer_samples_only_when_the_image_is_linked(bcnodes, common, monkeypatch, linked):
     cls, core = bcnodes["detailer"].Detailer, bcnodes["pipelines.detailer.core"]
 
-    def detail(frame, located, model, s):  # a stand-in pass: paints the region
+    def detail(frame, located, model, sampler, s):  # a stand-in pass: paints the region
         crop, region = located
         frame[crop.y0:crop.y1, crop.x0:crop.x1][region] = 0.5
 
