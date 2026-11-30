@@ -17,7 +17,8 @@ VAE, Differential Diffusion and node_helpers:
     Qwen-Image 2.1's Fun ControlNet (scaled as it is; its wrapper and block patches pointed at the copy, two
     stacked), Wan's Uni3C, Anima's LLLite (its attention and MLP patches pointed at the copy) and MiniMax
     H3's Fun ControlNet; every other setting kept, the model connected and its patches untouched; a model
-    without any sampled as it is; SUPIR's patch an error, before any encode;
+    without any sampled as it is; SUPIR's patch an error, before any encode; a copy freed with its clone (no
+    reference cycle keeps it);
   - core's inpaint conditioning: the pixels under the rounded mask grey in the concat latent, the mask
     as concat_mask, the latent of the pixels;
   - the paste: every pixel outside the mask keeps its exact value, a colour drift is matched away, the
@@ -30,8 +31,10 @@ VAE, Differential Diffusion and node_helpers:
     the image bit-identical in float32 and float16, the mask output empty.
 """
 
+import gc
 import sys
 import types
+import weakref
 
 import pytest
 import torch
@@ -472,6 +475,19 @@ SUPIR = SUPIRPatch()
 def test_supir_patch_is_an_error(det, patches):
     with pytest.raises(ValueError, match="SUPIRPatch, which the Detailer cannot use: it holds the latent of the whole image"):
         det.cond.crop_model(FakeModel(dict(patches)), det.region.Crop(10, 20, 30, 40, 128, 128), 100, 100)
+
+
+def test_the_cut_copy_goes_with_the_clone(det):
+    """No reference cycle keeps a cut copy: once the clone crop_model made is dropped, its copy (and what core computes
+    into it while sampling) is freed at once, not at Python's next collection."""
+    out = det.cond.crop_model(zimage_model(ZImageControlPatch(hwc(64, 64))), det.region.Crop(10, 20, 30, 40, 128, 128), 64, 64)
+    cut = weakref.ref(out.model_options["transformer_options"]["patches"]["double_block"][0])
+    gc.disable()
+    try:
+        del out
+        assert cut() is None
+    finally:
+        gc.enable()
 
 
 def test_control_chain_cut_once_for_positive_and_negative(det):

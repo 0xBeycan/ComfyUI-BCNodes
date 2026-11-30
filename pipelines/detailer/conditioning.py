@@ -143,6 +143,34 @@ def _slots(model):
     return [(c, key) for c in containers for key in (list(c) if isinstance(c, dict) else range(len(c)))]
 
 
+def _swap(entry, crop, image_width, image_height, done):
+    """`entry` (what a patch slot holds) with a PATCHES kind replaced by its copy cut to `crop` (_crop_patch),
+    a SATELLITES object by a copy reaching those copies, a tuple entry by entry; anything else as it is.
+    `done` maps id(object) -> its copy, so a patch reached from several places gets one copy. A patch of an
+    UNCUT kind is an error. A module function, not one nested in crop_model: a nested function that calls
+    itself holds its own cell, a reference cycle that kept `done`, the copies and what core computes into
+    them while sampling alive until Python's collector ran."""
+    owner = getattr(entry, "__self__", None)  # core registers some patches as their bound methods
+    target = entry if owner is None else owner
+    name = type(target).__name__
+    if name in UNCUT:
+        raise ValueError(f"Detailer: the model has core's {name}, which the Detailer cannot use: {UNCUT[name]}, and "
+                         "each crop is sampled at a size of its own. Connect a model without it.")
+    if name not in PATCHES and name not in SATELLITES:
+        if isinstance(entry, tuple):  # (block class, patch) pairs
+            return tuple(_swap(e, crop, image_width, image_height, done) for e in entry)
+        return entry
+    if id(target) not in done:
+        if name in PATCHES:
+            done[id(target)] = _crop_patch(target, crop, image_width, image_height)
+        else:
+            c = done[id(target)] = copy.copy(target)
+            for field in SATELLITES[name]:
+                setattr(c, field, _swap(getattr(target, field), crop, image_width, image_height, done))
+    c = done[id(target)]
+    return c if owner is None else getattr(c, entry.__name__)
+
+
 def crop_model(model, crop, image_width, image_height, clone=None):
     """`model` itself when no model-patch ControlNet patches it; otherwise a clone of it, `clone(model)`
     (`model.clone()` when not given; the detailer's: a Differential Diffusion clone), every other patch kept,
@@ -155,33 +183,13 @@ def crop_model(model, crop, image_width, image_height, clone=None):
     (nodes.py load_custom_node), so an import of comfy_extras.nodes_model_patch would make a second class
     no patch is an instance of."""
     done = {}  # id(object) -> its copy (by id: another pack's patch may be unhashable)
-
-    def swap(entry):
-        owner = getattr(entry, "__self__", None)  # core registers some patches as their bound methods
-        target = entry if owner is None else owner
-        name = type(target).__name__
-        if name in UNCUT:
-            raise ValueError(f"Detailer: the model has core's {name}, which the Detailer cannot use: {UNCUT[name]}, and "
-                             "each crop is sampled at a size of its own. Connect a model without it.")
-        if name not in PATCHES and name not in SATELLITES:
-            return tuple(swap(e) for e in entry) if isinstance(entry, tuple) else entry  # (block class, patch) pairs
-        if id(target) not in done:
-            if name in PATCHES:
-                done[id(target)] = _crop_patch(target, crop, image_width, image_height)
-            else:
-                c = done[id(target)] = copy.copy(target)
-                for field in SATELLITES[name]:
-                    setattr(c, field, swap(getattr(target, field)))
-        c = done[id(target)]
-        return c if owner is None else getattr(c, entry.__name__)
-
     for container, key in _slots(model):
-        swap(container[key])
+        _swap(container[key], crop, image_width, image_height, done)
     if not done:
         return model
     out = model.clone() if clone is None else clone(model)
     for container, key in _slots(out):
-        container[key] = swap(container[key])
+        container[key] = _swap(container[key], crop, image_width, image_height, done)
     return out
 
 
