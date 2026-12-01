@@ -21,8 +21,9 @@ import { api } from "../../../scripts/api.js";
 // images the node shows scaled down. The loupe (a magnifier, on until pressed
 // again) shows, while the pointer is over the picture, a square beside the
 // pointer with the source pixels around it at 1:1: one source pixel per device
-// pixel (half a CSS pixel on a Retina screen, two per CSS pixel), never
-// smoothed; A left of the pointer's pixel, B from it on. It is a page element
+// pixel (half a CSS pixel on a Retina screen, two per CSS pixel), unsmoothed
+// (a side of another size, scaled with it, smoothed); A left of the pointer's pixel,
+// B from it on. It is a page element
 // of its own (Loupe below), so neither the graph's zoom nor the resolution of
 // the canvas the node is drawn on changes it. The fullscreen button opens the
 // viewer (Viewer below): the pair over the whole window, zoomed and panned
@@ -124,16 +125,32 @@ function refOf(pair) {
 	return pair[refKey(pair.a?.src, pair.b?.src)];
 }
 
-// Draws one side. With `ratio` (device pixels per unit of ctx) the image is
-// drawn without smoothing where it shows at 1:1 or larger, else with
-// high-quality smoothing; without, ctx's smoothing is kept.
-function drawSide(ctx, side, ratio) {
+// Whether `side` of `pair` shows at 1:1 with the side shown at 1:1: that side
+// itself, or one of its size (fitted the same way). Only a side of another
+// size is scaled with it.
+function exactSide(pair, side) {
+	const ref = refOf(pair).src;
+	return side.src.w === ref.w && side.src.h === ref.h;
+}
+
+// Draws one side. A side shown at 1:1 (`exact`, see exactSide), with `ratio`
+// (device pixels per unit of ctx), is drawn without smoothing where it shows at
+// 1:1 or larger, else with high-quality smoothing; without `ratio`, ctx's
+// smoothing is kept. A side of another size, scaled with it, is always drawn
+// with high-quality smoothing: as a plain upscale shows it, never as blocks of
+// its pixels.
+function drawSide(ctx, side, ratio, exact = true) {
 	const { src, rect } = side;
-	if (ratio) {
+	ctx.save();
+	if (!exact) {
+		ctx.imageSmoothingEnabled = true;
+		ctx.imageSmoothingQuality = "high";
+	} else if (ratio) {
 		ctx.imageSmoothingEnabled = (rect[2] * ratio) / src.w < 1 - 1e-6;
 		ctx.imageSmoothingQuality = "high";
 	}
 	ctx.drawImage(src.el, 0, 0, src.w, src.h, ...rect);
+	ctx.restore();
 }
 
 // B fills its rect; with `splitX`, A is drawn from the area's left edge up to
@@ -145,14 +162,14 @@ function drawPair(ctx, { a, b }, [bx, by, bw, bh], splitX, ratio) {
 		drawTag(ctx, a ? "A" : "B", bx + bw - 8, by + 8, "right");
 		return;
 	}
-	drawSide(ctx, b, ratio);
+	drawSide(ctx, b, ratio, exactSide({ a, b }, b));
 	if (splitX == null) return;
 	const x = Math.min(Math.max(splitX, bx), bx + bw);
 	ctx.save();
 	ctx.beginPath();
 	ctx.rect(bx, by, x - bx, bh);
 	ctx.clip();
-	drawSide(ctx, a, ratio);
+	drawSide(ctx, a, ratio, exactSide({ a, b }, a));
 	ctx.restore();
 	ctx.fillStyle = "rgba(255,255,255,.9)";
 	ctx.fillRect(x - 1, by, 2, bh);
@@ -614,10 +631,10 @@ class Loupe {
 const loupe = new Loupe();
 
 // The loupe's pixels: the n x n pixels of `pair` from (x0, y0), one per pixel
-// of `ctx` (device pixels, `ratio` to a CSS pixel). The side shown at 1:1 is
-// copied as it is; the other is scaled with it, unsmoothed. With both sides,
-// A to the left of the pointer's pixel and B from it on, with the tags and a
-// notch at the split's ends.
+// of `ctx` (device pixels, `ratio` to a CSS pixel). The side shown at 1:1, and
+// one of its size, is copied as it is; one of another size is scaled with it,
+// smoothed. With both sides, A to the left of the pointer's pixel and B from
+// it on, with the tags and a notch at the split's ends.
 function drawLoupe(ctx, pair, x0, y0, n, ratio) {
 	const local = (s) => s && { src: s.src, rect: [s.rect[0] - x0, s.rect[1] - y0, s.rect[2], s.rect[3]] };
 	const a = local(pair.a);
@@ -629,7 +646,7 @@ function drawLoupe(ctx, pair, x0, y0, n, ratio) {
 		ctx.beginPath();
 		ctx.rect(x, 0, w, n);
 		ctx.clip();
-		drawSide(ctx, side);
+		drawSide(ctx, side, undefined, exactSide({ a, b }, side));
 		ctx.restore();
 	}
 	const size = n / ratio;
@@ -665,9 +682,9 @@ function drawLoupe(ctx, pair, x0, y0, n, ratio) {
 // the side shown at 1:1 per device pixel. At or above 1:1 that side lies on
 // whole device pixels and is drawn without smoothing, so at 1:1 the canvas
 // holds its pixels exactly; below, with high-quality smoothing. The other
-// side is scaled with it: unsmoothed where it is drawn magnified, smoothed
-// where reduced. Keys: 1 = 1:1, 0 = fit, M = loupe, Left / Right = the
-// previous / next pair (the selector's pick, when a side has more than one
+// side, of the same size, is drawn the same way; of another size, it is scaled
+// with it, always with high-quality smoothing. Keys: 1 = 1:1, 0 = fit, M =
+// loupe, Left / Right = the previous / next pair (the selector's pick, when a side has more than one
 // image), Esc = close. No key reaches the graph while it is open, and neither
 // does a paste, a copy or a cut; Tab and ComfyUI's own Ctrl / Cmd and Alt
 // shortcuts (APP_SHORTCUTS) are kept from the browser, as ComfyUI keeps them,
