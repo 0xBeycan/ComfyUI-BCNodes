@@ -1,6 +1,6 @@
-"""The SeedVR2 VAE: its latent channels, the working set per tile pixel, the check that
-a VAE is the SeedVR2 one, the tiling a tile_size runs (0, auto: the one computing the least that fits
-the card), and the VRAM room made before it runs."""
+"""The SeedVR2 VAE: its latent channels, its working set (core's figures), the check that a VAE is the
+SeedVR2 one, the tiling a tile_size runs (0, auto: the one computing the least that fits the card), where
+the causal caches stay, and the VRAM room made before it runs."""
 
 import logging
 
@@ -9,46 +9,57 @@ import torch
 from .tiling import spans
 
 LATENT_CHANNELS = 16
-# Working set of the SeedVR2 VAE in bytes, independent of the frame count: a fixed part plus a part
-# per pixel of the largest spatial tile. It is the free VRAM, as the driver reports it, that the VAE
-# needs, which is what make_room_for_vae compares it with. Measured on an RTX PRO 4500 (32 GB) under
-# ComfyUI's own setup (cudaMallocAsync, DynamicVRAM on), 81 frames of 1088x1920, overlap 256, one
-# encode or decode per process:
-#   - the VRAM growth with nothing else loaded runs well above torch's own peak, because the async
-#     pool keeps the blocks it freed (decoder, 1024 tile: 17.9 GiB allocated, 25 to 28.4 GiB on the
-#     driver). Encoder, tile 512 / 768 / 1024 / 1280 / 1536 / 2048: 7.9 / 13.7 / 14.0 / 18.6 / 25.9 /
-#     27.7 GiB; decoder, tile 512 / 768 / 1024: 10.5 / 18.1 / 28.4 GiB (1280 and up do not fit 32 GB);
-#   - with the rest of the card held, the free VRAM at which the op ran to the end: decoder 512: fails
-#     at 11 GiB, runs at 13; 768: fails at 16, runs at 20; 1024: fails at 29, runs at 31 (the whole
-#     card); encoder 512: fails at 5, runs at 7; 1024: runs at 21 (failed once at 19).
-# The decoder's figure is the line through its 512 and 768 points that ran (13 and 20 GiB), which gives
-# 29.8 GiB at 1024, between the 29 that failed and the 31 that ran. The encoder's is the line through
-# 5% over its 768 growth and the 21 GiB that ran at 1024; it lies above every other measured point. An
-# under-estimate kills the run, an over-estimate costs a DiT reload. The old figures (17,000 and
-# 16,300 bytes per pixel, no fixed part, the decoder never measured) put the decoder's 1024 tile at
-# 16.6 GiB, and a 32 GB card with the DiT resident ran out of memory with 20.7 GiB free.
-#
-# Checked on an RTX 5090 (device limit 31.36 GiB, 30.7 GiB free with every model unloaded), 1088x1920,
-# overlap 256, with the Process Monitor off (on, it kept the running node's frames alive and inflated every
-# figure, the ones above likely included). Encoder: a 1088 x 1568 tile, estimate 30.5 GiB, driver peak
-# 22.77 on 901 frames (allocated 16.81, reserved 21.59); the whole frame, estimate 36.0, driver peak 27.89
-# (19.54 / 26.72), and a standalone run allocated the same 19.56 GiB at its peak slice on 81 and on 901
-# frames. Decoder: 1024 tile, estimate 29.8, driver peak 25.72 on 901 frames (17.90 / 24.50); 1088 x
-# 1568, estimate 43.9, out of memory (24.04 allocated + 2.03 asked); the whole frame, estimate 52.0, out
-# of memory. Both estimates stay: each is over every peak that ran and the decoder's above its failures.
-# The decoder's is 1.2x its driver peak at 1024; the encoder's is 1.34x to 1.40x (1.2x would be about
-# 0.62 GB fixed + 16,300 bytes per pixel), left as it is until the bigger cards are measured with the
-# monitor off.
-ENCODER_FIXED_BYTES = 6_360_000_000
-ENCODER_BYTES_PER_PIXEL = 15_440
-DECODER_FIXED_BYTES = 7_950_000_000
-DECODER_BYTES_PER_PIXEL = 22_940
-# What the driver never hands out with no model loaded (the CUDA context, the libraries' handles): the 5090
-# above had 30.7 of its 31.36 GiB free with every model unloaded. tile_size 0 (auto) fits the working set
+# What the driver never hands out with no model loaded (the CUDA context, the libraries' handles): an RTX
+# 5090 had 30.7 of its 31.36 GiB free with every model unloaded. tile_size 0 (auto) fits the working set
 # into the card's total less this.
 CONTEXT_BYTES = 768 * 2 ** 20
 TILE_STEP = 32  # the tile_size widget's step; an auto tile's sides are values it could hold
 MIN_TILE = 64  # the tile_size widget's smallest tile
+
+
+def working_set(kind, dtype):
+    """(fixed, per_pixel): the bytes a SeedVR2 VAE pass ("encode" or "decode") in `dtype` needs, a fixed part plus
+    a part per pixel of its largest frame tile, with the causal caches in host memory. These are core's own
+    figures (comfy/ldm/seedvr/constants.py, fitted on an RTX 5090 under cudaMallocAsync for the fp16 channels-last
+    path, times core's eager factor for another dtype), the ones core's VAE Encode / Decode size with. The figures
+    this pack had measured on core 0.37's VAE were 5-6x what 0.44's VAE uses: a 1088x1920 frame was cut into 2 and
+    3 tiles that ran at 4.2-4.6 GiB."""
+    from comfy.ldm.seedvr import constants
+    from comfy.ldm.seedvr.vae import _eager_factor
+
+    if kind == "encode":
+        fixed, per_pixel, eager = (constants.SEEDVR2_ENCODE_FIXED_BYTES, constants.SEEDVR2_ENCODE_BYTES_PER_PIXEL,
+                                   constants.SEEDVR2_EAGER_ENCODE_FACTOR)
+    else:
+        fixed, per_pixel, eager = (constants.SEEDVR2_DECODE_FIXED_BYTES, constants.SEEDVR2_DECODE_BYTES_PER_FRAME_PIXEL,
+                                   constants.SEEDVR2_EAGER_DECODE_FACTOR)
+    factor = _eager_factor(dtype, eager)
+    return int(fixed * factor), int(per_pixel * factor)
+
+
+def vram_budget(device):
+    """The card's total less CONTEXT_BYTES: what a VAE pass may take once make_room_for_vae has unloaded the rest."""
+    import comfy.model_management as mm
+
+    return mm.get_total_memory(device) - CONTEXT_BYTES
+
+
+def cache_placement(fixed, per_pixel, tile_pixels, dtype, device, label):
+    """(the VRAM to make room for, whether the causal caches stay on the GPU) for a pass over tiles of `tile_pixels`.
+
+    Core 0.44 parks the caches in pinned host memory whenever it can pin them (vae.py _offload_caches_for), and every
+    slice then copies them over PCIe: at 1088x1920 on an RTX 5090 the decode ran 0.54 s per frame against 0.34 with
+    the caches on the GPU (the encode 0.24 against 0.15), the output identical, for about 8 GiB more VRAM. They stay
+    on the GPU when the working set with them (core's cache bytes per pixel on top) fits vram_budget, on the fp16
+    path that figure is fitted on; otherwise core's choice stands."""
+    from comfy.ldm.seedvr.constants import SEEDVR2_CACHE_BYTES_PER_FRAME_PIXEL
+
+    budget = vram_budget(device)
+    with_caches = fixed + (per_pixel + SEEDVR2_CACHE_BYTES_PER_FRAME_PIXEL) * tile_pixels
+    on_gpu = dtype == torch.float16 and with_caches <= budget
+    logging.info("%s: causal caches %s (%.1f GiB with them on the GPU, %.1f GiB budget)", label,
+                 "on the GPU" if on_gpu else "where core puts them", with_caches / 2 ** 30, budget / 2 ** 30)
+    return (with_caches if on_gpu else fixed + per_pixel * tile_pixels), on_gpu
 
 
 def vae_model(vae):
@@ -83,12 +94,10 @@ def tile_for(tile_size, height, width, overlap, axis, cell, fixed, per_pixel, de
     largest tile's pixels, inside the card's total less CONTEXT_BYTES; then the fewest tiles, then the
     smallest working set. The overlap stays the one given: a side that does not cover the frame is at least
     twice it. Without such a tiling, the largest square tile that fits, as a typed one would run."""
-    import comfy.model_management as mm
-
     if tile_size != 0:
         square = axis(tile_size, overlap)
         return square, square
-    budget = mm.get_total_memory(device) - CONTEXT_BYTES
+    budget = vram_budget(device)
 
     def sides(length):
         """Per tile count along an axis of `length` pixels, the smallest side with that count:

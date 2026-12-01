@@ -16,7 +16,7 @@ a time) and the scaling run on it in place.
 import torch
 
 from ...models.seedvr2.tiling import encode_axis, tile_plan, tile_weight
-from ...models.seedvr2.vae import ENCODER_BYTES_PER_PIXEL, ENCODER_FIXED_BYTES, LATENT_CHANNELS, make_room_for_vae, tile_for, vae_model
+from ...models.seedvr2.vae import LATENT_CHANNELS, cache_placement, make_room_for_vae, tile_for, vae_model, working_set
 from . import FRAMES_PER_CHUNK, TRIM_EVERY, require_image_batch
 from .progress import Progress
 
@@ -32,11 +32,13 @@ def encode(pixels, vae, tile_size, overlap):
     n, height, width = pixels.shape[0], pixels.shape[1], pixels.shape[2]
     target_t, target_h, target_w = (n + 3) // 4, (height + 7) // 8, (width + 7) // 8  # vae.py tiled_vae encode targets
     # (rows, overlap) and (columns, overlap) in pixels: a typed tile_size as vae.py encode_tiled cuts its overlap
-    (tile_h, ov_h), (tile_w, ov_w) = tile_for(tile_size, height, width, overlap, encode_axis, 1, ENCODER_FIXED_BYTES,
-                                              ENCODER_BYTES_PER_PIXEL, vae.device, "SeedVR2 VAE Encode")
+    fixed, per_pixel = working_set("encode", vae.vae_dtype)
+    (tile_h, ov_h), (tile_w, ov_w) = tile_for(tile_size, height, width, overlap, encode_axis, 1, fixed, per_pixel,
+                                              vae.device, "SeedVR2 VAE Encode")
     single_tile = height <= tile_h and width <= tile_w
-    working_set = ENCODER_FIXED_BYTES + ENCODER_BYTES_PER_PIXEL * min(height, tile_h) * min(width, tile_w)
-    make_room_for_vae(vae, working_set)
+    needed, caches_on_gpu = cache_placement(fixed, per_pixel, min(height, tile_h) * min(width, tile_w), vae.vae_dtype,
+                                            vae.device, "SeedVR2 VAE Encode")
+    make_room_for_vae(vae, needed)
     device = vae.device
 
     def gpu_slice(start, end, y0=0, y1=height, x0=0, x1=width):
@@ -60,8 +62,10 @@ def encode(pixels, vae, tile_size, overlap):
 
     def encode_tile(y0, y1, x0, x1, sink, progress):
         """The slice loop of slicing_encode over one spatial tile; every latent slice goes to `sink` at once.
-        A sliced tile's causal cache is core's, made for the tile's area and freed as slicing_encode does."""
-        memory_cache = CausalMemoryCache(offload=_offload_caches_for((y1 - y0) * (x1 - x0))) if sliced else None
+        A sliced tile's causal cache is core's, on the GPU when cache_placement says so, else where core puts it
+        for the tile's area, and freed as slicing_encode does."""
+        offload = not caches_on_gpu and _offload_caches_for((y1 - y0) * (x1 - x0))
+        memory_cache = CausalMemoryCache(offload=offload) if sliced else None
         try:
             for i, (start, end) in enumerate(slices):
                 if not sliced:

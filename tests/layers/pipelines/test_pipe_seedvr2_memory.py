@@ -203,7 +203,7 @@ def test_encode_auto_rectangle_equals_the_whole_clip_way(stubbed, monkeypatch):
     """A 48x160 frame, overlap 16, on a card that holds a 48 x 96 tile and not the frame: auto runs one full-height
     row of two 96-wide tiles (64 covers the 48 rows), the tiling tiled_vae gives for tile_size (64, 96)."""
     vae = stubbed["models.seedvr2.vae"]
-    card_for(monkeypatch, stubbed, vae.ENCODER_FIXED_BYTES, vae.ENCODER_BYTES_PER_PIXEL, 48 * 96)
+    card_for(monkeypatch, stubbed, *vae.working_set("encode", VAE.vae_dtype), 48 * 96)
     pixels = _pixels(13, 48, 160)
     z = stubbed["pipelines.seedvr2.encode"].encode(pixels, VAE(), 0, 16)[0]["samples"]
     assert torch.equal(z, _encode_whole_clip(stubbed, pixels, (64, 96), (16, 16)))
@@ -269,7 +269,7 @@ def test_decode_auto_rectangle_equals_the_whole_clip_way(stubbed, monkeypatch):
     runs one full-height row of two 128-wide tiles, the tiling tiled_vae(encode=False) gives for (96, 128)
     pixels: (12, 16) cells overlapping by 2."""
     vae = stubbed["models.seedvr2.vae"]
-    card_for(monkeypatch, stubbed, vae.DECODER_FIXED_BYTES, vae.DECODER_BYTES_PER_PIXEL, 96 * 128)
+    card_for(monkeypatch, stubbed, *vae.working_set("decode", VAE.vae_dtype), 96 * 128)
     z = _latent(5, 12, 24)
     out = stubbed["pipelines.seedvr2.decode"].decode({"samples": z}, VAE(), 0, 16)[0]
     assert out.shape == (17, 96, 192, 3)
@@ -309,3 +309,20 @@ def test_decode_leaves_the_latent_untouched(stubbed, tile):
     given = z.clone()
     stubbed["pipelines.seedvr2.decode"].decode({"samples": z}, vae, tile, 16)
     assert torch.equal(z, given)
+
+
+def test_the_causal_caches_stay_on_the_gpu_when_they_fit(stubbed, monkeypatch):
+    """Core would park them in host memory (its _offload_caches_for says so here): on a card that holds the
+    working set with them they are made on the GPU; on one that holds it only without them, core's choice stands."""
+    import sys
+
+    vae_mod = sys.modules["comfy.ldm.seedvr.vae"]
+    monkeypatch.setattr(vae_mod, "_offload_caches_for", lambda frame_pixels: True)
+    made = vae_mod.CausalMemoryCache.made
+    made.clear()
+    stubbed["pipelines.seedvr2.decode"].decode({"samples": _latent(5, 12, 24)}, VAE(), 0, 16)
+    assert made and not any(cache.offload for cache in made)
+    made.clear()
+    card_for(monkeypatch, stubbed, *stubbed["models.seedvr2.vae"].working_set("decode", VAE.vae_dtype), 96 * 192)
+    stubbed["pipelines.seedvr2.decode"].decode({"samples": _latent(5, 12, 24)}, VAE(), 0, 16)
+    assert made and all(cache.offload for cache in made)

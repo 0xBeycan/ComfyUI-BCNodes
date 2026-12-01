@@ -1,19 +1,23 @@
-"""The VRAM the SeedVR2 VAE flows ask make_room_for_vae for, on a stand-in VAE (the flow stops there):
+"""The VRAM the SeedVR2 VAE flows ask make_room_for_vae for, on a stand-in VAE (the flow stops there), a
+1088x1920 portrait frame (latent 136 x 240), from ComfyUI 0.44's figures (comfy/ldm/seedvr/constants.py):
+encode 576 MiB + 2,550 bytes per tile pixel, decode 384 MiB + 3,150, and 6,200 more per pixel when the causal
+caches stay on the GPU:
 
-  - SeedVR2 VAE Decode, a 1088x1920 portrait frame (latent 136 x 240), tile 1024 / 256: the decoder's
-    fixed part plus its bytes per pixel of the 1024 x 1024 tile, more than the 20.7 GiB a 32 GB card had
-    free with the DiT resident (the decode then ran out of memory) and less than the 31.0 GiB it has free
-    with nothing else loaded;
-  - a 2048 tile covers that frame: one tile of 1088 x 1920 pixels, more than a 32 GB card holds, for the
-    decoder and for the encoder;
-  - SeedVR2 VAE Encode, the same frame, tile 1024: the encoder's fixed part plus its bytes per pixel of
-    the tile. The frame count does not enter.
+  - an fp16 VAE keeps the caches on the GPU when the working set with them fits the card's total less 768 MiB,
+    and asks for that; on a smaller card it asks for the working set without them (core parks them in host
+    memory);
+  - auto (tile_size 0) covers the whole frame on a 32 GB card, and on a 16 GB one;
+  - an fp32 VAE never keeps them on the GPU and its figures carry core's eager factor (x3 x 2 encode, x5 x 2
+    decode);
+  - a typed tile is used as it is; the frame count does not enter.
 """
 
 import pytest
 import torch
 
 GIB = 2 ** 30
+FRAME = 1088 * 1920
+TILE_1024 = 1024 * 1024
 
 
 class _Stop(Exception):
@@ -30,6 +34,10 @@ class _VAE:
     vae_dtype = torch.float16
 
 
+class _VAE32(_VAE):
+    vae_dtype = torch.float32
+
+
 @pytest.fixture
 def asked(bcnodes, monkeypatch):
     seen = []
@@ -43,45 +51,6 @@ def asked(bcnodes, monkeypatch):
     return seen
 
 
-def _decode(bcnodes, tile, frames=1):
-    with pytest.raises(_Stop):
-        bcnodes["pipelines.seedvr2.decode"].decode({"samples": torch.zeros(1, 16, frames, 240, 136)}, _VAE(), tile, 256)
-
-
-def _encode(bcnodes, tile, frames=1):
-    with pytest.raises(_Stop):
-        bcnodes["pipelines.seedvr2.encode"].encode(torch.zeros(frames, 1920, 1088, 3, dtype=torch.float16), _VAE(), tile, 256)
-
-
-def test_decode_1024_tile(bcnodes, asked):
-    _decode(bcnodes, 1024)
-    assert asked == [7_950_000_000 + 22_940 * 1024 * 1024]  # 32,004,333,440 bytes = 29.8 GiB
-    assert 20.7 * GIB < asked[0] < 31.0 * GIB
-
-
-def test_decode_ignores_the_frame_count(bcnodes, asked):
-    _decode(bcnodes, 1024, frames=1)
-    _decode(bcnodes, 1024, frames=21)
-    assert asked[0] == asked[1]
-
-
-def test_decode_2048_tile_is_one_tile_larger_than_the_card(bcnodes, asked):
-    _decode(bcnodes, 2048)
-    assert asked == [7_950_000_000 + 22_940 * 1088 * 1920]
-    assert asked[0] > 32 * GIB
-
-
-def test_encode_1024_tile(bcnodes, asked):
-    _encode(bcnodes, 1024)
-    assert asked == [6_360_000_000 + 15_440 * 1024 * 1024]  # 22,550,013,440 bytes = 21.0 GiB
-
-
-def test_encode_2048_tile_is_one_tile_larger_than_the_card(bcnodes, asked):
-    _encode(bcnodes, 2048)
-    assert asked == [6_360_000_000 + 15_440 * 1920 * 1088]
-    assert asked[0] > 31.37 * GIB
-
-
 @pytest.fixture
 def card(monkeypatch):
     import comfy.model_management as mm
@@ -91,27 +60,53 @@ def card(monkeypatch):
     return set_total
 
 
-def test_auto_tile_on_a_5090(bcnodes, asked, card):
-    """tile_size 0 on a 31.36 GiB card (30.61 GiB less the driver's 768 MiB), the 1088-wide portrait frame here:
-    the encoder's whole frame (36.0 GiB) does not fit, two full-width bands of 1088 x 1088 (22.95 GiB) do; the
-    decoder's two bands (32.7 GiB) do not, three of 832 x 1088 (26.74 GiB) do, a fifth less decoding than the
-    1024 square's six tiles."""
+def _decode(bcnodes, tile, frames=1, vae=_VAE):
+    with pytest.raises(_Stop):
+        bcnodes["pipelines.seedvr2.decode"].decode({"samples": torch.zeros(1, 16, frames, 240, 136)}, vae(), tile, 256)
+
+
+def _encode(bcnodes, tile, frames=1, vae=_VAE):
+    with pytest.raises(_Stop):
+        bcnodes["pipelines.seedvr2.encode"].encode(torch.zeros(frames, 1920, 1088, 3, dtype=torch.float16), vae(), tile, 256)
+
+
+def test_auto_tile_on_a_5090_is_the_whole_frame_with_the_caches_on_the_gpu(bcnodes, asked, card):
     card(31.36)
     _encode(bcnodes, 0)
     _decode(bcnodes, 0)
-    assert asked == [6_360_000_000 + 15_440 * 1088 * 1088, 7_950_000_000 + 22_940 * 832 * 1088]
+    assert asked == [576 * 2 ** 20 + (2550 + 6200) * FRAME, 384 * 2 ** 20 + (3150 + 6200) * FRAME]
+    assert asked == [18_882_379_776, 19_934_429_184]  # 17.6 and 18.6 GiB
 
 
-def test_auto_tile_on_a_96_gb_card(bcnodes, asked, card):
-    """94.97 GiB: one tile covering the frame for both (the smallest multiple of 32 over 1920)."""
-    card(94.97)
+def test_on_a_16_gb_card_the_caches_go_where_core_puts_them(bcnodes, asked, card):
+    """15.25 GiB to spend: the whole frame still fits without the caches (5.5 and 6.5 GiB), not with them."""
+    card(16)
     _encode(bcnodes, 0)
     _decode(bcnodes, 0)
-    assert asked == [6_360_000_000 + 15_440 * 1088 * 1920, 7_950_000_000 + 22_940 * 1088 * 1920]
+    assert asked == [576 * 2 ** 20 + 2550 * FRAME, 384 * 2 ** 20 + 3150 * FRAME]
 
 
-def test_a_set_tile_ignores_the_card(bcnodes, asked, card):
-    card(8.0)  # far too small: a set tile_size is used as it is, as before
+def test_an_fp32_vae_takes_core_eager_factor_and_never_keeps_the_caches(bcnodes, asked, card):
+    card(94.97)
+    _encode(bcnodes, 0, vae=_VAE32)
+    _decode(bcnodes, 0, vae=_VAE32)
+    assert asked == [int(576 * 2 ** 20 * 6) + 2550 * 6 * FRAME, int(384 * 2 ** 20 * 10) + 3150 * 10 * FRAME]
+
+
+def test_a_set_tile_is_used_as_it_is(bcnodes, asked, card):
+    card(31.36)
     _encode(bcnodes, 1024)
     _decode(bcnodes, 1024)
-    assert asked == [6_360_000_000 + 15_440 * 1024 * 1024, 7_950_000_000 + 22_940 * 1024 * 1024]
+    assert asked == [576 * 2 ** 20 + (2550 + 6200) * TILE_1024, 384 * 2 ** 20 + (3150 + 6200) * TILE_1024]
+    card(8.0)  # 7.25 GiB to spend: the caches do not fit with the 1024 tile, the tile stays
+    _encode(bcnodes, 1024)
+    _decode(bcnodes, 1024)
+    assert asked[2:] == [576 * 2 ** 20 + 2550 * TILE_1024, 384 * 2 ** 20 + 3150 * TILE_1024]
+
+
+def test_the_frame_count_does_not_enter(bcnodes, asked):
+    _decode(bcnodes, 0, frames=1)
+    _decode(bcnodes, 0, frames=21)
+    _encode(bcnodes, 0, frames=1)
+    _encode(bcnodes, 0, frames=21)
+    assert asked[0] == asked[1] and asked[2] == asked[3]

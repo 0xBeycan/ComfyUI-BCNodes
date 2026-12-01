@@ -26,7 +26,7 @@ import logging
 import torch
 
 from ...models.seedvr2.tiling import decode_axis, tile_plan, tile_weight
-from ...models.seedvr2.vae import DECODER_BYTES_PER_PIXEL, DECODER_FIXED_BYTES, LATENT_CHANNELS, make_room_for_vae, tile_for, vae_model
+from ...models.seedvr2.vae import LATENT_CHANNELS, cache_placement, make_room_for_vae, tile_for, vae_model, working_set
 from . import FRAMES_PER_CHUNK, TRIM_EVERY
 from .progress import Progress
 
@@ -45,10 +45,13 @@ def decode(samples, vae, tile_size, overlap, keep=None):
     out_t = t_pixel if keep is None else min(t_pixel, keep[0])
     # (rows, overlap) and (columns, overlap) in latent cells: a typed tile_size as VAEDecodeTiled and
     # vae.py decode_tiled cut its overlap
-    (lat_h, ov_h), (lat_w, ov_w) = tile_for(tile_size, h * 8, w * 8, overlap, decode_axis, 8, DECODER_FIXED_BYTES,
-                                            DECODER_BYTES_PER_PIXEL, vae.device, "SeedVR2 VAE Decode")
+    fixed, per_pixel = working_set("decode", vae.vae_dtype)
+    (lat_h, ov_h), (lat_w, ov_w) = tile_for(tile_size, h * 8, w * 8, overlap, decode_axis, 8, fixed, per_pixel,
+                                            vae.device, "SeedVR2 VAE Decode")
     single_tile = h <= lat_h and w <= lat_w
-    make_room_for_vae(vae, DECODER_FIXED_BYTES + DECODER_BYTES_PER_PIXEL * min(h, lat_h) * 8 * min(w, lat_w) * 8)
+    needed, caches_on_gpu = cache_placement(fixed, per_pixel, min(h, lat_h) * 8 * min(w, lat_w) * 8, vae.vae_dtype,
+                                            vae.device, "SeedVR2 VAE Decode")
+    make_room_for_vae(vae, needed)
     device = vae.device
     out = None
 
@@ -79,10 +82,11 @@ def decode(samples, vae, tile_size, overlap, keep=None):
     def decode_tile(latent, sink, progress):
         """The slice loop of slicing_decode over one latent tile in RAM; each slice goes to the GPU when its
         turn comes, every decoded slice goes to `sink` at once, and `sink` returns the frame the tile has
-        reached. A sliced tile's causal cache is core's, made for the tile's pixel area and freed as
-        slicing_decode does."""
+        reached. A sliced tile's causal cache is core's, on the GPU when cache_placement says so, else where
+        core puts it for the tile's pixel area, and freed as slicing_decode does."""
         if n_slices > 1:
-            memory_cache = CausalMemoryCache(offload=_offload_caches_for(latent.shape[-2] * latent.shape[-1] * model.spatial_downsample_factor ** 2))
+            offload = not caches_on_gpu and _offload_caches_for(latent.shape[-2] * latent.shape[-1] * model.spatial_downsample_factor ** 2)
+            memory_cache = CausalMemoryCache(offload=offload)
             try:
                 z_slices = latent[:, :, 1:].split(split_size=model.slicing_latent_min_size, dim=2)
                 progress.step(sink(model._decode(on_device(torch.cat((latent[:, :, :1], z_slices[0]), dim=2)),

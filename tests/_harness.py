@@ -66,6 +66,7 @@ def stub_comfy(tmp):
     mm.load_models_gpu = lambda models, **kw: None
     mm.get_free_memory = lambda device=None, torch_free_too=False: 2 ** 40
     mm.unload_all_models = lambda: None
+    mm.get_total_memory = lambda dev=None, torch_total_too=False: 32 * 2 ** 30
 
     import contextlib
     mm.cuda_device_context = lambda device: contextlib.nullcontext()
@@ -76,7 +77,16 @@ def stub_comfy(tmp):
     constants = types.ModuleType("comfy.ldm.seedvr.constants")
     constants.BYTEDANCE_VAE_SCALING_FACTOR = 0.9152
     constants.BYTEDANCE_VAE_SHIFTING_FACTOR = 0.0
+    # The VAE memory figures of ComfyUI 0.44's comfy/ldm/seedvr/constants.py.
+    constants.SEEDVR2_ENCODE_FIXED_BYTES = 576 * 1024 ** 2
+    constants.SEEDVR2_ENCODE_BYTES_PER_PIXEL = 2550
+    constants.SEEDVR2_DECODE_FIXED_BYTES = 384 * 1024 ** 2
+    constants.SEEDVR2_DECODE_BYTES_PER_FRAME_PIXEL = 3150
+    constants.SEEDVR2_CACHE_BYTES_PER_FRAME_PIXEL = 6200
+    constants.SEEDVR2_EAGER_ENCODE_FACTOR = 3
+    constants.SEEDVR2_EAGER_DECODE_FACTOR = 5
     vae_mod = types.ModuleType("comfy.ldm.seedvr.vae")
+    vae_mod._eager_factor = lambda dtype, factor: 1 if dtype == torch.float16 else factor * dtype.itemsize / 2  # vae.py
 
     class MemoryState:
         DISABLED, INITIALIZING, ACTIVE = 0, 1, 2
