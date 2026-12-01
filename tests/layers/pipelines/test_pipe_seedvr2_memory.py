@@ -32,10 +32,10 @@ CPU = torch.device("cpu")
 class VideoAutoencoderKLWrapper:
     """8 x 8 pixels <-> one latent cell, 4 frames <-> one latent frame (the first frame alone)."""
 
-    use_slicing = True
     slicing_sample_min_size = 4
     slicing_latent_min_size = 1
     temporal_downsample_factor = 4
+    spatial_downsample_factor = 8
 
     def _encode(self, x, memory_state=0, memory_cache=None):
         if memory_state != ACTIVE:  # the first frame alone makes the first latent frame

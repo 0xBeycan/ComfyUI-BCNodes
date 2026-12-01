@@ -335,10 +335,10 @@ def main():
           lambda: m["models.sam3.checkpoint"].DEFAULT_SAM3 in fd.INPUT_TYPES()["required"]["sam3_model"][0] or _fail())
 
     class VideoAutoencoderKLWrapper:  # stand-in for comfy's SeedVR2 VAE: 4 pixel frames <-> 1 latent frame (first slice 5 <-> 2), 8x spatial
-        use_slicing = True
         slicing_latent_min_size = 1
         slicing_sample_min_size = 4
         temporal_downsample_factor = 4
+        spatial_downsample_factor = 8
         device = torch.device("cpu")
         calls = []
 
@@ -384,6 +384,10 @@ def main():
     check("SeedVR2VAEEncode tiled: one causal cache per tile, INITIALIZING then ACTIVE, 6 tiles x 2 slices",
           lambda: (VideoAutoencoderKLWrapper.calls.clear(), se.encode(torch.ones(9, 48, 64, 3), FakeVAE(), 32, 16),
                    [c[1] for c in VideoAutoencoderKLWrapper.calls] == [1, 2] * 6)[2] or _fail())
+    caches = sys.modules["comfy.ldm.seedvr.vae"].CausalMemoryCache.made
+    check("SeedVR2VAEEncode tiled: core's CausalMemoryCache, one per tile, each freed",
+          lambda: (caches.clear(), se.encode(torch.ones(9, 48, 64, 3), FakeVAE(), 32, 16),
+                   len(caches) == 6 and all(c.freed for c in caches))[2] or _fail())
 
     sd = m["seedvr2"].SeedVR2VAEDecode()
     check("SeedVR2VAEDecode 1 latent frame -> 1 frame, (B*T, H, W, 3) float16, even crop",
@@ -403,6 +407,9 @@ def main():
     check("SeedVR2VAEDecode tiled: 6 tiles x 2 slices, one cache per tile",
           lambda: (VideoAutoencoderKLWrapper.calls.clear(), sd.decode({"samples": torch.zeros(1, 16, 3, 6, 8)}, FakeVAE(), 32, 16),
                    [c[1] for c in VideoAutoencoderKLWrapper.calls] == [1, 2] * 6)[2] or _fail())
+    check("SeedVR2VAEDecode tiled: core's CausalMemoryCache, one per tile, each freed",
+          lambda: (caches.clear(), sd.decode({"samples": torch.zeros(1, 16, 3, 6, 8)}, FakeVAE(), 32, 16),
+                   len(caches) == 6 and all(c.freed for c in caches))[2] or _fail())
 
     pp = m["seedvr2"].SeedVR2PostProcess()
     dec = torch.rand(5, 34, 22, 3)

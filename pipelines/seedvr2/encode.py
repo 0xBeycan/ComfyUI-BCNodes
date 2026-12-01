@@ -24,7 +24,7 @@ from .progress import Progress
 def encode(pixels, vae, tile_size, overlap):
     import comfy.model_management as mm
     from comfy.ldm.seedvr.constants import BYTEDANCE_VAE_SCALING_FACTOR
-    from comfy.ldm.seedvr.vae import MemoryState
+    from comfy.ldm.seedvr.vae import CausalMemoryCache, MemoryState, _offload_caches_for
 
     model = vae_model(vae)
     require_image_batch(pixels, "BC_SeedVR2VAEEncode: pixels must be an image batch (B, H, W, C)")
@@ -45,12 +45,13 @@ def encode(pixels, vae, tile_size, overlap):
         return (chunk * 2.0 - 1.0).to(vae.vae_dtype).to(device)  # comfy/sd.py process_input, then the dtype/device cast
 
     # vae.py slicing_encode: a first slice of 1 + split frames, then `split` frames each, a runt merged into the previous.
-    sliced = model.use_slicing and (n - 1) > model.slicing_sample_min_size
+    # Core always slices past slicing_sample_min_size + 1 frames: 0.44 dropped the use_slicing switch.
+    sliced = (n - 1) > model.slicing_sample_min_size
     if sliced:
-        split = max(model.slicing_sample_min_size, getattr(model, "temporal_downsample_factor", 1))
+        split = max(model.slicing_sample_min_size, model.temporal_downsample_factor)
         bounds = list(range(1, n, split)) + [n]
         slices = [(bounds[i], bounds[i + 1]) for i in range(len(bounds) - 1)]
-        if len(slices) > 1 and slices[-1][1] - slices[-1][0] < getattr(model, "temporal_downsample_factor", 1):
+        if len(slices) > 1 and slices[-1][1] - slices[-1][0] < model.temporal_downsample_factor:
             slices[-2] = (slices[-2][0], slices[-1][1])
             slices.pop()
         slices[0] = (0, slices[0][1])
@@ -58,21 +59,26 @@ def encode(pixels, vae, tile_size, overlap):
         slices = [(0, n)]
 
     def encode_tile(y0, y1, x0, x1, sink, progress):
-        """The slice loop of slicing_encode over one spatial tile; every latent slice goes to `sink` at once."""
-        memory_cache = {}
-        for i, (start, end) in enumerate(slices):
-            if not sliced:
-                h = model._encode(gpu_slice(start, end, y0, y1, x0, x1))
-            else:
-                if i > 0 and i % TRIM_EVERY == 0:
-                    mm.soft_empty_cache()  # the slice loop fragments the allocator pool; hand freed blocks back now and then
-                state = MemoryState.INITIALIZING if i == 0 else MemoryState.ACTIVE
-                h = model._encode(gpu_slice(start, end, y0, y1, x0, x1), memory_state=state, memory_cache=memory_cache)
-            sink(i, h)
-            progress.step(end)
+        """The slice loop of slicing_encode over one spatial tile; every latent slice goes to `sink` at once.
+        A sliced tile's causal cache is core's, made for the tile's area and freed as slicing_encode does."""
+        memory_cache = CausalMemoryCache(offload=_offload_caches_for((y1 - y0) * (x1 - x0))) if sliced else None
+        try:
+            for i, (start, end) in enumerate(slices):
+                if not sliced:
+                    h = model._encode(gpu_slice(start, end, y0, y1, x0, x1))
+                else:
+                    if i > 0 and i % TRIM_EVERY == 0:
+                        mm.soft_empty_cache()  # the slice loop fragments the allocator pool; hand freed blocks back now and then
+                    state = MemoryState.INITIALIZING if i == 0 else MemoryState.ACTIVE
+                    h = model._encode(gpu_slice(start, end, y0, y1, x0, x1), memory_state=state, memory_cache=memory_cache)
+                sink(i, h)
+                progress.step(end)
+        finally:
+            if memory_cache is not None:
+                memory_cache.free()
 
     with mm.cuda_device_context(device):
-        model.device = device  # vae.py _encode_with_raw_latent
+        model.device = device  # vae.py VideoAutoencoderKLWrapper.encode
         result = None
         if single_tile:
             # tiled_vae's one tile: the mode cropped to the target size. Each latent slice goes straight

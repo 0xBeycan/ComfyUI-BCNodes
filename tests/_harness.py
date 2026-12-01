@@ -81,7 +81,23 @@ def stub_comfy(tmp):
     class MemoryState:
         DISABLED, INITIALIZING, ACTIVE = 0, 1, 2
 
+    class CausalMemoryCache(dict):
+        """Core's causal cache of one sliced encode or decode; `made` holds every one a flow made."""
+
+        made = []
+
+        def __init__(self, offload=False):
+            super().__init__()
+            self.offload, self.freed = offload, False
+            CausalMemoryCache.made.append(self)
+
+        def free(self):
+            self.clear()
+            self.freed = True
+
     vae_mod.MemoryState = MemoryState
+    vae_mod.CausalMemoryCache = CausalMemoryCache
+    vae_mod._offload_caches_for = lambda frame_pixels: False
     color_fix = types.ModuleType("comfy.ldm.seedvr.color_fix")
     color_fix.lab_color_transfer = lambda content, style: content
     color_fix.wavelet_color_transfer = lambda content, style: content

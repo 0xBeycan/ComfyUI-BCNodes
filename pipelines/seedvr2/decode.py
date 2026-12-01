@@ -34,7 +34,7 @@ from .progress import Progress
 def decode(samples, vae, tile_size, overlap, keep=None):
     import comfy.model_management as mm
     from comfy.ldm.seedvr.constants import BYTEDANCE_VAE_SCALING_FACTOR, BYTEDANCE_VAE_SHIFTING_FACTOR
-    from comfy.ldm.seedvr.vae import MemoryState
+    from comfy.ldm.seedvr.vae import CausalMemoryCache, MemoryState, _offload_caches_for
 
     model = vae_model(vae)
     z = samples["samples"]
@@ -68,7 +68,8 @@ def decode(samples, vae, tile_size, overlap, keep=None):
         out[:, t0:t0 + frames.shape[1]] = frames.to("cpu")
 
     # slicing_decode: latent frame 0 rides with the first slice, then one slice per remaining frame.
-    n_slices = t_latent - 1 if model.use_slicing and (t_latent - 1) > model.slicing_latent_min_size else 1
+    # Core always slices past slicing_latent_min_size + 1 latent frames: 0.44 dropped the use_slicing switch.
+    n_slices = t_latent - 1 if (t_latent - 1) > model.slicing_latent_min_size else 1
 
     def on_device(latent):
         """A slice of the latent in RAM -> the VAE device and dtype, `/ scaling + shift` (vae.py wrapper.decode)
@@ -78,16 +79,20 @@ def decode(samples, vae, tile_size, overlap, keep=None):
     def decode_tile(latent, sink, progress):
         """The slice loop of slicing_decode over one latent tile in RAM; each slice goes to the GPU when its
         turn comes, every decoded slice goes to `sink` at once, and `sink` returns the frame the tile has
-        reached."""
+        reached. A sliced tile's causal cache is core's, made for the tile's pixel area and freed as
+        slicing_decode does."""
         if n_slices > 1:
-            memory_cache = {}
-            z_slices = latent[:, :, 1:].split(split_size=model.slicing_latent_min_size, dim=2)
-            progress.step(sink(model._decode(on_device(torch.cat((latent[:, :, :1], z_slices[0]), dim=2)),
-                                             memory_state=MemoryState.INITIALIZING, memory_cache=memory_cache)))
-            for i in range(1, len(z_slices)):
-                if i % TRIM_EVERY == 0:
-                    mm.soft_empty_cache()  # see TRIM_EVERY in pipelines/seedvr2/__init__.py
-                progress.step(sink(model._decode(on_device(z_slices[i]), memory_state=MemoryState.ACTIVE, memory_cache=memory_cache)))
+            memory_cache = CausalMemoryCache(offload=_offload_caches_for(latent.shape[-2] * latent.shape[-1] * model.spatial_downsample_factor ** 2))
+            try:
+                z_slices = latent[:, :, 1:].split(split_size=model.slicing_latent_min_size, dim=2)
+                progress.step(sink(model._decode(on_device(torch.cat((latent[:, :, :1], z_slices[0]), dim=2)),
+                                                 memory_state=MemoryState.INITIALIZING, memory_cache=memory_cache)))
+                for i in range(1, len(z_slices)):
+                    if i % TRIM_EVERY == 0:
+                        mm.soft_empty_cache()  # see TRIM_EVERY in pipelines/seedvr2/__init__.py
+                    progress.step(sink(model._decode(on_device(z_slices[i]), memory_state=MemoryState.ACTIVE, memory_cache=memory_cache)))
+            finally:
+                memory_cache.free()
         else:
             progress.step(sink(model._decode(on_device(latent))))
 
