@@ -34,7 +34,7 @@ Not a node: server code (`nodes/process_monitor.py` over `pipelines/process_moni
 | Step | What it frees |
 | --- | --- |
 | `comfyui_free` | ComfyUI's own free, what `POST /free` with `unload_models` and `free_memory` asks for: every model unloaded, every cached node output and node object of the earlier prompts dropped. It runs on ComfyUI's prompt worker; the clear waits until it is done. |
-| `pack_models` | The models packs keep between runs outside ComfyUI's caches, through the hooks they register (`bc_full_clear_hooks`): this pack's BiRefNet, Depth Anything V2 and 3, SAM 3, the Wan 2.1 2x latent upscaler and the [Qwen LM](lm.md#memory) model with its LoRA, and ComfyUI-BCVideoNodes' pose models and SAM 3.1 Multiplex. Each hook reports what it dropped; one that fails is named in the report and the clear goes on. |
+| `pack_models` | The models packs keep between runs outside ComfyUI's caches, through the hooks they register (`bc_full_clear_hooks`): this pack's BiRefNet, Depth Anything V2 and 3, SAM 3, the Wan 2.1 2x latent upscaler, Kandinsky ImageSR 2.0's transformer and VAE and the [Qwen LM](lm.md#memory) model with its LoRA, and ComfyUI-BCVideoNodes' pose models and SAM 3.1 Multiplex. Each hook reports what it dropped; one that fails is named in the report and the clear goes on. |
 | `garbage` | Python's garbage collector: objects only reference cycles kept |
 | `torch_caches` | ComfyUI's cast buffers (both kinds: torch tensors and, under dynamic VRAM, its own VRAM buffers), the free blocks of torch's GPU allocator (CUDA or MPS) and torch's pinned host cache |
 | `malloc_trim` | Linux (glibc): freed memory glibc keeps in its arenas for reuse goes back to the system (`malloc_trim(0)`) |

@@ -61,6 +61,10 @@ pipelines/save_image.py       name grammar, PROMPT walking, job JSON, save loop;
                               caption extension check, save loop
 pipelines/depth_anything.py   Depth Anything: output size (short side, or cover + centre crop), per-frame
                               normalisation, one depth-family predict per frame
+pipelines/kandinsky_imagesr.py   Kandinsky Image Upscale: the official ImageSR 2.0 flow per image (pad, tiles, bicubic, core's
+                              VAE encode, one transformer call per tile, decode, Hann blend), the tiles of an image step by
+                              step (all encodes, all transformer calls, all decodes); attention: core's, or the pack's Sage
+                              override as Patch Sage Attention applies it
 pipelines/lora.py             a LoRA file through core's conversion and libs/lora_keys' renames, then add_lora (the model
                               half of core's load_lora_for_models, merged: Lora Loader (Key Fix), each Power Lora Loader
                               row) or add_bypass_lora (libs/bypass_lora: Quantized Lora Loader, each Quantized Power Lora
@@ -120,6 +124,11 @@ models/depth_anything_3/      Depth Anything 3 over core (comfy.ldm.depth_anythi
                               (beycanai/Depth-Anything, unchanged copies of Comfy-Org/Depth-Anything-3, into
                               models/geometry_estimation), loader, inference; registered as v3-small, v3-base,
                               v3-mono-large, v3-metric-large in the depth family
+models/kandinsky_imagesr/     Kandinsky ImageSR 2.0 (MIT; no registry): net (the baked transformer on core's Kandinsky 5 layers
+                              and the operations core picks, so int8 layers load as core QuantizedTensors), config (the
+                              official config, the creativity -> timestep tables), tiling (the official tiling; the blend
+                              weights as two axis sums; a side without overlap weighted flat), weights (the default
+                              files and their download), loader (one transformer and one core VAE slot, in release_pack_models)
 models/seedvr2/               VAE adapter (working_set: core's figures; tile_for: the auto tile, rows and columns apart;
                               cache_placement: where the causal caches stay), tiling (the tile plan per
                               axis), frame-shape rules; dit (the sampler's

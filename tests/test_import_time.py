@@ -37,7 +37,7 @@ PKG_NAME = "bcnodes_under_test"
 BUDGET_S = 0.1
 LAYERS = ("nodes", "pipelines", "models", "libs")
 # Node modules the walk must find (the registered nodes live in them).
-NODE_MODULES = ["logic", "mask", "image_scale", "lists", "birefnet", "depth_anything", "downloader", "math_expression", "prompt_list", "any_switch", "select_switch", "seed", "show_text",
+NODE_MODULES = ["logic", "mask", "image_scale", "lists", "birefnet", "depth_anything", "kandinsky", "downloader", "math_expression", "prompt_list", "any_switch", "select_switch", "seed", "show_text",
                 "lm", "claude", "image_comparer", "power_lora_loader", "lora_key_fix", "sage_attention", "detail_boost", "everywhere", "cond_pipe", "seedvr2",
                 "postfx", "caption_audit", "social_media_export", "image_quality_gate", "save_image", "save_image_with_caption", "skin_texture",
                 "frequency_merge", "preflight", "qwen_image_shift", "detailer", "vae_loader", "latent_upscale", "dype", "dual_sampler",
@@ -149,7 +149,7 @@ def main():
     expected = {
         "BC_LogicBoolean", "BC_IsMaskEmpty", "BC_MaskFillHoles", "BC_MaskGrow", "BC_DrawMaskOnImage", "BC_BlockifyMask",
         "BC_RepeatMaskBatch", "BC_ImageScaleByAspectRatio", "BC_ImageResize",
-        "BC_JoinImageLists", "BC_BiRefNetRemoveBackground", "BC_DepthAnythingV2", "BC_AutoModelDownloader",
+        "BC_JoinImageLists", "BC_BiRefNetRemoveBackground", "BC_DepthAnythingV2", "BC_KandinskyImageUpscale", "BC_AutoModelDownloader",
         "BC_MathExpression", "BC_PromptList", "BC_AspectPromptList", "BC_AnySwitch", "BC_SelectSwitch", "BC_Seed", "BC_ShowText",
         "BC_QwenLM", "BC_LMConfig", "BC_LMLoader", "BC_Claude", "BC_ClaudeConfig",
         "BC_ImageComparer", "BC_PowerLoraLoader", "BC_QuantizedPowerLoraLoader", "BC_LoraLoaderKeyFix", "BC_QuantizedLoraLoader", "BC_VAELoader", "BC_LatentUpscale", "BC_PatchSageAttention", "BC_DetailBoost", "BC_QwenImageShift", "BC_DualSamplingShift", "BC_DyPEPatcher", "BC_DyPEConfig", "BC_DualSampler", "BC_AnythingEverywhere", "BC_FastGroupsBypasser",

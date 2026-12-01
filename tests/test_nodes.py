@@ -138,6 +138,24 @@ def main():
     check("DepthAnythingV2 empty batch (no model load)", lambda: da.estimate_depth(torch.zeros((0, 8, 8, 3)), 518)[0].shape == (0, 64, 64, 3) or _fail())
     check("DepthAnythingV2 None image", lambda: da.estimate_depth(None, 518)[0].shape == (0, 64, 64, 3) or _fail())
 
+    ku = m["kandinsky"].KandinskyImageUpscale()
+    ku_inputs = ku.INPUT_TYPES()["required"]
+    ku_kw = dict(model="kandinsky_imagesr_2.0_int8_convrot.safetensors", vae="kandinsky_imagesr_2.0_vae.safetensors",
+                 scale="x4", creativity=4, overlap=0.25, attention="comfyui")
+    check("KandinskyImageUpscale INPUT_TYPES with no file on disk: the default model and VAE offered, scale x4, "
+          "creativity 4, overlap 0.25, attention comfyui",
+          lambda: ([(k, v[1]["default"]) for k, v in ku_inputs.items() if k != "image"] == list(ku_kw.items())
+                   and ku_inputs["model"][0] == [ku_kw["model"]] and ku_inputs["vae"][0] == [ku_kw["vae"]]
+                   and ku_inputs["scale"][0] == ["x1", "x2", "x4"] and ku_inputs["attention"][0] == ["comfyui", "sage"]
+                   and (ku_inputs["creativity"][1]["min"], ku_inputs["creativity"][1]["max"]) == (0, 8)
+                   and (ku_inputs["overlap"][1]["min"], ku_inputs["overlap"][1]["max"]) == (0.0, 0.95)) or _fail())
+    check("KandinskyImageUpscale None image -> ValueError", lambda: _raises(ValueError, lambda: ku.upscale(None, **ku_kw)))
+    check("KandinskyImageUpscale empty batch -> an empty batch at the scaled size, the input's dtype (no model load)",
+          lambda: (lambda o: o.shape == (0, 32, 40, 3) and o.dtype == torch.float16)(
+              ku.upscale(torch.zeros((0, 16, 20, 3), dtype=torch.float16), **dict(ku_kw, scale="x2"))[0]) or _fail())
+    check("KandinskyImageUpscale on a device without CUDA -> RuntimeError (no model load)",
+          lambda: _raises(RuntimeError, lambda: ku.upscale(torch.rand(1, 8, 8, 3), **ku_kw)))
+
     # The matte options run on a synthetic matte: a white image, a 16x16 matte
     # that is 1 in the centre 8x8 square and 0 outside.
     finish = m["pipelines.matting"].finish

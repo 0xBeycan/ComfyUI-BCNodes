@@ -37,7 +37,7 @@ Each node has a section in the page of its menu category, under a heading with i
 
 - [Logic](docs/logic.md) — booleans, arithmetic, switches and the seed
 - [Mask](docs/mask.md) — mask checks, fill / grow / draw / blockify / repeat, BiRefNet background removal
-- [Image](docs/image.md) — scaling and resizing, image lists, depth maps, social media export, saving, skin texture, frequency merge
+- [Image](docs/image.md) — scaling and resizing, image lists, depth maps, Kandinsky ImageSR upscaling, social media export, saving, skin texture, frequency merge
 - [PostFx](docs/postfx.md) — film-emulation looks: themes, custom looks, LUTs, signature sheets
 - [Analysis](docs/analysis.md) — the caption set audit and the image quality gate
 - [Text](docs/text.md) — prompt lists and showing text

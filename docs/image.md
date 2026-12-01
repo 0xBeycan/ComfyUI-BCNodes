@@ -1,6 +1,6 @@
 # Image
 
-Half-precision input (float16 or bfloat16, e.g. BCVideoNodes' Load Video or SeedVR2 PostProcess): Image Resize, Depth Anything, Skin Texture and Frequency Merge read it a frame at a time as float32 and work in float32; float32 input works as before. A float16 frame whose values all lie within 1/16 of an 8-bit level is 8-bit data (Load Video's) and is read as those levels, exactly its float32 source; any other half frame as its exact values. Image Scale By Aspect Ratio, Image Resize, Depth Anything and Skin Texture give their outputs in the input's dtype, Frequency Merge in its two inputs' promoted dtype ([below](#bc_frequencymerge--frequency-merge)).
+Half-precision input (float16 or bfloat16, e.g. BCVideoNodes' Load Video or SeedVR2 PostProcess): Image Resize, Depth Anything, Kandinsky Image Upscale, Skin Texture and Frequency Merge read it a frame at a time as float32 and work in float32; float32 input works as before. A float16 frame whose values all lie within 1/16 of an 8-bit level is 8-bit data (Load Video's) and is read as those levels, exactly its float32 source; any other half frame as its exact values. Image Scale By Aspect Ratio, Image Resize, Depth Anything, Kandinsky Image Upscale and Skin Texture give their outputs in the input's dtype, Frequency Merge in its two inputs' promoted dtype ([below](#bc_frequencymerge--frequency-merge)).
 
 The 8-bit conversions (Save Image, Save Image With Caption, Social Media Export, the lanczos resizes, Image Scale By Aspect Ratio) read a half frame the same way, then convert as for float32, so an 8-bit clip given as float16 gives exactly the uint8 of its float32 source: float16(1/255) x 255 is 0.99998, which a plain cast truncates to 0. A bfloat16 value gets 1/2 added before the truncation (its error on a level is up to 0.498).
 
@@ -90,6 +90,44 @@ V2: each frame is preprocessed as the authors' `image2tensor` (resized with its 
 DA3: the v3 models run ComfyUI core's Depth Anything 3 — its loader, its preprocessing (`lower_bound_resize`) and its forward, in the dtype core loads the model in, one frame at a time — so they need a ComfyUI with core DA3 (commit 5ece24e7, 2026-06-10); without it the node says to update ComfyUI or choose `v2-small`. The weights are Comfy-Org's repackage (`Comfy-Org/Depth-Anything-3`), downloaded from [`beycanai/Depth-Anything`](https://huggingface.co/beycanai/Depth-Anything) (unchanged copies) into `ComfyUI/models/geometry_estimation/`, the folder core's Load Depth Anything 3 node reads, so the two share them. One model is kept loaded at a time.
 
 Licenses: the Depth Anything V2 and DINOv2 code is Apache-2.0 (see [`models/depth_anything_v2/arch/LICENSE`](../models/depth_anything_v2/arch/LICENSE)); the V2 Small checkpoint is published under Apache-2.0 by its authors. DA3-Small, DA3-Base, DA3Mono-Large and DA3Metric-Large are Apache-2.0 (the authors' model cards and the Comfy-Org repackage); DA3-Large, DA3-Giant and DA3Nested are CC-BY-NC-4.0 and not offered. No DA3 code is vendored: it is core's, imported at run time.
+
+## `BC_KandinskyImageUpscale` — Kandinsky Image Upscale
+
+`image` (`IMAGE`, RGB) → `image` (`IMAGE`, `(B, H × scale, W × scale, 3)`).
+
+| Widget | Default | Range | Meaning |
+| --- | --- | --- | --- |
+| `model` | `kandinsky_imagesr_2.0_int8_convrot.safetensors` | a file under `models/diffusion_models` | The transformer. The default is downloaded when missing; the official bfloat16 file runs too. |
+| `vae` | `kandinsky_imagesr_2.0_vae.safetensors` | a file under `models/vae` | The FLUX.1 VAE the model was trained with; downloaded when missing. Another VAE than a 16-channel 8x one stops the run. |
+| `scale` | `x4` | `x1` / `x2` / `x4` | The output's size: 2 or 4 times the input's width and height, or `x1`, the image enhanced at its own size. |
+| `creativity` | `4` | 0–8 | How much detail the model adds: the official calibrated levels (below). |
+| `overlap` | `0.25` | 0–0.95 | How much neighbouring tiles overlap, as a fraction of a tile (the official default). |
+| `attention` | `comfyui` | `comfyui` / `sage` | `comfyui`: ComfyUI's attention, as ComfyUI was started. `sage`: this pack's SageAttention kernel, as [Patch Sage Attention](model.md) applies it with its defaults (mode `auto`, `qk_quant` `auto`, `nan_guard` on, the Triton cache); when it cannot run here the run stops with the reason and how to install it. |
+
+[Kandinsky ImageSR 2.0](https://github.com/kandinskylab/kandinsky-image-sr) (kandinskylab) is a prompt-free one-step super-resolution model: a Kandinsky 5 transformer (50 blocks, 2560 wide) whose empty-text conditioning is baked into per-timestep tables, with the FLUX.1 VAE. Each image of the batch is run in turn, as the official pipeline runs one image:
+
+1. The image is clamped to 0–1 (an image holding NaN or infinity stops the run), padded by repeating its edge to one input tile when smaller, and cut into input tiles of 1024 / scale px (256 at `x4`, 512 at `x2`, 1024 at `x1`), `int(tile × (1 − overlap))` apart, the last one flush with the edge.
+2. Each tile is resized to 1024 px with bicubic (at `x1` it is taken as it is), encoded by the VAE (the posterior's mode) and scaled by 0.3611.
+3. One transformer call per tile at the creativity's timestep `t` predicts a velocity `v`; the tile's latent becomes `latent − t × v`.
+4. Each latent is decoded, weighted by a Hann window (held at 1 on the image's outer edges) and added up; the sum is divided by the summed windows and cropped to the input's size × scale.
+
+The output tile is fixed at 1024 px by the model (its tables were baked for 128 × 128 latents), one tile per transformer call. The tiles of one image go through each step together (every encode, then every transformer call, then every decode), so ComfyUI swaps the VAE and the transformer at most twice per image.
+
+| `creativity` | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `x1` | 0.005 | 0.015 | 0.025 | 0.035 | 0.05 | 0.07 | 0.086 | 0.10 | 0.118 |
+| `x2` | 0.07 | 0.086 | 0.118 | 0.134 | 0.15 | 0.18 | 0.21 | 0.27 | 0.30 |
+| `x4` | 0.17 | 0.1885 | 0.207 | 0.2255 | 0.244 | 0.278 | 0.312 | 0.346 | 0.38 |
+
+The timestep of each level, from the official pipeline. Its older `x1` table is only for an old bundle whose `x1` default is 0.025; this release's is 0.05, so `x1` runs on the table above. Every timestep is one of the 26 the transformer was baked for.
+
+`overlap`: neighbouring tiles are blended where they overlap. At overlap 0 the tiles abut; the official windows leave black seams there, this node weights a side without overlap flat. More overlap means more tiles: slower, the same output size.
+
+Requirements: a CUDA GPU with native bfloat16 (NVIDIA Ampere or newer), as the official model; on any other device the node stops with an error. The transformer runs in bfloat16 as the official model does under bfloat16 autocast: norms, AdaLN and the residual sums in float32, projections, attention and the feed-forward in bfloat16. The output comes back in the input's dtype when that is float16 or bfloat16, float32 otherwise.
+
+Files: the default transformer is the official INT8 ConvRot export and the default VAE the official bundle's FLUX.1 VAE (bfloat16), both downloaded unchanged from [`beycanai/image-models`](https://huggingface.co/beycanai/image-models) into `models/diffusion_models` and `models/vae` on the node's first run. The transformer is built on ComfyUI core's Kandinsky 5 layers and operations, so its int8 layers load as core's quantized weights (int8 matrix multiplication where ComfyUI runs it, else the weights dequantized); the VAE is ComfyUI core's. Both stay loaded between runs under ComfyUI's model management, one transformer file and one VAE file at a time; the Process Monitor's full clear drops them.
+
+Licenses: the Kandinsky ImageSR 2.0 code and weights are MIT (kandinskylab); the FLUX.1 VAE is Apache-2.0 (FLUX.1 [schnell], Black Forest Labs). No Kandinsky code is vendored: the transformer is the pack's own code on ComfyUI core's layers.
 
 ## `BC_SocialMediaExport` — Social Media Export
 
