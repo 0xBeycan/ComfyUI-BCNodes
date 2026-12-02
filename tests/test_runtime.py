@@ -1337,7 +1337,8 @@ async def scheduled_lora():
     call's strength gives what the LoRA merged at that strength gives (each slice and the difference); at strength 0
     the base outputs exactly; an uncond factor scales the uncond chunk of the batch only; run outside a model call, an
     error; a scheduled row with a patch that cannot run beside its weight (a norm's .diff) or an adapter with its own
-    forward is refused, naming the key.
+    forward is refused, naming the key; a .diff beside a quantized model's Linear (core's mixed-precision layer, not a
+    torch.nn.Linear) runs.
 
     Through ComfyUI's executor: Scheduled Lora Loader at early 0.7 / mid 0 / late 0 with the boundary between steps 2
     and 3 of a 4-step euler run gives, in one KSampler, what two KSamplerAdvanced runs give (steps 0-2 with the LoRA
@@ -1362,6 +1363,7 @@ async def scheduled_lora_checks():
 
     import comfy.lora
     import comfy.lora_convert
+    import comfy.ops
     import comfy.patcher_extension
     import comfy.samplers
     import comfy.utils
@@ -1466,6 +1468,26 @@ async def scheduled_lora_checks():
           refused == ["Test: sched: the diff patch at diffusion_model.layers.0.attention_norm1.weight cannot run beside "
                       "its weight, so its strength cannot change during a run: load the LoRA with a constant strength."],
           f"{refused}")
+    # a quantized model's Linear: core's mixed-precision layer is a torch.nn.Module named Linear, not a torch.nn.Linear
+    mixed = comfy.ops.mixed_precision_ops({}, torch.float32).Linear(dim, dim, bias=False)  # out has no bias
+    mixed.load_state_dict({"weight": out.weight.detach().clone()})
+    diff = torch.randn(dim, dim, generator=generator) * 0.01
+    attention.out = mixed
+    try:
+        quantized = patcher.clone()
+        lib.add_bypass(quantized, {f"{prefix}.out.weight": ("diff", (diff,))}, row)
+        wrapper = quantized.get_wrappers(comfy.patcher_extension.WrappersMP.APPLY_MODEL, "bc_bypass_lora")[0]
+        quantized.inject_model()
+        try:
+            mixed_on = wrapper(lambda *a, **k: mixed(x), x, torch.tensor([0.8] * x.shape[0]),
+                               transformer_options={"cond_or_uncond": [0]})
+        finally:
+            quantized.eject_model()
+    finally:
+        attention.out = out
+    check("ScheduledLora engine: a .diff beside a quantized model's Linear (core's mixed-precision layer) runs, as the "
+          "difference merged at the call's strength",
+          torch.allclose(mixed_on, F.linear(x, out.weight + 0.7 * diff), atol=1e-5))
 
     # through ComfyUI's executor
     sampling = patcher.get_model_object("model_sampling")

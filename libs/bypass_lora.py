@@ -304,7 +304,11 @@ def _parameter(model, key):
 
 def _beside(row, key, patch, module, param):
     """A scheduled row's patch that is not an adapter on a weight: its Diff, or an error naming the key."""
-    linear = isinstance(module, (torch.nn.Linear, torch.nn.Conv1d, torch.nn.Conv2d, torch.nn.Conv3d))
+    # torch's Linear / Conv, or a quantized layer of core's (comfy/ops.py mixed_precision_ops: a torch.nn.Module named
+    # Linear), told by its class name as core's get_module_type_info tells a quantized conv
+    name = type(module).__name__.lower()
+    linear = (isinstance(module, (torch.nn.Linear, torch.nn.Conv1d, torch.nn.Conv2d, torch.nn.Conv3d))
+              or "linear" in name or "conv" in name)
     if (isinstance(patch, tuple) and len(patch) == 2 and patch[0] == "diff" and module is not None
             and (param == "bias" or linear)):
         data = patch[1]
