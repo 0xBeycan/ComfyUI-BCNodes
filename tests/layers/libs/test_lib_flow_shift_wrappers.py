@@ -3,7 +3,8 @@
 model's noise_scale kept when its model_sampling has one, the model untouched) and the OUTER_SAMPLE wrapper pieces:
 refine_pass (a first sigma below the full-noise value and nonzero noise, nothing else), check_model_sampling
 (the run's model_sampling must be the node's object) and run_at_shift (model_sampling at the shift for the run,
-then at the value after it, also when the run fails; the executor's result and arguments passed through).
+then at the value after it, also when the run fails; the executor's result and arguments passed through; multiplier
+None: set_parameters gets the shift alone, as core's ModelSamplingFlux takes it).
 Both nodes through these pieces: tests/layers/nodes/test_node_qwen_image_shift.py and
 test_node_dual_sampling_shift.py. comfy.model_sampling is a stub.
 """
@@ -113,3 +114,28 @@ def test_run_at_shift(fs):
     with pytest.raises(RuntimeError, match="the sampler failed"):
         fs.run_at_shift(sampling, 1.5, 1.0, 1.0, failing, [], {})
     assert sampling.calls[2:] == [(1.5, 1.0), (1.0, 1.0)] and sampling.shift == 1.0
+
+
+class FluxSampling:
+    """Stands in for core's ModelSamplingFlux: set_parameters takes no multiplier (its shift is mu)."""
+
+    def __init__(self):
+        self.calls = []
+
+    def set_parameters(self, shift=1.15, timesteps=10000):
+        self.calls.append(shift)
+        self.shift = shift
+
+
+def test_run_at_shift_without_a_multiplier(fs):
+    sampling = FluxSampling()
+    seen = []
+    assert fs.run_at_shift(sampling, 1.15, 0.0, None, lambda *a, **k: seen.append(sampling.shift) or "out", [], {}) == "out"
+    assert seen == [1.15] and sampling.calls == [1.15, 0.0]
+
+    def failing(*args, **kwargs):
+        raise RuntimeError("the sampler failed")
+
+    with pytest.raises(RuntimeError, match="the sampler failed"):
+        fs.run_at_shift(sampling, 0.8, 0.0, None, failing, [], {})
+    assert sampling.calls[2:] == [0.8, 0.0]

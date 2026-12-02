@@ -34,7 +34,7 @@ nodes/common.py               AnyType, FlexibleOptionalInputType, slot_index, co
                               registered; Qwen LM and PreFlight Observe), the unused-heavy-outputs helper (LinkStamp,
                               register_link_stamp, stamps_last, heavy_wanted, wants, drop_unwanted, drop_unlinked_heavy),
                               edited_fields (a config node's edited and linked fields: LM Config, DyPE Config)
-nodes/<domain>.py             one per domain (39); social_specs.json is the user-editable platform table
+nodes/<domain>.py             one per domain (41); social_specs.json is the user-editable platform table
 nodes/lm.py                   Qwen LM, LM Config, LM Loader (family, model, precision, LoRA, keep -> a BC_LM value, an
                               LMSpec; loads nothing);
                               model_inputs and MODEL_DEFAULTS, the model / precision / lora / lora_strength widgets
@@ -144,6 +144,9 @@ models/wan_vae/               "Wan 2.1" in the vae family (VAE Loader): core's V
 models/z_image/               "Z-Image" in the dype family (core's ZImage config only): adapter (values, the embedder of one
                               step), dype/ (the Z-Image rotary embedder, derived from ComfyUI-DyPE, Apache-2.0, LICENSE +
                               NOTICE)
+models/krea2/                 Krea 2 over core's port (no registry): shift (the official mu: turbo 1.15, raw on the line
+                              (256 tokens, 0.5) -> (6400, 1.15); run_mu, auto by the run's cfg; flux_sampling, core's
+                              ModelSamplingFlux + CONST; Shift, Krea 2 Shift's OUTER_SAMPLE wrapper: mu 0 outside a run)
 models/qwen_image/            "Qwen-Image" in the dype family (core's QwenImage config only; 2.1 is not): adapter (values,
                               the InstantX ControlNet's own embedder, the embedder of one call), dype/ (the Qwen-Image
                               rotary embedder: each axis's scale from the latent, derived from ComfyUI-DyPE, Apache-2.0,
@@ -205,7 +208,8 @@ libs/flow_shift.py            the official Qwen-Image flow shift: image_seq_len 
                               (diffusers' calculate_shift line), stretch_to_terminal (the schedule's stretch to a
                               terminal sigma); Qwen Image Shift. flow_sampling (the model_sampling ModelSamplingAuraFlow
                               makes), refine_pass, check_model_sampling, run_at_shift (the shift wrappers' refine rule,
-                              model_sampling check, run at a shift): Qwen Image Shift, Dual Sampling Shift
+                              model_sampling check, run at a shift; multiplier None for ModelSamplingFlux): Qwen Image
+                              Shift, Dual Sampling Shift, Krea 2 Shift
 libs/dype/                    DyPE's 1-D rotary frequency tables (vision_yarn, yarn, ntk; the decaying attention scale),
                               float64 as core's rope, and embed.py (core's EmbedND layout with the ntk / pi / base tables,
                               which each model's embedder subclasses); derived from ComfyUI-DyPE, Apache-2.0, LICENSE +

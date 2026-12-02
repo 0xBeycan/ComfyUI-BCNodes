@@ -13,7 +13,8 @@ lands on the terminal value; the sigma 0 the scheduler appends after it is not s
 The shift nodes (Qwen Image Shift, Dual Sampling Shift) share the model_sampling ModelSamplingAuraFlow puts on
 a model (flow_sampling) and, in their OUTER_SAMPLE wrappers, the refine rule (refine_pass), the check that the
 run's model_sampling is still the node's (check_model_sampling) and the run with model_sampling held at another
-shift (run_at_shift).
+shift (run_at_shift). Krea 2 Shift (models/krea2/shift.py) uses image_seq_len, mu, check_model_sampling and
+run_at_shift.
 """
 
 import math
@@ -79,11 +80,14 @@ def check_model_sampling(executor, sampling, prefix: str) -> None:
                          "another shift node), so its shift would be applied twice. Keep one of the two.")
 
 
-def run_at_shift(sampling, shift: float, after: float, multiplier: float, executor, args, kwargs):
+def run_at_shift(sampling, shift: float, after: float, multiplier, executor, args, kwargs):
     """Runs an OUTER_SAMPLE executor with `sampling` (the run's model_sampling) at `shift` (percent_to_sigma:
-    ControlNet and conditioning step ranges follow it), then sets it to `after`, also when the run fails."""
-    sampling.set_parameters(shift=shift, multiplier=multiplier)
+    ControlNet and conditioning step ranges follow it), then sets it to `after`, also when the run fails.
+    `multiplier` None: a model_sampling whose set_parameters takes no multiplier (core's ModelSamplingFlux, whose
+    shift is mu)."""
+    extra = {} if multiplier is None else {"multiplier": multiplier}
+    sampling.set_parameters(shift=shift, **extra)
     try:
         return executor(*args, **kwargs)
     finally:
-        sampling.set_parameters(shift=after, multiplier=multiplier)
+        sampling.set_parameters(shift=after, **extra)

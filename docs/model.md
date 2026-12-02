@@ -1,6 +1,6 @@
 # Model
 
-The model nodes patch a model between its loader (and its LoRA loaders) and the sampler. Each of them but DyPE Config returns a patched clone and leaves the input model unchanged. [Patch Sage Attention](#bc_patchsageattention--patch-sage-attention) runs this model's attention, and no other's, on one SageAttention kernel. [Detail Boost](#bc_detailboost--detail-boost) tells the model a lower noise level than the sampler's in a range of steps, so it keeps more fine detail. [Qwen Image Shift](#bc_qwenimageshift--qwen-image-shift) gives a Qwen-Image model the official Qwen-Image-2512 flow shift. [Dual Sampling Shift](#bc_dualsamplingshift--dual-sampling-shift) gives a flow model one shift for a run from full noise and another for a refine pass. [DyPE Patcher](#bc_dypepatcher--dype-patcher) puts DyPE on the rotary positions of a Z-Image or Qwen-Image model, against the scene repeating itself above the training resolution; [DyPE Config](#bc_dypeconfig--dype-config) sets its values for DyPE Patcher and Dual Sampler.
+The model nodes patch a model between its loader (and its LoRA loaders) and the sampler. Each of them but DyPE Config returns a patched clone and leaves the input model unchanged. [Patch Sage Attention](#bc_patchsageattention--patch-sage-attention) runs this model's attention, and no other's, on one SageAttention kernel. [Detail Boost](#bc_detailboost--detail-boost) tells the model a lower noise level than the sampler's in a range of steps, so it keeps more fine detail. [Qwen Image Shift](#bc_qwenimageshift--qwen-image-shift) gives a Qwen-Image model the official Qwen-Image-2512 flow shift. [Dual Sampling Shift](#bc_dualsamplingshift--dual-sampling-shift) gives a flow model one shift for a run from full noise and another for a refine pass. [Krea 2 Shift](#bc_krea2shift--krea-2-shift) gives a Krea 2 model the official shift, Turbo's or Raw's by the run's cfg, in place of ModelSamplingAuraFlow. [DyPE Patcher](#bc_dypepatcher--dype-patcher) puts DyPE on the rotary positions of a Z-Image or Qwen-Image model, against the scene repeating itself above the training resolution; [DyPE Config](#bc_dypeconfig--dype-config) sets its values for DyPE Patcher and Dual Sampler.
 
 ## `BC_PatchSageAttention` — Patch Sage Attention
 
@@ -324,6 +324,48 @@ Any other model stops with an error: EPS or v-prediction models, and audio-video
 Qwen Image Shift and this node both set the model's shift. A Qwen Image Shift before it with a wrapper (dynamic mode, or `shift_terminal` on) is an error saying to keep one of the two. One in fixed mode with `shift_terminal` off carries no wrapper; its `model_sampling` is replaced, as ModelSamplingAuraFlow's is.
 
 A node after it that replaces `model_sampling` again (Qwen Image Shift, ModelSamplingAuraFlow, ModelSamplingSD3) stops the run with an error saying to keep one of the two. ComfyUI chains wrappers, so the model's other wrappers stay; a second Dual Sampling Shift replaces the first one's.
+
+## `BC_Krea2Shift` — Krea 2 Shift
+
+`model` (`MODEL`) + `mode` + `mu` → `MODEL`: a clone with Krea 2's official sampling shift, for the stock KSampler and schedulers. The input model is never changed.
+
+| Widget | Default | Range | Used by |
+| --- | --- | --- | --- |
+| `mode` | `auto` | `auto`, `turbo`, `raw`, `manual` | every run (below) |
+| `mu` | 1.15 | 0 to 5, step 0.01 | `manual` mode only |
+
+### Remove ModelSamplingAuraFlow from Krea 2 workflows
+
+ComfyUI loads Krea 2 with ModelSamplingFlux at shift 1.15, and ModelSamplingFlux's shift is mu: sigma = e^mu / (e^mu + 1/t − 1), a flow shift of e^1.15 ≈ 3.16. ModelSamplingAuraFlow's `shift` is the flow shift itself, so ModelSamplingAuraFlow at 1.15 is a far weaker shift than the model's own, not the same one. Use Krea 2 Shift in its place. A ModelSamplingAuraFlow (or another shift node) after it replaces its `model_sampling`: the run stops with an error saying to keep one of the two. Core's ModelSamplingFlux node puts the second point of its line at 4096 tokens, not Krea 2's 6400.
+
+### `mode`
+
+The official code (krea-ai/krea-2, `sampling.py`) shifts a uniform grid of t from 1 to 0 by mu. Turbo, the distilled checkpoint, was trained at a fixed mu of 1.15. Raw puts mu on a line in the image's tokens (16 px patches: (width / 16) × (height / 16)) through (256 tokens, 0.5) and (6400 tokens, 1.15), the official 256 px and 1280 px sizes. The line is not clamped: above 1280 × 1280 mu keeps rising.
+
+- `auto` (default): `turbo` for a sampler run whose cfg is below 2, `raw` at 2 or above (Turbo runs at cfg 1, Raw at 3.5 to 4.5). A guider without a cfg gets `turbo`, and the console line names it.
+- `turbo`: mu 1.15 at every size.
+- `raw`: mu from the latent each sampler run gets, so a two-pass workflow gives each pass its own.
+- `manual`: the `mu` input.
+
+| Image | Tokens | Raw mu | e^mu |
+| --- | --- | --- | --- |
+| 256 × 256 | 256 | 0.500 | 1.65 |
+| 1024 × 1024 | 4096 | 0.906 | 2.47 |
+| 832 × 1216 | 3952 | 0.891 | 2.44 |
+| 1280 × 1280 | 6400 | 1.150 | 3.16 |
+| 2048 × 2048 | 16384 | 2.206 | 9.08 |
+
+The console prints each run's mode, cfg, latent size, tokens, mu and e^mu: `[BCNodes] Krea 2 Shift: auto -> raw (cfg 4), latent 128x128, tokens 4096, mu 0.9062, e^mu 2.4747`.
+
+### How it works
+
+A sampler builds its sigmas before any model patch sees the run. So the clone's `model_sampling` (core's ModelSamplingFlux, Krea 2's own class, the model's noise scale kept) is held at mu 0 outside a run, and the scheduler gives its plain grid t. An `OUTER_SAMPLE` wrapper (ComfyUI's patcher wrappers) shifts that grid when the run starts: sigma = e^mu × t / (1 + (e^mu − 1) × t), the official formula. During the run `model_sampling` is at the run's mu, so ControlNet and conditioning step ranges follow it. After the run it is at 0 again, also when the run fails.
+
+With `simple` at a step count that divides 10000 (8, 16, 20, 25, 40, 50; not 28) the schedule is the official one to float32 rounding. Other schedulers give their mu-0 curve, shifted.
+
+### Other patches
+
+ComfyUI chains wrappers, so the model's other wrappers stay; a second Krea 2 Shift replaces the first one's. Qwen Image Shift and Dual Sampling Shift also set the model's shift: keep one of them.
 
 ## `BC_DyPEPatcher` — DyPE Patcher
 
