@@ -251,10 +251,10 @@ Each image is resized to `latent`'s pixel size (the VAE's compression × the lat
 | `control_end` | 0.5 | 0.05 to 1, step 0.05: the share of the steps the control runs (below) |
 | `style` | off | the style reference LoRA and `style_image` |
 | `style_strength` | 1.0 | -10 to 10, step 0.01: the style LoRA's strength |
-| `degrid` | on | VAE DeGrid on the decoded image, at its defaults (`auto`, limit 0.02, clean images unchanged) |
-| `positive`, `negative` | empty | the prompts (multiline) |
 | `style_start` | 0.0 | 0 to 1, step 0.05: the share of the steps before the style starts (below) |
 | `style_end` | 1.0 | 0 to 1, step 0.05: the share of the steps after which the style stops (below) |
+| `degrid` | on | VAE DeGrid on the decoded image, at its defaults (`auto`, limit 0.02, clean images unchanged) |
+| `positive`, `negative` | empty | the prompts (multiline) |
 
 **`preset`** is filled in by the frontend only: choosing `turbo` sets `steps` 8 and `cfg` 1.0 (Krea 2 Turbo), choosing `raw` sets 52 and 4.5 (Krea 2 Raw: the official guidance 3.5 as ComfyUI's cfg). Loading a workflow keeps its saved `steps` and `cfg`, and the sampler always runs with `steps` and `cfg`, whatever `preset` says.
 

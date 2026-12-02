@@ -92,6 +92,12 @@ class Krea2Sampler:
                           "Off: style_image is ignored."}),
                 "style_strength": ("FLOAT", {"default": 1.0, "min": -10.0, "max": 10.0, "step": 0.01, "tooltip":
                                    "The style reference LoRA's strength."}),
+                "style_start": ("FLOAT", {"default": 0.0, "min": 0.0, "max": 1.0, "step": 0.05, "tooltip":
+                                "The share of the steps before the style reference (its LoRA and its image) starts: "
+                                "steps x style_start, rounded. 0: from the first step. Not used when style is off."}),
+                "style_end": ("FLOAT", {"default": 1.0, "min": 0.0, "max": 1.0, "step": 0.05, "tooltip":
+                              "The share of the steps after which the style reference stops: steps x style_end, "
+                              "rounded. 1: to the last step. Must leave at least one step after style_start."}),
                 "degrid": ("BOOLEAN", {"default": True, "tooltip":
                            "VAE DeGrid on the decoded image at its defaults (auto, limit 0.02, clean images left "
                            "unchanged)."}),
@@ -101,12 +107,6 @@ class Krea2Sampler:
                              "runs in part of the steps."}),
                 "negative": ("STRING", {"multiline": True, "dynamicPrompts": True, "tooltip":
                              "Used at cfg 2 or more (a plain encode, no references); ignored below it."}),
-                "style_start": ("FLOAT", {"default": 0.0, "min": 0.0, "max": 1.0, "step": 0.05, "tooltip":
-                                "The share of the steps before the style reference (its LoRA and its image) starts: "
-                                "steps x style_start, rounded. 0: from the first step. Not used when style is off."}),
-                "style_end": ("FLOAT", {"default": 1.0, "min": 0.0, "max": 1.0, "step": 0.05, "tooltip":
-                              "The share of the steps after which the style reference stops: steps x style_end, "
-                              "rounded. 1: to the last step. Must leave at least one step after style_start."}),
             },
             "optional": {
                 "control_image": ("IMAGE", {"tooltip": "One image, preprocessed by the node: a photo for depth, a "
@@ -135,8 +135,8 @@ class Krea2Sampler:
                    "style only, for a detailer.")
 
     def sample(self, model, clip, vae, latent, seed, preset, steps, cfg, sampler_name, scheduler, control,
-               control_strength, control_end, style, style_strength, degrid, positive, negative, style_start=0.0,
-               style_end=1.0, control_image=None, style_image=None, prompt_graph=None, unique_id=None):
+               control_strength, control_end, style, style_strength, style_start, style_end, degrid, positive, negative,
+               control_image=None, style_image=None, prompt_graph=None, unique_id=None):
         import logging
 
         from ..libs.bypass_lora import Row, add_bypass

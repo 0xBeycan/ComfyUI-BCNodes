@@ -557,6 +557,10 @@ the executor path: test_runtime; web/js: the node tests in tests/web). The whole
 (`libs/`, `models/common/`, `nodes/common.py`) or one that spans many modules. A docs-only
 change runs nothing.
 
+test_runtime runs in sections (`SECTIONS` at the end of the file, each a function): a change runs the
+sections that run the code it touches (grep the section functions for its node keys and modules), by
+name; all of them (no name) for a change to shared code or to the file's setup and helpers.
+
 `postfx`, `caption-audit` and `anthropic` must be importable: `pip install -r requirements.txt`, or
 `PYTHONPATH=/path/to/postfx:/path/to/caption-audit` for local checkouts of the first two (without
 `anthropic`, `tests/test_runtime.py` fails at its Claude sections and pytest skips the Claude tests).
@@ -565,7 +569,7 @@ From the repo root:
 ```
 python tests/test_import_time.py                      # import budget, no heavy module, every module cold
 python tests/test_nodes.py                            # node smoke and spot checks (None / empty inputs)
-COMFYUI_DIR=../ComfyUI python tests/test_runtime.py   # through ComfyUI's validate_prompt + PromptExecutor; a SKIP is red
+COMFYUI_DIR=../ComfyUI python tests/test_runtime.py [section ...]   # through ComfyUI's validate_prompt + PromptExecutor; a SKIP is red
 python -m pytest tests -q                             # layer rule, unit tests
 node --test "tests/web/*.test.mjs"                    # web/js modules under stand-ins for ComfyUI's app (Node 22+)
 ```
@@ -590,7 +594,10 @@ node --test "tests/web/*.test.mjs"                    # web/js modules under sta
 
 ## Compatibility locks
 
-Saved workflows must load and run unchanged. Never change: node keys, display names, categories,
+A node's surface is locked once the owner declares it done (a release, or "the node is finished"). Until then
+it changes freely: inputs inserted where they belong, moved, renamed, outputs too.
+
+Saved workflows must load and run unchanged. For a node declared done, never change: node keys, display names, categories,
 `INPUT_TYPES` names, types, order, defaults and ranges, the existing outputs' `RETURN_TYPES`/`RETURN_NAMES`
 (their names, types and order; a new output is appended after the last one, which keeps every saved link's
 slot), `OUTPUT_NODE`, `web/js` paths, the `/bcnodes/downloader/*` routes and the `bcnodes.downloader`

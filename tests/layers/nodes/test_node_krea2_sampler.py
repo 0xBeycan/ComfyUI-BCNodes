@@ -143,8 +143,8 @@ def run(sampler, control="none", style=False, cfg=1.0, control_image=None, style
         negative=NEGATIVE, control_end=0.5, style_start=0.0, style_end=1.0, **hidden):
     model = Patcher()
     out = sampler.Krea2Sampler().sample(model, "clip", VAE(), LATENT, 7, "turbo", 8, cfg, "euler", "simple", control,
-                                        0.8, control_end, style, 0.6, degrid, POSITIVE, negative, style_start, style_end,
-                                        control_image=control_image, style_image=style_image, **hidden)
+                                        0.8, control_end, style, 0.6, style_start, style_end, degrid, POSITIVE,
+                                        negative, control_image=control_image, style_image=style_image, **hidden)
     return model, out
 
 
@@ -172,8 +172,8 @@ def test_the_surface(sampler):
     spec = sampler.Krea2Sampler.INPUT_TYPES()
     req, opt = spec["required"], spec["optional"]
     assert list(req) == ["model", "clip", "vae", "latent", "seed", "preset", "steps", "cfg", "sampler_name",
-                         "scheduler", "control", "control_strength", "control_end", "style", "style_strength", "degrid",
-                         "positive", "negative", "style_start", "style_end"]
+                         "scheduler", "control", "control_strength", "control_end", "style", "style_strength",
+                         "style_start", "style_end", "degrid", "positive", "negative"]
     assert [req[name][0] for name in ("model", "clip", "vae", "latent")] == ["MODEL", "CLIP", "VAE", "LATENT"]
     assert list(opt) == ["control_image", "style_image"] and {v[0] for v in opt.values()} == {"IMAGE"}
     assert req["seed"][1]["control_after_generate"] is True

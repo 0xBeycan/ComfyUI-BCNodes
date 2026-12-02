@@ -4,7 +4,10 @@ Needs a ComfyUI checkout whose requirements are installed in the current
 Python. It is found through $COMFYUI_DIR or ../ComfyUI next to this pack.
 No server is started and no browser is needed; only core CPU nodes are used.
 
-    COMFYUI_DIR=/path/to/ComfyUI python tests/test_runtime.py
+    COMFYUI_DIR=/path/to/ComfyUI python tests/test_runtime.py [section ...]
+
+Without a name every section runs; with names, those sections only, in SECTIONS' order (at the end of
+this file), after the same setup. An unknown name stops before the setup with the list of sections.
 """
 
 import asyncio
@@ -26,6 +29,7 @@ if not os.path.isfile(os.path.join(COMFY, "execution.py")):
     print(f"SKIP: ComfyUI not found at {COMFY} (set COMFYUI_DIR)")
     sys.exit(0)
 
+SELECTED = sys.argv[1:]  # the sections asked for, read before ComfyUI's arguments replace them
 sys.argv = ["comfy", "--cpu", "--disable-metadata"]
 os.chdir(COMFY)
 sys.path.insert(0, COMFY)
@@ -302,9 +306,27 @@ async def unused_outputs():
 
 
 async def main():
+    names = [section.__name__ for section in SECTIONS]
+    unknown = [name for name in SELECTED if name not in names]
+    if unknown:
+        print(f"unknown section {', '.join(unknown)}; the sections: {', '.join(names)}")
+        sys.exit(2)
     await setup()
     process_monitor_default()
+    for section in SECTIONS:
+        if not SELECTED or section.__name__ in SELECTED:
+            done = section()
+            if asyncio.iscoroutine(done):
+                await done
 
+    print(f"\n{results['pass']} passed, {results['fail']} failed")
+    sys.exit(1 if results["fail"] else 0)
+
+
+async def basic_nodes():
+    """The pack's lighter nodes through validate_prompt + PromptExecutor: lists, switches, Math Expression, logic and
+    mask nodes, images, seeds, Show Text, the comparer, PostFx, Caption Audit, the savers, the quality gate, Skin
+    Texture, Frequency Merge, the SeedVR2 helpers, and which of them the cache serves on a second queue."""
     # Join Image Lists: In3 exists only on the canvas; list outputs fan out downstream.
     out, _ = await run({
         "1": N("EmptyImage", width=64, height=48, batch_size=2, color=0),
@@ -783,41 +805,6 @@ async def main():
     out, executed = await run_twice({"1": N("BC_AutoModelDownloader", entries="[]")}, "cache-downloader")
     check("AutoModelDownloader: runs every queue by design", out is not None and executed == ["1"], f"{executed}")
 
-    await cond_pipe()
-    await lora_key_fix()
-    await quantized_lora()
-    await scheduled_lora()
-    await vae_loader()
-    await latent_upscale()
-    pack_models_managed()
-    kandinsky_imagesr()
-    await sage_attention()
-    await detail_boost()
-    await qwen_image_shift()
-    await krea2_stages()
-    await krea2_edit()
-    await krea2_control()
-    await krea2_sampler()
-    await krea2_identity_edit()
-    await dype_models()
-    detailer_zimage_patch()
-    detailer_qwen_fun_controlnet()
-    detailer_qwen21_patch()
-    detailer_controlnet_kinds()
-    detailer_model_patch_kinds()
-    detailer_model_record()
-    lm_core()
-    await lm_nodes()
-    await claude_nodes()
-    await claude_chat_routes()
-    await preflight_nodes()
-    await unused_outputs()
-    await process_monitor_hook()
-    await process_monitor_clear()
-
-    print(f"\n{results['pass']} passed, {results['fail']} failed")
-    sys.exit(1 if results["fail"] else 0)
-
 
 async def cond_pipe():
     """Cond Pipe Pack -> Unpack through validate_prompt + PromptExecutor, with two test-only nodes: one makes a
@@ -895,8 +882,12 @@ async def cond_pipe():
 
 
 def pack_module(suffix):
-    """A pack module as ComfyUI's loader named it (the pack directory's path is the package name)."""
-    return next(m for name, m in sys.modules.items() if name.endswith(suffix))
+    """A pack module as ComfyUI's loader named it (the pack directory's path is the package name), imported here when
+    no section run before has imported it (a section run alone)."""
+    import importlib
+
+    common = next(name for name in sys.modules if name.endswith(".nodes.common"))
+    return importlib.import_module(common[:-len(".nodes.common")] + suffix)
 
 
 def same(a, b):
@@ -5978,9 +5969,12 @@ async def process_monitor_clear():
     import threading
 
     import server
+    from aiohttp import web
     from aiohttp.test_utils import make_mocked_request
 
     instance = server.PromptServer.instance
+    if not instance.app.frozen:  # run alone: the server starts here, as unused_outputs starts it (the baseline read)
+        await web.AppRunner(instance.app).setup()
     handlers = {(r.method, r.path): r.handler for r in instance.routes}
     clear = handlers[("POST", "/bcnodes/monitor/clear")]
 
@@ -6027,7 +6021,7 @@ async def process_monitor_clear():
           status == 200 and set(report) == {"baseline", "before", "after", "steps", "remaining"}
           and steps == ["comfyui_free", "pack_models", "garbage", "torch_caches", "malloc_trim"]
           and all("ram" in s["freed"] and s["found"] for s in report["steps"]), f"{status} {report}")
-    check("ProcessMonitor clear: the baseline was read at the server's startup (it ran in unused_outputs)",
+    check("ProcessMonitor clear: the baseline was read at the server's startup",
           (report.get("baseline") or {}).get("ram") is not None, f"{report.get('baseline')}")
     check("ProcessMonitor clear: ComfyUI's own free ran on its worker: both flags, the executor's caches replaced",
           seen == [["free_memory", "unload_models"]] and ex.caches is not caches, f"{seen}")
@@ -6053,6 +6047,15 @@ async def process_monitor_clear():
     live = handlers[("GET", "/bcnodes/monitor/live")]
     body = json.loads((await live(make_mocked_request("GET", "/bcnodes/monitor/live"))).text)
     check("ProcessMonitor: the live route has no sample while the monitor is off", body == {"enabled": False, "sample": None}, f"{body}")
+
+
+# the sections main() runs, in this order; tests/test_runtime.py <name> ... runs the ones named
+SECTIONS = (basic_nodes, cond_pipe, lora_key_fix, quantized_lora, scheduled_lora, vae_loader, latent_upscale,
+            pack_models_managed, kandinsky_imagesr, sage_attention, detail_boost, qwen_image_shift, krea2_stages,
+            krea2_edit, krea2_control, krea2_sampler, krea2_identity_edit, dype_models, detailer_zimage_patch,
+            detailer_qwen_fun_controlnet, detailer_qwen21_patch, detailer_controlnet_kinds,
+            detailer_model_patch_kinds, detailer_model_record, lm_core, lm_nodes, claude_nodes, claude_chat_routes,
+            preflight_nodes, unused_outputs, process_monitor_hook, process_monitor_clear)
 
 
 if __name__ == "__main__":
