@@ -274,7 +274,9 @@ Why: both control LoRAs were trained at about 1 megapixel. Run to the last step 
 
 **Pose: what was wrong before.** The pose LoRA ran without `kv_cache` and its map was a 1 megapixel reference latent. Without `kv_cache` (the LoRA was trained with it) the map leaked into the image as black blobs and coloured patches; with `kv_cache` but a 1 megapixel map behind a larger latent, the map covered only the latent's top-left part (core gives a reference the image's y / x positions from 0) and a second person appeared there. The pose map was also stretched to the latent's aspect ratio; it is now drawn on the photo fitted (cover, centre crop) as the depth map is.
 
-**Recommended:** `control_end` 0.5 and `control_strength` 1.0 for both controls, at any size up to 1664 × 2496 (1 megapixel is not needed). At 0.8 depth and pose held as well as at 1.0 (3 seeds); at 0.6 the pose was looser. With pose at 4 megapixels the person comes out a little smaller in the frame than at 1 megapixel.
+**Recommended:** depth with `control_end` 0.5 and `control_strength` 1.0, at any size up to 1664 × 2496 (1 megapixel is not needed); at 0.8 it held as well as at 1.0 (3 seeds).
+
+**Pose is not fully tested and not reliable above 1 megapixel.** The blobs and the second person are gone, but at 1664 × 2496 the pose is still misread at times (an arm over the head where the map has it down), and the person comes out smaller in the frame than at 1 megapixel, where the same seed followed the map. Whether the pose LoRA can hold a pose at 4 megapixels is open.
 
 **Pose and style together**: the pose map is Picture 1 and the style image Picture 2, and the `kv_cache` the pose LoRA needs applies to the style image as well (the style LoRA was trained without it), in the control's steps only. In one test at 1664 × 2496 the pose held and the style came through weaker than with depth and style.
 
