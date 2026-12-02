@@ -37,6 +37,7 @@ tests/test_runtime.py.
 """
 
 import logging
+import re
 import sys
 import types
 
@@ -315,12 +316,45 @@ def test_quantized_power_rows_on_one_clone_in_bypass(bcnodes, core, bypass, capl
     core.file = {"diffusion_model.blocks.0.self_attn.q.lora_A.weight": object()}
     model = Patcher()
     rows = {"lora_1": {"on": True, "lora": "a.safetensors", "strength": 0.5},
-            "lora_2": {"on": True, "lora": "missing.safetensors", "strength": 1.0},
+            "lora_2": {"on": True, "lora": "None", "strength": 1.0},
             "lora_3": {"on": True, "lora": "sub/b.safetensors", "strength": 1.0}}
     with caplog.at_level(logging.INFO):
         (out,) = bcnodes["power_lora_loader"].QuantizedPowerLoraLoader().load_loras(model=model, **rows)
     (first, _, s1), (second, _, s2) = bypass.calls
     assert first is second is out and out.source is model and model.clones == 1 and (s1, s2) == (0.5, 1.0)
     assert out.attachments == {}
-    assert "[BCNodes] Quantized Power Lora Loader: LoRA not found, skipping: missing.safetensors" in capsys.readouterr().out
-    assert caplog.messages == []
+    assert capsys.readouterr().out == "" and caplog.messages == []
+
+
+@pytest.mark.parametrize("node", ["PowerLoraLoader", "QuantizedPowerLoraLoader"])
+def test_power_row_with_a_missing_file_stops(bcnodes, core, bypass, node):
+    """A row that is on, at a strength other than 0, whose LoRA file is not in the loras folder: an error naming it,
+    before any row is applied. Off, strength 0 and "None" rows are skipped without a lookup."""
+    loader = getattr(bcnodes["power_lora_loader"], node)
+    name = loader.LOG_NAME
+    with pytest.raises(ValueError, match=rf"^{name}: LoRA not found in the loras folder: missing\.safetensors\. "):
+        loader().load_loras(model=Patcher(), lora_1={"on": True, "lora": "missing.safetensors", "strength": 1.0})
+    model = Patcher()
+    assert loader().load_loras(model=model, lora_1={"on": False, "lora": "missing.safetensors", "strength": 1.0},
+                               lora_2={"on": True, "lora": "missing.safetensors", "strength": 0.0},
+                               lora_3={"on": True, "lora": "None", "strength": 1.0}) == (model,)
+    assert core.calls == [] and bypass.calls == []
+
+
+@pytest.mark.parametrize("node", ["LoraLoaderKeyFix", "QuantizedLoraLoader", "PowerLoraLoader", "QuantizedPowerLoraLoader"])
+def test_a_lora_the_model_takes_no_key_of_stops(module, bcnodes, core, bypass, node):
+    """Every LoRA loader of the pack: a LoRA none of whose keys matches a layer of the model (core's load_lora gives no
+    patch) is an error naming the node and the LoRA; nothing is added."""
+    core.file = {"diffusion_model.img_emb.proj.0.lora_A.weight": object()}
+    core.patches = {}
+    model = Patcher()
+    if node.endswith("PowerLoraLoader"):
+        loader = getattr(bcnodes["power_lora_loader"], node)
+        run, name = lambda: loader().load_loras(model=model, lora_1={"on": True, "lora": "a.safetensors", "strength": 1.0}), loader.LOG_NAME
+    else:
+        run = lambda: getattr(module, node)().load(model, "a.safetensors", 1.0)
+        name = "Lora Loader (Key Fix)" if node == "LoraLoaderKeyFix" else "Quantized Lora Loader"
+    with pytest.raises(ValueError, match=rf"^{re.escape(name)}: a\.safetensors changes nothing in this model: none of "
+                                         r"its 1 keys matches a layer of it\."):
+        run()
+    assert bypass.calls == [] and all(not clone.added for clone in [model])

@@ -12,6 +12,9 @@ console line names a row's LoRA only when a key was renamed or matches no
 module of the model. Unlike Lora Loader (Key Fix), the node attaches no LoRA
 metadata to the model, as it never did: core's Get IC-LoRA Parameters reads
 that attachment, and a row's file would replace what an earlier loader set.
+A row that is on, at a strength other than 0, with a LoRA picked ("None" is
+the row's empty pick) stops the node when its file is not in the loras folder,
+and so does a LoRA none of whose keys this model takes (pipelines/lora.py).
 
 Quantized Power Lora Loader: the same rows (the same frontend), each applied
 in bypass mode as Quantized Lora Loader applies its LoRA
@@ -25,14 +28,13 @@ import re
 from .common import ANY, FlexibleOptionalInputType
 
 _ROW = re.compile(r"^lora_(\d+)$")
+NONE = "None"  # a row's empty pick (web/js/power_lora_loader.js)
 
 
 def _lora_path(name):
-    """Full path of a LoRA by its listed name, tolerant to a missing extension."""
+    """Full path of a LoRA by its listed name, tolerant to a missing extension; None when no file has it."""
     import folder_paths
 
-    if not name:
-        return None
     path = folder_paths.get_full_path("loras", name)
     if path is not None:
         return path
@@ -63,15 +65,15 @@ class PowerLoraLoader:
         rows = [v for k, v in kwargs.items() if _ROW.match(k) and isinstance(v, dict)]
         patched = None  # one clone of the model connected for every row (pipelines/lora.py), made at the first LoRA
         for row in rows:
-            if not row.get("on") or not row.get("lora"):
+            if not row.get("on") or row.get("lora") in (None, "", NONE):
                 continue
             strength = float(row.get("strength", 1.0))
             if strength == 0:
                 continue
             path = _lora_path(row["lora"])
             if path is None:
-                print(f"[BCNodes] {self.LOG_NAME}: LoRA not found, skipping: {row['lora']}")
-                continue
+                raise ValueError(f"{self.LOG_NAME}: LoRA not found in the loras folder: {row['lora']}. Put the file "
+                                 "there and refresh (R), pick another LoRA in the row, or turn the row off.")
             if patched is None:
                 patched = model.clone()
             self._apply(patched, path, strength, row["lora"])
