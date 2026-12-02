@@ -2829,11 +2829,11 @@ async def krea2_sampler():
         -> Depth Anything at the latent's size -> Krea 2 Control (depth) -> Text Encode Krea 2 Ostris Edit (the style
         image) and CLIPTextEncode (the negative) -> KSamplerAdvanced steps 0-2 with the leftover noise ->
         KSamplerAdvanced on the style model from step 2, no new noise -> VAE Decode -> VAE DeGrid;
-      - pose + style, cfg 1, control_end 1: equal to Krea 2 Shift -> style LoRA -> Krea 2 Ostris Edit Model Patch
-        (kv_cache) -> pose LoRA -> Image Resize to the latent's size (crop, centre) -> Pose Detection -> Text Encode
-        Krea 2 Ostris Edit (pose map, style image) -> ConditioningZeroOut -> KSampler -> decode -> DeGrid; its model,
-        positive and negative sampled again equal the style-only chain (Krea 2 Shift -> style LoRA -> Ostris encode of
-        the style image -> ConditioningZeroOut);
+      - pose, style off, cfg 1, control_end 1: equal to Krea 2 Shift -> Krea 2 Ostris Edit Model Patch (kv_cache) ->
+        pose LoRA -> Image Resize to the latent's size (crop, centre) -> Pose Detection -> Text Encode Krea 2 Ostris
+        Edit (the pose map) -> ConditioningZeroOut -> KSampler -> decode -> DeGrid; its model, positive and negative
+        sampled again equal the plain chain (Krea 2 Shift -> CLIPTextEncode -> ConditioningZeroOut) (pose with style,
+        the kv_cache for the pose map only: tests/layers/models/test_model_krea2_edit.py);
       - one encode of the positive for sampling: with pose on to the last step and positive unlinked the positive
         text is encoded once, linked twice (the link stamp reaches the CONDITIONING output)."""
     import importlib
@@ -2989,12 +2989,11 @@ async def krea2_sampler():
     })
     finish(depth, "26", "30", "chain")
     pose = dict(base, **{
-        "10": node("pose", True, 1.0, control_end=1.0),
+        "10": node("pose", False, 1.0, control_end=1.0),
         "11": N("BCTest_KSKeep", key="node_latent", samples=["10", 1]), "12": N("BCTest_KSKeep", key="node_image", image=["10", 0]),
         "13": ksampler(["10", 2], ["10", 3], ["10", 4], 1.0, seed=6),
         "14": N("BCTest_KSKeep", key="node_detail", samples=["13", 0]),
-        "20": style_lora,
-        "40": N("BC_Krea2OstrisEditModelPatch", model=["20", 0], kv_cache=True),
+        "40": N("BC_Krea2OstrisEditModelPatch", model=["7", 0], kv_cache=True),
         "21": N("LoraLoaderModelOnly", model=["40", 0], lora_name="krea2/krea2_pose_controlnet.safetensors",
                 strength_model=0.7),
         "41": N("BC_ImageResize", image=["5", 0], width=["8", 0], height=["9", 0], upscale_method="bicubic",
@@ -3002,12 +3001,12 @@ async def krea2_sampler():
         "22": N("BC_PoseDetection", images=["41", 0], body_stick_width=-1, hand_stick_width=-1, draw_head=True,
                 draw_threshold=0.5),
         "23": N("BC_TextEncodeKrea2OstrisEdit", clip=["2", 0], prompt="a dancer on a roof", vae=["4", 0],
-                image1=["22", 0], image2=["6", 0]),
+                image1=["22", 0]),
         "24": N("ConditioningZeroOut", conditioning=["23", 0]),
         "25": ksampler(["21", 0], ["23", 0], ["24", 0], 1.0),
-        "30": N("BC_TextEncodeKrea2OstrisEdit", clip=["2", 0], prompt="a dancer on a roof", vae=["4", 0], image1=["6", 0]),
+        "30": N("CLIPTextEncode", clip=["2", 0], text="a dancer on a roof"),
         "31": N("ConditioningZeroOut", conditioning=["30", 0]),
-        "32": ksampler(["20", 0], ["30", 0], ["31", 0], 1.0, seed=6),
+        "32": ksampler(["7", 0], ["30", 0], ["31", 0], 1.0, seed=6),
         "33": N("BCTest_KSKeep", key="chain_detail", samples=["32", 0]),
     })
     finish(pose, "26", "25", "chain")
@@ -3048,11 +3047,11 @@ async def krea2_sampler():
           "(negative) -> KSamplerAdvanced steps 0-2 (leftover noise) -> KSamplerAdvanced on the style model from step 2 "
           "-> decode -> DeGrid", results["depth"][0], f"{sorted(results['depth'][1])}")
     pose_kept = results["pose"][1]
-    check("Krea 2 Sampler: pose + style at cfg 1, control_end 1, equal to Krea 2 Shift -> style LoRA -> Krea 2 Ostris "
-          "Edit Model Patch (kv_cache) -> pose LoRA -> Image Resize (crop) -> Pose Detection -> Ostris encode (pose map, "
-          "style image) -> ConditioningZeroOut -> KSampler -> decode -> DeGrid", results["pose"][0], f"{sorted(pose_kept)}")
-    check("Krea 2 Sampler: its model, positive and negative outputs sample as the style-only chain (Krea 2 Shift -> "
-          "style LoRA -> Ostris encode of the style image -> ConditioningZeroOut)",
+    check("Krea 2 Sampler: pose at cfg 1, control_end 1, equal to Krea 2 Shift -> Krea 2 Ostris Edit Model Patch "
+          "(kv_cache) -> pose LoRA -> Image Resize (crop) -> Pose Detection -> Ostris encode (pose map) -> "
+          "ConditioningZeroOut -> KSampler -> decode -> DeGrid", results["pose"][0], f"{sorted(pose_kept)}")
+    check("Krea 2 Sampler: with pose on, its model, positive and negative outputs sample as the plain chain (Krea 2 "
+          "Shift -> CLIPTextEncode -> ConditioningZeroOut)",
           "node_detail" in pose_kept and torch.equal(pose_kept["node_detail"], pose_kept.get("chain_detail")),
           f"{sorted(pose_kept)}")
     check("Krea 2 Sampler: with pose on to the last step the positive text is encoded once with positive unlinked, "

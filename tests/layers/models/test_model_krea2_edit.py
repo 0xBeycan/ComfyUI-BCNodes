@@ -8,7 +8,9 @@
     call's other patches;
   - RefKV (DIFFUSION_MODEL): a call without references runs untouched; with references one precompute per fingerprint
     (references equal in content, rebuilt per step, hit the cache; other references or another batch size add an
-    entry), the call run without them, Append last among the attn1 patches, the caller's options never changed;
+    entry), the call run without them, Append last among the attn1 patches, the caller's options never changed; with
+    `keep` the first `keep` references go to core's own pass (in order) and only the rest are cached, packed from
+    index keep + 1 (the fingerprint over the cached ones only); a call with no reference past `keep` runs untouched;
   - Reset (OUTER_SAMPLE): the cache emptied when a run starts and when it ends, also when it fails.
 """
 
@@ -138,8 +140,8 @@ class Executor:
 def counted(edit, monkeypatch):
     calls = []
 
-    def precompute(dit, x, timesteps, ref_latents, transformer_options):
-        calls.append((dit, [r.clone() for r in ref_latents]))
+    def precompute(dit, x, timesteps, ref_latents, transformer_options, first_index=1):
+        calls.append((dit, [r.clone() for r in ref_latents], first_index))
         return [(f"k{len(calls)}", f"v{len(calls)}")]
 
     monkeypatch.setattr(edit, "precompute", precompute)
@@ -181,6 +183,37 @@ def test_refkv_caches_per_fingerprint(edit, counted):
     step([ref.clone()], 0.2, batch_x=torch.zeros(2, 4, 4, 4))
     step([ref.clone()], 0.1)
     assert len(counted) == 4 and len(cache.kv) == 4
+
+
+def test_refkv_keep_leaves_the_first_references_to_core(edit, counted):
+    cache, ex = edit.Cache(), Executor()
+    x, ctx = torch.zeros(1, 4, 4, 4), torch.zeros(1, 3, 8)
+    style, pose = torch.full((1, 2, 4, 4), 3.0), torch.full((1, 2, 4, 4), 5.0)
+    wrapper = edit.RefKV(cache, keep=1)
+    for sigma in (1.0, 0.5):
+        wrapper(ex, x, torch.tensor([sigma]), ctx, None, [style.clone(), pose.clone()], {},
+                ref_latents_method="index_timestep_zero")
+        args, kwargs = ex.calls[-1]
+        assert len(args[4]) == 1 and torch.equal(args[4][0], style)
+        assert isinstance(args[5]["patches"]["attn1_patch"][-1], edit.Append)
+    # one precompute, of the pose map alone, packed from index 2
+    ((dit, refs, first_index),) = counted
+    assert dit == "dit" and len(refs) == 1 and torch.equal(refs[0], pose) and first_index == 2
+    assert len(cache.kv) == 1
+    # another style image with the same pose map: the cache entry holds
+    wrapper(ex, x, torch.tensor([0.2]), ctx, None, [style + 1, pose.clone()], {})
+    assert len(counted) == 1
+    # nothing past keep: untouched
+    options = {"patches": {}}
+    wrapper(ex, x, torch.tensor([0.2]), ctx, None, [style], options)
+    args, _ = ex.calls[-1]
+    assert args[4] == [style] and args[5] is options and len(counted) == 1
+
+
+def test_precompute_from_another_index(edit):
+    dit = Dit(blocks=1)
+    edit.precompute(dit, torch.zeros(1, 4, 6, 6), torch.tensor([0.5]), [torch.ones(1, 4, 2, 2)], {}, 3)
+    assert [index for _, index, _ in dit.packed] == [3]
 
 
 def test_reset_empties_the_cache_around_a_run(edit):

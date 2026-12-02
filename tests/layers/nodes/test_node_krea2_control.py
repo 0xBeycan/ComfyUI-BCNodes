@@ -142,7 +142,7 @@ def auto(mod, bcnodes, monkeypatch):
     monkeypatch.setattr(edit, "encode", lambda *a, **kw: calls["prompt"].append(a + ((kw,) if kw else ()))
                         or "conditioning")
     monkeypatch.setattr(bcnodes["models.krea2.edit"], "put_on",
-                        lambda patcher, kv_cache: calls["kv_cache"].append((patcher, kv_cache)))
+                        lambda patcher, kv_cache, keep=0: calls["kv_cache"].append((patcher, kv_cache, keep)))
     monkeypatch.setattr(bcnodes["pipelines.krea2_control"], "encode",
                         lambda *a: calls["control"].append(a) or {"samples": torch.ones(1, 16, 3, 4)})
     monkeypatch.setattr(bcnodes["pipelines.lora"], "add_lora",
@@ -198,7 +198,7 @@ def test_auto_pose(auto):
                                               "pose", 0.8, control_image=image)
     calls = auto.calls
     assert calls["lora_path"] == ["pose"] and auto.read_calls == [] and calls["control"] == []
-    assert out.parent is model and out.patches == [] and out.wrappers == {} and calls["kv_cache"] == [(out, True)]
+    assert out.parent is model and out.patches == [] and out.wrappers == {} and calls["kv_cache"] == [(out, True, 0)]
     assert calls["add_lora"] == [((out, "/loras/krea2/krea2_pose.st", 0.8, "Krea 2 Control",
                                    "krea2/krea2_pose_controlnet.safetensors"),
                                   {"log_clean": True, "with_metadata": False})]

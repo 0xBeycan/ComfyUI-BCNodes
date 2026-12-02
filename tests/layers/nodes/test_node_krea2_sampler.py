@@ -4,9 +4,10 @@ loads, Depth Anything, Pose Detection, the depth control, the prompt encode, the
   - the surface: inputs in order (sockets, widgets, the prompt boxes last), defaults, outputs, heavy outputs;
   - every combination of control (none, depth, pose), style (off, on) and cfg (1, 4.5): two clones of the input, both
     with Krea 2 Shift auto; the style LoRA read once and put on both; the pose LoRA with the kv_cache (the pose map of
-    the photo fitted to the latent's pixel size, a reference at its own size) and the depth control (the depth map at
-    that size) on the sampled clone only; exactly one encode of the positive for sampling, its references the pose map
-    then the style image (none: a plain encode, no VAE); below cfg 2 the negative is the positive zeroed out (the
+    the photo fitted to the latent's pixel size, a reference at its own size; the kv_cache for it alone, a style image
+    before it left to core's own pass) and the depth control (the depth map at that size) on the sampled clone only;
+    exactly one encode of the positive for sampling, its references the style image then the pose map (none: a plain
+    encode, no VAE); below cfg 2 the negative is the positive zeroed out (the
     negative prompt not encoded, one console line when it is not empty), at 2 or more a plain encode of the negative
     prompt; a disabled feature does no work, its image ignored;
   - control_end: a control runs steps [0, steps x control_end) on the sampled clone, the rest continues on the second
@@ -93,7 +94,8 @@ def sampler(bcnodes, monkeypatch):
     shift, lora, sampling = bcnodes["models.krea2.shift"], bcnodes["pipelines.lora"], bcnodes["libs.sampling"]
     for module, name, value in (
         (shift, "put_on", put_on),
-        (bcnodes["models.krea2.edit"], "put_on", lambda patcher, kv_cache: calls["kv_cache"].append((patcher, kv_cache))),
+        (bcnodes["models.krea2.edit"], "put_on",
+         lambda patcher, kv_cache, keep=0: calls["kv_cache"].append((patcher, kv_cache, keep))),
         (bcnodes["models.krea2.weights"], "lora_path",
          lambda mode, node: calls["lora_path"].append((mode, node)) or f"/loras/{files[mode]}"),
         (lora, "lora_patches", lambda model, path, node, name, **kw: calls["lora_patches"].append(
@@ -181,7 +183,8 @@ def test_every_combination(sampler, control, style, cfg):
         (pose_call,) = calls["pose_detection"]
         # the photo fitted to the latent's pixel size (cover, centre crop) before the detection
         assert pose_call[0].shape == (1, 96, 80, 3) and pose_call[1:] == ("yolo", "vitpose")
-        assert calls["pose_models"] == [True] and calls["kv_cache"] == [(sampled, True)]
+        # the kv_cache for the pose map only: a style image before it stays in core's own pass
+        assert calls["pose_models"] == [True] and calls["kv_cache"] == [(sampled, True, 1 if style else 0)]
         assert [(c[0], c[2], c[4]) for c in calls["add_lora"]] == [(sampled, 0.8, "krea2/krea2_pose_controlnet.safetensors")]
     else:
         assert calls["pose_detection"] == calls["pose_models"] == calls["add_lora"] == calls["kv_cache"] == []
@@ -201,11 +204,11 @@ def test_every_combination(sampler, control, style, cfg):
     refs = sampling_encode[3]
     assert len(refs) == (control == "pose") + style
     if control == "pose":
-        assert refs[0].shape == (1, 96, 80, 3) and float(refs[0][0, 0, 0, 0]) == 0.5
+        assert refs[-1].shape == (1, 96, 80, 3) and float(refs[-1][0, 0, 0, 0]) == 0.5
     if style:
-        assert refs[-1] is style_image
-    # the pose map a reference at its own size, the style image at 1 megapixel
-    assert sampling_encode[4] == ((True,) if control == "pose" else ()) + ((False,) if style else ())
+        assert refs[0] is style_image
+    # the style image at 1 megapixel, the pose map a reference at its own size
+    assert sampling_encode[4] == ((False,) if style else ()) + ((True,) if control == "pose" else ())
     assert (sampling_encode[2] is None) == (not refs) and (not refs or isinstance(sampling_encode[2], VAE))
     # the style-only positive (stage two's, the detailer's): its own encode only when the sampled one holds the pose map
     assert len(positive_encodes) == 1 + (control == "pose")
@@ -313,7 +316,7 @@ def test_the_console_line(sampler, caplog):
     assert line.startswith("[BCNodes] Krea 2 Sampler: preset turbo, steps 8, cfg 4.5; shift auto -> raw, mu ")
     assert ("; style at 0.6 (LoRA /loras/krea2/krea2_style_reference.safetensors), pose at 0.8 (LoRA "
             "/loras/krea2/krea2_pose_controlnet.safetensors, kv_cache); control for steps 1-4 of 8; references: "
-            "Picture 1 pose map, Picture 2 style image; degrid on") in line
+            "Picture 1 style image, Picture 2 pose map; degrid on") in line
     caplog.clear()
     with caplog.at_level("INFO"):
         run(sampler, cfg=1.0)

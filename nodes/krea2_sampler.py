@@ -8,8 +8,9 @@ pipelines and models (as Krea 2 Control does); nothing of theirs is restated her
 A control (depth or pose: its LoRA and its map) runs the first control_end of the steps; the rest runs on the second
 clone (the shift and the style LoRA only) with the style-only conditioning. The control LoRAs were trained at about 1
 megapixel: run to the end above that, they overcook the texture and colour (depth) and saturate it (pose), while the
-first steps already fix the composition. Pose runs with the Ostris edit kv_cache (the LoRA was trained with it; without
-it the pose map leaks into the image) and its reference latent at the latent's own size (core gives a reference the y /
+first steps already fix the composition. Pose runs with the Ostris edit kv_cache on the pose map only (the LoRA was
+trained with it; without it the pose map leaks into the image; the style image, Picture 1 when both are on, stays in
+core's own pass, as the style LoRA was trained) and its reference latent at the latent's own size (core gives a reference the y /
 x grid of the image from 0, so a 1 megapixel map behind a larger latent lands in its top-left part). Pose's photo is
 fitted to the latent's size (cover, centre crop) before the detection, as Depth Anything fits it for depth.
 
@@ -89,7 +90,7 @@ class Krea2Sampler:
                            "VAE DeGrid on the decoded image at its defaults (auto, limit 0.02, clean images left "
                            "unchanged)."}),
                 "positive": ("STRING", {"multiline": True, "dynamicPrompts": True, "tooltip":
-                             "The prompt, encoded once with the enabled references (pose map, then style image, as "
+                             "The prompt, encoded once with the enabled references (style image, then pose map, as "
                              "Picture 1, 2)."}),
                 "negative": ("STRING", {"multiline": True, "dynamicPrompts": True, "tooltip":
                              "Used at cfg 2 or more (a plain encode, no references); ignored below it."}),
@@ -151,6 +152,8 @@ class Krea2Sampler:
             for patched in (sampling, output_model):
                 put_patches(patched, patches, style_strength)
             notes.append(f"style at {style_strength:g} (LoRA {path})")
+        if style:
+            references.append(("style image", style_image))
         if control == "pose":
             import torch
 
@@ -160,7 +163,8 @@ class Krea2Sampler:
             from ..pipelines.pose import pose_detection
 
             path = lora_path("pose", NODE)
-            put_kv_cache(sampling, True)
+            # the kv_cache for the pose map only: the style image (trained without it) stays in core's own pass
+            put_kv_cache(sampling, True, keep=len(references))
             add_lora(sampling, path, control_strength, NODE, FILES["pose"], log_clean=True, with_metadata=False)
             detector, vitpose = load_pose_models()
             # the photo fitted to the latent's pixel size (cover, centre crop, as the depth map), the map drawn at it
@@ -168,8 +172,6 @@ class Krea2Sampler:
                                  torch.device("cpu"), want_mask=False)[0]
             references.append(("pose map", pose_detection(photo, detector, vitpose)[0]))
             notes.append(f"pose at {control_strength:g} (LoRA {path}, kv_cache)")
-        if style:
-            references.append(("style image", style_image))
         if control == "depth":
             from ..pipelines.depth_anything import estimate
             from ..pipelines.krea2_control import apply_depth

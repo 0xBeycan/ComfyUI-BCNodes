@@ -15,6 +15,10 @@ override, the output patches). RefKV, a DIFFUSION_MODEL wrapper, does this for a
 OUTER_SAMPLE wrapper, empties the cache when a run starts and when it ends, so a LoRA or weight change between runs
 never meets an old cache and the cache is not held after the run. The cache is keyed by the references' content and
 the batch size (cond and uncond with other references keep their own).
+
+RefKV's `keep`: the first `keep` references are left to core's own pass (they attend to the whole sequence, RoPE
+index 1 .. keep), for a LoRA trained without kv_cache sharing the call with one trained with it (Krea 2 Sampler: the
+style image beside the pose map); the rest are cached, RoPE index keep + 1, ...
 """
 
 import torch
@@ -64,15 +68,15 @@ def _with_patch(transformer_options, patch):
     return options
 
 
-def precompute(dit, x, timesteps, ref_latents, transformer_options):
+def precompute(dit, x, timesteps, ref_latents, transformer_options, first_index=1):
     """Each block's (keys, values) of the reference tokens alone at timestep 0: the references as core packs them
-    (its process_img, index 1, 2, ...), repeated to the call's batch, through core's blocks."""
+    (its process_img, index first_index, first_index + 1, ...), repeated to the call's batch, through core's blocks."""
     import comfy.utils
     from comfy.ldm.flux.layers import timestep_embedding
 
     batch = x.shape[0] * (x.shape[2] if x.ndim == 5 else 1)
     tokens, positions = [], []
-    for index, ref in enumerate(ref_latents, 1):
+    for index, ref in enumerate(ref_latents, first_index):
         if ref.ndim == 5:
             ref = ref.reshape(ref.shape[0] * ref.shape[2], ref.shape[1], *ref.shape[-2:])
         ref = comfy.utils.repeat_to_batch_size(ref.to(x.device, x.dtype), batch)
@@ -110,28 +114,31 @@ class Cache:
 
 class RefKV:
     """The DIFFUSION_MODEL wrapper: (executor, x, timesteps, context, attention_mask, ref_latents, transformer_options,
-    **kwargs), as SingleStreamDiT.forward. A call with reference latents runs without them, their cached keys and
-    values appended in every block."""
+    **kwargs), as SingleStreamDiT.forward. A call with reference latents runs without the cached ones (all but the
+    first `keep`), their keys and values appended in every block; the first `keep` go to core's own pass."""
 
-    def __init__(self, cache):
-        self.cache = cache
+    def __init__(self, cache, keep=0):
+        self.cache, self.keep = cache, keep
 
     def __call__(self, executor, x, timesteps, context, attention_mask=None, ref_latents=None, transformer_options={},
                  **kwargs):
-        if ref_latents is None or len(ref_latents) == 0:
+        cached = list(ref_latents or ())[self.keep:]
+        if not cached:
             return executor(x, timesteps, context, attention_mask, ref_latents, transformer_options, **kwargs)
-        key = fingerprint(ref_latents, x.shape[0] * (x.shape[2] if x.ndim == 5 else 1))
+        key = fingerprint(cached, x.shape[0] * (x.shape[2] if x.ndim == 5 else 1))
         kv = self.cache.kv.get(key)
         if kv is None:
-            kv = self.cache.kv[key] = precompute(executor.class_obj, x, timesteps, ref_latents, transformer_options)
-        return executor(x, timesteps, context, attention_mask, None, _with_patch(transformer_options, Append(kv)),
+            kv = self.cache.kv[key] = precompute(executor.class_obj, x, timesteps, cached, transformer_options,
+                                                 self.keep + 1)
+        joint = list(ref_latents[:self.keep]) or None
+        return executor(x, timesteps, context, attention_mask, joint, _with_patch(transformer_options, Append(kv)),
                         **kwargs)
 
 
-def put_on(patcher, kv_cache):
+def put_on(patcher, kv_cache, keep=0):
     """Krea 2 Ostris Edit Model Patch's work on `patcher`, a clone the caller made, in place: core's reference method
-    REF_METHOD as the model's default, and with `kv_cache` the RefKV and Reset wrappers (any earlier ones of this patch
-    removed). Krea 2 Ostris Edit Model Patch, Krea 2 Control and Krea 2 Sampler (pose)."""
+    REF_METHOD as the model's default, and with `kv_cache` the RefKV (its `keep`) and Reset wrappers (any earlier ones
+    of this patch removed). Krea 2 Ostris Edit Model Patch, Krea 2 Control and Krea 2 Sampler (pose)."""
     from comfy.patcher_extension import WrappersMP
 
     patcher.add_object_patch("diffusion_model.default_ref_method", REF_METHOD)
@@ -139,7 +146,7 @@ def put_on(patcher, kv_cache):
     patcher.remove_wrappers_with_key(WrappersMP.OUTER_SAMPLE, WRAPPER_KEY)
     if kv_cache:
         cache = Cache()
-        patcher.add_wrapper_with_key(WrappersMP.DIFFUSION_MODEL, WRAPPER_KEY, RefKV(cache))
+        patcher.add_wrapper_with_key(WrappersMP.DIFFUSION_MODEL, WRAPPER_KEY, RefKV(cache, keep))
         patcher.add_wrapper_with_key(WrappersMP.OUTER_SAMPLE, WRAPPER_KEY, Reset(cache))
 
 

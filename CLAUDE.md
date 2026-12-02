@@ -185,7 +185,8 @@ models/krea2/                 Krea 2 over core's port (no registry): shift (the 
                               Model Patch's kv_cache, derived from ostris/ComfyUI-Krea2-Ostris-Edit, MIT: the reference
                               keys and values from one pass at timestep 0 through core's blocks, appended in each block
                               by an attn1 patch that applies RoPE itself; RefKV, a DIFFUSION_MODEL wrapper, cached by
-                              content and batch; Reset, an OUTER_SAMPLE wrapper emptying the cache around a run; put_on,
+                              content and batch, its first `keep` references left to core's own pass (Krea 2 Sampler's
+                              style image beside the pose map); Reset, an OUTER_SAMPLE wrapper emptying the cache around a run; put_on,
                               the patch's work on a clone: Krea 2 Ostris Edit Model Patch, the pose of Krea 2 Control and
                               Krea 2 Sampler); control
                               (control LoRAs with an expanded input projection, written from Patil/Krea-2-depth-controlnet's
