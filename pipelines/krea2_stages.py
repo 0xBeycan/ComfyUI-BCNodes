@@ -36,6 +36,8 @@ from dataclasses import dataclass
 
 import torch
 
+from ..libs.sampling import zero_out
+
 FIXED_ASPECT_RATIOS = {
     "1:1": (1.0, 1.0),
     "4:5": (4.0, 5.0),
@@ -232,18 +234,6 @@ def sigma_triplet(full_1, full_2, steps_1, handoff_percent, stage3_handoff_perce
     third[0] = end_sigma_2
     return (first, second, third, end_1, start_2, end_2, start_3,
             None if end_sigma_1 is None else float(end_sigma_1), float(end_sigma_2))
-
-
-def zero_out(conditioning):
-    """core's ConditioningZeroOut: every tensor zeroed, pooled_output and conditioning_lyrics too."""
-    out = []
-    for cond, meta in conditioning:
-        meta = meta.copy()
-        for key in ("pooled_output", "conditioning_lyrics"):
-            if meta.get(key, None) is not None:
-                meta[key] = torch.zeros_like(meta[key])
-        out.append([torch.zeros_like(cond), meta])
-    return out
 
 
 def target_size(latent, model, final_width, final_height):

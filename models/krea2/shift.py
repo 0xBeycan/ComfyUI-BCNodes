@@ -75,6 +75,17 @@ def flux_sampling(model, mu: float):
     return sampling
 
 
+def put_on(patcher, mode: str, manual: float):
+    """Krea 2 Shift on `patcher`, a clone the node made, in place: a Krea 2 Shift already on it removed, model_sampling
+    a flux_sampling at mu 0, the Shift wrapper in `mode` (`manual`: manual mode's mu)."""
+    from comfy.patcher_extension import WrappersMP
+
+    patcher.remove_wrappers_with_key(WrappersMP.OUTER_SAMPLE, WRAPPER_KEY)
+    sampling = flux_sampling(patcher, 0.0)
+    patcher.add_object_patch("model_sampling", sampling)
+    patcher.add_wrapper_with_key(WrappersMP.OUTER_SAMPLE, WRAPPER_KEY, Shift(sampling, mode, manual))
+
+
 class Shift:
     """The OUTER_SAMPLE wrapper: (executor, noise, latent_image, sampler, sigmas, denoise_mask, callback,
     disable_pbar, seed, latent_shapes=...), as CFGGuider.outer_sample. `sampling`: the clone's model_sampling;

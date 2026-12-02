@@ -10,6 +10,8 @@ The Krea 2 Edit nodes (Krea 2 Edit Model Patch, Krea 2 Edit Grounded Encode) are
 
 The control nodes (Krea 2 Control LoRA Loader, Krea 2 Control Image Encode, Krea 2 Control Apply, Krea 2 Control) are the pack's own, written from Patil/Krea-2-depth-controlnet's model card and its checkpoint's keys and shapes.
 
+[Krea 2 Sampler](#bc_krea2sampler--krea-2-sampler) is the pack's own: the whole generation in one node, through the layers of the nodes above.
+
 ## `BC_KreaDualResolutionSelector` — Krea Dual Resolution Selector
 
 `aspect_ratio` + `base_megapixels` + `final_megapixels` + `multiple` + `random_seed` → `base_width`, `base_height`, `final_width`, `final_height` (`INT`), `seed` (`INT`): two sizes of one aspect ratio, for a stage sampler's empty latent (the base size) and its `final_width` / `final_height`.
@@ -168,7 +170,7 @@ Departures from the original: `source_latent` is optional; inputs the patch woul
 
 A Krea 2 control LoRA steers the image with a control image, such as a depth map, the way Flux.1 Depth's LoRA does: Patil/Krea-2-depth-controlnet (`depth-control-lora.safetensors`, trained on Raw, for Raw and Turbo) is one. The control image's latent (Krea 2's own VAE) is put beside the noisy latent on the channels at every model call, so each patch token has 128 features instead of 64; the file holds the trained 128-wide input projection (`first`) and a LoRA on the eight linears of every block (rank 64 in Patil's file).
 
-A workflow: the control image (a depth map: Depth Anything, near = white) → Krea 2 Control Image Encode (with the VAE and the empty latent) → Krea 2 Control Apply, on the model from Krea 2 Control LoRA Loader → the sampler, with the same empty latent. The official settings: Turbo 8 steps, no CFG (cfg 1), mu 1.15; Raw 28 to 52 steps, cfg 3.5, Raw's mu for the size. Krea 2 Shift (`auto`) gives both mu values. thedeoxen's in-context pose LoRAs are not control LoRAs: they take the pose image as a reference image, through the edit nodes above.
+A workflow: the control image (a depth map: Depth Anything, near = white) → Krea 2 Control Image Encode (with the VAE and the empty latent) → Krea 2 Control Apply, on the model from Krea 2 Control LoRA Loader → the sampler, with the same empty latent. The official settings: Turbo 8 steps, no CFG (cfg 1), mu 1.15; Raw 28 to 52 steps, guidance 3.5, Raw's mu for the size. The official guidance is cond + g x (cond - uncond), ComfyUI's cfg is uncond + cfg x (cond - uncond): guidance 3.5 is cfg 4.5. Krea 2 Shift (`auto`) gives both mu values. thedeoxen's in-context pose LoRAs are not control LoRAs: they take the pose image as a reference image, through the edit nodes above.
 
 For the usual cases [Krea 2 Control](#bc_krea2control--krea-2-control) does the three control nodes' work, or the pose LoRA's, in one node.
 
@@ -190,7 +192,7 @@ For the usual cases [Krea 2 Control](#bc_krea2control--krea-2-control) does the 
 - `depth` or `pose` without `control_image` stops the node with an error that says to connect it. Only the selected mode looks up, downloads, loads or encodes anything.
 - A model that already carries a control LoRA (from Krea 2 Control LoRA Loader) stops `depth` with an error: one control LoRA per model.
 
-**The control image is preprocessed outside the node**: for `depth` a depth map with near = white, such as [Depth Anything](image.md#bc_depthanythingv2--depth-anything) (V2) in this pack; for `pose` a pose map, the skeleton on black, such as Pose Detection in ComfyUI-BCVideoNodes (this pack does not depend on BCVideoNodes: any node that draws a pose map on black works).
+**The control image is preprocessed outside the node**: for `depth` a depth map with near = white, such as [Depth Anything](image.md#bc_depthanythingv2--depth-anything) (V2) in this pack; for `pose` a pose map, the skeleton on black, such as [Pose Detection](image.md#bc_posedetection--pose-detection) in this pack (any node that draws a pose map on black works).
 
 **The LoRA files.** Each mode has one file, the pack's own name in ComfyUI's `loras` folder:
 
@@ -231,3 +233,47 @@ Each image is resized to `latent`'s pixel size (the VAE's compression × the lat
 - One control image serves every latent of a batch; a batch of control images gives latent i control image i (the batch of latents a multiple of it).
 - The control latent must have the sampled latent's size: a sampler that calls the model at another size (an area crop) stops with an error that says to encode the control image for that latent.
 - Reference latents of the edit nodes get no control: their tokens come after the noisy ones.
+
+## `BC_Krea2Sampler` — Krea 2 Sampler
+
+`model` (`MODEL`) + `clip` (`CLIP`) + `vae` (`VAE`) + `latent` (`LATENT`) + the widgets below + optional `control_image`, `style_image` (`IMAGE`) → `image` (`IMAGE`), `latent` (`LATENT`), `model` (`MODEL`), `positive`, `negative` (`CONDITIONING`): the whole Krea 2 generation in one node, the prompt encoded once whatever is enabled. It runs the work of the pack's Krea 2 nodes (no logic of its own): Krea 2 Shift, the control and style LoRAs, Text Encode Krea 2 Ostris Edit, core's KSampler and VAE Decode, VAE DeGrid.
+
+| Widget | Default | |
+| --- | --- | --- |
+| `seed` | 0 | the noise seed, as KSampler's (with control after generate) |
+| `preset` | `turbo` | `turbo` or `raw`: fills `steps` and `cfg` when changed (below) |
+| `steps` | 8 | 1 to 10000 |
+| `cfg` | 1.0 | 0 to 100, step 0.1 |
+| `sampler_name`, `scheduler` | `euler`, `simple` | ComfyUI's samplers and schedulers |
+| `control` | `none` | `none`, `depth` or `pose` |
+| `control_strength` | 1.0 | -10 to 10, step 0.01: the depth or pose LoRA's strength |
+| `style` | off | the style reference LoRA and `style_image` |
+| `style_strength` | 1.0 | -10 to 10, step 0.01: the style LoRA's strength |
+| `degrid` | on | VAE DeGrid on the decoded image, at its defaults (`auto`, limit 0.02, clean images unchanged) |
+| `positive`, `negative` | empty | the prompts (multiline, last) |
+
+**`preset`** is filled in by the frontend only: choosing `turbo` sets `steps` 8 and `cfg` 1.0 (Krea 2 Turbo), choosing `raw` sets 52 and 4.5 (Krea 2 Raw: the official guidance 3.5 as ComfyUI's cfg). Loading a workflow keeps its saved `steps` and `cfg`, and the sampler always runs with `steps` and `cfg`, whatever `preset` says.
+
+**Shift and negative.** The sampled model gets Krea 2 Shift in `auto`: below cfg 2 Turbo's mu 1.15, at 2 or more Raw's mu from the latent's size. Below cfg 2 the negative is the positive zeroed out (ConditioningZeroOut) and the `negative` prompt is not used (one console line says so when it is not empty); at 2 or more the `negative` prompt is a plain Krea 2 encode, no references.
+
+**Features.** Only an enabled feature does any work, and its image is ignored when it is off.
+
+- `control` `depth`: Depth Anything V2 Small makes the depth map of `control_image` at the latent's pixel size (near = white; [Depth Anything](image.md#bc_depthanythingv2--depth-anything) at resolution 518), and the depth control LoRA samples beside it at `control_strength`, as [Krea 2 Control](#bc_krea2control--krea-2-control)'s `depth`.
+- `control` `pose`: [Pose Detection](image.md#bc_posedetection--pose-detection) (ViTPose-H, its default widgets and Pose Config) draws the pose map of `control_image` at the latent's pixel size; the pose LoRA goes on at `control_strength` and the pose map is a reference image.
+- `style` on: the style reference LoRA at `style_strength`, and `style_image` a reference image.
+- The positive is encoded once, as Text Encode Krea 2 Ostris Edit with `vae`, its references in this order: the pose map, then the style image (Picture 1, Picture 2). With no reference it is a plain Krea 2 encode, identical to CLIPTextEncode.
+- The order on the model: one clone of `model`, Krea 2 Shift, the style and pose LoRAs, the depth control; then the encode, KSampler, VAE Decode and VAE DeGrid.
+- An enabled feature without its image stops the node before any work with an error naming the input; a `control_image` or `style_image` of more than one image stops it too (one image expected).
+- One console line per run names the preset, steps and cfg, the shift's side and mu, the features with their LoRA files, and the references in order.
+
+**Pose and style together are untested**: the pose and style LoRAs were each trained with one reference image as Picture 1. With both on, the pose map is Picture 1 and the style image Picture 2.
+
+**The outputs for a detailer** (Face Detailer, say) carry the style only, since a control does not fit a detailer's crop: `model` is a second clone of the input with Krea 2 Shift and the style LoRA (no depth, no pose LoRA); `positive` is the positive with the style reference only (no pose map), and `negative` its negative (below cfg 2 that positive zeroed out). With pose on, that positive is an encode of its own, run only when `positive` is linked, or `negative` below cfg 2. `image` is not decoded, and `positive` and `negative` come out empty, when nothing is connected to them ([Unused outputs](unused-outputs.md)).
+
+**The LoRA files**, the pack's own names in ComfyUI's `loras` folder: a file present there is used as it is; a missing one is downloaded there from `https://huggingface.co/beycanai/image-models/resolve/main/loras/krea2/<name>`, which mirrors the source unchanged, and every file is checked from its header for its kind (as [Krea 2 Control](#bc_krea2control--krea-2-control)'s files; the style file must be a plain LoRA, `lora_A` / `lora_B` keys only).
+
+| Feature | File | Source |
+| --- | --- | --- |
+| `depth` | `loras/krea2/krea2_depth_controlnet.safetensors` | Patil/Krea-2-depth-controlnet, `depth-control-lora.safetensors` (Krea 2 Community License) |
+| `pose` | `loras/krea2/krea2_pose_controlnet.safetensors` | thedeoxen/Krea-2-pose-controlnet, `krea2_turbo_openpose_controlnet.safetensors` (Apache-2.0) |
+| `style` | `loras/krea2/krea2_style_reference.safetensors` | Comfy-Org/Krea-2, `loras/krea2_style_reference.safetensors` (Krea 2 Community License) |

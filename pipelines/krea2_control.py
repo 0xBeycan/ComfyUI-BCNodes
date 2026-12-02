@@ -7,6 +7,7 @@ made grey (ITU-R BT.601 luma, as PIL's "L") or kept RGB, min-max normalised over
 1e-6), the official depth map's normalisation) or not, inverted or not, a grey frame repeated to three channels (the
 official depth control), and VAE-encoded. The official depth control is Depth-Anything-V2 inverse depth (near = white),
 normalised, encoded by Krea 2's own VAE: grayscale, per_image_minmax, invert off for a near-white depth map.
+apply_depth puts that control and its LoRA on a model (Krea 2 Control's depth mode, Krea 2 Sampler).
 """
 
 import torch
@@ -50,3 +51,14 @@ def encode(vae, image, latent, channel_mode, normalize, invert):
             out = torch.empty((image.shape[0], *encoded.shape[1:]), dtype=encoded.dtype, device=encoded.device)
         out[i] = encoded[0]
     return {"samples": out}
+
+
+def apply_depth(patcher, path, name, strength, vae, depth_map, latent, node):
+    """The depth control on `patcher`, a clone the node made, in place: the control LoRA file at `path` (`name` in
+    messages) at `strength`, and `depth_map` (near = white) encoded at `latent`'s size with the depth defaults
+    (grayscale, per-image min-max, not inverted) as the control latent at 1. Krea 2 Control and Krea 2 Sampler."""
+    from ..models.krea2.control import attach, set_control
+
+    attach(patcher, path, name, strength, node)
+    set_control(patcher, encode(vae, depth_map, latent, "grayscale", "per_image_minmax", False), 1.0)
+

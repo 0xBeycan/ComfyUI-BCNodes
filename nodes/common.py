@@ -92,6 +92,8 @@ def lm_folders(folder):
 # hidden LINK_INPUTS, reads `heavy_wanted` and returns through `drop_unwanted`: an unlinked heavy
 # output leaves as a 0-frame tensor of the same dtype and trailing shape. Where the output is a step
 # of its own that the node's other outputs do not depend on, the node does not compute it (`wants`).
+# A CONDITIONING output that needs an encode of its own may be listed too (Krea 2 Sampler's):
+# `drop_unwanted` leaves a non-tensor as it is, so the node returns [] for it when it is not wanted.
 #
 # The link state must be part of the node's cache key, or connecting the output later would hit the
 # cache entry holding the empty tensor. ComfyUI builds that key from the node's own inputs and its

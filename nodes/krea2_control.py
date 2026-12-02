@@ -198,11 +198,9 @@ class Krea2Control:
         path, name = lora_path(control_type), FILES[control_type]
         patched = model.clone()
         if control_type == "depth":
-            from ..models.krea2.control import attach, set_control
-            from ..pipelines.krea2_control import encode as encode_control
+            from ..pipelines.krea2_control import apply_depth
 
-            attach(patched, path, name, strength, NODE)
-            set_control(patched, encode_control(vae, control_image, latent, "grayscale", "per_image_minmax", False), 1.0)
+            apply_depth(patched, path, name, strength, vae, control_image, latent, NODE)
             return (patched, encode_prompt(clip, prompt, None, ()))
         from ..pipelines.lora import add_lora
 

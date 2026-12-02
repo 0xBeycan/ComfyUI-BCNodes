@@ -3,7 +3,9 @@
 keys core's loader sees. Two ways in, each adding onto a clone the node made, in place:
 
 - `add_lora`: what core's own loader (`load_lora_for_models`) does to the clone it makes, which
-  merges every patch into its weight; Lora Loader (Key Fix) and each row of Power Lora Loader;
+  merges every patch into its weight; Lora Loader (Key Fix) and each row of Power Lora Loader. Its two
+  steps, `lora_patches` (the file read once) and `put_patches`, put one file on two clones of one
+  model (Krea 2 Sampler's sampling model and its model output);
 - `add_bypass_lora`: every adapter on a module's weight runs beside the weight instead
   (libs/bypass_lora.py), so a quantized weight is never requantized with the LoRA in it; Quantized
   Lora Loader and each row of Quantized Power Lora Loader.
@@ -56,15 +58,27 @@ def add_lora(model, path, strength, node, lora_name, *, log_clean, with_metadata
     key map (model_lora_keys_unet, `_fixed_lora`'s), add_patches at `strength` and core's "NOT
     LOADED" line for each patch no weight took. `with_metadata` attaches the file's metadata as core
     does (core's Get IC-LoRA Parameters reads it there); the patches do not depend on it."""
+    patches, metadata = lora_patches(model, path, node, lora_name, log_clean=log_clean)
+    if with_metadata and metadata:
+        model.set_attachments("lora_metadata", metadata)
+    put_patches(model, patches, strength)
+
+
+def lora_patches(model, path, node, lora_name, *, log_clean):
+    """(patches, metadata) of the LoRA file at `path` for `model`'s key map, after the key fix's console line: add_lora's
+    read, for put_patches on one or more clones of one model (the file read once)."""
     import comfy.lora
     import comfy.lora_convert
 
     lora, metadata, key_map = _fixed_lora(model, path, node, lora_name, log_clean)
-    loaded = comfy.lora.load_lora(comfy.lora_convert.convert_lora(lora), key_map)
-    applied = set(model.add_patches(loaded, strength))
-    if with_metadata and metadata:
-        model.set_attachments("lora_metadata", metadata)
-    for key in loaded:
+    return comfy.lora.load_lora(comfy.lora_convert.convert_lora(lora), key_map), metadata
+
+
+def put_patches(model, patches, strength):
+    """`patches` (from lora_patches) added at `strength` onto `model`, a clone the node made, in place, with core's
+    "NOT LOADED" line for each patch no weight took."""
+    applied = set(model.add_patches(patches, strength))
+    for key in patches:
         if key not in applied:
             logging.warning("NOT LOADED {}".format(key))
 

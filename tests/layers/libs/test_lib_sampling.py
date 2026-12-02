@@ -2,8 +2,8 @@
 downscale ratios, the noise its seed and batch_index, the sampler the latent's noise_mask, the denoise, the seed,
 the preview callback and the progress-bar flag, and a schedule of the caller's (none by default); disable_noise gives
 core's all-zero CPU noise in the latent's dtype and asks no seeded noise; the returned LATENT
-keeps the input's other fields, drops the downscale ratios and holds the samples. comfy.sample and latent_preview are
-stand-ins recording their calls."""
+keeps the input's other fields, drops the downscale ratios and holds the samples. zero_out is core's
+ConditioningZeroOut. comfy.sample and latent_preview are stand-ins recording their calls."""
 
 import sys
 import types
@@ -74,3 +74,12 @@ def test_disable_noise_is_cores_zero_noise(bcnodes, calls):
     noise = calls["sample"]["noise"]
     assert "noise" not in calls and noise.dtype == torch.float16 and noise.device.type == "cpu"
     assert noise.shape == (1, 16, 4, 4) and not noise.any()
+
+
+def test_zero_out_is_cores(bcnodes):
+    negative = [[torch.ones(1, 3, 4), {"pooled_output": torch.ones(2), "conditioning_lyrics": torch.ones(3), "other": 5}]]
+    out = bcnodes["libs.sampling"].zero_out(negative)
+    assert not out[0][0].any() and not out[0][1]["pooled_output"].any() and not out[0][1]["conditioning_lyrics"].any()
+    assert out[0][1]["other"] == 5 and out[0][0].shape == (1, 3, 4)
+    assert negative[0][1]["pooled_output"].all() and negative[0][0].all()  # the input is not changed
+

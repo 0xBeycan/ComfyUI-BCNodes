@@ -2,7 +2,8 @@
 
 A whole-batch IMAGE or MASK output that nothing is connected to comes out as an empty (0-frame)
 tensor instead of staying in ComfyUI's cache until the prompt ends; where it is a step of its own,
-the step does not run at all. Connecting such an output later runs the node again.
+the step does not run at all. A CONDITIONING output that needs an encode of its own (Krea 2
+Sampler's) comes out empty too, and the encode does not run. Connecting such an output later runs the node again.
 
 | Node | Output | When nothing is connected to it |
 | --- | --- | --- |
@@ -19,6 +20,8 @@ the step does not run at all. Connecting such an output later runs the node agai
 | Dual Sampler | `second_image` | not decoded |
 | VAE DeGrid | `removed_grid` | not built |
 | Pose Detection | `pose_images` | not drawn |
+| Krea 2 Sampler | `image` | not decoded (nor DeGrid) |
+| Krea 2 Sampler | `positive`, `negative` | empty (no conditioning); with pose on, the style-only positive is not encoded unless `positive`, or `negative` below cfg 2, is connected |
 | VAE DeGrid | `image` | computed (the report needs the measurement), dropped |
 | Dual Sampler | `first_image` | not decoded, unless `blend_factor` is above 0: the pixel way decodes the first latent, and that image is dropped |
 | Krea Two-Stage Sampler, Krea Three-Stage Sampler | `final_image` | not decoded |

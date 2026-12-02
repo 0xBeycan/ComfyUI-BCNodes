@@ -21,6 +21,7 @@ python tests/test_import_time.py                      # import budget, no heavy 
 python tests/test_nodes.py                            # every node with None / empty inputs, plus spot checks
 COMFYUI_DIR=../ComfyUI python tests/test_runtime.py   # nodes through ComfyUI's validate_prompt + PromptExecutor; a SKIP is red
 python -m pytest tests -q                             # layer rule, unit tests
+node --test "tests/web/*.test.mjs"                    # web/js modules under stand-ins for ComfyUI's app (Node 22+)
 ```
 
 Unit tests live in `tests/layers/<layer>/`, next to the layer of the code they call directly (`nodes/`, `pipelines/`, `models/`, `libs/`); `tests/pytest.ini` anchors pytest's rootdir in `tests/`, since the repo root is itself a package.

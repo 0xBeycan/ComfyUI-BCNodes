@@ -1,6 +1,6 @@
 """One sampler run as core's KSampler node makes it: common_ksampler (ComfyUI's nodes.py, which this pack may not
-import), restated; core's VAE Decode of a sampler's LATENT, and the 0-frame IMAGE of a decode not wanted.
-comfy.sample, comfy.utils and latent_preview are imported on first use."""
+import), restated; core's VAE Decode of a sampler's LATENT, and the 0-frame IMAGE of a decode not wanted; core's
+ConditioningZeroOut. comfy.sample, comfy.utils and latent_preview are imported on first use."""
 
 
 def ksampler(model, seed, steps, cfg, sampler_name, scheduler, positive, negative, latent, denoise=1.0, sigmas=None,
@@ -43,6 +43,20 @@ def decode(vae, latent):
     if len(images.shape) == 5:
         images = images.reshape(-1, images.shape[-3], images.shape[-2], images.shape[-1])
     return images
+
+
+def zero_out(conditioning):
+    """core's ConditioningZeroOut: every tensor zeroed, pooled_output and conditioning_lyrics too."""
+    import torch
+
+    out = []
+    for cond, meta in conditioning:
+        meta = meta.copy()
+        for key in ("pooled_output", "conditioning_lyrics"):
+            if meta.get(key, None) is not None:
+                meta[key] = torch.zeros_like(meta[key])
+        out.append([torch.zeros_like(cond), meta])
+    return out
 
 
 def undecoded(vae, latent):

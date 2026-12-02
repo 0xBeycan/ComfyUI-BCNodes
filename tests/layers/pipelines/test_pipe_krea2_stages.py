@@ -9,7 +9,7 @@
   carry_leftover: no new noise), the stage 2 negative zeroed at cfg 1, the 0% / 100% / equal-handoff branches;
 - with Krea 2 Shift on the models: each stage planned at its own run's mu, each run handed the grid its wrapper shifts
   back to the plan, so stage 2 starts at the sigma stage 1 stopped at;
-- zero_out is core's ConditioningZeroOut; target_size follows the latent's aspect for a 0 side; upscale's methods;
+- target_size follows the latent's aspect for a 0 side; upscale's methods;
 - the images (Images): stage 1's image the decode of its denoised estimate at the (first) handoff, at stage 1's size
   (fresh_high_res: stage 1's latent run to 0, no extra run; carry_leftover: one euler run of stage 1's model, cfg and
   conditioning from the handoff sigma to 0 without noise, only when that image is wanted; 100%: the output, decoded
@@ -163,12 +163,6 @@ def test_sigma_triplet(ks):
     assert first is None and torch.equal(second[:-1], full_2[:10])
     with pytest.raises(ValueError, match="stage3_handoff_percent must produce a later denoising sigma"):
         ks.sigma_triplet(full_1, full_2, 52, 16.67, 17.0)  # both round to step 9
-
-
-def test_zero_out_is_cores(ks):
-    out = ks.zero_out(NEG)
-    assert not out[0][0].any() and not out[0][1]["pooled_output"].any() and out[0][1]["other"] == 5
-    assert NEG[0][1]["pooled_output"].all()  # the input is not changed
 
 
 def test_target_size(ks):

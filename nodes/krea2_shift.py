@@ -42,15 +42,10 @@ class Krea2Shift:
         # as the pack's other MODEL nodes: nothing to patch
         if model is None:
             return (model,)
-        from comfy.patcher_extension import WrappersMP
-
-        from ..models.krea2.shift import WRAPPER_KEY, Shift, flux_sampling
+        from ..models.krea2.shift import put_on
 
         patched = model.clone()
-        patched.remove_wrappers_with_key(WrappersMP.OUTER_SAMPLE, WRAPPER_KEY)
-        sampling = flux_sampling(model, 0.0)
-        patched.add_object_patch("model_sampling", sampling)
-        patched.add_wrapper_with_key(WrappersMP.OUTER_SAMPLE, WRAPPER_KEY, Shift(sampling, mode, mu))
+        put_on(patched, mode, mu)
         return (patched,)
 
 

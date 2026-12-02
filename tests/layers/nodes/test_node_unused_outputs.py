@@ -28,6 +28,7 @@ import types
 
 import pytest
 import torch
+from test_node_krea2_sampler import sampler  # noqa: F401  (the fixture, for the Krea 2 Sampler case)
 
 NODE = "7"
 HEAVY = {
@@ -43,6 +44,7 @@ HEAVY = {
     "BC_KreaTwoStageSampler": ("stage1_image", "final_image"),
     "BC_KreaThreeStageSampler": ("stage1_image", "final_image"),
     "BC_PoseDetection": ("pose_images",),
+    "BC_Krea2Sampler": ("image", "positive", "negative"),
 }
 
 
@@ -117,7 +119,9 @@ def test_the_heavy_outputs_and_their_hidden_inputs(common, mappings):
         assert heavy == HEAVY.get(key, ()), key
         if not heavy:
             continue
-        assert all(cls.RETURN_TYPES[cls.RETURN_NAMES.index(name)] in ("IMAGE", "MASK") for name in heavy), key
+        # a CONDITIONING output is heavy when it needs an encode of its own (Krea 2 Sampler's)
+        assert all(cls.RETURN_TYPES[cls.RETURN_NAMES.index(name)] in ("IMAGE", "MASK", "CONDITIONING")
+                   for name in heavy), key
         # a node that runs only when one of its outputs is linked needs a second output to drop one
         assert len(cls.RETURN_NAMES) > 1 or getattr(cls, "OUTPUT_NODE", False), key
         assert cls.INPUT_TYPES()["hidden"] == common.LINK_INPUTS, key
@@ -556,3 +560,31 @@ def test_pose_detection_draws_the_pose_images_only_when_linked(bcnodes, common, 
     assert emptied(out[0], full[0]) if not linked else same(out[0], full[0])
     assert same_pose(out[1:], full[1:])
     assert len(drawn) == len(linked)
+
+
+@pytest.mark.parametrize("cfg", [1.0, 4.5])
+@pytest.mark.parametrize("linked", [(), ("image",), ("positive",), ("negative",), ("image", "positive", "negative")])
+def test_krea2_sampler_decodes_and_encodes_only_what_is_linked(sampler, common, linked, cfg):
+    # pose and style on: the detailer's positive (style only) is an encode of its own, run only when positive is
+    # linked, or negative below cfg 2 (the positive zeroed out); image is not decoded when not linked
+    from test_node_krea2_sampler import POSITIVE, images, run
+
+    control_image, style_image = images()
+    cls = sampler.Krea2Sampler
+    full = run(sampler, "pose", True, cfg, control_image=control_image, style_image=style_image)[1]
+    for seen in sampler.calls.values():
+        seen.clear()
+    out = run(sampler, "pose", True, cfg, control_image=control_image, style_image=style_image,
+              **hidden(common, cls, linked))[1]
+    calls = sampler.calls
+    assert emptied(out[0], full[0]) if "image" not in linked else same(out[0], full[0])
+    assert len(calls["decode"]) == len(calls["degrid"]) == ("image" in linked)
+    assert torch.equal(out[1]["samples"], full[1]["samples"]) and out[2].patches == full[2].patches
+    encoded = [c for c in calls["encode"] if c[1] == POSITIVE]
+    assert len(encoded) == 1 + ("positive" in linked or (cfg < 2 and "negative" in linked))
+    for index, name in ((3, "positive"), (4, "negative")):
+        if name in linked:
+            assert torch.equal(out[index][0][0], full[index][0][0]), name
+            assert out[index][0][1]["images"] == full[index][0][1]["images"], name
+        else:
+            assert out[index] == [], name

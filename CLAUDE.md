@@ -14,7 +14,7 @@ nodes/  ->  pipelines/  ->  models/  ->  libs/
 
 | layer | holds | never holds |
 |---|---|---|
-| `nodes/` | The ComfyUI surface: `INPUT_TYPES`, tooltips, `DESCRIPTION`, categories. Converting ComfyUI types (IMAGE/MASK tensors, LATENT dicts, hidden `PROMPT`/`EXTRA_PNGINFO`, `ui` payloads, temp/output folders) to library types and back, then one pipeline call (two deliberate exceptions, nodes that pick a flow and call each branch's pipelines: `nodes/preflight.py`, and Krea 2 Control in `nodes/krea2_control.py`, one mode per branch). One file per domain. The pack's HTTP routes: the downloader's, the LM catalog, Claude Chat's, the PreFlight records, the Process Monitor's. | algorithms |
+| `nodes/` | The ComfyUI surface: `INPUT_TYPES`, tooltips, `DESCRIPTION`, categories. Converting ComfyUI types (IMAGE/MASK tensors, LATENT dicts, hidden `PROMPT`/`EXTRA_PNGINFO`, `ui` payloads, temp/output folders) to library types and back, then one pipeline call (three deliberate exceptions, nodes that pick a flow and call each branch's pipelines: `nodes/preflight.py`, Krea 2 Control in `nodes/krea2_control.py`, one mode per branch, and Krea 2 Sampler in `nodes/krea2_sampler.py`, the shift, each enabled feature's LoRA and control, the encode, the sampler, the decode and VAE DeGrid). One file per domain. The pack's HTTP routes: the downloader's, the LM catalog, Claude Chat's, the PreFlight records, the Process Monitor's. | algorithms |
 | `pipelines/` | Flows that combine models and libs. Config and contract types (dataclasses, TypedDicts). | model architectures, ComfyUI node classes |
 | `models/` | One package per model: architecture, weights, cache, model-specific pre/post-processing, adapters over ComfyUI core models. `models/common/` holds the registry and the weight download. | pipeline logic |
 | `libs/` | Model-independent helpers. | imports of `models/`, `pipelines/` or `nodes/`; ComfyUI node classes |
@@ -35,7 +35,7 @@ nodes/common.py               AnyType, FlexibleOptionalInputType, slot_index, co
                               register_link_stamp, stamps_last, heavy_wanted, linked_heavy, wants, drop_unwanted,
                               drop_unlinked_heavy),
                               edited_fields (a config node's edited and linked fields: LM Config, DyPE Config)
-nodes/<domain>.py             one per domain (47); social_specs.json is the user-editable platform table
+nodes/<domain>.py             one per domain (48); social_specs.json is the user-editable platform table
 nodes/lm.py                   Qwen LM, LM Config, LM Loader (family, model, precision, LoRA, keep -> a BC_LM value, an
                               LMSpec; loads nothing);
                               model_inputs and MODEL_DEFAULTS, the model / precision / lora / lora_strength widgets
@@ -89,11 +89,15 @@ pipelines/krea2_identity_edit.py   Krea 2 Edit (derived from lbouaraba/comfyui-k
                               encoding), the grounded prompt (the images in Qwen3-VL's user turn, a custom system prompt
                               through core's system_prompt); an input either node would not use is an error
 pipelines/krea2_control.py    Krea 2 Control Image Encode: each image on its own (Krea 2's VAE reads a batch as one video),
-                              resized to the latent's pixel size (libs/resize), grey / RGB, min-max, invert, VAE encode
+                              resized to the latent's pixel size (libs/resize), grey / RGB, min-max, invert, VAE encode;
+                              apply_depth (the depth LoRA and the depth map's control latent on a clone: Krea 2 Control,
+                              Krea 2 Sampler)
 pipelines/lora.py             a LoRA file through core's conversion and libs/lora_keys' renames, then add_lora (the model
                               half of core's load_lora_for_models, merged: Lora Loader (Key Fix), each Power Lora Loader
                               row) or add_bypass_lora (libs/bypass_lora: Quantized Lora Loader, each Quantized Power Lora
-                              Loader row), in place on the one clone the node makes for all its rows
+                              Loader row), in place on the one clone the node makes for all its rows; add_lora's two
+                              steps, lora_patches (the file read once) and put_patches, for one file on two clones of
+                              one model (Krea 2 Sampler)
 pipelines/lm.py               the LM flow: one LM node run (family, catalog, model file found or downloaded, LoRA,
                               sampling, images, backend; keep_model_loaded off unloads in a finally); LMSpec (the
                               BC_LM value: family, model, precision, lora, lora_strength, keep_model_loaded; no
@@ -174,7 +178,8 @@ models/z_image/               "Z-Image" in the dype family (core's ZImage config
 models/krea2/                 Krea 2 over core's port (no registry): shift (the official mu: turbo 1.15, raw on the line
                               (256 tokens, 0.5) -> (6400, 1.15); run_mu, auto by the run's cfg; flux_sampling, core's
                               ModelSamplingFlux + CONST; Shift, Krea 2 Shift's OUTER_SAMPLE wrapper: mu 0 outside a run;
-                              on_model and unshift for a sampler that plans its runs' sigmas); edit (Krea 2 Ostris Edit
+                              on_model and unshift for a sampler that plans its runs' sigmas; put_on, Krea 2 Shift on a
+                              clone: Krea 2 Shift, Krea 2 Sampler); edit (Krea 2 Ostris Edit
                               Model Patch's kv_cache, derived from ostris/ComfyUI-Krea2-Ostris-Edit, MIT: the reference
                               keys and values from one pass at timestep 0 through core's blocks, appended in each block
                               by an attn1 patch that applies RoPE itself; RefKV, a DIFFUSION_MODEL wrapper, cached by
@@ -184,9 +189,9 @@ models/krea2/                 Krea 2 over core's port (no registry): shift (the 
                               patches, first's trained image half and bias as "set" patches; Project, a DIFFUSION_MODEL
                               wrapper adding the control half . control tokens through a post_input patch on the call's
                               own options; attach and set_control, the loader's and the apply's work on a clone the node
-                              made); weights (Krea 2 Control's LoRA files: one per mode at the pack's name in loras/krea2,
-                              downloaded from beycanai/image-models when missing, each checked for its kind from its
-                              header); identity_edit (Krea 2 Edit Model Patch's Edit, a DIFFUSION_MODEL wrapper
+                              made); weights (the depth, pose and style LoRA files of Krea 2 Control and Krea 2 Sampler:
+                              one per kind at the pack's name in loras/krea2, downloaded from beycanai/image-models when
+                              missing, each checked for its kind from its header, the asking node named); identity_edit (Krea 2 Edit Model Patch's Edit, a DIFFUSION_MODEL wrapper
                               derived from lbouaraba/comfyui-krea2edit, Apache-2.0: the references handed to core's
                               forward by its "index" method, after the target; their RoPE positions (stride 1 at the
                               centre for fit references; aligned / beside / bag of features) by a post_input patch, the
@@ -257,7 +262,8 @@ tools/install_sageattention.sh   builds SageAttention 2.2 against ComfyUI's torc
 libs/sampling.py              ksampler: one sampler run as core's common_ksampler (Detailer, Dual Sampler, the Krea stage
                               samplers); a schedule of the caller's through core's own sigmas argument; disable_noise;
                               decode (core's VAE Decode of a LATENT) and undecoded (the 0-frame IMAGE of a decode not
-                              wanted): Dual Sampler, the Krea stage samplers
+                              wanted): Dual Sampler, the Krea stage samplers, Krea 2 Sampler; zero_out (core's
+                              ConditioningZeroOut): the Krea stage samplers, Krea 2 Sampler
 libs/start_sigma.py           where a refine pass starts: cut_schedule (a schedule cut at a start sigma on its own curve,
                               even in its step index), remaining_fraction, StartAt (the OUTER_SAMPLE wrapper putting the
                               cut in the run; auto steps; core's penultimate-discarding samplers), radial_profile,
@@ -279,6 +285,8 @@ libs/detail_boost.py          Detail Boost: the sigma a model call is told (each
                               model clone as a PREDICT_NOISE wrapper
 web/js/preflight.js           PreFlight Outcome's record list: GET /bcnodes/preflight/records on creation / load, the
                               bcnodes.preflight.records event after Report logs; a saved value never rewritten
+web/js/krea2_sampler.js       Krea 2 Sampler's preset: a user change fills steps and cfg (turbo 8 / 1.0, raw 52 / 4.5),
+                              never on load
 web/js/edited_fields.js       a config node's hidden `edited` widget, fields marked on a user change and greyed until then,
                               the un-edited fields shown a set of automatic values (LM Config in lm.js, DyPE Config in
                               dype.js: the selected model's)
@@ -415,6 +423,9 @@ where it is.
   `tests/layers/nodes/test_node_unused_outputs.py` (its `HEAVY` table, the dropped output empty with
   the full one's dtype and trailing shape, the linked ones equal, the skipped step not run); the
   mechanism through ComfyUI's executor is in `tests/test_runtime.py` (`unused_outputs`).
+- A CONDITIONING output that needs an encode of its own is heavy too (Krea 2 Sampler's `positive`
+  and `negative`): `drop_unwanted` leaves a non-tensor as it is, so the node returns `[]` for it
+  when it is not wanted and skips the encode.
 
 ## How to add a model
 
@@ -519,7 +530,7 @@ where it is.
 A change runs the tests it can affect, not the whole suite: the test files of the modules it
 touches and of the modules that import them (grep for the import), plus a gate below only when
 the change reaches what that gate checks (imports: test_import_time; node surface: test_nodes;
-the executor path: test_runtime). The whole suite runs only for a change to shared code
+the executor path: test_runtime; web/js: the node tests in tests/web). The whole suite runs only for a change to shared code
 (`libs/`, `models/common/`, `nodes/common.py`) or one that spans many modules. A docs-only
 change runs nothing.
 
@@ -533,6 +544,7 @@ python tests/test_import_time.py                      # import budget, no heavy 
 python tests/test_nodes.py                            # node smoke and spot checks (None / empty inputs)
 COMFYUI_DIR=../ComfyUI python tests/test_runtime.py   # through ComfyUI's validate_prompt + PromptExecutor; a SKIP is red
 python -m pytest tests -q                             # layer rule, unit tests
+node --test "tests/web/*.test.mjs"                    # web/js modules under stand-ins for ComfyUI's app (Node 22+)
 ```
 
 - A case lives in `tests/layers/<layer>/` of the code it calls directly; a case entered through a
