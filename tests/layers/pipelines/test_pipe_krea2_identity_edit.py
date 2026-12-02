@@ -5,14 +5,18 @@ has the same step, with core's model, model patcher, VAE, area resize and text e
     odd latent sides, a batch, an alpha channel) handed to the VAE, the encode through process_latent_in, the crop's
     box; a float16 copy of 8-bit data gives its float32 source's pixels;
   - Sources: the latents as they are; on the pixel path each image encoded once per latent size, the pre-encoded size
-    used without a new encode, a warning once when the run samples another size;
-  - patch: a Krea 2 model only; a reference needed (source_latent, or vae + source_image); the latents through
-    process_latent_in in order (a, b), fit without the pixel path a warning and not native; the pixel path native in
-    fit mode only, the images taking the latents' place, encoded at target_latent's size before sampling; a clone
-    with one Edit wrapper under its key (a second patch replaces the first), the input model unchanged;
+    used without a new encode, a warning once when the run samples another size; their sizes without encoding, the
+    encode's;
+  - patch: a Krea 2 model only; a reference needed (source_latent, or vae + source_image); every input it would not
+    use an error naming it (pixel path half linked, latents beside it, its inputs without it, fit_mode fit on latents,
+    a mask without a boost, the first reference's dials with one reference); the latents through process_latent_in in
+    order (a, b), not native; the pixel path native in fit mode only, encoded at target_latent's size before
+    sampling; a clone with one Edit and one Prepare wrapper under its key, on the same settings (a second patch
+    replaces the first), the input model unchanged;
   - grounding_image: the original's _prep (area resize of the longer side to grounding_px, RGB; 0 or a smaller image
     kept);
-  - grounded_encode: without an image the original's plain encode; with images the text core's tokenizer builds
+  - grounded_encode: without an image the original's plain encode, and image_b, a system prompt or another
+    grounding_px an error; with images the text core's tokenizer builds
     (its template and system-prompt rule, restated from comfy/text_encoders/qwen3vl.py) is the original's template
     formatted, for the default and a custom system prompt; a system prompt with braces, where the original's
     formatting fails, is text.
@@ -131,6 +135,19 @@ def test_sources_encode_each_size_once_and_warn_once_off_the_pre_encoded_size(pi
         "images are encoded inside the run. Link the latent the sampler samples."]
 
 
+@pytest.mark.parametrize("mode", ["fit", "crop (legacy)"])
+def test_sources_sizes_are_the_encodes_without_encoding(pipe, mode):
+    latents = [types.SimpleNamespace(latent=torch.zeros(1, 16, 4, 6)),
+               types.SimpleNamespace(latent=torch.zeros(1, 16, 1, 5, 7))]
+    assert pipe.Sources(None, latents, None, [], mode).sizes(12, 16) == [(4, 6), (5, 7)]
+    vae = Vae()
+    sources = pipe.Sources(lambda t: t, [], vae, [torch.rand(1, 100, 150, 3), torch.rand(1, 160, 90, 3)], mode)
+    for hw in ((12, 16), (11, 15)):
+        sizes = sources.sizes(*hw)
+        sources.encoded(*hw)
+        assert sizes == [(p.shape[1] // 8, p.shape[2] // 8) for p in vae.encoded[-2:]]
+
+
 def patch_args(**kw):
     args = dict(source_latent=None, source_latent_b=None, ref_boost=1.0, ref_boost_a=1.0, ref_boost_mask=None,
                 vae=None, source_image=None, source_image_b=None, fit_mode="fit", target_latent=None,
@@ -142,7 +159,9 @@ def patch_args(**kw):
 def edit_of(patched, bcnodes):
     ie = bcnodes["models.krea2.identity_edit"]
     wrappers = patched.wrappers[("diffusion_model", ie.WRAPPER_KEY)]
+    prepares = patched.wrappers[("prepare_sampling", ie.WRAPPER_KEY)]
     assert len(wrappers) == 1 and isinstance(wrappers[0], ie.Edit)
+    assert len(prepares) == 1 and isinstance(prepares[0], ie.Prepare) and prepares[0].settings is wrappers[0].settings
     return wrappers[0].settings
 
 
@@ -150,18 +169,44 @@ def test_patch_needs_krea_2_and_a_reference(pipe):
     with pytest.raises(ValueError, match="the model is object, not Krea 2"):
         pipe.patch(Patcher(object()), **patch_args(source_latent={"samples": torch.zeros(1, 16, 4, 4)}))
     with pytest.raises(ValueError, match="no reference. Link source_latent"):
-        pipe.patch(Patcher(Krea2()), **patch_args(source_image=torch.zeros(1, 8, 8, 3)))
+        pipe.patch(Patcher(Krea2()), **patch_args(fit_mode="crop (legacy)"))
 
 
-def test_latent_references_take_the_crop_path(pipe, bcnodes, caplog):
+LATENT, IMAGE, VAE, MASK = {"samples": torch.zeros(1, 16, 4, 4)}, torch.zeros(1, 32, 32, 3), Vae(), torch.ones(1, 8, 8)
+PIXEL = dict(vae=VAE, source_image=IMAGE, target_latent=LATENT)
+CROP = dict(source_latent=LATENT, fit_mode="crop (legacy)")
+
+
+@pytest.mark.parametrize("inputs, message", [
+    (dict(source_image=IMAGE, source_latent=LATENT), "source_image is linked without vae; the pixel path needs both"),
+    (dict(vae=VAE, source_latent=LATENT), "vae is linked without source_image; the pixel path needs both"),
+    (dict(vae=VAE, source_image_b=IMAGE), "vae is linked without source_image"),
+    ({**PIXEL, "source_latent": LATENT}, "source_latent is not used on the pixel path .* Unlink it, or unlink vae"),
+    ({**PIXEL, "source_latent": LATENT, "source_latent_b": LATENT},
+     "source_latent and source_latent_b are not used on the pixel path .* Unlink them"),
+    ({**CROP, "source_image_b": IMAGE}, "source_image_b is linked without vae and source_image"),
+    (dict(source_latent_b=LATENT, fit_mode="crop (legacy)"), "source_latent_b is linked without source_latent"),
+    ({**CROP, "target_latent": LATENT}, "target_latent is for the pixel path"),
+    (dict(source_latent=LATENT), "fit_mode fit needs the pixel path .* Set fit_mode to crop \\(legacy\\)"),
+    ({**CROP, "ref_boost_mask": MASK}, "ref_boost_mask limits ref_boost .* ref_boost is 1.0 \\(off\\)"),
+    ({**PIXEL, "ref_boost": 2.0, "ref_boost_a": 1.5},
+     "ref_boost_a is for the first of two references, and there is one. Link a second reference \\(source_image_b\\)"),
+    ({**CROP, "ref_position_a": "beside (right of target)", "ref_boost_a": 0.5},
+     "ref_boost_a and ref_position_a are for .* \\(source_latent_b\\), or set ref_boost_a back to 1.0 and "
+     "ref_position_a to aligned \\(trained\\)"),
+])
+def test_an_input_the_patch_would_not_use_is_an_error(pipe, inputs, message):
+    with pytest.raises(ValueError, match="Krea 2 Edit Model Patch: " + message):
+        pipe.patch(Patcher(Krea2()), **patch_args(**inputs))
+
+
+def test_latent_references_take_the_crop_path(pipe, bcnodes):
     a, b = torch.randn(1, 16, 4, 4), torch.randn(1, 16, 1, 6, 6)
     mask = torch.ones(1, 8, 8)
     model = Patcher(Krea2())
-    with caplog.at_level(logging.WARNING):
-        patched = pipe.patch(model, **patch_args(source_latent={"samples": a}, source_latent_b={"samples": b},
-                                                 ref_boost=1.5, ref_boost_a=0.5, ref_boost_mask=mask,
-                                                 ref_position="beside (right of target)"))
-    assert any("fit_mode fit needs vae and source_image" in r.message for r in caplog.records)
+    patched = pipe.patch(model, **patch_args(source_latent={"samples": a}, source_latent_b={"samples": b},
+                                             ref_boost=1.5, ref_boost_a=0.5, ref_boost_mask=mask,
+                                             fit_mode="crop (legacy)", ref_position="beside (right of target)"))
     assert patched is not model and model.wrappers == {}
     s = edit_of(patched, bcnodes)
     refs = s.sources(12, 16)
@@ -177,8 +222,8 @@ def test_the_pixel_path_encodes_before_sampling_with_a_target_latent(pipe, bcnod
     vae = Vae()
     images = (torch.rand(1, 96, 128, 3), torch.rand(1, 64, 64, 3))
     patched = pipe.patch(Patcher(Krea2()), **patch_args(
-        source_latent={"samples": torch.zeros(1, 16, 4, 4)}, vae=vae, source_image=images[0], source_image_b=images[1],
-        fit_mode=mode, target_latent={"samples": torch.zeros(1, 16, 1, 12, 16)}))
+        vae=vae, source_image=images[0], source_image_b=images[1], fit_mode=mode,
+        target_latent={"samples": torch.zeros(1, 16, 1, 12, 16)}))
     assert len(vae.encoded) == 2  # before any model call
     s = edit_of(patched, bcnodes)
     refs = s.sources(12, 16)
@@ -228,9 +273,20 @@ def test_the_grounded_prompt_is_the_originals(pipe, orig, system_prompt, two):
 
 def test_without_an_image_the_prompt_is_encoded_plain(pipe):
     clip = Clip()
-    assert pipe.grounded_encode(clip, "a cat", None, torch.rand(1, 8, 8, 3), 768, "ignored") == \
-        ("cond", KREA2_TEMPLATE.format("a cat"))
+    assert pipe.grounded_encode(clip, "a cat", None, None, 768, "  \n") == ("cond", KREA2_TEMPLATE.format("a cat"))
     assert clip.calls[0][1] == []
+
+
+def test_an_input_the_encode_would_not_use_is_an_error(pipe):
+    with pytest.raises(ValueError, match="image_b is linked without image: link the first image"):
+        pipe.grounded_encode(Clip(), "x", None, torch.rand(1, 8, 8, 3), 768, "")
+    with pytest.raises(ValueError, match="system_prompt is set without image; .* clear system_prompt"):
+        pipe.grounded_encode(Clip(), "x", None, None, 768, "Focus on the face.")
+    with pytest.raises(ValueError, match="^Krea 2 Edit Grounded Encode: grounding_px is 1024 without image; .* set it "
+                                         "back to 768.$"):
+        pipe.grounded_encode(Clip(), "x", None, None, 1024, "")
+    with pytest.raises(ValueError, match="link image, or clear system_prompt; grounding_px is 0 without image"):
+        pipe.grounded_encode(Clip(), "x", None, None, 0, "s")
 
 
 def test_a_system_prompt_with_braces_is_text(pipe, orig):

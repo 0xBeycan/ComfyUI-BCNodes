@@ -2753,6 +2753,10 @@ async def krea2_identity_edit():
         every model call equals the original's forward on the control LoRA built by hand (the block LoRA merged, the
         control half x 0.8 on the target's tokens only);
       - a reference latent in the conditioning (ReferenceLatent) stops naming it;
+      - core's memory estimate through prepare_sampling (load_models_gpu recording what it is asked): it grows with one
+        and two references and equals core's own for the same references given by ReferenceLatent on the positive and
+        the negative; the pixel path's references counted at their fitted size without a VAE encode; the model's own
+        memory_required back after it;
       - Krea 2 Edit Grounded Encode through core's Krea 2 tokenizer: the original's token ids, its images within 1e-6
         (one image resized to grounding_px, two images, a custom system prompt, grounding_px 0, no image); a system
         prompt with braces, where the original fails, tokenized as text."""
@@ -2760,6 +2764,8 @@ async def krea2_identity_edit():
 
     import comfy.latent_formats
     import comfy.model_management as mm
+    import comfy.model_patcher
+    import comfy.sampler_helpers
     import comfy.sd
     import comfy.utils
     import folder_paths
@@ -2787,9 +2793,13 @@ async def krea2_identity_edit():
     mask = (torch.rand(1, 96, 128, generator=g) > 0.6).float()
 
     class Vae:
-        """A stand-in VAE: each 8 x 8 block's mean, its three channels repeated to 16, 5-D as core's Wan 2.1 VAE."""
+        """A stand-in VAE: each 8 x 8 block's mean, its three channels repeated to 16, 5-D as core's Wan 2.1 VAE; counts
+        its encodes."""
+
+        encodes = 0
 
         def encode(self, pixels):
+            self.encodes += 1
             return F.avg_pool2d(pixels.movedim(-1, 1), 8).repeat(1, 6, 1, 1)[:, :16, None]
 
     vae = Vae()
@@ -2825,10 +2835,11 @@ async def krea2_identity_edit():
         return process(orig._fit_encode_image(image, vae, 12, 16, {}, ("k",), mode))
 
     two = dict(vae=vae, source_image=images[0], source_image_b=images[1])
+    crop = dict(fit_mode="crop (legacy)")  # the latent path's
     cases = [
-        ("one latent reference of the target's size", dict(source_latent={"samples": scene}), (noisy, t, context),
+        ("one latent reference of the target's size", dict(crop, source_latent={"samples": scene}), (noisy, t, context),
          [process(scene)], dict(pos_mode="stride1")),
-        ("a 5-D latent reference of another size (crop path)", dict(source_latent={"samples": small}),
+        ("a 5-D latent reference of another size (crop path)", dict(crop, source_latent={"samples": small}),
          (noisy, t, context), [process(small)], dict(pos_mode="stride1")),
         ("two images, fit: scene aligned + person beside", dict(two, target_latent={"samples": noisy},
                                                                  ref_position=beside),
@@ -2838,12 +2849,12 @@ async def krea2_identity_edit():
          dict(two, fit_mode="crop (legacy)", ref_position_a=bag), (noisy, t, context),
          [pixel(images[0], "crop (legacy)"), pixel(images[1], "crop (legacy)")], dict(ref_position_a=bag)),
         ("ref_boost 3 with a mask on the last reference, ref_boost_a 0.5",
-         dict(source_latent={"samples": scene}, source_latent_b={"samples": person}, ref_boost=3.0, ref_boost_a=0.5,
+         dict(crop, source_latent={"samples": scene}, source_latent_b={"samples": person}, ref_boost=3.0, ref_boost_a=0.5,
               ref_boost_mask=mask), (noisy, t, context), [process(scene), process(person)],
          dict(ref_boost=3.0, ref_boost_a=0.5, ref_boost_mask=mask, pos_mode="stride1")),
-        ("a batch of two latents, one reference", dict(source_latent={"samples": scene}),
+        ("a batch of two latents, one reference", dict(crop, source_latent={"samples": scene}),
          (torch.cat([noisy, -noisy]), t.repeat(2), context.repeat(2, 1, 1)), [process(scene)], dict(pos_mode="stride1")),
-        ("a 5-D latent", dict(source_latent={"samples": scene}), (noisy[:, :, None], t, context), [process(scene)],
+        ("a 5-D latent", dict(crop, source_latent={"samples": scene}), (noisy[:, :, None], t, context), [process(scene)],
          dict(pos_mode="stride1")),
     ]
     one = None
@@ -2856,13 +2867,42 @@ async def krea2_identity_edit():
     check("Krea 2 Edit Model Patch: the reference counts (the output without the patch differs)",
           float((one - plain).abs().max()) > 1e-2 * float(plain.abs().max()))
 
+    def estimate(patcher, refs=()):
+        """core's estimate for a run on noisy with a positive and a negative (`refs` as ReferenceLatent gives them):
+        prepare_sampling as a sampler calls it, load_models_gpu recording what it is asked. -> (full, minimum)."""
+        asked, load = {}, mm.load_models_gpu
+        mm.load_models_gpu = lambda models, memory_required=0, minimum_memory_required=None, **kw: asked.update(
+            full=memory_required, minimum=minimum_memory_required)
+        try:
+            extra = {"reference_latents": list(refs)} if refs else {}
+            conds = {k: comfy.sampler_helpers.convert_cond([[context, dict(extra)]]) for k in ("positive", "negative")}
+            model_options = comfy.model_patcher.create_model_options_clone(patcher.model_options)
+            comfy.sampler_helpers.prepare_model_patcher(patcher, conds, model_options)
+            comfy.sampler_helpers.prepare_sampling(patcher, noisy.shape, conds, model_options)
+        finally:
+            mm.load_models_gpu = load
+        return asked["full"], asked["minimum"]
+
+    no_refs = estimate(base)
+    one_ref = estimate(patch(base, **crop, source_latent={"samples": scene})[0])
+    two_refs = estimate(patch(base, **crop, source_latent={"samples": scene}, source_latent_b={"samples": person})[0])
+    encodes = vae.encodes
+    fitted = estimate(patch(base, **two, ref_position=beside)[0])  # fit: 64 x 128 px and 96 x 48 px
+    check("Krea 2 Edit Model Patch: core's memory estimate grows with one and two references and equals core's own for "
+          "the same references by ReferenceLatent; the pixel path's counted at their fitted size without an encode",
+          all(a < b < c for a, b, c in zip(no_refs, one_ref, two_refs))
+          and one_ref == estimate(base, [scene]) and two_refs == estimate(base, [scene, person])
+          and fitted == estimate(base, [torch.zeros(1, 16, 8, 16), torch.zeros(1, 16, 12, 6)])
+          and vae.encodes == encodes and "memory_required" not in base.model.__dict__,
+          f"{no_refs} {one_ref} {two_refs} {fitted} {vae.encodes - encodes}")
+
     lora = {}
     for block in range(2):
         for name, (out, inp) in KREA2_TINY_LINEARS.items():
             lora[f"diffusion_model.blocks.{block}.{name}.lora_down.weight"] = torch.randn(4, inp, generator=g) * 0.1
             lora[f"diffusion_model.blocks.{block}.{name}.lora_up.weight"] = torch.randn(out, 4, generator=g) * 0.1
     with_lora = comfy.sd.load_lora_for_models(base, None, lora, 1.0, 0)[0]
-    patched = patch(with_lora, source_latent={"samples": scene})[0]
+    patched = patch(with_lora, **crop, source_latent={"samples": scene})[0]
     merged = call(patched, noisy, t, context)
     ok, detail = close(merged, call(with_lora, noisy, t, context, [process(scene)], pos_mode="stride1"))
     check("Krea 2 Edit Model Patch with a LoRA (core's loader, model only), merged: the original's forward on the merged "
@@ -2901,7 +2941,7 @@ async def krea2_identity_edit():
     mm.load_models_gpu([quantized])
     weights = [quantized.model.diffusion_model.get_submodule(f"blocks.{b}.{n}").weight
                for b in range(2) for n in KREA2_TINY_LINEARS]
-    got = call(patch(quantized, source_latent={"samples": scene}, source_latent_b={"samples": person}, ref_boost=2.0,
+    got = call(patch(quantized, **crop, source_latent={"samples": scene}, source_latent_b={"samples": person}, ref_boost=2.0,
                      ref_position=beside)[0], noisy, t, context)
     ok, detail = close(got, call(quantized, noisy, t, context, [process(scene), process(person)], ref_boost=2.0,
                                  ref_position=beside, pos_mode="stride1"), quantized)
@@ -2997,7 +3037,8 @@ async def krea2_identity_edit():
         "8": N("BC_Krea2ControlLoRALoader", model=["7", 0], lora_name="tiny_krea2_identity_edit_control.safetensors",
                strength=0.7),
         "9": N("BC_Krea2ControlApply", model=["8", 0], control_latent=["5", 0], strength=0.8),
-        "10": N("BC_Krea2EditModelPatch", model=["9", 0], source_latent=["4", 0], ref_boost=2.0, ref_position=beside),
+        "10": N("BC_Krea2EditModelPatch", model=["9", 0], source_latent=["4", 0], ref_boost=2.0, ref_position=beside,
+                fit_mode="crop (legacy)"),
         "11": sampler(["2", 0]),
         "12": N("BCTest_K2EKeep", samples=["11", 0], key="graph"),
     }

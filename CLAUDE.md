@@ -79,8 +79,9 @@ pipelines/krea2_edit.py       Text Encode Krea 2 Ostris Edit (derived from ostri
                               2's template, the reference latents with core's index_timestep_zero method
 pipelines/krea2_identity_edit.py   Krea 2 Edit (derived from lbouaraba/comfyui-krea2edit v2.0.0, Apache-2.0,
                               THIRD_PARTY_NOTICES): the model patch's references (latents, or images fitted in pixels and
-                              VAE-encoded once per latent size, before sampling with target_latent), the grounded prompt
-                              (the images in Qwen3-VL's user turn, a custom system prompt through core's system_prompt)
+                              VAE-encoded once per latent size, before sampling with target_latent; their sizes without
+                              encoding), the grounded prompt (the images in Qwen3-VL's user turn, a custom system prompt
+                              through core's system_prompt); an input either node would not use is an error
 pipelines/krea2_control.py    Krea 2 Control Image Encode: each image on its own (Krea 2's VAE reads a batch as one video),
                               resized to the latent's pixel size (libs/resize), grey / RGB, min-max, invert, VAE encode
 pipelines/lora.py             a LoRA file through core's conversion and libs/lora_keys' renames, then add_lora (the model
@@ -174,7 +175,9 @@ models/krea2/                 Krea 2 over core's port (no registry): shift (the 
                               derived from lbouaraba/comfyui-krea2edit, Apache-2.0: the references handed to core's
                               forward by its "index" method, after the target; their RoPE positions (stride 1 at the
                               centre for fit references; aligned / beside / bag of features) by a post_input patch, the
-                              boost by an attn1 bias, both on the call's own options; the original's pixel and latent fit)
+                              boost by an attn1 bias, both on the call's own options; the original's pixel and latent fit;
+                              Prepare, a PREPARE_SAMPLING wrapper: the references in core's memory estimate (the model's
+                              memory_required wrapped for that call), the warning for a side core pads)
 models/qwen_image/            "Qwen-Image" in the dype family (core's QwenImage config only; 2.1 is not): adapter (values,
                               the InstantX ControlNet's own embedder, the embedder of one call), dype/ (the Qwen-Image
                               rotary embedder: each axis's scale from the latent, derived from ComfyUI-DyPE, Apache-2.0,

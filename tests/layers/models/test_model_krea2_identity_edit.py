@@ -14,9 +14,15 @@ checked in tests/test_runtime.py):
     native, its first latent repeated for a batch of another size, a 5-D one as frames, padded by replicate; their
     positions written by its post_input patch (the target's kept), after the caller's own post_input patches; the
     Bias only with a boost; the caller's options unchanged; an error for reference latents in the conditioning and
-    for Krea 2 Ostris Edit's kv_cache wrapper.
+    for Krea 2 Ostris Edit's kv_cache wrapper;
+  - call_sizes: the sizes Edit hands core;
+  - Prepare: core's memory estimate (restated) with each reference's latent once per latent of the estimate's batch
+    (5-D included), beside the conditioning's own reference latents, growing with one and two references; the model's
+    own memory_required back after the run (also after an error), another override chained and put back; a warning
+    at each run whose latent side the patch does not divide.
 """
 
+import logging
 import math
 import types
 
@@ -117,7 +123,8 @@ class Executor:
 
 
 def settings(ie, refs, native=False, position=ALIGNED, position_a=ALIGNED, boost=1.0, boost_a=1.0, mask=None):
-    return ie.Settings(lambda h, w: refs, native, position, position_a, boost, boost_a, mask)
+    return ie.Settings(lambda h, w: refs, lambda h, w: [tuple(r.latent.shape[-2:]) for r in refs], native, position,
+                       position_a, boost, boost_a, mask)
 
 
 def post_input(ie, call, target):
@@ -180,3 +187,98 @@ def test_the_ostris_kv_cache_on_the_same_model_is_an_error(ie, bcnodes):
     edit = ie.Edit(settings(ie, [ie.Reference(torch.zeros(1, 16, 4, 4))]))
     with pytest.raises(ValueError, match="Krea 2 Ostris Edit Model Patch's kv_cache"):
         edit(Executor(), torch.zeros(1, 16, 4, 4), torch.ones(1), torch.zeros(1, 3, 8), None, None, options)
+
+
+@pytest.mark.parametrize("native, sources, x_shape", [
+    (False, [(12, 16), (6, 9)], (1, 16, 12, 16)),
+    (False, [(7, 9)], (2, 16, 11, 15)),           # the target padded to 12 x 16
+    (True, [(7, 9), (12, 16)], (1, 16, 1, 12, 16)),
+    (True, [(5, 5)], (1, 16, 9, 13)),
+])
+def test_call_sizes_are_the_sizes_edit_hands_core(ie, native, sources, x_shape):
+    refs = [ie.Reference(torch.randn(1, 16, *hw)) for hw in sources]
+    run = Executor()
+    ie.Edit(settings(ie, refs, native=native))(run, torch.randn(*x_shape), torch.ones(1), torch.zeros(1, 3, 8))
+    handed = [tuple(r.shape[-2:]) for r in run.calls[0]["ref_latents"]]
+    assert ie.call_sizes(sources, native, *x_shape[-2:], 2) == handed
+
+
+class Real:
+    """comfy.model_base.Krea2 as Prepare reads it: the patch size, and memory_required as core's area sum (the noisy
+    latent and the "ref_latents" shapes, each shape[0] x its sizes after the channels)."""
+
+    def __init__(self):
+        self.diffusion_model = types.SimpleNamespace(patch=2)
+        self.seen = []
+
+    def memory_required(self, input_shape, cond_shapes={}):
+        self.seen.append(cond_shapes)
+        return sum(s[0] * math.prod(s[2:]) for s in [input_shape, *cond_shapes.get("ref_latents", [])])
+
+
+def estimate(model, noise_shape, conds, **kwargs):
+    """core's _prepare_sampling as far as the estimate: the batch twice with the conds' shapes, once without."""
+    real = model.model
+    return (real.memory_required([noise_shape[0] * 2, *noise_shape[1:]], cond_shapes=conds),
+            real.memory_required([noise_shape[0], *noise_shape[1:]]), kwargs)
+
+
+def prepare(ie, refs, native=False):
+    return ie.Prepare(settings(ie, [ie.Reference(torch.zeros(1, 16, *hw)) for hw in refs], native=native))
+
+
+def test_prepare_counts_the_references_in_the_estimate(ie):
+    model = types.SimpleNamespace(model=Real())
+    conds = {"ref_latents": [[1, 16, 10]]}  # the conditioning's own (core's shape for a ReferenceLatent)
+    run = prepare(ie, [(12, 16), (6, 9)])
+    full, minimum, kwargs = run(estimate, model, (1, 16, 12, 16), conds, force_offload=False)
+    assert kwargs == {"force_offload": False} and conds == {"ref_latents": [[1, 16, 10]]}
+    assert model.model.seen[0]["ref_latents"] == [[1, 16, 10], [2, 16, 12, 16], [2, 16, 12, 16]]
+    assert (full, minimum) == (2 * 192 + 10 + 2 * 2 * 192, 192 + 2 * 192)
+    native = prepare(ie, [(7, 9)], native=True)(estimate, model, (1, 16, 1, 12, 16), {})
+    assert model.model.seen[-1]["ref_latents"] == [[1, 16, 8, 10]]  # 5-D: once per latent and frame
+    assert native[:2] == (2 * 192 + 2 * 80, 192 + 80)
+
+
+def test_the_estimate_grows_with_one_and_two_references(ie):
+    model = types.SimpleNamespace(model=Real())
+    plain = estimate(model, (1, 16, 12, 16), {})[:2]
+    one = prepare(ie, [(12, 16)])(estimate, model, (1, 16, 12, 16), {})[:2]
+    two = prepare(ie, [(12, 16), (12, 16)])(estimate, model, (1, 16, 12, 16), {})[:2]
+    assert plain[0] < one[0] < two[0] and plain[1] < one[1] < two[1]
+
+
+def test_prepare_puts_the_models_own_estimate_back(ie):
+    real = Real()
+    model = types.SimpleNamespace(model=real)
+    prepare(ie, [(12, 16)])(estimate, model, (1, 16, 12, 16), {})
+    assert "memory_required" not in real.__dict__ and real.memory_required([1, 16, 2, 2]) == 4
+
+    def fails(model, *args, **kwargs):
+        model.model.memory_required([1, 16, 2, 2])
+        raise RuntimeError("load failed")
+
+    with pytest.raises(RuntimeError, match="load failed"):
+        prepare(ie, [(12, 16)])(fails, model, (1, 16, 12, 16), {})
+    assert "memory_required" not in real.__dict__
+    other = lambda input_shape, cond_shapes={}: len(cond_shapes.get("ref_latents", []))  # noqa: E731
+    real.memory_required = other  # another pack's override, in place before the run
+    assert prepare(ie, [(12, 16), (6, 9)])(estimate, model, (1, 16, 12, 16), {})[:2] == (2, 2)
+    assert real.memory_required is other
+
+
+def test_prepare_warns_at_each_run_whose_latent_side_core_pads(ie, caplog):
+    model = types.SimpleNamespace(model=Real())
+    with caplog.at_level(logging.WARNING):
+        prepare(ie, [(12, 16)])(estimate, model, (1, 16, 12, 16), {})
+        assert not caplog.records
+        run = prepare(ie, [(12, 16)])
+        run(estimate, model, (1, 16, 11, 16), {})
+        run(estimate, model, (1, 16, 1, 12, 15), {})
+    assert [r.message for r in caplog.records] == [
+        "[BCNodes] Krea 2 Edit Model Patch: the output is 128x88 px, a side not a multiple of 16 px: core pads that "
+        "side of the latent by wrapping around where the original node repeats the edge, so the output differs from "
+        "the original's. Round the size to a multiple of 16 px.",
+        "[BCNodes] Krea 2 Edit Model Patch: the output is 120x96 px, a side not a multiple of 16 px: core pads that "
+        "side of the latent by wrapping around where the original node repeats the edge, so the output differs from "
+        "the original's. Round the size to a multiple of 16 px."]

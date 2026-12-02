@@ -48,7 +48,8 @@ def krea2edit_original(bcnodes, monkeypatch):
 
     attrs = {
         "comfy.patcher_extension": {"WrappersMP": types.SimpleNamespace(DIFFUSION_MODEL="diffusion_model",
-                                                                        OUTER_SAMPLE="outer_sample")},
+                                                                        OUTER_SAMPLE="outer_sample",
+                                                                        PREPARE_SAMPLING="prepare_sampling")},
         "comfy.ldm.common_dit": {"pad_to_patch_size": pad_to_patch_size},
         "comfy.ldm.flux": {},
         "comfy.ldm.flux.layers": {"timestep_embedding": unused},

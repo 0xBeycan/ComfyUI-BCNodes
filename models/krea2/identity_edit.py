@@ -4,7 +4,9 @@ Derived from lbouaraba/comfyui-krea2edit v2.0.0 (https://github.com/lbouaraba/co
 Apache License, Version 2.0 (the license text is in THIRD_PARTY_NOTICES). Changed from the original: the model call
 runs through core's own forward (the original rebuilt it in its wrapper), with the references after the target tokens
 instead of before them; a reference-boost mask is cropped with its reference; reference latents in the conditioning
-and a Krea 2 Ostris Edit kv_cache on the same model are errors (the original dropped the former).
+and a Krea 2 Ostris Edit kv_cache on the same model are errors (the original dropped the former); the references are
+counted in core's memory estimate before sampling (the original left them out), and a latent side that is not a
+multiple of the patch (padded differently from the original) is a warning at each sampler run.
 
 The LoRA is trained on [text | references | target]: the VAE latents of the references as clean tokens beside the
 noisy target, every token modulated by the current timestep, told apart by the RoPE positions alone (text at 0,
@@ -21,8 +23,12 @@ Edit, a DIFFUSION_MODEL wrapper, hands core the references of each call and, thr
   - with a boost other than 1, an attn1 patch adding log(boost) to the target -> reference attention logits (the
     whole reference, or the region a mask gives on the last one), which multiplies that attention before
     normalisation.
+
+Prepare, a PREPARE_SAMPLING wrapper, runs once at each sampler run's start: the references in core's memory estimate,
+and the warning for a latent side core pads.
 """
 
+import logging
 import math
 from dataclasses import dataclass
 
@@ -49,10 +55,12 @@ class Reference:
 
 @dataclass
 class Settings:
-    """Edit's settings. sources: (latent height, width) -> [Reference], the references for a call. native: they are
-    fit references (stride-1 positions at the centre, never resized). The last reference takes position and boost,
-    the others position_a and boost_a; mask (MASK) limits the last one's boost to a region of its source."""
+    """Edit's settings. sources: (latent height, width) -> [Reference], the references for a call; sizes: (latent
+    height, width) -> [(h, w)], their latent sizes without making them. native: they are fit references (stride-1
+    positions at the centre, never resized). The last reference takes position and boost, the others position_a and
+    boost_a; mask (MASK) limits the last one's boost to a region of its source."""
     sources: object
+    sizes: object
     native: bool
     position: str
     position_a: str
@@ -186,6 +194,15 @@ class Bias:
         return {"attn_mask": self.bias if attn_mask is None else attn_mask + self.bias}
 
 
+def call_sizes(sizes, native, height, width, patch):
+    """The latent size (h, w) Edit hands core for each reference of `sizes` at a height x width latent: the target's
+    padded size (fitted to it) unless native, its own otherwise; padded to the patch size."""
+    def pad(n):
+        return -(-n // patch) * patch
+
+    return [(pad(h), pad(w)) if native else (pad(height), pad(width)) for h, w in sizes]
+
+
 def to_frames(latent):
     """(B, C, T, H, W) -> (B x T, C, H, W), as core's Krea 2 forward; 4-D as it is."""
     if latent.ndim == 5:
@@ -255,3 +272,49 @@ class Edit:
         options = {**transformer_options, "patches": patches}
         return executor(x, timesteps, context, attention_mask, latents, options,
                         **{**kwargs, "ref_latents_method": REF_METHOD})
+
+
+class Prepare:
+    """The PREPARE_SAMPLING wrapper: (executor, model, noise_shape, conds, ...), as core's prepare_sampling, once at the
+    start of each sampler run, before core loads the model.
+
+    - A latent side that is not a multiple of the patch (an output side not a multiple of 16 px): a warning. Core pads
+      the target by wrapping around, the original by repeating the edge, and the padded row or column is attended to
+      by every token, so the output differs from the original's.
+    - Core's memory estimate (comfy/sampler_helpers.py estimate_memory) counts the noisy latent and the conditioning's
+      reference latents, not the references Edit adds inside each model call. While the executor runs, the model's
+      memory_required counts them too, as Krea 2 counts its "ref_latents": each reference's latent at the size Edit
+      hands core, once per latent of the estimate's batch (as the noisy latent is counted), so partial loading is
+      decided for the sequence the model runs. The override is the model's own attribute for that call only; the one
+      before it (none, or another pack's) is put back when the executor returns or raises."""
+
+    def __init__(self, settings):
+        self.settings = settings
+
+    def __call__(self, executor, model, noise_shape, conds, *args, **kwargs):
+        s, real = self.settings, model.model
+        patch = real.diffusion_model.patch
+        height, width = noise_shape[-2:]
+        if height % patch or width % patch:
+            logging.warning("[BCNodes] Krea 2 Edit Model Patch: the output is %dx%d px, a side not a multiple of %d "
+                            "px: core pads that side of the latent by wrapping around where the original node repeats "
+                            "the edge, so the output differs from the original's. Round the size to a multiple of %d "
+                            "px.",
+                            width * 8, height * 8, patch * 8, patch * 8)
+        refs = call_sizes(s.sizes(height, width), s.native, height, width, patch)
+        before = real.__dict__.get("memory_required")
+        estimate = real.memory_required
+
+        def memory_required(input_shape, cond_shapes={}):
+            latents = input_shape[0] * math.prod(input_shape[2:-2])
+            added = [[latents, input_shape[1], h, w] for h, w in refs]
+            return estimate(input_shape, {**cond_shapes, "ref_latents": [*cond_shapes.get("ref_latents", []), *added]})
+
+        real.memory_required = memory_required
+        try:
+            return executor(model, noise_shape, conds, *args, **kwargs)
+        finally:
+            if before is None:
+                del real.memory_required
+            else:
+                real.memory_required = before
