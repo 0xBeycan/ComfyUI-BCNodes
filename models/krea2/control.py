@@ -1,0 +1,167 @@
+"""Krea 2 control LoRAs with an expanded input projection (Patil/Krea-2-depth-controlnet's format), on core's Krea 2
+model. Written from the model card and the checkpoint's keys and shapes; the official inference code
+(Tanmaypatil123/Krea-2-controlnet) was read for its facts only.
+
+The checkpoint holds a rank-r LoRA on eight linears of every block (blocks.N.attn.{wq,wk,wv,wo,gate},
+blocks.N.mlp.{up,gate,down}: A (r, in), B (out, r)) and the whole trained input projection first.weight
+(features, 2 x 64), first.bias (features). The model's patch tokens are 64 features (16 latent channels x 2 x 2); the
+control image's latent is concatenated to the noisy latent on the channel axis, [noisy, control], so each token is 128
+features and first's weight has the image half (:64) and the control half (64:). The official layer is a linear of the
+128 features with the trained weight and bias: image half . noisy tokens + control half . control tokens + bias.
+
+Here the block LoRA goes through core's LoRA patches at the loader's strength (the official scale, alpha / rank x
+lora_scale with alpha = rank, is lora_scale), and the trained image half and bias replace first's own through core's
+"set" patches (the trained image half is not the base model's: the training moved it), so the model's weights stay
+under ComfyUI's model management (offload, low VRAM, quantized weights, other LoRAs). The control half is the one part
+a 64-feature first cannot hold: Project, a DIFFUSION_MODEL wrapper, adds control half . control tokens to first's
+output inside each model call, through a post_input patch on that call's own options (nothing is left on the model
+after the call). The control tokens are the control latent (process_latent_in, as the official encode's normalisation)
+patchified by core's own process_img, so they line up with the noisy tokens; reference tokens after them (an edit's)
+get no control.
+"""
+
+from dataclasses import dataclass
+
+import torch
+
+WRAPPER_KEY = "bcnodes_krea2_control"
+CONTROL_KEY = "bcnodes_krea2_control"  # the transformer_options entry Krea 2 Control Apply sets
+TARGETS = ("attn.wq", "attn.wk", "attn.wv", "attn.wo", "attn.gate", "mlp.up", "mlp.gate", "mlp.down")
+PREFIX = "diffusion_model."
+
+
+@dataclass
+class ControlLoRA:
+    """A control LoRA read against a model: core's LoRA patches of the blocks by model key, first's trained image
+    half and bias, the control half (features, 64)."""
+    blocks: dict
+    first_weight: torch.Tensor
+    first_bias: torch.Tensor
+    control_weight: torch.Tensor
+
+
+@dataclass
+class ControlLatent:
+    """Krea 2 Control Apply's control: the latent after process_latent_in, as frames (N, 16, h, w), and its strength."""
+    latent: torch.Tensor
+    strength: float
+
+
+def _live_shape(model, key):
+    import comfy.utils
+
+    try:
+        return tuple(comfy.utils.get_attr(model, key).shape)
+    except AttributeError:
+        return None
+
+
+def read(state_dict, model, name):
+    """A control LoRA's state dict checked against the model's live weights (`model`: the BaseModel) -> ControlLoRA.
+    Stops with an error naming the file for a key it does not know, a missing first projection, a block the model
+    has not or a shape that does not fit."""
+    import comfy.lora
+
+    from ...libs.lora_keys import first_names
+
+    def fail(what):
+        raise ValueError(f"Krea 2 Control LoRA Loader: {name} {what}")
+
+    if "first.weight" not in state_dict or "first.bias" not in state_dict:
+        fail("has no first.weight / first.bias: it is not a Krea 2 control LoRA with an expanded input projection.")
+    first = _live_shape(model, PREFIX + "first.weight")
+    if first is None:
+        fail("does not fit this model: it has no first projection (link a Krea 2 model).")
+    weight, bias = state_dict["first.weight"], state_dict["first.bias"]
+    features, image = first
+    if tuple(weight.shape) != (features, 2 * image) or tuple(bias.shape) != (features,):
+        fail(f"has first.weight {tuple(weight.shape)} and first.bias {tuple(bias.shape)}; this model's first is "
+             f"{features} x {image}, so a control LoRA for it has {features} x {2 * image} and {features}.")
+
+    lora, to_load, unknown, misfit = {}, {}, [], []
+    for key, tensor in state_dict.items():
+        if key in ("first.weight", "first.bias"):
+            continue
+        stem, _, part = key.rpartition(".")
+        target = stem.split(".", 2)[-1] if stem.startswith("blocks.") else None
+        if part not in ("A", "B") or target not in TARGETS:
+            unknown.append(key)
+            continue
+        model_key = f"{PREFIX}{stem}.weight"
+        live = _live_shape(model, model_key)
+        other = state_dict.get(f"{stem}.{'B' if part == 'A' else 'A'}")
+        if live is None or other is None:
+            misfit.append(key)
+            continue
+        if part == "A":
+            rank = tensor.shape[0]
+            if tuple(tensor.shape) != (rank, live[1]) or tuple(other.shape) != (live[0], rank):
+                misfit.append(stem)
+                continue
+            # core's LoRA: lora_up (B) @ lora_down (A); no alpha, so the scale is the strength alone
+            lora[f"{stem}.lora_up.weight"], lora[f"{stem}.lora_down.weight"] = other, tensor
+            to_load[stem] = model_key
+    if unknown:
+        fail(f"has keys a Krea 2 control LoRA does not: {first_names(unknown)}.")
+    if misfit:
+        fail(f"does not fit this model at {first_names(sorted(set(misfit)))} (a block it has not, a missing A or B, "
+             "or another size): link the Krea 2 model it was trained for.")
+    blocks = comfy.lora.load_lora(lora, to_load)
+    return ControlLoRA(blocks, weight[:, :image].contiguous(), bias.contiguous(), weight[:, image:].contiguous())
+
+
+def on_model(patcher):
+    """The Project wrapper a Krea 2 Control LoRA Loader put on this model, or None."""
+    from comfy.patcher_extension import WrappersMP
+
+    found = patcher.get_wrappers(WrappersMP.DIFFUSION_MODEL, WRAPPER_KEY)
+    return found[-1] if found else None
+
+
+def control_tokens(dit, x, latent):
+    """The control latent as the call's control tokens (frames, L, 64): frames of a 5-D x, the control's frames
+    repeated to them (the cond and uncond halves of a batch get the same), patchified by core's process_img."""
+    import comfy.utils
+
+    frames = x.shape[0] * (x.shape[2] if x.ndim == 5 else 1)
+    height, width = x.shape[-2:]
+    if tuple(latent.shape[-2:]) != (height, width):
+        raise ValueError(f"Krea 2 Control: the control latent is {latent.shape[-1]}x{latent.shape[-2]}, the model "
+                         f"is sampling a {width}x{height} latent. Encode the control image with Krea 2 Control Image "
+                         "Encode for the latent being sampled.")
+    if frames % latent.shape[0]:
+        raise ValueError(f"Krea 2 Control: {latent.shape[0]} control images for {frames} latents; give one control "
+                         "image, or one per latent of the batch.")
+    control = comfy.utils.repeat_to_batch_size(latent.to(x.device, x.dtype), frames)
+    return dit.process_img(control)[0]
+
+
+class Project:
+    """The DIFFUSION_MODEL wrapper: (executor, x, timesteps, context, attention_mask, ref_latents, transformer_options,
+    **kwargs), as SingleStreamDiT.forward. Adds strength x control half . control tokens to first's output for the
+    noisy tokens through a post_input patch, the first of the call's own; a call without a control latent stops."""
+
+    def __init__(self, control_weight, name):
+        self.control_weight = control_weight
+        self.name = name
+
+    def __call__(self, executor, x, timesteps, context, attention_mask=None, ref_latents=None, transformer_options={},
+                 **kwargs):
+        control = transformer_options.get(CONTROL_KEY)
+        if control is None:
+            raise ValueError(f"Krea 2 Control LoRA {self.name}: no control latent. Add Krea 2 Control Apply after the "
+                             "loader, with the control image's latent from Krea 2 Control Image Encode.")
+        tokens = control_tokens(executor.class_obj, x, control.latent)
+        weight = self.control_weight.to(tokens.device, tokens.dtype).t()
+        noisy = tokens.shape[1]
+
+        def add(args):
+            img = args["img"]
+            t, w = tokens.to(img.dtype), weight.to(img.dtype)
+            for i in range(img.shape[0]):
+                img[i, :noisy].addmm_(t[i], w, alpha=control.strength)
+            return args
+
+        patches = transformer_options.get("patches", {})
+        options = {**transformer_options, "patches": {**patches, "post_input": [add, *patches.get("post_input", [])]}}
+        return executor(x, timesteps, context, attention_mask, ref_latents, options, **kwargs)

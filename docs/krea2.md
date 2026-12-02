@@ -6,6 +6,8 @@ The stage samplers and the resolution selector are derived from Auryg/Krea-2-Two
 
 The edit nodes (Text Encode Krea 2 Ostris Edit, Krea 2 Ostris Edit Model Patch) are derived from ostris/ComfyUI-Krea2-Ostris-Edit (MIT; the notice is in `THIRD_PARTY_NOTICES`), with the original's input names and defaults.
 
+The control nodes (Krea 2 Control LoRA Loader, Krea 2 Control Image Encode, Krea 2 Control Apply) are the pack's own, written from Patil/Krea-2-depth-controlnet's model card and its checkpoint's keys and shapes.
+
 ## `BC_KreaDualResolutionSelector` — Krea Dual Resolution Selector
 
 `aspect_ratio` + `base_megapixels` + `final_megapixels` + `multiple` + `random_seed` → `base_width`, `base_height`, `final_width`, `final_height` (`INT`), `seed` (`INT`): two sizes of one aspect ratio, for a stage sampler's empty latent (the base size) and its `final_width` / `final_height`.
@@ -85,4 +87,41 @@ For a LoRA trained with `kv_cache`, add Krea 2 Ostris Edit Model Patch with `kv_
 
 The model's other patches stay: a Krea 2 Shift, a LoRA or an attention patch before or after it.
 
-thedeoxen's in-context pose LoRAs for Krea 2 run with these two nodes, not with a control LoRA.
+thedeoxen's in-context pose LoRAs for Krea 2 run with these two nodes, not with the control nodes below.
+
+## Krea 2 control LoRAs
+
+A Krea 2 control LoRA steers the image with a control image, such as a depth map, the way Flux.1 Depth's LoRA does: Patil/Krea-2-depth-controlnet (`depth-control-lora.safetensors`, trained on Raw, for Raw and Turbo) is one. The control image's latent (Krea 2's own VAE) is put beside the noisy latent on the channels at every model call, so each patch token has 128 features instead of 64; the file holds the trained 128-wide input projection (`first`) and a LoRA on the eight linears of every block (rank 64 in Patil's file).
+
+A workflow: the control image (a depth map: Depth Anything, near = white) → Krea 2 Control Image Encode (with the VAE and the empty latent) → Krea 2 Control Apply, on the model from Krea 2 Control LoRA Loader → the sampler, with the same empty latent. The official settings: Turbo 8 steps, no CFG (cfg 1), mu 1.15; Raw 28 to 52 steps, cfg 3.5, Raw's mu for the size. Krea 2 Shift (`auto`) gives both mu values. thedeoxen's in-context pose LoRAs are not control LoRAs: they take the pose image as a reference image, through the edit nodes above.
+
+### `BC_Krea2ControlLoRALoader` — Krea 2 Control LoRA Loader
+
+`model` (`MODEL`) + `lora_name` (a file under `models/loras`) + `strength` (`FLOAT`, default 1.0, -100 to 100) → `MODEL`: the control LoRA on a clone of a Krea 2 model.
+
+- The block LoRA goes on the model as core's LoRA patches at `strength`: the official `lora_scale`, the control's dial (below 1 the structure is followed more loosely, above 1 more tightly, at some cost in quality). 0 leaves the blocks as they are.
+- The input projection's image half and bias are the file's: they replace the model's own (core's `set` patch, at any `strength`). Training moved them: in Patil's file the image half differs from Krea 2 Raw's and Turbo's by about 12% (relative L2), the bias by about 7%, so the base model's own would not be the trained layer.
+- Both are core weight patches, as any LoRA ComfyUI loads: offloading, low VRAM, quantized models and other LoRAs work with them as with any LoRA. The control half, the one part a 64-wide projection cannot hold, is added inside each model call (Krea 2 Control Apply).
+- The file is checked against the model's live weights: an unknown key, a block the model has not or a size that does not fit stops the node with an error naming the file. A model that already has a control LoRA stops it too: one control LoRA per model.
+- Sampling the loader's model without Krea 2 Control Apply stops with an error: the LoRA was trained with a control image at every step.
+
+### `BC_Krea2ControlImageEncode` — Krea 2 Control Image Encode
+
+`vae` (`VAE`) + `image` (`IMAGE`) + `latent` (`LATENT`) + the widgets below → `control_latent` (`LATENT`): the control image as the control latent for `latent`'s size.
+
+| Widget | Default | |
+| --- | --- | --- |
+| `channel_mode` | `grayscale` | `grayscale`: the image's luma (ITU-R BT.601, as PIL's `L`) repeated to RGB, as the official depth control; `rgb`: its colours (an alpha channel dropped, a one-channel image repeated) |
+| `normalize` | `per_image_minmax` | `per_image_minmax`: each image stretched to 0..1 by its own minimum and maximum, (x − min) / (max − min + 1e-6), as the official depth map; `none`: the values as they are |
+| `invert` | off | 1 − value after normalising: for a depth map with near dark (the depth control wants near white) |
+
+Each image is resized to `latent`'s pixel size (the VAE's compression × the latent's sides) to cover it, centre-cropped, bicubic, and clipped to 0..1. Each image of a batch is encoded on its own: Krea 2's VAE is a video VAE, which would read a batch as the frames of one video. A half-precision image is read frame by frame. The defaults are the depth control's; for other controls use `rgb` and `none`.
+
+### `BC_Krea2ControlApply` — Krea 2 Control Apply
+
+`model` (`MODEL`, from Krea 2 Control LoRA Loader) + `control_latent` (`LATENT`) + `strength` (`FLOAT`, default 1.0, -10 to 10) → `MODEL`: the control on a clone. A model without the loader's control LoRA stops the node.
+
+- Every model call of a sampler, cond and uncond alike, adds `strength` × the projection's control half applied to the control latent's tokens (the latent normalised as Krea 2's latents are, patchified as the noisy latent) to the noisy tokens' projection: the official 128-wide projection of [noisy, control], with the control's part scaled. 1 is as trained; 0 is no control image (the block LoRA stays). The addition is made inside the call, on that call's own options: nothing is left on the model after it.
+- One control image serves every latent of a batch; a batch of control images gives latent i control image i (the batch of latents a multiple of it).
+- The control latent must have the sampled latent's size: a sampler that calls the model at another size (an area crop) stops with an error that says to encode the control image for that latent.
+- Reference latents of the edit nodes get no control: their tokens come after the noisy ones.

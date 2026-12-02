@@ -1,0 +1,118 @@
+"""The Krea 2 control nodes (nodes/krea2_control.py): inputs and defaults (the depth control's: grayscale,
+per_image_minmax, not inverted). The loader: the block LoRA at `strength` (none at 0), the trained first's image
+half and bias as core "set" patches at 1, the Project wrapper on a clone, the input model unchanged; a model that
+already has a control LoRA stops. The apply: the control latent normalised by the model's process_latent_in as a 5-D
+latent (a 4-D one as one frame), stored as frames with the strength in the clone's transformer_options; a model
+without the loader's wrapper stops.
+
+The patcher is a stand-in with ModelPatcher's clone semantics for wrappers, patches and model_options; comfy.utils,
+folder_paths, comfy.patcher_extension and models/krea2/control.read are stubs.
+"""
+
+import sys
+import types
+
+import pytest
+import torch
+
+KEY = "bcnodes_krea2_control"
+DIFFUSION = "diffusion_model"
+
+
+class Patcher:
+    def __init__(self, model=None):
+        self.model = model or types.SimpleNamespace(process_latent_in=lambda x: x * 2 + 1)
+        self.patches = []
+        self.wrappers = {}
+        self.model_options = {"transformer_options": {}}
+
+    def clone(self):
+        n = Patcher(self.model)
+        n.patches = list(self.patches)
+        n.wrappers = {k: {k1: list(w) for k1, w in v.items()} for k, v in self.wrappers.items()}
+        n.model_options = {"transformer_options": dict(self.model_options["transformer_options"])}
+        return n
+
+    def add_patches(self, patches, strength_patch=1.0, strength_model=1.0):
+        self.patches.append((patches, strength_patch))
+
+    def add_wrapper_with_key(self, wrapper_type, key, wrapper):
+        self.wrappers.setdefault(wrapper_type, {}).setdefault(key, []).append(wrapper)
+
+    def get_wrappers(self, wrapper_type, key):
+        return self.wrappers.get(wrapper_type, {}).get(key, [])
+
+
+@pytest.fixture
+def mod(bcnodes, monkeypatch):
+    extension = types.ModuleType("comfy.patcher_extension")
+    extension.WrappersMP = types.SimpleNamespace(DIFFUSION_MODEL=DIFFUSION)
+    monkeypatch.setitem(sys.modules, "comfy.patcher_extension", extension)
+    monkeypatch.setattr(sys.modules["comfy.utils"], "load_torch_file", lambda path, safe_load=False: {"path": path},
+                        raising=False)
+    monkeypatch.setattr(sys.modules["folder_paths"], "get_full_path_or_raise",
+                        lambda folder, name: f"/{folder}/{name}", raising=False)
+    control = bcnodes["models.krea2.control"]
+    read = []
+
+    def fake_read(sd, model, name):
+        read.append((sd, model, name))
+        return control.ControlLoRA({"block": "patch"}, "w_img", "bias", torch.ones(2, 2))
+
+    monkeypatch.setattr(control, "read", fake_read)
+    module = bcnodes["krea2_control"]
+    module.read_calls = read
+    return module
+
+
+def test_inputs(mod, monkeypatch):
+    monkeypatch.setattr(sys.modules["folder_paths"], "get_filename_list", lambda folder: ["a.safetensors"], raising=False)
+    loader = mod.Krea2ControlLoRALoader.INPUT_TYPES()["required"]
+    assert list(loader) == ["model", "lora_name", "strength"] and loader["lora_name"][0] == ["a.safetensors"]
+    assert loader["strength"][1]["default"] == 1.0
+    enc = mod.Krea2ControlImageEncode.INPUT_TYPES()["required"]
+    assert list(enc) == ["vae", "image", "latent", "channel_mode", "normalize", "invert"]
+    assert [enc[k][1]["default"] for k in ("channel_mode", "normalize", "invert")] == ["grayscale", "per_image_minmax", False]
+    assert enc["channel_mode"][0] == ["grayscale", "rgb"] and enc["normalize"][0] == ["per_image_minmax", "none"]
+    apply = mod.Krea2ControlApply.INPUT_TYPES()["required"]
+    assert list(apply) == ["model", "control_latent", "strength"] and apply["strength"][1]["default"] == 1.0
+    for cls, ret in ((mod.Krea2ControlLoRALoader, ("MODEL",)), (mod.Krea2ControlImageEncode, ("LATENT",)),
+                     (mod.Krea2ControlApply, ("MODEL",))):
+        assert (cls.RETURN_TYPES, cls.CATEGORY) == (ret, "BCNodes/krea2")
+
+
+@pytest.mark.parametrize("strength, blocks", [(0.7, [({"block": "patch"}, 0.7)]), (0.0, [])])
+def test_loader(mod, strength, blocks):
+    model = Patcher()
+    (out,) = mod.Krea2ControlLoRALoader().load(model, "ctrl.safetensors", strength)
+    assert mod.read_calls == [({"path": "/loras/ctrl.safetensors"}, model.model, "ctrl.safetensors")]
+    assert out.patches == blocks + [({"diffusion_model.first.weight": ("set", ("w_img",)),
+                                      "diffusion_model.first.bias": ("set", ("bias",))}, 1.0)]
+    (project,) = out.wrappers[DIFFUSION][KEY]
+    assert project.name == "ctrl.safetensors" and torch.equal(project.control_weight, torch.ones(2, 2))
+    assert model.patches == [] and model.wrappers == {}
+
+
+def test_loader_refuses_a_second_control_lora(mod):
+    (out,) = mod.Krea2ControlLoRALoader().load(Patcher(), "first.safetensors", 1.0)
+    with pytest.raises(ValueError, match="already has the control LoRA first.safetensors; one control LoRA per model"):
+        mod.Krea2ControlLoRALoader().load(out, "second.safetensors", 1.0)
+
+
+@pytest.mark.parametrize("samples, frames", [(torch.ones(2, 16, 1, 3, 4), 2), (torch.ones(3, 16, 3, 4), 3)])
+def test_apply(mod, samples, frames):
+    (loaded,) = mod.Krea2ControlLoRALoader().load(Patcher(), "ctrl.safetensors", 1.0)
+    seen = []
+    loaded.model.process_latent_in = lambda x: seen.append(x.shape) or x * 2 + 1
+    (out,) = mod.Krea2ControlApply().apply(loaded, {"samples": samples.half()}, 0.8)
+    control = out.model_options["transformer_options"][KEY]
+    assert seen == [(frames, 16, 1, 3, 4)] and control.strength == 0.8
+    assert control.latent.shape == (frames, 16, 3, 4) and control.latent.dtype == torch.float32 and (control.latent == 3).all()
+    assert KEY not in loaded.model_options["transformer_options"]
+
+
+def test_apply_needs_the_loader_and_passes_none(mod):
+    with pytest.raises(ValueError, match="the model has no Krea 2 control LoRA"):
+        mod.Krea2ControlApply().apply(Patcher(), {"samples": torch.ones(1, 16, 3, 4)}, 1.0)
+    assert mod.Krea2ControlApply().apply(None, {"samples": torch.ones(1, 16, 3, 4)}, 1.0) == (None,)
+    assert mod.Krea2ControlLoRALoader().load(None, "c", 1.0) == (None,)

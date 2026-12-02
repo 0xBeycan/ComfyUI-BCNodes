@@ -34,7 +34,7 @@ nodes/common.py               AnyType, FlexibleOptionalInputType, slot_index, co
                               registered; Qwen LM and PreFlight Observe), the unused-heavy-outputs helper (LinkStamp,
                               register_link_stamp, stamps_last, heavy_wanted, wants, drop_unwanted, drop_unlinked_heavy),
                               edited_fields (a config node's edited and linked fields: LM Config, DyPE Config)
-nodes/<domain>.py             one per domain (43); social_specs.json is the user-editable platform table
+nodes/<domain>.py             one per domain (44); social_specs.json is the user-editable platform table
 nodes/lm.py                   Qwen LM, LM Config, LM Loader (family, model, precision, LoRA, keep -> a BC_LM value, an
                               LMSpec; loads nothing);
                               model_inputs and MODEL_DEFAULTS, the model / precision / lora / lora_strength widgets
@@ -77,6 +77,8 @@ pipelines/krea2_stages.py     the Krea stage samplers and the resolution selecto
 pipelines/krea2_edit.py       Text Encode Krea 2 Ostris Edit (derived from ostris/ComfyUI-Krea2-Ostris-Edit, MIT,
                               THIRD_PARTY_NOTICES): the ai-toolkit sizes, the images frame by frame, "Picture N" in Krea
                               2's template, the reference latents with core's index_timestep_zero method
+pipelines/krea2_control.py    Krea 2 Control Image Encode: each image on its own (Krea 2's VAE reads a batch as one video),
+                              resized to the latent's pixel size (libs/resize), grey / RGB, min-max, invert, VAE encode
 pipelines/lora.py             a LoRA file through core's conversion and libs/lora_keys' renames, then add_lora (the model
                               half of core's load_lora_for_models, merged: Lora Loader (Key Fix), each Power Lora Loader
                               row) or add_bypass_lora (libs/bypass_lora: Quantized Lora Loader, each Quantized Power Lora
@@ -159,7 +161,12 @@ models/krea2/                 Krea 2 over core's port (no registry): shift (the 
                               Model Patch's kv_cache, derived from ostris/ComfyUI-Krea2-Ostris-Edit, MIT: the reference
                               keys and values from one pass at timestep 0 through core's blocks, appended in each block
                               by an attn1 patch that applies RoPE itself; RefKV, a DIFFUSION_MODEL wrapper, cached by
-                              content and batch; Reset, an OUTER_SAMPLE wrapper emptying the cache around a run)
+                              content and batch; Reset, an OUTER_SAMPLE wrapper emptying the cache around a run); control
+                              (control LoRAs with an expanded input projection, written from Patil/Krea-2-depth-controlnet's
+                              model card and checkpoint: read against the live weights, the block LoRA as core LoRA
+                              patches, first's trained image half and bias as "set" patches; Project, a DIFFUSION_MODEL
+                              wrapper adding the control half . control tokens through a post_input patch on the call's
+                              own options)
 models/qwen_image/            "Qwen-Image" in the dype family (core's QwenImage config only; 2.1 is not): adapter (values,
                               the InstantX ControlNet's own embedder, the embedder of one call), dype/ (the Qwen-Image
                               rotary embedder: each axis's scale from the latent, derived from ComfyUI-DyPE, Apache-2.0,

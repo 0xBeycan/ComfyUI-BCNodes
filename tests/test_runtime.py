@@ -795,6 +795,7 @@ async def main():
     await qwen_image_shift()
     await krea2_stages()
     await krea2_edit()
+    await krea2_control()
     await dype_models()
     detailer_zimage_patch()
     detailer_qwen_fun_controlnet()
@@ -2463,6 +2464,244 @@ async def krea2_edit():
           outs["kv_cache"][1] == 1 and outs["patch"][1] == 0
           and models[-1].get_wrappers("outer_sample", edit.WRAPPER_KEY)[0].cache.kv == {},
           f"{outs['kv_cache'][1]} {outs['patch'][1]}")
+
+
+async def krea2_control():
+    """The Krea 2 control LoRA nodes inside ComfyUI, through validate_prompt + PromptExecutor, on a tiny Krea 2 with a
+    tiny control LoRA (rank 4 on the eight linears of both blocks, a trained 2 x 64-wide first) and a tiny Wan 2.1 VAE:
+      - Loader (strength 0.7) -> Apply (strength 0.8) -> KSampler: every model call's output equals the documented
+        mechanism built by hand on core's model: the block weights merged with 0.7 x B . A, first a 128-wide linear
+        with the trained weight (its control half x 0.8) and bias, the noisy latent and the control latent
+        (process_latent_in) concatenated on the channels;
+      - the loader's model sampled again in the same prompt, after it, without Loader and Apply: bit-identical to a
+        fresh model (nothing of the control is left on it);
+      - the loader without Apply stops naming the missing control latent; Apply without the loader stops;
+      - Image Encode: each image of a batch encoded on its own, bit-identical to core's VAE Encode of that image
+        (rgb, none); grayscale + per-image min-max + invert equal to core's encode of the image prepared by hand; an
+        image of another size comes out at the latent's size."""
+    import comfy.latent_formats
+    import comfy.ldm.wan.vae
+    import comfy.ops
+    import comfy.utils
+    import folder_paths
+    import torch
+    from comfy.ldm.krea2.model import SingleStreamDiT
+    from safetensors.torch import save_file
+
+    width = tiny_krea2("tiny_krea2_control.safetensors")
+    root = tempfile.mkdtemp(prefix="bcnodes_krea2_control_")
+    for folder in ("loras", "vae"):
+        os.makedirs(os.path.join(root, folder))
+        folder_paths.add_model_folder_path(folder, os.path.join(root, folder))
+    generator = torch.Generator().manual_seed(3)
+    dims = {"attn.wq": (256, 256), "attn.wk": (128, 256), "attn.wv": (128, 256), "attn.wo": (256, 256),
+            "attn.gate": (256, 256), "mlp.up": (768, 256), "mlp.gate": (768, 256), "mlp.down": (256, 768)}
+    control_sd = {"first.weight": torch.randn(256, 128, generator=generator) * 0.05,
+                  "first.bias": torch.randn(256, generator=generator) * 0.05}
+    for block in range(2):
+        for target, (out, inp) in dims.items():
+            control_sd[f"blocks.{block}.{target}.A"] = torch.randn(4, inp, generator=generator) * 0.05
+            control_sd[f"blocks.{block}.{target}.B"] = torch.randn(out, 4, generator=generator) * 0.05
+    save_file(control_sd, os.path.join(root, "loras", "tiny_krea2_control_lora.safetensors"))
+    vae_net = comfy.ldm.wan.vae.WanVAE(dim=16, z_dim=16, temperal_downsample=[False, True, True])
+    save_file({key: torch.ones(t.shape) if key.endswith("gamma") else torch.randn(t.shape, generator=generator) * 0.05
+               for key, t in vae_net.state_dict().items()}, os.path.join(root, "vae", "tiny_krea2_vae.safetensors"))
+
+    kept, calls = {}, []
+    images = torch.rand(2, 96, 128, 3, generator=torch.Generator().manual_seed(4))
+    other_size = torch.rand(1, 150, 200, 3, generator=torch.Generator().manual_seed(5))
+
+    class Cond:
+        """A test-only node: a fixed random Krea 2 text conditioning (8 tokens)."""
+        RETURN_TYPES = ("CONDITIONING",)
+        FUNCTION = "make"
+        CATEGORY = "testing"
+
+        @classmethod
+        def INPUT_TYPES(cls):
+            return {"required": {}}
+
+        def make(self):
+            return ([[torch.randn(1, 8, width, generator=torch.Generator().manual_seed(1)), {}]],)
+
+    class Images:
+        """A test-only node: two fixed random 96 x 128 images (the 12 x 16 latent's size), or one of 150 x 200."""
+        RETURN_TYPES = ("IMAGE",)
+        FUNCTION = "make"
+        CATEGORY = "testing"
+
+        @classmethod
+        def INPUT_TYPES(cls):
+            return {"required": {"which": ("STRING", {"default": "pair"})}}
+
+        def make(self, which):
+            return ({"pair": images, "first": images[:1], "second": images[1:], "other": other_size}[which],)
+
+    class Record:
+        """A test-only node: a DIFFUSION_MODEL wrapper (outermost, put before the loader) recording each call's x,
+        timesteps, context and output."""
+        RETURN_TYPES = ("MODEL",)
+        FUNCTION = "patch"
+        CATEGORY = "testing"
+
+        @classmethod
+        def INPUT_TYPES(cls):
+            return {"required": {"model": ("MODEL",)}}
+
+        def patch(self, model):
+            from comfy.patcher_extension import WrappersMP
+
+            def record(executor, x, timesteps, context, *args, **kwargs):
+                out = executor(x, timesteps, context, *args, **kwargs)
+                calls.append(tuple(t.detach().cpu() for t in (x, timesteps, context, out)))
+                return out
+
+            patched = model.clone()
+            patched.add_wrapper_with_key(WrappersMP.DIFFUSION_MODEL, "bctest_record", record)
+            return (patched,)
+
+    class Keep:
+        """A test-only output node: keeps the latent by key."""
+        RETURN_TYPES = ()
+        FUNCTION = "keep"
+        OUTPUT_NODE = True
+        CATEGORY = "testing"
+
+        @classmethod
+        def INPUT_TYPES(cls):
+            return {"required": {"samples": ("LATENT",), "key": ("STRING", {"default": ""})}}
+
+        def keep(self, samples, key):
+            kept[key] = samples["samples"].clone()
+            return {}
+
+    test_nodes = {"BCTest_KreaCond": Cond, "BCTest_KreaImages": Images, "BCTest_KreaRecord": Record,
+                  "BCTest_KreaKeep": Keep}
+    nodes.NODE_CLASS_MAPPINGS.update(test_nodes)
+
+    def sampler(model, latent, seed=0):
+        return N("KSampler", model=model, seed=seed, steps=3, cfg=1.0, sampler_name="euler", scheduler="simple",
+                 positive=["2", 0], negative=["2", 0], latent_image=latent, denoise=1.0)
+
+    base = {
+        "1": N("UNETLoader", unet_name="tiny_krea2_control.safetensors", weight_dtype="default"),
+        "2": N("BCTest_KreaCond"),
+        "3": N("EmptyHunyuanLatentVideo", width=128, height=96, length=1, batch_size=1),
+        "4": N("VAELoader", vae_name="tiny_krea2_vae.safetensors"),
+    }
+    control = dict(base, **{
+        "5": N("BCTest_KreaImages", which="first"),
+        "6": N("BC_Krea2ControlImageEncode", vae=["4", 0], image=["5", 0], latent=["3", 0], channel_mode="grayscale",
+               normalize="per_image_minmax", invert=True),
+        "7": N("BCTest_KreaRecord", model=["1", 0]),
+        "8": N("BC_Krea2ControlLoRALoader", model=["7", 0], lora_name="tiny_krea2_control_lora.safetensors",
+               strength=0.7),
+        "9": N("BC_Krea2ControlApply", model=["8", 0], control_latent=["6", 0], strength=0.8),
+        "10": sampler(["9", 0], ["3", 0]),
+        "11": N("BCTest_KreaKeep", samples=["10", 0], key="control"),
+        "12": N("BCTest_KreaKeep", samples=["6", 0], key="control_latent"),
+        "13": N("LatentMultiply", samples=["10", 0], multiplier=0.0),
+        "14": sampler(["1", 0], ["13", 0], seed=1),
+        "15": N("BCTest_KreaKeep", samples=["14", 0], key="plain_after"),
+    })
+    plain = dict(base, **{"14": sampler(["1", 0], ["3", 0], seed=1), "15": N("BCTest_KreaKeep", samples=["14", 0], key="plain")})
+    encode = dict(base, **{
+        "5": N("BCTest_KreaImages", which="pair"),
+        "6": N("BC_Krea2ControlImageEncode", vae=["4", 0], image=["5", 0], latent=["3", 0], channel_mode="rgb",
+               normalize="none", invert=False),
+        "7": N("BCTest_KreaKeep", samples=["6", 0], key="pair_rgb"),
+        "8": N("BCTest_KreaImages", which="first"), "9": N("VAEEncode", pixels=["8", 0], vae=["4", 0]),
+        "10": N("BCTest_KreaKeep", samples=["9", 0], key="core_first"),
+        "11": N("BCTest_KreaImages", which="second"), "12": N("VAEEncode", pixels=["11", 0], vae=["4", 0]),
+        "13": N("BCTest_KreaKeep", samples=["12", 0], key="core_second"),
+        "14": N("BCTest_KreaImages", which="other"),
+        "15": N("BC_Krea2ControlImageEncode", vae=["4", 0], image=["14", 0], latent=["3", 0], channel_mode="grayscale",
+                normalize="per_image_minmax", invert=False),
+        "16": N("BCTest_KreaKeep", samples=["15", 0], key="other_size"),
+    })
+    missing = dict(base, **{
+        "8": N("BC_Krea2ControlLoRALoader", model=["1", 0], lora_name="tiny_krea2_control_lora.safetensors", strength=1.0),
+        "10": sampler(["8", 0], ["3", 0]), "11": N("BCTest_KreaKeep", samples=["10", 0], key="missing")})
+    no_loader = dict(base, **{
+        "5": N("BCTest_KreaImages", which="first"),
+        "6": N("BC_Krea2ControlImageEncode", vae=["4", 0], image=["5", 0], latent=["3", 0], channel_mode="grayscale",
+               normalize="per_image_minmax", invert=False),
+        "9": N("BC_Krea2ControlApply", model=["1", 0], control_latent=["6", 0], strength=1.0),
+        "10": sampler(["9", 0], ["3", 0]), "11": N("BCTest_KreaKeep", samples=["10", 0], key="no_loader")})
+
+    async def failing(prompt, label):
+        server = Server()
+        out, _ = await run(prompt, label, {"client_id": "test"}, server)
+        return out, [data.get("exception_message", "") for event, data in server.events if event == "execution_error"]
+
+    try:
+        out_control, _ = await run(control, "krea2-control")
+        out_plain, _ = await run(plain, "krea2-control-plain")
+        out_encode, _ = await run(encode, "krea2-control-encode")
+        out_missing, missing_errors = await failing(missing, "krea2-control-missing")
+        out_no_loader, no_loader_errors = await failing(no_loader, "krea2-control-no-loader")
+    finally:
+        for key in test_nodes:
+            del nodes.NODE_CLASS_MAPPINGS[key]
+
+    # the documented mechanism by hand on core's model
+    reference = SingleStreamDiT(features=256, heads=2, kvheads=1, layers=2, txtlayers=2, txtdim=40,
+                                operations=comfy.ops.disable_weight_init)
+    state = comfy.utils.load_torch_file(folder_paths.get_full_path("diffusion_models", "tiny_krea2_control.safetensors"))
+    for block in range(2):
+        for target in dims:
+            key = f"blocks.{block}.{target}"
+            state[f"{key}.weight"] = state[f"{key}.weight"] + 0.7 * control_sd[f"{key}.B"] @ control_sd[f"{key}.A"]
+    reference.load_state_dict(state)
+    first = torch.nn.Linear(128, 256)
+    with torch.no_grad():
+        first.weight.copy_(torch.cat([control_sd["first.weight"][:, :64], 0.8 * control_sd["first.weight"][:, 64:]], 1))
+        first.bias.copy_(control_sd["first.bias"])
+    reference.first = first
+    reference.float().eval()
+    ctrl = comfy.latent_formats.Wan21().process_in(kept["control_latent"].float()).reshape(1, 16, 12, 16)
+    worst, without, scale = 0.0, 0.0, 0.0
+    with torch.no_grad():
+        for x, t, context, out in calls:
+            noisy = x.float().reshape(1, 16, 12, 16)
+            want = reference(torch.cat([noisy, ctrl], 1), t.float(), context.float())
+            blind = reference(torch.cat([noisy, torch.zeros_like(ctrl)], 1), t.float(), context.float())
+            worst = max(worst, float((out.float().reshape(want.shape) - want).abs().max()))
+            without = max(without, float((out.float().reshape(want.shape) - blind).abs().max()))
+            scale = max(scale, float(want.abs().max()))
+    tolerance = (1e-4 if calls and calls[0][0].dtype == torch.float32 else 2e-2) * scale
+    dtype = calls[0][0].dtype if calls else None
+
+    check("Krea 2 Control: Loader -> Apply -> KSampler runs, one recorded model call per step",
+          out_control is not None and len(calls) == 3 and torch.isfinite(kept.get("control", torch.tensor(float("nan")))).all(),
+          f"{len(calls)}")
+    check(f"Krea 2 Control: every model call equals the block LoRA merged at 0.7 and the 128-wide trained first (control "
+          f"half x 0.8) on [noisy, control] (model dtype {dtype}), and not the same with the control latent zeroed",
+          bool(calls) and worst <= tolerance and without > 5 * tolerance, f"{worst} {without} {scale}")
+    check("Krea 2 Control: the loader's model sampled again without the control is a fresh model's, bit for bit",
+          out_plain is not None and "plain_after" in kept and torch.equal(kept["plain_after"], kept["plain"]),
+          f"{sorted(kept)}")
+    check("Krea 2 Control: the loader without Apply stops naming the missing control latent",
+          out_missing is None and any("no control latent" in e and "Krea 2 Control Apply" in e for e in missing_errors),
+          f"{missing_errors}")
+    check("Krea 2 Control: Apply without the loader stops", out_no_loader is None
+          and any(e.startswith("Krea 2 Control Apply: the model has no Krea 2 control LoRA") for e in no_loader_errors),
+          f"{no_loader_errors}")
+    pair = kept.get("pair_rgb")
+    check("Krea 2 Control Image Encode: each image of a batch on its own, bit-identical to core's VAE Encode of it "
+          "(rgb, none)",
+          out_encode is not None and pair is not None and pair.shape[0] == 2
+          and torch.equal(pair[:1], kept["core_first"]) and torch.equal(pair[1:], kept["core_second"]),
+          f"{None if pair is None else pair.shape}")
+    hand = 1.0 - (lambda g: (g - g.min()) / (g.max() - g.min() + 1e-6))(
+        (images[:1] * torch.tensor([0.299, 0.587, 0.114])).sum(-1, keepdim=True).clamp(0, 1)).expand(1, 96, 128, 3)
+    from comfy.sd import VAE
+    by_hand = VAE(sd=comfy.utils.load_torch_file(os.path.join(root, "vae", "tiny_krea2_vae.safetensors"))).encode(hand)
+    check("Krea 2 Control Image Encode: grayscale + per-image min-max + invert is core's encode of the image prepared "
+          "by hand", "control_latent" in kept and torch.allclose(kept["control_latent"], by_hand, atol=1e-5),
+          f"{float((kept['control_latent'] - by_hand).abs().max()) if 'control_latent' in kept else None}")
+    check("Krea 2 Control Image Encode: a 150 x 200 image comes out at the 12 x 16 latent's size",
+          "other_size" in kept and tuple(kept["other_size"].shape[-2:]) == (12, 16), f"{kept.get('other_size', torch.zeros(0)).shape}")
 
 
 def tiny_zimage(kind="ZImage"):
