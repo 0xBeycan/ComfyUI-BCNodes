@@ -55,8 +55,12 @@ pipelines/social_export.py    Social Media Export engine: plan, crop/pad, encode
 pipelines/dual_sampler.py     Dual Sampler (any model): DyPE on model_2 before any sampling (start sigma: the second pass's
                               first model call's, read by DyPE in the run; auto: on when scale_by is over
                               dype_auto_scale), first pass, the upscale (latent way, pixel way decode -> resize
-                              -> encode, core's Latent Blend of the two; 16 px sides; a 5-D latent as it is), second pass,
-                              the decodes wanted
+                              -> encode, core's Latent Blend of the two; 16 px sides; a 5-D latent as it is), second pass
+                              (start_mode: denoise as core's; sigma at start_sigma; auto at the sigma covering the
+                              upscale's round-trip error on the first latent, measured through the node's own upscale;
+                              sigma and auto on a FINE_STEPS schedule without its full-noise sigmas, so the shift
+                              wrappers' refine rule holds, cut by StartAt, the innermost OUTER_SAMPLE wrapper; flow
+                              models only; strength / auto_min / auto_max not yet calibrated), the decodes wanted
 pipelines/save_image.py       name grammar, PROMPT walking, job JSON, save loop; Save Image With Caption's folder,
                               caption extension check, save loop
 pipelines/depth_anything.py   Depth Anything: output size (short side, or cover + centre crop), per-frame
@@ -190,7 +194,13 @@ install.py                    run by ComfyUI-Manager with ComfyUI's Python: the 
                               sha256-checked, --no-deps; never compiles, never fails the pack's install
 tools/install_sageattention.sh   builds SageAttention 2.2 against ComfyUI's torch where no wheel matches; never run
                               automatically
-libs/sampling.py              ksampler: one sampler run as core's common_ksampler (Detailer, Dual Sampler)
+libs/sampling.py              ksampler: one sampler run as core's common_ksampler (Detailer, Dual Sampler); a schedule of the
+                              caller's through core's own sigmas argument
+libs/start_sigma.py           where a refine pass starts: cut_schedule (a schedule cut at a start sigma on its own curve,
+                              even in its step index), remaining_fraction, StartAt (the OUTER_SAMPLE wrapper putting the
+                              cut in the run; auto steps; core's penultimate-discarding samplers), radial_profile,
+                              roundtrip_error_density (an upscale's loss estimated one scale down), auto_sigma (the start
+                              sigma whose flow noise covers it, r / (1 + r)); Dual Sampler
 libs/flow_shift.py            the official Qwen-Image flow shift: image_seq_len (the latent's 2x2-patch tokens), mu
                               (diffusers' calculate_shift line), stretch_to_terminal (the schedule's stretch to a
                               terminal sigma); Qwen Image Shift. flow_sampling (the model_sampling ModelSamplingAuraFlow

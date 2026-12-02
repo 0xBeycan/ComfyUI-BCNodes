@@ -1,7 +1,8 @@
 """One sampler run as core's common_ksampler makes it (libs/sampling.py): the empty-latent fix gets the latent's
 downscale ratios, the noise its seed and batch_index, the sampler the latent's noise_mask, the denoise, the seed,
-the preview callback and the progress-bar flag; the returned LATENT keeps the input's other fields, drops the
-downscale ratios and holds the samples. comfy.sample and latent_preview are stand-ins recording their calls."""
+the preview callback and the progress-bar flag, and a schedule of the caller's (none by default); the returned LATENT
+keeps the input's other fields, drops the downscale ratios and holds the samples. comfy.sample and latent_preview are
+stand-ins recording their calls."""
 
 import sys
 import types
@@ -54,3 +55,11 @@ def test_a_plain_latent(bcnodes, calls):
     out = bcnodes["libs.sampling"].ksampler("model", 0, 1, 1.0, "euler", "simple", "p", "n", {"samples": torch.zeros(1, 4, 2, 2)})
     assert calls["fix"] == ("model", None, None) and calls["noise"] == (0, None)
     assert calls["sample"]["noise_mask"] is None and calls["sample"]["denoise"] == 1.0 and set(out) == {"samples"}
+    assert calls["sample"]["sigmas"] is None
+
+
+def test_a_schedule_of_the_callers(bcnodes, calls):
+    sigmas = torch.linspace(0.9, 0, 11)
+    bcnodes["libs.sampling"].ksampler("model", 0, 4, 1.0, "euler", "simple", "p", "n", {"samples": torch.zeros(1, 4, 2, 2)},
+                                      sigmas=sigmas)
+    assert calls["sample"]["sigmas"] is sigmas

@@ -2264,7 +2264,8 @@ def maker(name, rtype, value):
                            "INPUT_TYPES": classmethod(lambda cls: {"required": {}}), "make": lambda self: (value,)})
 
 
-TEST_NODES = ("BCTest_DModel", "BCTest_DCond", "BCTest_DVAE", "BCTest_DKeep", "BCTest_DControl", "BCTest_DPatch", "BCTest_DImage")
+TEST_NODES = ("BCTest_DModel", "BCTest_DCond", "BCTest_DVAE", "BCTest_DKeep", "BCTest_DControl", "BCTest_DPatch", "BCTest_DImage",
+              "BCTest_DSigmas")
 
 
 def dype_test_nodes(patcher, caption, vae, kept, control=None, patch=None, image=None):
@@ -2311,12 +2312,14 @@ def dual_sampler_node(blend, dype="auto", positive=("2", 0), negative=("2", 0), 
 
 async def dype_models():
     """The DyPE sections: each model DyPE takes (dype_model), a model it does not (dype_unsupported), the
-    ControlNets (dype_controlnets) and Dual Sampler's start sigma under a per-run shift (dype_run_start)."""
+    ControlNets (dype_controlnets), Dual Sampler's start sigma under a per-run shift (dype_run_start) and its
+    start_mode sigma and auto (dual_sampler_start_modes)."""
     await dype_model("Z-Image", tiny_zimage(), StandInVAE(frames=False), "rope_embedder")
     await dype_model("Qwen-Image", tiny_qwen_image(), StandInVAE(frames=True), "pe_embedder")
     await dype_unsupported()
     await dype_controlnets()
     await dype_run_start()
+    await dual_sampler_start_modes()
 
 
 async def dype_run_start():
@@ -2548,6 +2551,114 @@ async def dype_unsupported():
             "DyPE Config is set for Qwen-Image, the model is Z-Image" in e for e in errs), f"{errs}")
     finally:
         drop_test_nodes()
+
+
+async def dual_sampler_start_modes():
+    """Dual Sampler's start_mode sigma and auto inside ComfyUI (validate_prompt + PromptExecutor):
+    - tiny Z-Image, sigma 0.4 with steps_2 (auto_steps off), DyPE on: bit-identical (both images, the latent) to the core
+      chain KSampler -> Upscale Latent By -> DyPE Patcher (dype_start_sigma: the cut's first sigma) -> SamplerCustom on
+      the schedule the node cuts (core's beta schedule of 256 steps on the model's model_sampling, its sigma at full
+      noise left out, cut at 0.4 into 2 steps by libs/start_sigma.cut_schedule) -> VAE Decode x2;
+    - tiny Z-Image, auto at blend_factor 0.5 (the round trip through the pixel way too): the run completes and logs a
+      start sigma within [auto_min, auto_max];
+    - tiny Qwen-Image under Qwen Image Shift dynamic, sigma 0.4 on the beta scheduler, a 2x second pass at 2048 x 3072:
+      Qwen Image Shift takes that pass as a refine pass (its log), and the pass's first model call, where it is
+      stopped, is at sigma 0.4 with DyPE's start sigma the same."""
+    import importlib
+
+    import comfy.samplers
+    import torch
+
+    pkg = nodes.NODE_CLASS_MAPPINGS["BC_DualSampler"].__module__.rsplit(".", 2)[0]
+    cut_schedule = importlib.import_module(pkg + ".libs.start_sigma").cut_schedule
+    patcher = tiny_zimage()
+    sampling = patcher.get_model_object("model_sampling")
+    full = comfy.samplers.calculate_sigmas(sampling, "beta", 256)
+    table = full[int((full >= (float(sampling.sigmas[-1]) + float(sampling.sigmas[-2])) / 2).sum()):]
+    cut = cut_schedule(table, 0.4, 2)
+    caption = torch.randn(1, 8, 32, generator=torch.Generator().manual_seed(1))
+    kept = {}
+    base = dype_test_nodes(patcher, caption, StandInVAE(frames=False), kept)
+    nodes.NODE_CLASS_MAPPINGS["BCTest_DSigmas"] = maker("Sigmas", "SIGMAS", cut)
+    lines, root_logger = Lines(), logging.getLogger()
+    level = root_logger.level
+    root_logger.addHandler(lines)
+    root_logger.setLevel(logging.INFO)
+    try:
+        chain = {**base, "4": N("EmptySD3LatentImage", width=1024, height=64, batch_size=1),
+                 "5": ksampler_node(["1", 0], ["4", 0], 3, 1.0),
+                 "6": N("LatentUpscaleBy", samples=["5", 0], upscale_method="bislerp", scale_by=2.0),
+                 "7": N("BC_DyPEPatcher", model=["1", 0], mode="enable", dype_start_sigma=float(cut[0])),
+                 "s": N("BCTest_DSigmas"), "ks": N("KSamplerSelect", sampler_name="dpmpp_sde"),
+                 "8": N("SamplerCustom", model=["7", 0], add_noise=True, noise_seed=4, cfg=1.0, positive=["2", 0],
+                        negative=["2", 0], sampler=["ks", 0], sigmas=["s", 0], latent_image=["6", 0]),
+                 "9": N("VAEDecode", samples=["5", 0], vae=["3", 0]), "10": N("VAEDecode", samples=["8", 0], vae=["3", 0]),
+                 "k1": N("BCTest_DKeep", tag="first", image=["9", 0]), "k2": N("BCTest_DKeep", tag="second", image=["10", 0]),
+                 "k3": N("BCTest_DKeep", tag="latent", latent=["8", 0])}
+        kept.clear()
+        out_a, _ = await run(chain, "start-sigma-chain")
+        want = dict(kept)
+
+        def dual(blend, **kw):
+            return {**base, "4": N("EmptySD3LatentImage", width=1024, height=64, batch_size=1),
+                    "5": dual_sampler_node(blend, "auto", **kw),
+                    "k1": N("BCTest_DKeep", tag="first", image=["5", 0]), "k2": N("BCTest_DKeep", tag="second", image=["5", 1]),
+                    "k3": N("BCTest_DKeep", tag="latent", latent=["5", 2])}
+
+        kept.clear()
+        out_b, _ = await run(dual(0.0, start_mode="sigma", start_sigma=0.4, auto_steps=False), "start-sigma-dual")
+        got = dict(kept)
+        check("Dual Sampler start_mode sigma: bit-identical to the core chain with SamplerCustom on the cut schedule (first "
+              "and second image, latent)", out_a is not None and out_b is not None
+              and set(want) == set(got) == {"first", "second", "latent"} and all(torch.equal(want[k], got[k]) for k in want),
+              f"{sorted(want)} {sorted(got)} cut {cut.tolist()}")
+
+        lines.lines.clear()
+        kept.clear()
+        out, _ = await run(dual(0.5, start_mode="auto"), "start-auto-dual")
+        starts = [float(line.rsplit("-> start sigma ", 1)[1].split(",")[0]) for line in lines.lines
+                  if "Dual Sampler auto:" in line and "-> start sigma " in line]
+        check("Dual Sampler start_mode auto (pixel way's round trip included): runs, its start sigma within [0.15, 0.75]",
+              out is not None and "latent" in kept and len(starts) == 1 and 0.15 <= starts[0] <= 0.75,
+              f"{starts} {[line for line in lines.lines if 'Dual Sampler' in line]}")
+    finally:
+        root_logger.removeHandler(lines)
+        root_logger.setLevel(level)
+        drop_test_nodes()
+
+    class Stop(Exception):
+        pass
+
+    qwen = tiny_qwen_image()
+    seen = {}
+
+    def stop_at_the_second_pass(module, args, kwargs):
+        if args[0].shape[-1] * 8 == 2048:
+            seen["call"] = float(args[1].flatten()[0])          # the call's timestep: its sigma (Qwen's multiplier 1)
+            seen["start"] = module.pe_embedder.wrapper.step[2].start_sigma
+            raise Stop("stopped at the second pass's first model call")
+
+    hook = qwen.model.diffusion_model.register_forward_pre_hook(stop_at_the_second_pass, with_kwargs=True)
+    shifted = nodes.NODE_CLASS_MAPPINGS["BC_QwenImageShift"]().patch(qwen, "dynamic", 3.0, 1.0, True, 0.02, 256, 8192, 0.5, 0.9)[0]
+    lines = Lines()
+    root_logger.addHandler(lines)
+    root_logger.setLevel(logging.INFO)
+    base = dype_test_nodes(shifted, torch.zeros(1, 8, 32), StandInVAE(frames=True), {})
+    try:
+        drop_dead_models()
+        await run({**base, "4": N("EmptySD3LatentImage", width=1024, height=1536, batch_size=1),
+                   "5": dual_sampler_node(0.0, "auto", start_mode="sigma", start_sigma=0.4),
+                   "k": N("BCTest_DKeep", tag="latent", latent=["5", 2])}, "start-sigma-qwen-shift")
+    finally:
+        hook.remove()
+        root_logger.removeHandler(lines)
+        root_logger.setLevel(level)
+        drop_test_nodes()
+    second = [line for line in lines.lines if "Qwen Image Shift: latent 256x384" in line]
+    check("Dual Sampler start_mode sigma under Qwen Image Shift dynamic (beta): the second pass is a refine pass, its "
+          "first model call at sigma 0.4, DyPE's start sigma the same",
+          len(second) == 1 and "refine: yes" in second[0] and "call" in seen and abs(seen["call"] - 0.4) < 1e-6
+          and seen["start"] == seen["call"], f"{second} {seen}")
 
 
 def drop_dead_models():
