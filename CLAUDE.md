@@ -35,7 +35,7 @@ nodes/common.py               AnyType, FlexibleOptionalInputType, slot_index, co
                               register_link_stamp, stamps_last, heavy_wanted, linked_heavy, wants, drop_unwanted,
                               drop_unlinked_heavy),
                               edited_fields (a config node's edited and linked fields: LM Config, DyPE Config)
-nodes/<domain>.py             one per domain (46); social_specs.json is the user-editable platform table
+nodes/<domain>.py             one per domain (47); social_specs.json is the user-editable platform table
 nodes/lm.py                   Qwen LM, LM Config, LM Loader (family, model, precision, LoRA, keep -> a BC_LM value, an
                               LMSpec; loads nothing);
                               model_inputs and MODEL_DEFAULTS, the model / precision / lora / lora_strength widgets
@@ -66,6 +66,10 @@ pipelines/save_image.py       name grammar, PROMPT walking, job JSON, save loop;
                               caption extension check, save loop
 pipelines/depth_anything.py   Depth Anything: output size (short side, or cover + centre crop), per-frame
                               normalisation, one depth-family predict per frame
+pipelines/pose.py             Pose Detection and Pose Config's PoseConfig (ported from ComfyUI-BCVideoNodes, its ViTPose-H
+                              path): detect (YOLOv10x boxes or the supplied ones, box_window, edge_snap, the ViTPose crops
+                              and keypoints), draw (the draw rules, the pose images at the frame size or width x height),
+                              key_frame_body_points; half frames read one at a time through libs/image.float_frame
 pipelines/kandinsky_imagesr.py   Kandinsky Image Upscale: the official ImageSR 2.0 flow per image (pad, tiles, bicubic, core's
                               VAE encode, one transformer call per tile, decode, Hann blend), the tiles of an image step by
                               step (all encodes, all transformer calls, all decodes); attention: core's, or the pack's Sage
@@ -145,6 +149,12 @@ models/depth_anything_3/      Depth Anything 3 over core (comfy.ldm.depth_anythi
                               (beycanai/Depth-Anything, unchanged copies of Comfy-Org/Depth-Anything-3, into
                               models/geometry_estimation), loader, inference; registered as v3-small, v3-base,
                               v3-mono-large, v3-metric-large in the depth family
+models/pose/                  YOLOv10x and ViTPose-H as native torch modules (ported from ComfyUI-BCVideoNodes; no registry):
+                              blocks, yolo_net, vitpose_net (the architectures from the config in the file's metadata),
+                              checkpoint (build, the file's checks), native (a module in a CoreModelPatcher, load_models),
+                              yolo, vitpose (the wrappers: pre/post-processing), crop (the pose crop), weights (the files
+                              at BCVideoNodes' paths: models/detection, beycanai/utility-models), loader (one slot per
+                              file, in release_pack_models)
 models/kandinsky_imagesr/     Kandinsky ImageSR 2.0 (MIT; no registry): net (the baked transformer on core's Kandinsky 5 layers
                               and the operations core picks, so int8 layers load as core QuantizedTensors), config (the
                               official config, the creativity -> timestep tables), tiling (the official tiling; the blend
@@ -215,6 +225,9 @@ libs/memory_sources.py        RAM (cgroup v2 / v1, process RSS) and VRAM (CUDA, 
                               of (cgroup anon / file, RssAnon / RssFile), glibc's free blocks and malloc_trim
 libs/tensor_census.py         tensor bytes, each byte counted once by address range, file-backed memory told apart; the live tensor census
 libs/safetensors_info.py      weights from a safetensors header, no load
+libs/pose/                    pose helpers ported from ComfyUI-BCVideoNodes: bbox (person boxes), keypoints, data (the
+                              POSEDATA contract), draw_rules (what the pose images leave out), wan/ (Wan2.2's pose drawing
+                              and heatmap decoding, Apache-2.0, LICENSE there; cv2 imported inside the functions)
 libs/lora_keys.py             LoRA keys core's loader leaves out (.diff_m, PEFT keys without the diffusion_model.
                               prefix), renamed to the names its key map holds; strings only; first_names (the
                               "first five, then ..." list of names in messages)

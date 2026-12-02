@@ -42,6 +42,7 @@ HEAVY = {
     "BC_VAEDeGrid": ("image", "removed_grid"),
     "BC_KreaTwoStageSampler": ("stage1_image", "final_image"),
     "BC_KreaThreeStageSampler": ("stage1_image", "final_image"),
+    "BC_PoseDetection": ("pose_images",),
 }
 
 
@@ -537,3 +538,21 @@ def test_krea_stage_samplers_decode_only_the_linked_images(bcnodes, common, monk
     assert torch.equal(out[0]["samples"], full[0]["samples"])  # the latent (no heavy output) as the full run's
     assert vae.decodes == len(linked)
     assert runs == ["dpmpp_2m"] + ["euler"] * ("stage1_image" in linked) + ["dpmpp_2m"]
+
+
+@pytest.mark.parametrize("linked", [(), ("pose_images",)])
+def test_pose_detection_draws_the_pose_images_only_when_linked(bcnodes, common, monkeypatch, linked):
+    from _pose_fakes import FakeDetector, FakePose, frames
+    from _pose_fakes import same as same_pose
+
+    cls, flow = bcnodes["pose"].PoseDetection, bcnodes["pipelines.pose"]
+    monkeypatch.setattr(flow, "_to_device", lambda *models: None)
+    monkeypatch.setattr(bcnodes["models.pose.loader"], "load_pose_models",
+                        lambda detector=True: (FakeDetector() if detector else None, FakePose()))
+    full = cls().detect(frames(), -1, -1, True, 0.5)
+    drawn = spy(monkeypatch, flow, "draw")
+    out = cls().detect(frames(), -1, -1, True, 0.5, **hidden(common, cls, linked))
+    # pose_data holds AAPoseMeta objects and arrays: compared field by field
+    assert emptied(out[0], full[0]) if not linked else same(out[0], full[0])
+    assert same_pose(out[1:], full[1:])
+    assert len(drawn) == len(linked)

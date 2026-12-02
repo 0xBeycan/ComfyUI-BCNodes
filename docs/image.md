@@ -1,10 +1,10 @@
 # Image
 
-Half-precision input (float16 or bfloat16, e.g. BCVideoNodes' Load Video or SeedVR2 PostProcess): Image Resize, VAE DeGrid, Depth Anything, Kandinsky Image Upscale, Skin Texture and Frequency Merge read it a frame at a time as float32 and work in float32; float32 input works as before. A float16 frame whose values all lie within 1/16 of an 8-bit level is 8-bit data (Load Video's) and is read as those levels, exactly its float32 source; any other half frame as its exact values. Image Scale By Aspect Ratio, Image Resize, VAE DeGrid, Depth Anything, Kandinsky Image Upscale and Skin Texture give their outputs in the input's dtype, Frequency Merge in its two inputs' promoted dtype ([below](#bc_frequencymerge--frequency-merge)).
+Half-precision input (float16 or bfloat16, e.g. BCVideoNodes' Load Video or SeedVR2 PostProcess): Image Resize, VAE DeGrid, Depth Anything, Pose Detection, Kandinsky Image Upscale, Skin Texture and Frequency Merge read it a frame at a time as float32 and work in float32; float32 input works as before. A float16 frame whose values all lie within 1/16 of an 8-bit level is 8-bit data (Load Video's) and is read as those levels, exactly its float32 source; any other half frame as its exact values. Image Scale By Aspect Ratio, Image Resize, VAE DeGrid, Depth Anything, Pose Detection, Kandinsky Image Upscale and Skin Texture give their outputs in the input's dtype, Frequency Merge in its two inputs' promoted dtype ([below](#bc_frequencymerge--frequency-merge)).
 
 The 8-bit conversions (Save Image, Save Image With Caption, Social Media Export, the lanczos resizes, Image Scale By Aspect Ratio) read a half frame the same way, then convert as for float32, so an 8-bit clip given as float16 gives exactly the uint8 of its float32 source: float16(1/255) x 255 is 0.99998, which a plain cast truncates to 0. A bfloat16 value gets 1/2 added before the truncation (its error on a level is up to 0.498).
 
-Image Scale By Aspect Ratio, Image Resize, VAE DeGrid and Skin Texture leave out an image or mask output that nothing is connected to: [Unused outputs](unused-outputs.md).
+Image Scale By Aspect Ratio, Image Resize, VAE DeGrid, Pose Detection and Skin Texture leave out an image or mask output that nothing is connected to: [Unused outputs](unused-outputs.md).
 
 ## `BC_ImageScaleByAspectRatio` — Image Scale By Aspect Ratio
 
@@ -111,6 +111,57 @@ V2: each frame is preprocessed as the authors' `image2tensor` (resized with its 
 DA3: the v3 models run ComfyUI core's Depth Anything 3 — its loader, its preprocessing (`lower_bound_resize`) and its forward, in the dtype core loads the model in, one frame at a time — so they need a ComfyUI with core DA3 (commit 5ece24e7, 2026-06-10); without it the node says to update ComfyUI or choose `v2-small`. The weights are Comfy-Org's repackage (`Comfy-Org/Depth-Anything-3`), downloaded from [`beycanai/Depth-Anything`](https://huggingface.co/beycanai/Depth-Anything) (unchanged copies) into `ComfyUI/models/geometry_estimation/`, the folder core's Load Depth Anything 3 node reads, so the two share them. One model is kept loaded at a time.
 
 Licenses: the Depth Anything V2 and DINOv2 code is Apache-2.0 (see [`models/depth_anything_v2/arch/LICENSE`](../models/depth_anything_v2/arch/LICENSE)); the V2 Small checkpoint is published under Apache-2.0 by its authors. DA3-Small, DA3-Base, DA3Mono-Large and DA3Metric-Large are Apache-2.0 (the authors' model cards and the Comfy-Org repackage); DA3-Large, DA3-Giant and DA3Nested are CC-BY-NC-4.0 and not offered. No DA3 code is vendored: it is core's, imported at run time.
+
+## `BC_PoseDetection` — Pose Detection
+
+Ported from ComfyUI-BCVideoNodes' Pose Detection, its ViTPose-H path (no Sapiens2, so no `pose_model` widget): the same inputs, defaults, outputs and model files. YOLOv10x finds the person, ViTPose-H gives the 133 COCO-WholeBody keypoints on every frame from the person box, and the pose images (the skeleton on black) are drawn. The types `POSE_CONFIG`, `POSEDATA` and `BBOX` are BCVideoNodes', so its pose consumers (Face Crop, SAM 3.1 Multiplex, the guards) read this node's outputs.
+
+- in: `images`; optional `bboxes` (`BBOX`, one `(x1, y1, x2, y2)` per frame or one for all: the detector is then skipped, and not loaded), `pose_config` (`POSE_CONFIG`), `width`, `height` (`INT` sockets, 1 to 16384, both or neither)
+- out: `pose_images` (`IMAGE`), `pose_data` (`POSEDATA`), `bboxes` (`BBOX`, the person box per frame as everything downstream sees it), `key_frame_body_points` (`STRING`: frame 0's nose, neck, shoulders, hips and ankles that reach `draw_threshold` and lie in the frame, in the KJNodes PointsEditor `positive_coords` JSON format)
+
+| widget | default | range | what it does |
+|---|---|---|---|
+| `body_stick_width` | -1 | -1 to 20 | the body sticks' width; 0 leaves the body out, -1 picks max(int(min(H, W) / 200) - 1, 1) from the size the pose images are drawn at, the official Wan width (2 at 720p) |
+| `hand_stick_width` | -1 | -1 to 20 | the hand sticks' width; 0 leaves the hands out, -1 picks half the body's -1 width, at least 1 (1 at 720p) |
+| `draw_head` | on | | draws the head keypoints |
+| `draw_threshold` | 0.5 | 0 to 1, step 0.05 | a limb is drawn when both its ends reach this confidence; `key_frame_body_points` uses the same threshold; carried in `pose_data` |
+
+With `width` and `height` connected the pose images are drawn at that size directly (a ControlNet hint at exactly the latent's pixel size, say): the keypoints are scaled to it, a frame of another aspect is cut centred first as core's ControlNet cuts a hint (`center`), and a -1 stick width is picked from that size. `pose_data`, `bboxes` and `key_frame_body_points` stay at the frame size. Not connected, the pose images are drawn at the frame size. `pose_images` is not drawn when nothing is connected to it ([Unused outputs](unused-outputs.md)).
+
+The person box. The detector sees every frame resized to 640 x 640. Of the boxes scoring above Pose Config's `detection_threshold`, those whose long side is at least 0.4 of the longest compete and the largest area wins (Wan's rule): a bigger box beats a more confident one, and each frame chooses alone. A frame with no usable box (none above the threshold, or one under 10 px on a side) gets the whole frame as its box, score -1 and 0 persons in `pose_data`, and its pose is cut from the whole frame, far coarser than from a person crop. The persons count is the boxes scoring 0.3 or more, kept as data. Connected `bboxes` count as detections with score 1 and one person each, with no 10 px check; `detection_threshold` is then not read, and one console line says so.
+
+Half precision: a float16 or bfloat16 clip is read a frame at a time through the pack's half-frame read (above); the pose images come out in the input's dtype. BCVideoNodes requantizes every half frame to 8-bit levels instead: on an 8-bit float16 clip the two agree.
+
+Models, downloaded on first use into `ComfyUI/models/detection/` (a file already in a folder ComfyUI lists for `detection` is used as it is), the files and folder ComfyUI-BCVideoNodes uses, so the two packs share them:
+
+| model | file | source | license |
+|---|---|---|---|
+| YOLOv10x, the person detector | `yolov10x_fp32.safetensors` (fp32) | [beycanai/utility-models](https://huggingface.co/beycanai/utility-models), `detection/` | AGPL-3.0 |
+| ViTPose-H wholebody | `vitpose_h_wholebody_fp16.safetensors` (fp16) | [beycanai/utility-models](https://huggingface.co/beycanai/utility-models), `detection/` | Apache-2.0 |
+
+Both are native torch modules built from the config in the file's metadata (no `onnx`), loaded once per process under ComfyUI's model management; the full clear drops them. The pose drawing and heatmap decoding are Wan2.2's (`libs/pose/wan/`, Apache-2.0). Needs `opencv-python`.
+
+## `BC_PoseConfig` — Pose Config
+
+Optional; without it Pose Detection runs with the measured defaults, which are the values the node shows (BCVideoNodes' defaults). Its widgets are generated from `PoseConfig` in `pipelines/pose.py`:
+
+| widget | default | range | what it does |
+|---|---|---|---|
+| `min_keypoint_conf` | 0.3 | 0 to 1, step 0.05 | carried in `pose_data`: the keypoint threshold of BCVideoNodes' SAM 3.1 Multiplex `box_keypoint` mode |
+| `detection_threshold` | 0.05 | 0 to 1, step 0.01 | the person detector's score below which a box is dropped; not read with `bboxes` connected |
+| `box_window` (experimental) | 0 (off) | 0 to 30 | each frame's box widened to the union of the detected boxes within this many frames either side; supplied `bboxes` are widened too |
+| `forearm_limit` (experimental) | 0.0 (off) | 0 to 10, step 0.1 | a draw rule (below) |
+| `limb_dedup` (experimental) | off | | a draw rule (below) |
+| `back_view_face` (experimental) | off | | a draw rule (below) |
+| `edge_snap` (experimental) | off | | a box edge within 15% of the box's size from a frame edge is extended to that edge; supplied `bboxes` are snapped too |
+
+`box_window` and `edge_snap` are experimental: in a pose comparison they gave no net gain (the errors moved between frames rather than going away). With both off the box is the detector's raw box, as the official Wan preprocess crops it.
+
+`forearm_limit`, `limb_dedup` and `back_view_face` are draw rules (`libs/pose/draw_rules.py`), experimental: in a diffusion comparison they gave no clear gain, and each can remove a correct part. A part any rule names is left out of the pose images, with one console warning per side and part a rule fired on naming the frames; `pose_data` keeps every keypoint.
+
+- `forearm_limit` (0, off): above 0, a drawn forearm longer than `forearm_limit` times its median drawn length over the clip has its wrist and hand left out (ViTPose puts a wrist it cannot see on the leg or the frame edge).
+- `limb_dedup` (off): a hand drawn on the other hand, or a whole arm (elbow, wrist and hand) drawn along the other arm, is left out.
+- `back_view_face` (off): a frame seen from behind (the model's left shoulder on the image left of its right shoulder) whose face is not seen (the mean confidence of the 17 jaw-line face keypoints under 0.835) has its nose and both eyes left out; the ears keep the head's place.
 
 ## `BC_KandinskyImageUpscale` — Kandinsky Image Upscale
 

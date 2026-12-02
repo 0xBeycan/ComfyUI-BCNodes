@@ -1,7 +1,7 @@
 """ComfyUI-BCNodes — utility nodes for ComfyUI.
 
 Every node module only touches torch / numpy / stdlib at import time; PIL,
-cv2, safetensors, torchvision, the BiRefNet and Depth Anything architectures and the pip
+cv2, safetensors, torchvision, the BiRefNet, Depth Anything and pose architectures and the pip
 dependencies (postfx, caption-audit, anthropic) are imported inside the functions that
 use them. tests/test_import_time.py holds the package to that.
 
@@ -21,6 +21,8 @@ Nodes:
     BC_JoinImageLists            concatenate image lists, unbounded inputs
     BC_BiRefNetRemoveBackground  BiRefNet matting, plain torch
     BC_DepthAnythingV2           Depth Anything V2 Small or Depth Anything 3 (core) depth map, near = white
+    BC_PoseConfig                Pose Detection's tunables (box switches, draw rules), BCVideoNodes' fields and defaults
+    BC_PoseDetection             YOLOv10x person box + ViTPose-H wholebody keypoints -> pose images (skeleton on black), pose data
     BC_KandinskyImageUpscale     Kandinsky ImageSR 2.0: x1 / x2 / x4 one-step upscale, tiled, on core's Kandinsky 5 layers
     BC_AutoModelDownloader       fetch a workflow's models into models/
     BC_MathExpression            arithmetic over a, b, c without eval()
@@ -106,14 +108,14 @@ from .nodes import (
     image_comparer, image_quality_gate, image_scale, kandinsky, latent_upscale, lists, lm, logic, lora_key_fix, mask, math_expression, postfx,
     power_lora_loader, preflight, prompt_list, qwen_image_shift, sage_attention, save_image, save_image_with_caption, seed, seedvr2,
     select_switch, show_text, skin_texture, social_media_export, vae_loader, dual_sampler, dual_sampling_shift, krea2_shift,
-    krea2_stages, krea2_edit, krea2_identity_edit, krea2_control, vae_degrid,
+    krea2_stages, krea2_edit, krea2_identity_edit, krea2_control, vae_degrid, pose,
 )
 from .nodes.common import register_link_stamp
 from .nodes import process_monitor  # noqa: F401  (no nodes: the monitor's routes and, when on, its sampler)
 
 NODE_CLASS_MAPPINGS = {}
 NODE_DISPLAY_NAME_MAPPINGS = {}
-for _module in (logic, mask, image_scale, vae_degrid, lists, birefnet, depth_anything, kandinsky, downloader, math_expression, prompt_list, any_switch, select_switch, seed, show_text,
+for _module in (logic, mask, image_scale, vae_degrid, lists, birefnet, depth_anything, pose, kandinsky, downloader, math_expression, prompt_list, any_switch, select_switch, seed, show_text,
                 lm, claude, image_comparer, power_lora_loader, lora_key_fix, vae_loader, latent_upscale, sage_attention, detail_boost, qwen_image_shift,
                 krea2_shift, dual_sampling_shift, dype, dual_sampler, krea2_stages, krea2_edit, krea2_identity_edit, krea2_control, everywhere,
                 cond_pipe, seedvr2, postfx, caption_audit, social_media_export, image_quality_gate, save_image, save_image_with_caption, skin_texture,

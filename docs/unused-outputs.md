@@ -18,6 +18,7 @@ the step does not run at all. Connecting such an output later runs the node agai
 | Face Detailer | `image`, `mask` | both computed (the eyes are found on the detailed face), the unconnected one dropped |
 | Dual Sampler | `second_image` | not decoded |
 | VAE DeGrid | `removed_grid` | not built |
+| Pose Detection | `pose_images` | not drawn |
 | VAE DeGrid | `image` | computed (the report needs the measurement), dropped |
 | Dual Sampler | `first_image` | not decoded, unless `blend_factor` is above 0: the pixel way decodes the first latent, and that image is dropped |
 | Krea Two-Stage Sampler, Krea Three-Stage Sampler | `final_image` | not decoded |

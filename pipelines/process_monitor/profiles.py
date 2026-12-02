@@ -979,6 +979,7 @@ PROFILES = {
     "BC_SeedVR2FramingDownscale": _seedvr2_framing_downscale,
     # BCNodes image nodes and switches
     "BC_BiRefNetRemoveBackground": _birefnet, "BC_DepthAnythingV2": _depth_anything, "BC_PostFxApply": _postfx_apply,
+    "BC_PoseDetection": _pose,  # BCVideoNodes' Pose Detection, ported: the same outputs and half-frame read
     "BC_SkinTexture": _skin_texture, "BC_AnySwitch": _any_switch, "BC_SelectSwitch": _select_switch,
     "BC_JoinImageLists": _join_lists,
     "BC_CondPipePack": _cond_pipe_pack, "BC_CondPipeUnpack": _cond_pipe_unpack,

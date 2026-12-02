@@ -16,7 +16,7 @@ Run `pip` with the Python ComfyUI runs on, then restart ComfyUI. Needs ComfyUI 0
 
 | Package | Used by | Without it |
 | --- | --- | --- |
-| `opencv-python` | MaskGrow, Mask Fill Holes, Image Quality Gate, PostFx Apply's mask | those nodes stop with Python's import error for `cv2` when run (the `opencv-python-headless` that `postfx` installs provides `cv2` too) |
+| `opencv-python` | MaskGrow, Mask Fill Holes, Image Quality Gate, Pose Detection, PostFx Apply's mask | those nodes stop with Python's import error for `cv2` when run (the `opencv-python-headless` that `postfx` installs provides `cv2` too) |
 | `anthropic` (Anthropic's official SDK) | Claude, Claude Chat | Claude stops with Python's import error when run; a Claude Chat message shows that error |
 | [`postfx`](https://github.com/0xBeycan/postfx) | the five PostFx nodes | PostFx Apply, PostFx Theme and PostFx Signature Sheet are missing from the node list (the console logs why); PostFx Custom Look and PostFx LUT stop with an install message when run |
 | [`caption-audit`](https://github.com/0xBeycan/caption-audit) | Caption Audit | Caption Audit draws an error card that names the package and returns `critical` 1 |
@@ -38,7 +38,7 @@ Each node has a section in the page of its menu category, under a heading with i
 
 - [Logic](docs/logic.md) — booleans, arithmetic, switches and the seed
 - [Mask](docs/mask.md) — mask checks, fill / grow / draw / blockify / repeat, BiRefNet background removal
-- [Image](docs/image.md) — scaling and resizing, image lists, depth maps, Kandinsky ImageSR upscaling, social media export, saving, skin texture, frequency merge
+- [Image](docs/image.md) — scaling and resizing, image lists, depth maps, pose detection, Kandinsky ImageSR upscaling, social media export, saving, skin texture, frequency merge
 - [PostFx](docs/postfx.md) — film-emulation looks: themes, custom looks, LUTs, signature sheets
 - [Analysis](docs/analysis.md) — the caption set audit and the image quality gate
 - [Text](docs/text.md) — prompt lists and showing text
@@ -63,6 +63,7 @@ MIT ([`LICENSE`](LICENSE)). These folders hold code from other projects and keep
 - `models/birefnet/arch/` — the BiRefNet architecture and its Swin v1 backbone; MIT, notices in [`models/birefnet/arch/LICENSE`](models/birefnet/arch/LICENSE).
 - `models/depth_anything_v2/arch/` — the Depth Anything V2 DPT head and its DINOv2 ViT-S backbone; Apache-2.0, notices and license text in [`models/depth_anything_v2/arch/LICENSE`](models/depth_anything_v2/arch/LICENSE).
 - `models/wan_latent_upscale/arch/` — spacepxl's Wan 2.1 latent upscaler; MIT, in [`models/wan_latent_upscale/arch/LICENSE`](models/wan_latent_upscale/arch/LICENSE).
+- `libs/pose/wan/` — Wan2.2's pose drawing and heatmap decoding (Alibaba Wan Team), through ComfyUI-BCVideoNodes; Apache-2.0, in [`libs/pose/wan/LICENSE`](libs/pose/wan/LICENSE), the changes listed in each file's header.
 - `libs/dype/`, `models/z_image/dype/` and `models/qwen_image/dype/` — DyPE's rotary tables and the Z-Image and Qwen-Image embedders, derived from [ComfyUI-DyPE](https://github.com/wildminder/ComfyUI-DyPE) (wildminder); Apache-2.0, the license text and the list of changes in each folder's `LICENSE` and `NOTICE`.
 
 Everything else in this pack is BCNodes' own code.
