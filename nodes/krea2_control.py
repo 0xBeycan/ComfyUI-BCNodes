@@ -1,12 +1,22 @@
 """BC_Krea2ControlLoRALoader (Krea 2 Control LoRA Loader), BC_Krea2ControlImageEncode (Krea 2 Control Image Encode),
-BC_Krea2ControlApply (Krea 2 Control Apply)
+BC_Krea2ControlApply (Krea 2 Control Apply), BC_Krea2Control (Krea 2 Control)
 
 Krea 2 control LoRAs with an expanded input projection (Patil/Krea-2-depth-controlnet's format; models/krea2/control.py
 has the mechanism). The loader: the block LoRA at `strength` and the trained input projection as core weight patches
 on a clone, and the wrapper that adds the control image inside each model call. The image encode: a control image
 per image of the batch as a control latent for one latent's size (pipelines/krea2_control.py). The apply: the control
 latent and its strength on a clone of the loader's model; sampling the loader's model without it stops.
+
+Krea 2 Control: one node per mode, the LoRA its own (models/krea2/weights.py). depth: the three nodes' work on one
+clone (the image encode at the depth defaults, the loader at `strength`, the apply at 1). pose: thedeoxen's in-context
+pose LoRA as a model LoRA (pipelines/lora.py) and the pose map as Picture 1 of Text Encode Krea 2 Ostris Edit
+(pipelines/krea2_edit.py). none: the model as it is. Every mode's conditioning comes from the Ostris Edit encode (with
+no image: core's plain Krea 2 encode). The mode is chosen here and each branch calls its own pipelines: like
+nodes/preflight.py, an exception to the one-pipeline-call rule (CLAUDE.md).
 """
+
+CONTROL_TYPES = ("depth", "pose", "none")
+NODE = "Krea 2 Control"
 
 
 class Krea2ControlLoRALoader:
@@ -41,24 +51,13 @@ class Krea2ControlLoRALoader:
         # as the pack's other MODEL nodes: nothing to patch
         if model is None:
             return (model,)
-        import comfy.utils
         import folder_paths
-        from comfy.patcher_extension import WrappersMP
 
-        from ..models.krea2.control import PREFIX, WRAPPER_KEY, Project, on_model, read
+        from ..models.krea2.control import attach
 
-        present = on_model(model)
-        if present is not None:
-            raise ValueError(f"Krea 2 Control LoRA Loader: the model already has the control LoRA {present.name}; "
-                             "one control LoRA per model.")
         path = folder_paths.get_full_path_or_raise("loras", lora_name)
-        lora = read(comfy.utils.load_torch_file(path, safe_load=True), model.model, lora_name)
         patched = model.clone()
-        if strength != 0:
-            patched.add_patches(lora.blocks, strength)
-        patched.add_patches({PREFIX + "first.weight": ("set", (lora.first_weight,)),
-                             PREFIX + "first.bias": ("set", (lora.first_bias,))}, 1.0)
-        patched.add_wrapper_with_key(WrappersMP.DIFFUSION_MODEL, WRAPPER_KEY, Project(lora.control_weight, lora_name))
+        attach(patched, path, lora_name, strength, "Krea 2 Control LoRA Loader")
         return (patched,)
 
 
@@ -128,28 +127,99 @@ class Krea2ControlApply:
         # as the pack's other MODEL nodes: nothing to patch
         if model is None:
             return (model,)
-        from ..models.krea2.control import CONTROL_KEY, ControlLatent, on_model
+        from ..models.krea2.control import on_model, set_control
 
         if on_model(model) is None:
             raise ValueError("Krea 2 Control Apply: the model has no Krea 2 control LoRA. Link the model from Krea 2 "
                              "Control LoRA Loader.")
-        samples = control_latent["samples"].float()
-        # Krea 2's latent format (Wan 2.1's) normalises a 5-D latent: an image latent as one frame
-        latent = model.model.process_latent_in(samples if samples.ndim == 5 else samples.unsqueeze(2))
-        frames = latent.movedim(2, 1).reshape(-1, latent.shape[1], *latent.shape[-2:])
         patched = model.clone()
-        patched.model_options["transformer_options"][CONTROL_KEY] = ControlLatent(frames, strength)
+        set_control(patched, control_latent, strength)
         return (patched,)
+
+
+class Krea2Control:
+    @classmethod
+    def INPUT_TYPES(cls):
+        return {
+            "required": {
+                "model": ("MODEL", {"tooltip": "The Krea 2 model (Raw or Turbo). depth and pose: the output is a "
+                                    "clone with the mode's LoRA (the input model is not changed). none: the model as "
+                                    "it is."}),
+                "clip": ("CLIP", {"tooltip": "Krea 2's text encoder (CLIPLoader type krea2). Every mode encodes the "
+                                  "prompt with it; pose also gives it the pose map as Picture 1, which needs a "
+                                  "checkpoint with the Qwen3-VL vision weights."}),
+                "vae": ("VAE", {"tooltip": "Krea 2's VAE. depth: encodes the depth map at the latent's size. pose: "
+                                "encodes the pose map as the reference latent. none: not used."}),
+                "latent": ("LATENT", {"tooltip": "The latent the sampler samples. depth: the depth map is encoded at "
+                                      "its size (cover, centre crop). pose and none: not used."}),
+                "prompt": ("STRING", {"multiline": True, "dynamicPrompts": True, "tooltip":
+                           "The prompt, every mode. The CONDITIONING output is the sampler's positive."}),
+                "control_type": (list(CONTROL_TYPES), {"default": "depth", "tooltip":
+                                 "depth: the depth control LoRA (Patil's, an expanded input projection) with the "
+                                 "depth map beside the noisy latent at every step. pose: the in-context pose LoRA "
+                                 "(thedeoxen's) with the pose map as a reference image. none: no control (the model "
+                                 "unchanged, a plain text encode, control_image ignored). The LoRA is the pack's own "
+                                 "file in models/loras/krea2, downloaded when missing."}),
+                "strength": ("FLOAT", {"default": 1.0, "min": -100.0, "max": 100.0, "step": 0.01, "tooltip":
+                             "depth and pose: the LoRA's strength (depth: the official lora_scale, below 1 the "
+                             "structure is followed more loosely, above 1 more tightly at some cost in quality). "
+                             "none: not used."}),
+            },
+            "optional": {
+                "control_image": ("IMAGE", {"tooltip": "Already preprocessed. depth: a depth map, near = white "
+                                            "(Depth Anything). pose: a pose map, skeleton on black (Pose Detection). "
+                                            "Needed by depth and pose; none ignores it, so it can stay linked."}),
+            },
+        }
+
+    RETURN_TYPES = ("MODEL", "CONDITIONING")
+    RETURN_NAMES = ("model", "positive")
+    FUNCTION = "apply"
+    CATEGORY = "BCNodes/krea2"
+    SEARCH_ALIASES = ["BCNodes", "krea 2 control", "krea2", "controlnet", "depth", "pose", "openpose"]
+    DESCRIPTION = ("Krea 2 control in one node: pick depth, pose or none and link the preprocessed control image. "
+                   "depth: the depth control LoRA, the depth map encoded at the latent's size and added at every "
+                   "model call, a plain text encode. pose: the in-context pose LoRA on the model, the prompt encoded "
+                   "with the pose map as a reference image. none: the model unchanged and a plain text encode. Each "
+                   "mode's LoRA is found in models/loras/krea2 or downloaded there; only the selected mode loads or "
+                   "encodes anything.")
+
+    def apply(self, model, clip, vae, latent, prompt, control_type, strength, control_image=None):
+        from ..pipelines.krea2_edit import encode as encode_prompt
+
+        if control_type == "none":
+            return (model, encode_prompt(clip, prompt, None, ()))
+        if control_image is None:
+            what = "a depth map (near = white)" if control_type == "depth" else "a pose map (skeleton on black)"
+            raise ValueError(f"{NODE}: control_type {control_type} needs control_image: connect {what}, or set "
+                             "control_type to none.")
+        from ..models.krea2.weights import FILES, lora_path
+
+        path, name = lora_path(control_type), FILES[control_type]
+        patched = model.clone()
+        if control_type == "depth":
+            from ..models.krea2.control import attach, set_control
+            from ..pipelines.krea2_control import encode as encode_control
+
+            attach(patched, path, name, strength, NODE)
+            set_control(patched, encode_control(vae, control_image, latent, "grayscale", "per_image_minmax", False), 1.0)
+            return (patched, encode_prompt(clip, prompt, None, ()))
+        from ..pipelines.lora import add_lora
+
+        add_lora(patched, path, strength, NODE, name, log_clean=True, with_metadata=False)
+        return (patched, encode_prompt(clip, prompt, vae, (control_image,)))
 
 
 NODE_CLASS_MAPPINGS = {
     "BC_Krea2ControlLoRALoader": Krea2ControlLoRALoader,
     "BC_Krea2ControlImageEncode": Krea2ControlImageEncode,
     "BC_Krea2ControlApply": Krea2ControlApply,
+    "BC_Krea2Control": Krea2Control,
 }
 
 NODE_DISPLAY_NAME_MAPPINGS = {
     "BC_Krea2ControlLoRALoader": "Krea 2 Control LoRA Loader",
     "BC_Krea2ControlImageEncode": "Krea 2 Control Image Encode",
     "BC_Krea2ControlApply": "Krea 2 Control Apply",
+    "BC_Krea2Control": "Krea 2 Control",
 }

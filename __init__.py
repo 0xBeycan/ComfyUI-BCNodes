@@ -60,6 +60,7 @@ Nodes:
     BC_Krea2ControlLoRALoader    MODEL + a Krea 2 control LoRA (block LoRA, expanded input projection) -> MODEL
     BC_Krea2ControlImageEncode   control image (depth map, ...) -> control latent for a latent's size, each image its own
     BC_Krea2ControlApply         MODEL + control latent -> MODEL whose every model call sees the control
+    BC_Krea2Control              MODEL + CLIP + VAE + control image -> MODEL + positive: depth, pose or none, the LoRA its own
     BC_AnythingEverywhere        feeds unconnected inputs of a type at prompt time
     BC_FastGroupsBypasser        one bypass toggle per group
     BC_CondPipePack              positive / negative / cn_positive / cn_negative -> one BC_COND_PIPE link

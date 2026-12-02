@@ -81,7 +81,7 @@ def control(bcnodes, monkeypatch):
 
 def test_read_maps_the_checkpoint(control):
     sd = checkpoint()
-    lora = control.read(sd, model(), "ctrl.safetensors")
+    lora = control.read(sd, model(), "ctrl.safetensors", "Krea 2 Control LoRA Loader")
     assert len(lora.blocks) == 16
     up, down = lora.blocks["diffusion_model.blocks.1.mlp.down.weight"]
     assert up is sd["blocks.1.mlp.down.B"] and down is sd["blocks.1.mlp.down.A"]
@@ -92,7 +92,7 @@ def test_read_maps_the_checkpoint(control):
 
 
 def test_a_lora_on_fewer_blocks_is_read(control):
-    assert len(control.read(checkpoint(blocks=1), model(blocks=2), "c").blocks) == 8
+    assert len(control.read(checkpoint(blocks=1), model(blocks=2), "c", "Krea 2 Control LoRA Loader").blocks) == 8
 
 
 @pytest.mark.parametrize("edit, message", [
@@ -111,12 +111,13 @@ def test_read_refuses(control, edit, message):
     sd = checkpoint()
     edit(sd)
     with pytest.raises(ValueError, match="Krea 2 Control LoRA Loader: ctrl.safetensors .*" + message.replace(".", r"\.")):
-        control.read(sd, model(), "ctrl.safetensors")
+        control.read(sd, model(), "ctrl.safetensors", "Krea 2 Control LoRA Loader")
 
 
 def test_read_refuses_a_model_without_first(control):
     with pytest.raises(ValueError, match="it has no first projection"):
-        control.read(checkpoint(), types.SimpleNamespace(diffusion_model=types.SimpleNamespace()), "ctrl.safetensors")
+        control.read(checkpoint(), types.SimpleNamespace(diffusion_model=types.SimpleNamespace()), "ctrl.safetensors",
+                     "Krea 2 Control LoRA Loader")
 
 
 class Dit:

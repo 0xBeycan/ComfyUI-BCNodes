@@ -8,7 +8,7 @@ The edit nodes (Text Encode Krea 2 Ostris Edit, Krea 2 Ostris Edit Model Patch) 
 
 The Krea 2 Edit nodes (Krea 2 Edit Model Patch, Krea 2 Edit Grounded Encode) are derived from lbouaraba/comfyui-krea2edit v2.0.0 (Apache-2.0; the notice is in `THIRD_PARTY_NOTICES`), with the original's input names, defaults and choices.
 
-The control nodes (Krea 2 Control LoRA Loader, Krea 2 Control Image Encode, Krea 2 Control Apply) are the pack's own, written from Patil/Krea-2-depth-controlnet's model card and its checkpoint's keys and shapes.
+The control nodes (Krea 2 Control LoRA Loader, Krea 2 Control Image Encode, Krea 2 Control Apply, Krea 2 Control) are the pack's own, written from Patil/Krea-2-depth-controlnet's model card and its checkpoint's keys and shapes.
 
 ## `BC_KreaDualResolutionSelector` — Krea Dual Resolution Selector
 
@@ -89,7 +89,7 @@ For a LoRA trained with `kv_cache`, add Krea 2 Ostris Edit Model Patch with `kv_
 
 The model's other patches stay: a Krea 2 Shift, a LoRA or an attention patch before or after it.
 
-thedeoxen's in-context pose LoRAs for Krea 2 run with these two nodes, not with the control nodes below.
+thedeoxen's in-context pose LoRAs for Krea 2 run with Text Encode Krea 2 Ostris Edit (the pose map as an image, no model patch), not with the control nodes below; [Krea 2 Control](#bc_krea2control--krea-2-control)'s `pose` mode does this in one node.
 
 ## Krea 2 Edit
 
@@ -159,6 +159,37 @@ Departures from the original: `source_latent` is optional; inputs the patch woul
 A Krea 2 control LoRA steers the image with a control image, such as a depth map, the way Flux.1 Depth's LoRA does: Patil/Krea-2-depth-controlnet (`depth-control-lora.safetensors`, trained on Raw, for Raw and Turbo) is one. The control image's latent (Krea 2's own VAE) is put beside the noisy latent on the channels at every model call, so each patch token has 128 features instead of 64; the file holds the trained 128-wide input projection (`first`) and a LoRA on the eight linears of every block (rank 64 in Patil's file).
 
 A workflow: the control image (a depth map: Depth Anything, near = white) → Krea 2 Control Image Encode (with the VAE and the empty latent) → Krea 2 Control Apply, on the model from Krea 2 Control LoRA Loader → the sampler, with the same empty latent. The official settings: Turbo 8 steps, no CFG (cfg 1), mu 1.15; Raw 28 to 52 steps, cfg 3.5, Raw's mu for the size. Krea 2 Shift (`auto`) gives both mu values. thedeoxen's in-context pose LoRAs are not control LoRAs: they take the pose image as a reference image, through the edit nodes above.
+
+For the usual cases [Krea 2 Control](#bc_krea2control--krea-2-control) does the three control nodes' work, or the pose LoRA's, in one node.
+
+### `BC_Krea2Control` — Krea 2 Control
+
+`model` (`MODEL`) + `clip` (`CLIP`) + `vae` (`VAE`) + `latent` (`LATENT`, the sampler's) + `prompt` (`STRING`, multiline) + `control_type` + `strength` + optional `control_image` (`IMAGE`) → `model` (`MODEL`), `positive` (`CONDITIONING`, the sampler's positive): Krea 2 control with everything but the control image chosen by the node.
+
+| Input | Default | Used by |
+| --- | --- | --- |
+| `control_type` | `depth` | `depth`, `pose` or `none` |
+| `strength` | 1.0 (-100 to 100, step 0.01) | `depth` and `pose`: the LoRA's strength |
+| `vae` | — | `depth` (the depth map's encode), `pose` (the reference latent) |
+| `latent` | — | `depth` (the size the depth map is encoded at) |
+| `control_image` | — | `depth` and `pose`; `none` ignores it, so it can stay linked |
+
+- **`depth`**: the depth control LoRA, as Krea 2 Control Image Encode (`grayscale`, `per_image_minmax`, `invert` off, at `latent`'s size) → Krea 2 Control LoRA Loader (`strength`, the official `lora_scale`) → Krea 2 Control Apply (strength 1), all on one clone of `model`. The prompt is encoded with Krea 2's own template (as CLIPTextEncode).
+- **`pose`**: the in-context pose LoRA on one clone of `model`, as a model-only LoRA at `strength` (Lora Loader (Key Fix)'s loading, without the metadata), and the prompt encoded as Text Encode Krea 2 Ostris Edit with `vae` and the pose map as `image1`: Picture 1 for the Qwen3-VL text encoder (the CLIP needs the vision weights) and a reference latent taken at timestep 0. No Krea 2 Ostris Edit Model Patch (no `kv_cache`).
+- **`none`**: `model` as it is and the plain prompt encode; nothing is loaded or encoded but the prompt.
+- `depth` or `pose` without `control_image` stops the node with an error that says to connect it. Only the selected mode looks up, downloads, loads or encodes anything.
+- A model that already carries a control LoRA (from Krea 2 Control LoRA Loader) stops `depth` with an error: one control LoRA per model.
+
+**The control image is preprocessed outside the node**: for `depth` a depth map with near = white, such as [Depth Anything](image.md#bc_depthanythingv2--depth-anything) (V2) in this pack; for `pose` a pose map, the skeleton on black, such as Pose Detection in ComfyUI-BCVideoNodes (this pack does not depend on BCVideoNodes: any node that draws a pose map on black works).
+
+**The LoRA files.** Each mode has one file, the pack's own name in ComfyUI's `loras` folder:
+
+| Mode | File | Source |
+| --- | --- | --- |
+| `depth` | `loras/krea2/krea2_depth_controlnet.safetensors` | Patil/Krea-2-depth-controlnet, `depth-control-lora.safetensors` (Krea 2 Community License) |
+| `pose` | `loras/krea2/krea2_pose_controlnet.safetensors` | thedeoxen/Krea-2-pose-controlnet, `krea2_turbo_openpose_controlnet.safetensors` (Apache-2.0) |
+
+A file present there is used; a missing one is downloaded there on the node's first run in that mode, from `https://huggingface.co/beycanai/image-models/resolve/main/loras/krea2/<name>`, which mirrors the source unchanged, through the pack's downloader (the same progress lines as the other downloaded models). The console names the file used. Before use, each file is checked from its header: the depth file must have the expanded input projection `first.weight` (features × 128); the pose file must be a plain LoRA (ai-toolkit's `lora_A` / `lora_B` keys only, no projection of its own). A file of the wrong kind stops the node with an error naming it: delete it and the node downloads the official file again.
 
 ### `BC_Krea2ControlLoRALoader` — Krea 2 Control LoRA Loader
 

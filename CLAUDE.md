@@ -14,7 +14,7 @@ nodes/  ->  pipelines/  ->  models/  ->  libs/
 
 | layer | holds | never holds |
 |---|---|---|
-| `nodes/` | The ComfyUI surface: `INPUT_TYPES`, tooltips, `DESCRIPTION`, categories. Converting ComfyUI types (IMAGE/MASK tensors, LATENT dicts, hidden `PROMPT`/`EXTRA_PNGINFO`, `ui` payloads, temp/output folders) to library types and back, then one pipeline call. One file per domain. The pack's HTTP routes: the downloader's, the LM catalog, Claude Chat's, the PreFlight records, the Process Monitor's. | algorithms |
+| `nodes/` | The ComfyUI surface: `INPUT_TYPES`, tooltips, `DESCRIPTION`, categories. Converting ComfyUI types (IMAGE/MASK tensors, LATENT dicts, hidden `PROMPT`/`EXTRA_PNGINFO`, `ui` payloads, temp/output folders) to library types and back, then one pipeline call (two deliberate exceptions, nodes that pick a flow and call each branch's pipelines: `nodes/preflight.py`, and Krea 2 Control in `nodes/krea2_control.py`, one mode per branch). One file per domain. The pack's HTTP routes: the downloader's, the LM catalog, Claude Chat's, the PreFlight records, the Process Monitor's. | algorithms |
 | `pipelines/` | Flows that combine models and libs. Config and contract types (dataclasses, TypedDicts). | model architectures, ComfyUI node classes |
 | `models/` | One package per model: architecture, weights, cache, model-specific pre/post-processing, adapters over ComfyUI core models. `models/common/` holds the registry and the weight download. | pipeline logic |
 | `libs/` | Model-independent helpers. | imports of `models/`, `pipelines/` or `nodes/`; ComfyUI node classes |
@@ -171,7 +171,10 @@ models/krea2/                 Krea 2 over core's port (no registry): shift (the 
                               model card and checkpoint: read against the live weights, the block LoRA as core LoRA
                               patches, first's trained image half and bias as "set" patches; Project, a DIFFUSION_MODEL
                               wrapper adding the control half . control tokens through a post_input patch on the call's
-                              own options); identity_edit (Krea 2 Edit Model Patch's Edit, a DIFFUSION_MODEL wrapper
+                              own options; attach and set_control, the loader's and the apply's work on a clone the node
+                              made); weights (Krea 2 Control's LoRA files: one per mode at the pack's name in loras/krea2,
+                              downloaded from beycanai/image-models when missing, each checked for its kind from its
+                              header); identity_edit (Krea 2 Edit Model Patch's Edit, a DIFFUSION_MODEL wrapper
                               derived from lbouaraba/comfyui-krea2edit, Apache-2.0: the references handed to core's
                               forward by its "index" method, after the target; their RoPE positions (stride 1 at the
                               centre for fit references; aligned / beside / bag of features) by a post_input patch, the

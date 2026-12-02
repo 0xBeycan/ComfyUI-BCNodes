@@ -25,7 +25,7 @@ from dataclasses import dataclass
 import torch
 
 WRAPPER_KEY = "bcnodes_krea2_control"
-CONTROL_KEY = "bcnodes_krea2_control"  # the transformer_options entry Krea 2 Control Apply sets
+CONTROL_KEY = "bcnodes_krea2_control"  # the transformer_options entry set_control sets
 TARGETS = ("attn.wq", "attn.wk", "attn.wv", "attn.wo", "attn.gate", "mlp.up", "mlp.gate", "mlp.down")
 PREFIX = "diffusion_model."
 
@@ -56,16 +56,16 @@ def _live_shape(model, key):
         return None
 
 
-def read(state_dict, model, name):
+def read(state_dict, model, name, node):
     """A control LoRA's state dict checked against the model's live weights (`model`: the BaseModel) -> ControlLoRA.
-    Stops with an error naming the file for a key it does not know, a missing first projection, a block the model
-    has not or a shape that does not fit."""
+    Stops with an error, prefixed with the `node` name, naming the file for a key it does not know, a missing first
+    projection, a block the model has not or a shape that does not fit."""
     import comfy.lora
 
     from ...libs.lora_keys import first_names
 
     def fail(what):
-        raise ValueError(f"Krea 2 Control LoRA Loader: {name} {what}")
+        raise ValueError(f"{node}: {name} {what}")
 
     if "first.weight" not in state_dict or "first.bias" not in state_dict:
         fail("has no first.weight / first.bias: it is not a Krea 2 control LoRA with an expanded input projection.")
@@ -108,6 +108,34 @@ def read(state_dict, model, name):
              "or another size): link the Krea 2 model it was trained for.")
     blocks = comfy.lora.load_lora(lora, to_load)
     return ControlLoRA(blocks, weight[:, :image].contiguous(), bias.contiguous(), weight[:, image:].contiguous())
+
+
+def attach(patcher, path, name, strength, node):
+    """The control LoRA file at `path` (`name` in messages) on `patcher`, a clone the node made, in place: the block
+    LoRA at `strength` (none at 0), the trained first's image half and bias as core "set" patches, the Project wrapper.
+    A model that already has a control LoRA stops with an error prefixed with the `node` name."""
+    import comfy.utils
+    from comfy.patcher_extension import WrappersMP
+
+    present = on_model(patcher)
+    if present is not None:
+        raise ValueError(f"{node}: the model already has the control LoRA {present.name}; one control LoRA per model.")
+    lora = read(comfy.utils.load_torch_file(path, safe_load=True), patcher.model, name, node)
+    if strength != 0:
+        patcher.add_patches(lora.blocks, strength)
+    patcher.add_patches({PREFIX + "first.weight": ("set", (lora.first_weight,)),
+                         PREFIX + "first.bias": ("set", (lora.first_bias,))}, 1.0)
+    patcher.add_wrapper_with_key(WrappersMP.DIFFUSION_MODEL, WRAPPER_KEY, Project(lora.control_weight, name))
+
+
+def set_control(patcher, control_latent, strength):
+    """The control latent (a LATENT dict from the image encode) and its strength on `patcher`, a clone the node made,
+    in place: the latent normalised by the model's process_latent_in, stored as frames in its transformer_options."""
+    samples = control_latent["samples"].float()
+    # Krea 2's latent format (Wan 2.1's) normalises a 5-D latent: an image latent as one frame
+    latent = patcher.model.process_latent_in(samples if samples.ndim == 5 else samples.unsqueeze(2))
+    frames = latent.movedim(2, 1).reshape(-1, latent.shape[1], *latent.shape[-2:])
+    patcher.model_options["transformer_options"][CONTROL_KEY] = ControlLatent(frames, strength)
 
 
 def on_model(patcher):
