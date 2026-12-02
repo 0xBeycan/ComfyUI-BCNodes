@@ -2184,13 +2184,47 @@ async def krea2_stages():
     handoff 25%. Each run's schedule is the official one for its mu (the scheduler's grid shifted), model_sampling has
     the run's mu during it and 0 after; carry_leftover (no resize): stage 2's schedule starts at the sigma stage 1's
     ended at, and its model calls are at stage 2's own planned steps; fresh_high_res (final 640 px wide): stage 1 ends
-    at 0, stage 2 on the 80x60 latent starts at the handoff sigma. One console line per sampler and per run."""
+    at 0, stage 2 on the 80x60 latent starts at the handoff sigma. One console line per sampler and per run.
+    With a tiny Wan 2.1 VAE linked (no stamp: both images wanted), carry_leftover: one more stage 1 model call, at the
+    handoff sigma (a run from it to 0), whose denoised output decoded is stage1_image; final_image is core's VAE
+    decode of the output latent."""
+    import comfy.ldm.wan.vae
+    import comfy.sd
+    import comfy.utils
+    import folder_paths
     import torch
     from comfy.model_sampling import time_snr_shift
+    from safetensors.torch import save_file
 
     kept = tiny_wan("tiny_krea_wan.safetensors")
-    seen = []  # (sigma the model got, the run's schedule, model_sampling's shift) per model call
+    seen = []  # (sigma the model got, the run's schedule, model_sampling's shift, input, denoised) per model call
     models = []
+    images = {}
+    vae_root = tempfile.mkdtemp(prefix="bcnodes_krea_stages_vae_")
+    os.makedirs(os.path.join(vae_root, "vae"))
+    folder_paths.add_model_folder_path("vae", os.path.join(vae_root, "vae"))
+    vae_path = os.path.join(vae_root, "vae", "tiny_krea_stages_vae.safetensors")
+    generator = torch.Generator().manual_seed(6)
+    vae_net = comfy.ldm.wan.vae.WanVAE(dim=16, z_dim=16, temperal_downsample=[False, True, True])
+    save_file({key: torch.ones(t.shape) if key.endswith("gamma") else torch.randn(t.shape, generator=generator) * 0.05
+               for key, t in vae_net.state_dict().items()}, vae_path)
+
+    class KeepImage:
+        """A test-only output node: keeps the image it gets under `key`."""
+        RETURN_TYPES = ()
+        FUNCTION = "keep"
+        CATEGORY = "testing"
+        OUTPUT_NODE = True
+
+        @classmethod
+        def INPUT_TYPES(cls):
+            return {"required": {"value": ("IMAGE",), "key": ("STRING", {"default": ""})}}
+
+        def keep(self, value, key):
+            images[key] = value
+            return {}
+
+    nodes.NODE_CLASS_MAPPINGS["BCTest_KreaKeepImage"] = KeepImage
 
     class RecordRun:
         """A test-only node: records each model call's sigma, the run's schedule and model_sampling's shift."""
@@ -2204,9 +2238,10 @@ async def krea2_stages():
 
         def patch(self, model):
             def record(apply_model, args):
+                out = apply_model(args["input"], args["timestep"], **args["c"])
                 seen.append((float(args["timestep"].max()), args["c"]["transformer_options"]["sample_sigmas"].tolist(),
-                             apply_model.__self__.model_sampling.shift))
-                return apply_model(args["input"], args["timestep"], **args["c"])
+                             apply_model.__self__.model_sampling.shift, args["input"].clone(), out.clone()))
+                return out
 
             models.append(model)
             patched = model.clone()
@@ -2215,8 +2250,8 @@ async def krea2_stages():
 
     nodes.NODE_CLASS_MAPPINGS["BCTest_KreaRecordRun"] = RecordRun
 
-    def prompt(final_width):
-        return {
+    def prompt(final_width, vae=False):
+        graph = {
             "1": N("UNETLoader", unet_name="tiny_krea_wan.safetensors", weight_dtype="default"),
             "2": N("BC_Krea2Shift", model=["1", 0], mode="auto", mu=1.15),
             "3": N("BCTest_KreaRecordRun", model=["2", 0]),
@@ -2229,17 +2264,24 @@ async def krea2_stages():
                    final_height=0, upscale_method="bislerp"),
             "7": N("BCTest_KeepLatent", samples=["6", 0]),
         }
+        if vae:
+            graph["8"] = N("VAELoader", vae_name="tiny_krea_stages_vae.safetensors")
+            graph["6"]["inputs"]["vae"] = ["8", 0]
+            graph["9"] = N("BCTest_KreaKeepImage", value=["6", 1], key="stage1")
+            graph["10"] = N("BCTest_KreaKeepImage", value=["6", 2], key="final")
+        return graph
 
-    async def sample(final_width, label):
+    async def sample(final_width, label, vae=False):
         kept.clear()
         seen.clear()
         models.clear()
+        images.clear()
         lines, root_logger = Lines(), logging.getLogger()
         level = root_logger.level
         root_logger.addHandler(lines)
         root_logger.setLevel(logging.INFO)
         try:
-            out, _ = await run(prompt(final_width), label)
+            out, _ = await run(prompt(final_width, vae), label)
         finally:
             root_logger.removeHandler(lines)
             root_logger.setLevel(level)
@@ -2248,8 +2290,10 @@ async def krea2_stages():
     try:
         carry = await sample(0, "krea2-stages-carry")
         fresh = await sample(640, "krea2-stages-fresh")
+        with_images = await sample(0, "krea2-stages-images", vae=True)
+        stage_model = models[0].model if models else None
     finally:
-        for key in ("BCTest_WanCond", "BCTest_KeepLatent", "BCTest_KreaRecordRun"):
+        for key in ("BCTest_WanCond", "BCTest_KeepLatent", "BCTest_KreaRecordRun", "BCTest_KreaKeepImage"):
             del nodes.NODE_CLASS_MAPPINGS[key]
 
     raw = 0.5 + 0.65 * (24 * 32 - 256) / (6400 - 256)  # 512x384: 768 tokens
@@ -2294,6 +2338,32 @@ async def krea2_stages():
           and first[0][1][-1] == 0.0 and close(first[0][1][:-1], plan_1[:2]) and bool(second)
           and close(second[0][1], want_2) and any("fresh_high_res" in line for line in lines),
           f"{first and first[0][1]} {second and second[0][1]} {latents and latents[0].shape} {lines}")
+
+    out, latents, calls, lines = with_images
+    first = [c for c in calls if math.isclose(c[2], raw, rel_tol=1e-9)]
+    second = [c for c in calls if math.isclose(c[2], 1.15, rel_tol=1e-9)]
+    x0_calls = first[2:]
+    check("Krea Two-Stage Sampler with a vae, carry_leftover: one more stage 1 model call, at the handoff sigma, in a "
+          "run from it to 0; stage 2 as without the vae",
+          out is not None and len(first) == 3 and len(x0_calls) == 1 and abs(x0_calls[0][0] - boundary) <= 1e-5
+          and close(x0_calls[0][1], [boundary, 0.0]) and bool(second) and close(second[0][1], want_2),
+          f"{[(round(c[0], 5), c[1], c[2]) for c in calls]}")
+    vae = comfy.sd.VAE(sd=comfy.utils.load_torch_file(vae_path))
+
+    def decoded(latent):
+        pixels = vae.decode(latent)
+        return pixels.reshape(-1, *pixels.shape[-3:])
+
+    stage1, final = images.get("stage1"), images.get("final")
+    by_hand = decoded(stage_model.process_latent_out(x0_calls[0][4][:1])) if x0_calls and stage_model else None
+    check("Krea Two-Stage Sampler: stage1_image is the decode of stage 1's denoised output at the handoff sigma, at "
+          "stage 1's size",
+          stage1 is not None and by_hand is not None and tuple(stage1.shape) == (1, 384, 512, 3)
+          and torch.allclose(stage1, by_hand, atol=1e-4),
+          f"{None if stage1 is None else (tuple(stage1.shape), float((stage1 - by_hand).abs().max()))}")
+    check("Krea Two-Stage Sampler: final_image is core's VAE decode of the output latent",
+          final is not None and len(latents) == 1 and torch.equal(final, decoded(latents[0])),
+          f"{None if final is None else tuple(final.shape)}")
 
 
 def tiny_krea2(name):

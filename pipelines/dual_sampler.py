@@ -31,7 +31,7 @@ at disable the second pass runs model_2 as it is.
     refine pass. libs/start_sigma.StartAt, added last on the second pass's clone (DyPE's, or one clone of model_2)
     and so the innermost OUTER_SAMPLE wrapper, cuts the schedule those wrappers hand on at the start sigma:
     second.steps steps, or with auto_steps first.steps x the share of the schedule left below the start sigma.
-- Images: core's VAE Decode of each pass's latent, only for the outputs wanted. A pixel way's decode of the first
+- Images: core's VAE Decode of each pass's latent (libs/sampling.decode), only for the outputs wanted. A pixel way's decode of the first
   latent is the first image too, never decoded twice. With no pixel way both decodes run after the second pass.
 """
 
@@ -85,24 +85,6 @@ def upscaled_size(height, width, scale_by, cell):
     return tuple(max(step, round(side * scale_by / step) * step) for side in (height, width))
 
 
-def decode(vae, latent):
-    """core's VAE Decode of a LATENT dict: (B, H, W, C), a video VAE's frames joined into the batch."""
-    samples = latent["samples"]
-    if samples.is_nested:
-        samples = samples.unbind()[0]
-    images = vae.decode(samples)
-    if len(images.shape) == 5:
-        images = images.reshape(-1, images.shape[-3], images.shape[-2], images.shape[-1])
-    return images
-
-
-def undecoded(vae, latent):
-    """The 0-frame IMAGE a decode of `latent` would fill: its size, channels and dtype, for an output not wanted."""
-    ratio = vae.spacial_compression_decode()
-    height, width = latent["samples"].shape[-2:]
-    return torch.empty((0, height * ratio, width * ratio, vae.output_channels), dtype=vae.vae_output_dtype())
-
-
 def pixel_way(vae, image, height, width, method, frames):
     """The first image resized to height x width px and encoded: (B, C, h, w), or (B, C, 1, h, w) for a latent with a
     frame axis (`frames`). There each image is encoded on its own, a one-frame clip, into a preallocated latent: core's
@@ -128,6 +110,8 @@ def upscale(vae, samples, height, width, s, image=None):
     core's Latent Blend of the two."""
     import comfy.utils
 
+    from ..libs.sampling import decode
+
     if s.blend_factor > 0:
         if image is None:
             image = decode(vae, {"samples": samples})
@@ -148,7 +132,7 @@ def upscale(vae, samples, height, width, s, image=None):
 
 def run(model_1, model_2, positive, negative, latent, vae, s, want_first=True, want_second=True):
     """-> (first image, second image, the second pass's LATENT dict). An image not wanted is a 0-frame tensor."""
-    from ..libs.sampling import ksampler
+    from ..libs.sampling import decode, ksampler, undecoded
     from ..models.common import dype
 
     if s.start_mode not in START_MODES:

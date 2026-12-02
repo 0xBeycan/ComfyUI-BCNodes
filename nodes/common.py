@@ -267,7 +267,7 @@ def heavy_wanted(cls, prompt, unique_id, wanted=None):
     if not isinstance(stamp, str):
         return None
     wanted = {name for name in stamp.split(",") if name}
-    missed = _links(prompt, {unique_id: _heavy_indices(cls)})[unique_id] - wanted
+    missed = linked_heavy(cls, prompt, unique_id) - wanted
     if missed:
         logging.warning("BCNodes: %s (node %s): the prompt links %s, which its link stamp does not list; returned in full",
                         cls.__name__, unique_id, ", ".join(sorted(missed)))
@@ -276,6 +276,14 @@ def heavy_wanted(cls, prompt, unique_id, wanted=None):
     if unlinked:
         logging.info("BCNodes: %s (node %s): %s not linked, returned empty", cls.__name__, unique_id, ", ".join(unlinked))
     return wanted
+
+
+def linked_heavy(cls, prompt, unique_id):
+    """The HEAVY_OUTPUTS of `cls` that some node of `prompt` links from node `unique_id`, read from the links, stamp or
+    not: for a check of what a linked output needs. An empty set without a prompt (a direct call)."""
+    if not isinstance(prompt, dict):
+        return set()
+    return _links(prompt, {unique_id: _heavy_indices(cls)})[unique_id]
 
 
 def wants(wanted, name):

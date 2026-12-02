@@ -32,7 +32,8 @@ Monitor's HTTP routes and, when the monitor's saved setting is on, starts it (se
 nodes/common.py               AnyType, FlexibleOptionalInputType, slot_index, compute_device (the device widgets),
                               lm_folders (an LM family's model and text_encoders folders, its folder_paths key
                               registered; Qwen LM and PreFlight Observe), the unused-heavy-outputs helper (LinkStamp,
-                              register_link_stamp, stamps_last, heavy_wanted, wants, drop_unwanted, drop_unlinked_heavy),
+                              register_link_stamp, stamps_last, heavy_wanted, linked_heavy, wants, drop_unwanted,
+                              drop_unlinked_heavy),
                               edited_fields (a config node's edited and linked fields: LM Config, DyPE Config)
 nodes/<domain>.py             one per domain (46); social_specs.json is the user-editable platform table
 nodes/lm.py                   Qwen LM, LM Config, LM Loader (family, model, precision, LoRA, keep -> a BC_LM value, an
@@ -73,7 +74,8 @@ pipelines/krea2_stages.py     the Krea stage samplers and the resolution selecto
                               Auryg/Krea-2-Two-Stage-Sampler, MIT, THIRD_PARTY_NOTICES): each stage's schedule planned at
                               its own run's Krea 2 Shift mu, the handoffs on those sigmas, each run handed the grid its
                               wrapper shifts back (models/krea2/shift unshift); carry_leftover / fresh_high_res; core's or
-                              SesquiLSR's latent resize
+                              SesquiLSR's latent resize; the images (stage 1's denoised estimate at its handoff: carry_leftover's
+                              x0 from one euler run to 0, stage_x0; the final latent), decoded only when wanted
 pipelines/krea2_edit.py       Text Encode Krea 2 Ostris Edit (derived from ostris/ComfyUI-Krea2-Ostris-Edit, MIT,
                               THIRD_PARTY_NOTICES): the ai-toolkit sizes, the images frame by frame, "Picture N" in Krea
                               2's template, the reference latents with core's index_timestep_zero method
@@ -240,7 +242,9 @@ install.py                    run by ComfyUI-Manager with ComfyUI's Python: the 
 tools/install_sageattention.sh   builds SageAttention 2.2 against ComfyUI's torch where no wheel matches; never run
                               automatically
 libs/sampling.py              ksampler: one sampler run as core's common_ksampler (Detailer, Dual Sampler, the Krea stage
-                              samplers); a schedule of the caller's through core's own sigmas argument; disable_noise
+                              samplers); a schedule of the caller's through core's own sigmas argument; disable_noise;
+                              decode (core's VAE Decode of a LATENT) and undecoded (the 0-frame IMAGE of a decode not
+                              wanted): Dual Sampler, the Krea stage samplers
 libs/start_sigma.py           where a refine pass starts: cut_schedule (a schedule cut at a start sigma on its own curve,
                               even in its step index), remaining_fraction, StartAt (the OUTER_SAMPLE wrapper putting the
                               cut in the run; auto steps; core's penultimate-discarding samplers), radial_profile,

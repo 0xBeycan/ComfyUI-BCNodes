@@ -40,6 +40,8 @@ HEAVY = {
     "BC_FaceDetailer": ("image", "mask"),
     "BC_DualSampler": ("first_image", "second_image"),
     "BC_VAEDeGrid": ("image", "removed_grid"),
+    "BC_KreaTwoStageSampler": ("stage1_image", "final_image"),
+    "BC_KreaThreeStageSampler": ("stage1_image", "final_image"),
 }
 
 
@@ -506,3 +508,32 @@ def test_dual_sampler_decodes_only_the_linked_images(bcnodes, common, monkeypatc
         assert emptied(a, b) if name not in linked else same(a, b), name
     assert torch.equal(out[2]["samples"], full[2]["samples"])  # the latent (no heavy output) as the full run's
     assert vae.decodes == len(linked)
+
+
+@pytest.mark.parametrize("linked", [(), ("stage1_image",), ("final_image",), ("stage1_image", "final_image")])
+def test_krea_stage_samplers_decode_only_the_linked_images(bcnodes, common, monkeypatch, linked):
+    """carry_leftover: stage 1's x0 run and each decode only for a linked image; the latent as the full run's."""
+    import types as types_
+
+    flow = bcnodes["pipelines.krea2_stages"]
+    model = types_.SimpleNamespace(load_device="cpu", model_options={},
+                                   get_model_object=lambda name: types_.SimpleNamespace(spacial_downscale_ratio=8),
+                                   get_wrappers=lambda kind, key: [])
+    monkeypatch.setattr(flow, "schedule", lambda stage, shape: torch.linspace(1, 0, stage.steps + 1))
+    runs = []
+    # a sampler run adds 1, the x0 run (euler) 10: stage 2 continues stage 1's latent, not the x0
+    monkeypatch.setattr(flow, "run", lambda stage, seed, pos, neg, latent, sigmas, off: runs.append(stage.sampler) or
+                        {**latent, "samples": latent["samples"] + (10 if stage.sampler == "euler" else 1)})
+    cls = bcnodes["krea2_stages"].KreaTwoStageSampler
+    args = (model, model, [], [], {"samples": torch.zeros(1, 16, 4, 6)}, 0, 25.0, 8, 4.0, "dpmpp_2m", "simple", 8, 1.0,
+            "dpmpp_2m", "simple", 0, 0, "bislerp")
+    full = cls().sample(*args, vae=DecodeVAE())
+    assert runs == ["dpmpp_2m", "euler", "dpmpp_2m"]  # stage 1, its x0 run, stage 2
+    runs.clear()
+    vae = DecodeVAE()
+    out = cls().sample(*args, vae=vae, **hidden(common, cls, linked))
+    for name, a, b in zip(cls.RETURN_NAMES[1:], out[1:], full[1:]):
+        assert emptied(a, b) if name not in linked else same(a, b), name
+    assert torch.equal(out[0]["samples"], full[0]["samples"])  # the latent (no heavy output) as the full run's
+    assert vae.decodes == len(linked)
+    assert runs == ["dpmpp_2m"] + ["euler"] * ("stage1_image" in linked) + ["dpmpp_2m"]

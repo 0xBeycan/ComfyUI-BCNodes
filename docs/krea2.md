@@ -2,7 +2,7 @@
 
 Nodes for Krea 2 (Raw and Turbo) beside ComfyUI's own Krea 2 support. Krea 2's sampling shift is [Krea 2 Shift](model.md#bc_krea2shift--krea-2-shift), on the Model page.
 
-The stage samplers and the resolution selector are derived from Auryg/Krea-2-Two-Stage-Sampler (MIT; the notice is in `THIRD_PARTY_NOTICES`). Their inputs keep the original's names and defaults. The original's Krea 2 Model Sampling node is not here: use Krea 2 Shift, which takes Raw's shift from each run's latent instead of fixed width and height widgets.
+The stage samplers and the resolution selector are derived from Auryg/Krea-2-Two-Stage-Sampler (MIT; the notice is in `THIRD_PARTY_NOTICES`). Their inputs keep the original's names and defaults. The samplers' optional `vae` and their image outputs are the pack's own. The original's Krea 2 Model Sampling node is not here: use Krea 2 Shift, which takes Raw's shift from each run's latent instead of fixed width and height widgets.
 
 The edit nodes (Text Encode Krea 2 Ostris Edit, Krea 2 Ostris Edit Model Patch) are derived from ostris/ComfyUI-Krea2-Ostris-Edit (MIT; the notice is in `THIRD_PARTY_NOTICES`), with the original's input names and defaults.
 
@@ -26,7 +26,7 @@ A size of n megapixels has n × 1024 × 1024 pixels at the ratio; each side is r
 
 ## `BC_KreaTwoStageSampler` — Krea Two-Stage Sampler
 
-`stage1_model`, `stage2_model` (`MODEL`) + `positive`, `negative` (`CONDITIONING`) + `latent_image` (`LATENT`) + the widgets below + optional `stage2_positive_optional`, `stage2_negative_optional` (`CONDITIONING`) → `latent` (`LATENT`): two models on one denoising run, for example Krea 2 Raw at cfg 4 for the composition and Turbo at cfg 1 for the rest.
+`stage1_model`, `stage2_model` (`MODEL`) + `positive`, `negative` (`CONDITIONING`) + `latent_image` (`LATENT`) + the widgets below + optional `stage2_positive_optional`, `stage2_negative_optional` (`CONDITIONING`), `vae` (`VAE`) → `latent` (`LATENT`), `stage1_image`, `final_image` (`IMAGE`): two models on one denoising run, for example Krea 2 Raw at cfg 4 for the composition and Turbo at cfg 1 for the rest.
 
 | Widget | Default | Range |
 | --- | --- | --- |
@@ -61,14 +61,24 @@ Krea 2 Shift sets each run's shift when the run starts: its `auto` mode gives a 
 
 The console prints each run's shift (Krea 2 Shift) and one line per sampler: the stage indexes, the handoff sigma and the noise mode, for example `[BCNodes] Krea Two-Stage Sampler: stage1_end=9, stage2_start=2, boundary_sigma=0.82692307, noise_mode=carry_leftover`.
 
+### The images
+
+With `vae` linked (Krea 2's VAE) the sampler also gives two images, as Dual Sampler's `first_image` and `second_image`. `latent` stays the first output, so a saved workflow keeps its links.
+
+- `stage1_image`: stage 1's denoised estimate at the handoff, decoded at stage 1's size. With `fresh_high_res` it is the latent stage 1 denoised to 0, before the resize. With `carry_leftover` it is the model's x0 prediction at the handoff sigma, not the noisy latent stage 2 continues: one extra run of stage 1's model, cfg and conditioning (Euler, from the handoff sigma to 0, no new noise), which is one model call; Euler's step to 0 is that call's denoised output. At 100% (stage 1 alone) it is the output, the same image as `final_image` and decoded once. At 0% stage 1 does not run, and `stage1_image` is empty (0 frames), with a console line.
+- `final_image`: ComfyUI's VAE Decode of `latent`.
+
+Each image is decoded after the sampling and only when something is connected to it ([Unused outputs](unused-outputs.md)); with `stage1_image` unconnected the extra stage 1 call does not run either. An image output connected without `vae` stops the node with an error that says to connect it; without `vae` and with no image connected the sampler runs as before.
+
 ## `BC_KreaThreeStageSampler` — Krea Three-Stage Sampler
 
-The Two-Stage Sampler's inputs, with `stage3_handoff_percent` (default 83.33, 0 to 100, step 0.01) after `handoff_percent` → `latent` (`LATENT`). Stage 1 runs to `handoff_percent`, stage 2 (resized by `final_width` / `final_height`, as above) to the sigma of stage 1's schedule at `stage3_handoff_percent`, and stage 3, stage 1's model, settings and conditioning, finishes stage 1's schedule from there on stage 2's latent, adding no noise.
+The Two-Stage Sampler's inputs, with `stage3_handoff_percent` (default 83.33, 0 to 100, step 0.01) after `handoff_percent` → `latent` (`LATENT`), `stage1_image`, `final_image` (`IMAGE`). Stage 1 runs to `handoff_percent`, stage 2 (resized by `final_width` / `final_height`, as above) to the sigma of stage 1's schedule at `stage3_handoff_percent`, and stage 3, stage 1's model, settings and conditioning, finishes stage 1's schedule from there on stage 2's latent, adding no noise.
 
 - `stage3_handoff_percent` below `handoff_percent` is an error, and so is a pair whose two handoff sigmas are the same step of stage 1's schedule.
 - `stage3_handoff_percent` 100 runs the Two-Stage Sampler.
 - Equal percents skip stage 2: stage 1, the resize, then stage 1's model again (both 0: stage 1's model alone on the resized latent).
 - `handoff_percent` 0 skips stage 1: stage 2 starts its schedule on the resized latent with new noise.
+- The images as the Two-Stage Sampler's: `stage1_image` at the first handoff (stage 1 → stage 2, or stage 1 → stage 3 when stage 2 is skipped); empty when stage 1 does not run first (`handoff_percent` 0).
 
 ## `BC_TextEncodeKrea2OstrisEdit` — Text Encode Krea 2 Ostris Edit
 

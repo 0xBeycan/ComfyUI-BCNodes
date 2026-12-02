@@ -20,6 +20,13 @@ mu each run takes. A model without the wrapper runs its schedule as it is, as th
 
 The sesquilsr_wan21 method runs SesquiLSR's upscaler when that custom node is installed (models/sesqui_lsr, kept
 loaded between runs).
+
+Images (a VAE given, Images): stage 1's image is the decode of stage 1's denoised estimate at its (first) handoff, at
+stage 1's size: fresh_high_res, the latent stage 1 denoised to 0, before the resize; carry_leftover, the x0 prediction
+at the handoff sigma (stage_x0: one euler run of stage 1's model, cfg and conditioning from that sigma to 0 without new
+noise, a model call of its own, made only when the image is wanted); stage 1 alone (100%), its output. A stage 1 that
+does not run (0%) gives an empty image. The final image is the decode of the output latent. Each is decoded after the
+sampling, only when wanted (a 0-frame IMAGE of its size otherwise), and once when the two are the same latent.
 """
 
 import logging
@@ -52,6 +59,14 @@ ASPECT_RATIOS = (*RANDOM_ASPECT_RATIOS, *FIXED_ASPECT_RATIOS)
 UPSCALE_METHODS = ("nearest-exact", "bilinear", "area", "bicubic", "bislerp", "sesquilsr_wan21")
 TWO = "[BCNodes] Krea Two-Stage Sampler:"
 THREE = "[BCNodes] Krea Three-Stage Sampler:"
+
+
+@dataclass
+class Images:
+    """The decodes a sampler gives: `vae`, and whether stage 1's image and the final image are wanted."""
+    vae: object
+    stage1: bool
+    final: bool
 
 
 @dataclass
@@ -116,6 +131,41 @@ def run(stage, seed, positive, negative, latent, sigmas, disable_noise):
         sigmas = unshift(mu, sigmas)
     return ksampler(stage.model, seed, max(1, len(sigmas) - 1), stage.cfg, stage.sampler, stage.scheduler, positive,
                     negative, latent, sigmas=sigmas.to(_device(stage.model)), disable_noise=disable_noise)
+
+
+def stage_x0(stage, seed, positive, negative, latent, sigmas):
+    """`stage`'s denoised estimate of `latent`, the output of its run on `sigmas`: the latent itself when the run
+    ended at 0 (fresh_high_res); otherwise (carry_leftover) the x0 prediction at the last sigma, one euler run from
+    that sigma to 0 adding no noise, with the stage's model, cfg and conditioning. Euler's step to 0 is the model's
+    denoised output (x + (x - x0) / sigma x (0 - sigma) = x0), so the run returns it."""
+    if float(sigmas[-1]) == 0.0:
+        return latent
+    to_zero = torch.cat((sigmas[-1:], sigmas.new_zeros(1)))
+    euler = Stage(stage.model, 1, stage.cfg, "euler", stage.scheduler)
+    return run(euler, seed, positive, negative, latent, to_zero, True)
+
+
+def _decode(images, latent, first, out):
+    """(stage 1's image, the final image): core's VAE Decode of `first` (stage 1's denoised latent, None when there is
+    none) and of `out`, each when wanted, once when they are the same latent; a 0-frame IMAGE of its size otherwise
+    (stage 1's at `latent`'s size). Both None without `images`."""
+    from ..libs.sampling import decode, undecoded
+
+    if images is None:
+        return None, None
+    vae = images.vae
+    final = decode(vae, out) if images.final else None
+    if images.stage1 and first is not None:
+        stage1 = final if first is out and final is not None else decode(vae, first)
+    else:
+        stage1 = undecoded(vae, latent if first is None else first)
+    return stage1, undecoded(vae, out) if final is None else final
+
+
+def _not_run(prefix, x0, why):
+    if x0:
+        logging.info("%s stage1_image: stage 1 does not run (%s), an empty image", prefix, why)
+    return None
 
 
 def percent_index(steps, sigmas, handoff_percent, name):
@@ -248,8 +298,17 @@ def _negative_2(stage_2, negative):
 
 
 def two_stage(stage_1, stage_2, positive, negative, latent, seed, handoff_percent, final_width, final_height, method,
-              positive_2=None, negative_2=None):
-    """Krea Two-Stage Sampler's flow -> the final LATENT."""
+              positive_2=None, negative_2=None, images=None):
+    """Krea Two-Stage Sampler's flow -> (the final LATENT, stage 1's image, the final image); the images None without
+    `images`."""
+    out, first = _two_stage(stage_1, stage_2, positive, negative, latent, seed, handoff_percent, final_width,
+                            final_height, method, positive_2, negative_2, images is not None and images.stage1)
+    return (out, *_decode(images, latent, first, out))
+
+
+def _two_stage(stage_1, stage_2, positive, negative, latent, seed, handoff_percent, final_width, final_height, method,
+               positive_2, negative_2, x0):
+    """-> (the final LATENT, stage 1's denoised LATENT when `x0` and stage 1 runs, else None)."""
     positive_2 = positive if positive_2 is None else positive_2
     negative_2 = _negative_2(stage_2, negative if negative_2 is None else negative_2)
     shape_2 = resized_shape(latent, stage_2.model, final_width, final_height)
@@ -257,11 +316,12 @@ def two_stage(stage_1, stage_2, positive, negative, latent, seed, handoff_percen
         sigmas = schedule(stage_2, shape_2)
         latent, resized = upscale(latent, stage_2.model, final_width, final_height, method)
         logging.info("%s stage2_only=true, stage2_steps=%d, resized_input=%s", TWO, len(sigmas) - 1, str(resized).lower())
-        return run(stage_2, seed, positive_2, negative_2, latent, sigmas, False)
+        return run(stage_2, seed, positive_2, negative_2, latent, sigmas, False), _not_run(TWO, x0, "handoff_percent 0")
     if handoff_percent >= 100.0:
         sigmas = schedule(stage_1, latent["samples"].shape)
         logging.info("%s stage1_only=true, stage1_steps=%d", TWO, len(sigmas) - 1)
-        return run(stage_1, seed, positive, negative, latent, sigmas, False)
+        out = run(stage_1, seed, positive, negative, latent, sigmas, False)
+        return out, out if x0 else None
     sigmas_1, sigmas_2, end, start, boundary = sigma_pair(schedule(stage_1, latent["samples"].shape),
                                                           schedule(stage_2, shape_2), stage_1.steps, handoff_percent)
     fresh = shape_2 != tuple(latent["samples"].shape)
@@ -270,18 +330,30 @@ def two_stage(stage_1, stage_2, positive, negative, latent, seed, handoff_percen
     logging.info("%s stage1_end=%d, stage2_start=%d, boundary_sigma=%.8f, noise_mode=%s", TWO, end, start, boundary,
                  "fresh_high_res" if fresh else "carry_leftover")
     first = run(stage_1, seed, positive, negative, latent, sigmas_1, False)
+    denoised = stage_x0(stage_1, seed, positive, negative, first, sigmas_1) if x0 else None
     first, resized = upscale(first, stage_2.model, final_width, final_height, method)
-    return run(stage_2, seed, positive_2, negative_2, first, sigmas_2, not resized)
+    return run(stage_2, seed, positive_2, negative_2, first, sigmas_2, not resized), denoised
 
 
 def three_stage(stage_1, stage_2, positive, negative, latent, seed, handoff_percent, stage3_handoff_percent,
-                final_width, final_height, method, positive_2=None, negative_2=None):
-    """Krea Three-Stage Sampler's flow -> the final LATENT. Stage 3 is stage 1's model and settings."""
+                final_width, final_height, method, positive_2=None, negative_2=None, images=None):
+    """Krea Three-Stage Sampler's flow -> (the final LATENT, stage 1's image at the first handoff, the final image);
+    the images None without `images`. Stage 3 is stage 1's model and settings."""
     if stage3_handoff_percent < handoff_percent:
         raise ValueError("stage3_handoff_percent must be greater than or equal to handoff_percent.")
+    x0 = images is not None and images.stage1
     if stage3_handoff_percent >= 100.0:
-        return two_stage(stage_1, stage_2, positive, negative, latent, seed, handoff_percent, final_width,
-                         final_height, method, positive_2, negative_2)
+        out, first = _two_stage(stage_1, stage_2, positive, negative, latent, seed, handoff_percent, final_width,
+                                final_height, method, positive_2, negative_2, x0)
+    else:
+        out, first = _three_stage(stage_1, stage_2, positive, negative, latent, seed, handoff_percent,
+                                  stage3_handoff_percent, final_width, final_height, method, positive_2, negative_2, x0)
+    return (out, *_decode(images, latent, first, out))
+
+
+def _three_stage(stage_1, stage_2, positive, negative, latent, seed, handoff_percent, stage3_handoff_percent,
+                 final_width, final_height, method, positive_2, negative_2, x0):
+    """-> (the final LATENT, stage 1's denoised LATENT at the first handoff when `x0` and stage 1 runs, else None)."""
     shape = tuple(latent["samples"].shape)
     if math.isclose(stage3_handoff_percent, handoff_percent, rel_tol=0.0, abs_tol=1e-9):
         shape_3 = resized_shape(latent, stage_1.model, final_width, final_height)
@@ -290,7 +362,8 @@ def three_stage(stage_1, stage_2, positive, negative, latent, seed, handoff_perc
             latent, resized = upscale(latent, stage_1.model, final_width, final_height, method)
             logging.info("%s stage3_only=true, stage3_steps=%d, resized_input=%s", THREE, len(sigmas) - 1,
                          str(resized).lower())
-            return run(stage_1, seed, positive, negative, latent, sigmas, False)
+            return (run(stage_1, seed, positive, negative, latent, sigmas, False),
+                    _not_run(THREE, x0, "both handoffs 0"))
         full = schedule(stage_1, shape)
         start = percent_index(stage_1.steps, full, stage3_handoff_percent, "stage 1")
         sigmas_1, sigmas_3 = full[:start + 1].clone(), full[start:].clone()
@@ -300,8 +373,9 @@ def three_stage(stage_1, stage_2, positive, negative, latent, seed, handoff_perc
         logging.info("%s stage2_skipped=true, stage1_end=%d, stage3_start=%d, boundary_sigma=%.8f, noise_mode=%s", THREE,
                      start, start, float(full[start]), "fresh_high_res" if fresh else "carry_leftover")
         first = run(stage_1, seed, positive, negative, latent, sigmas_1, False)
+        denoised = stage_x0(stage_1, seed, positive, negative, first, sigmas_1) if x0 else None
         first, resized = upscale(first, stage_1.model, final_width, final_height, method)
-        return run(stage_1, seed, positive, negative, first, sigmas_3, not resized)
+        return run(stage_1, seed, positive, negative, first, sigmas_3, not resized), denoised
     shape_2 = resized_shape(latent, stage_2.model, final_width, final_height)
     (sigmas_1, sigmas_2, sigmas_3, end_1, start_2, end_2, start_3, boundary_1,
      boundary_2) = sigma_triplet(schedule(stage_1, shape), schedule(stage_2, shape_2), stage_1.steps, handoff_percent,
@@ -309,10 +383,12 @@ def three_stage(stage_1, stage_2, positive, negative, latent, seed, handoff_perc
     if sigmas_1 is None:
         second_in, resized = upscale(latent, stage_2.model, final_width, final_height, method)
         noise_2, stage_1_log = True, "stage1_skipped=true"
+        denoised = _not_run(THREE, x0, "handoff_percent 0")
     else:
         if shape_2 != shape:
             sigmas_1[-1] = 0.0
         first = run(stage_1, seed, positive, negative, latent, sigmas_1, False)
+        denoised = stage_x0(stage_1, seed, positive, negative, first, sigmas_1) if x0 else None
         second_in, resized = upscale(first, stage_2.model, final_width, final_height, method)
         noise_2, stage_1_log = resized, f"stage1_end={end_1}, stage1_boundary_sigma={boundary_1:.8f}"
     positive_2 = positive if positive_2 is None else positive_2
@@ -321,4 +397,4 @@ def three_stage(stage_1, stage_2, positive, negative, latent, seed, handoff_perc
                  THREE, stage_1_log, start_2, end_2, start_3, boundary_2,
                  "fresh_high_res" if noise_2 else "carry_leftover")
     second = run(stage_2, seed, positive_2, negative_2, second_in, sigmas_2, not noise_2)
-    return run(stage_1, seed, positive, negative, second, sigmas_3, True)
+    return run(stage_1, seed, positive, negative, second, sigmas_3, True), denoised

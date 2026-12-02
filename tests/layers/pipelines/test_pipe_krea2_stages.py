@@ -9,7 +9,12 @@
   carry_leftover: no new noise), the stage 2 negative zeroed at cfg 1, the 0% / 100% / equal-handoff branches;
 - with Krea 2 Shift on the models: each stage planned at its own run's mu, each run handed the grid its wrapper shifts
   back to the plan, so stage 2 starts at the sigma stage 1 stopped at;
-- zero_out is core's ConditioningZeroOut; target_size follows the latent's aspect for a 0 side; upscale's methods.
+- zero_out is core's ConditioningZeroOut; target_size follows the latent's aspect for a 0 side; upscale's methods;
+- the images (Images): stage 1's image the decode of its denoised estimate at the (first) handoff, at stage 1's size
+  (fresh_high_res: stage 1's latent run to 0, no extra run; carry_leftover: one euler run of stage 1's model, cfg and
+  conditioning from the handoff sigma to 0 without noise, only when that image is wanted; 100%: the output, decoded
+  once for both images; a stage 1 that does not run: an empty image); the final image the decode of the output;
+  an image not wanted a 0-frame IMAGE of its size; no images without Images.
 
 comfy.samplers (KSampler: a linear schedule), comfy.model_sampling, comfy.patcher_extension, comfy.utils and
 comfy.latent_formats are stubs; libs.sampling.ksampler records the runs.
@@ -176,7 +181,8 @@ def test_target_size(ks):
 
 def test_two_stage_carry_leftover(ks, runs):
     s1, s2 = stages(ks)
-    out = ks.two_stage(s1, s2, "pos", NEG, latent(), 11, 16.67, 0, 0, "bislerp")
+    out, stage1_image, final_image = ks.two_stage(s1, s2, "pos", NEG, latent(), 11, 16.67, 0, 0, "bislerp")
+    assert stage1_image is None and final_image is None
     one, two = runs
     assert (one.model, one.cfg, one.negative, one.disable_noise) == ("m1", 4.0, NEG, False)
     assert torch.allclose(one.sigmas, torch.linspace(1, 0, 53)[:10])
@@ -297,3 +303,123 @@ def test_sesqui_upscale(ks, bcnodes, monkeypatch):
         ks.upscale(latent(), Model("m", wan=False), 1536, 1024, "sesquilsr_wan21")
     same = latent()
     assert ks.upscale(same, Model("m"), 1024, 1024, "bislerp") == (same, False)
+
+
+class VAE:
+    """A VAE stand-in: 8 px a latent cell, 3 channels; each decode recorded, its image the latent's first channel."""
+
+    output_channels = 3
+
+    def __init__(self):
+        self.decoded = []
+
+    def decode(self, samples):
+        self.decoded.append(samples)
+        return samples[:, :1].repeat_interleave(8, -2).repeat_interleave(8, -1).movedim(1, -1).expand(-1, -1, -1, 3)
+
+    def spacial_compression_decode(self):
+        return 8
+
+    def vae_output_dtype(self):
+        return torch.float32
+
+
+def images(ks, stage1=True, final=True):
+    return ks.Images(VAE(), stage1, final)
+
+
+def decoded_from(image, run_index):
+    """The stand-in decode of the latent run `run_index` (1-based) returned from a zero latent."""
+    return bool((image == run_index).all())
+
+
+def test_two_stage_carry_stage1_image_is_the_x0_at_the_handoff(ks, runs):
+    s1, s2 = stages(ks)
+    wanted = images(ks)
+    out, stage1_image, final_image = ks.two_stage(s1, s2, "pos", NEG, latent(), 11, 16.67, 0, 0, "bislerp",
+                                                  images=wanted)
+    one, x0, two = runs
+    assert (x0.model, x0.cfg, x0.sampler, x0.positive, x0.negative) == ("m1", 4.0, "euler", "pos", NEG)
+    assert x0.disable_noise is True
+    assert torch.allclose(x0.sigmas, torch.stack((one.sigmas[-1], torch.tensor(0.0))))
+    assert torch.equal(x0.latent["samples"], torch.full((1, 16, 128, 128), 1.0))  # stage 1's output
+    assert torch.equal(two.latent["samples"], x0.latent["samples"])  # stage 2 continues stage 1's, not the x0
+    assert stage1_image.shape == (1, 1024, 1024, 3) and decoded_from(stage1_image, 1 + 2)  # run 1, then the x0 run
+    assert decoded_from(final_image, 1 + 3) and torch.equal(out["samples"], torch.full((1, 16, 128, 128), 4.0))  # run 3
+    assert len(wanted.vae.decoded) == 2
+
+
+def test_two_stage_carry_unwanted_stage1_image_runs_no_x0(ks, runs):
+    s1, s2 = stages(ks)
+    wanted = images(ks, stage1=False)
+    _, stage1_image, final_image = ks.two_stage(s1, s2, "pos", NEG, latent(), 11, 16.67, 0, 0, "bislerp", images=wanted)
+    assert [r.model for r in runs] == ["m1", "m2"] and len(wanted.vae.decoded) == 1
+    assert stage1_image.shape == (0, 1024, 1024, 3) and final_image.shape == (1, 1024, 1024, 3)
+    wanted = images(ks, stage1=False, final=False)
+    _, stage1_image, final_image = ks.two_stage(s1, s2, "pos", NEG, latent(), 11, 16.67, 0, 0, "bislerp", images=wanted)
+    assert wanted.vae.decoded == [] and stage1_image.shape == final_image.shape == (0, 1024, 1024, 3)
+
+
+def test_two_stage_fresh_stage1_image_is_stage_1s_latent_before_the_resize(ks, runs):
+    s1, s2 = stages(ks)
+    wanted = images(ks)
+    _, stage1_image, final_image = ks.two_stage(s1, s2, "pos", NEG, latent(), 11, 16.67, 2048, 0, "bicubic",
+                                                images=wanted)
+    assert [r.model for r in runs] == ["m1", "m2"]  # no extra run: stage 1 ran to 0
+    assert stage1_image.shape == (1, 1024, 1024, 3) and decoded_from(stage1_image, 1)
+    assert final_image.shape == (1, 2048, 2048, 3)
+
+
+def test_two_stage_one_stage_images(ks, runs, caplog):
+    s1, s2 = stages(ks)
+    wanted = images(ks)
+    out, stage1_image, final_image = ks.two_stage(s1, s2, "pos", NEG, latent(), 11, 100.0, 0, 0, "bislerp",
+                                                  images=wanted)
+    assert len(runs) == 1 and len(wanted.vae.decoded) == 1
+    assert stage1_image is final_image and decoded_from(final_image, 1)
+    runs.clear()
+    wanted = images(ks)
+    with caplog.at_level("INFO"):
+        _, stage1_image, final_image = ks.two_stage(s1, s2, "pos", NEG, latent(), 11, 0.0, 2048, 0, "bislerp",
+                                                    images=wanted)
+    assert [r.model for r in runs] == ["m2"] and len(wanted.vae.decoded) == 1
+    assert stage1_image.shape == (0, 1024, 1024, 3) and final_image.shape == (1, 2048, 2048, 3)
+    assert "stage1_image: stage 1 does not run (handoff_percent 0), an empty image" in caplog.text
+
+
+def test_three_stage_stage1_image_at_the_first_handoff(ks, runs):
+    s1, s2 = stages(ks)
+    wanted = images(ks)
+    out, stage1_image, final_image = ks.three_stage(s1, s2, "pos", NEG, latent(), 11, 16.67, 83.33, 0, 0, "bislerp",
+                                                    images=wanted)
+    one, x0, two, three = runs
+    assert [r.model for r in runs] == ["m1", "m1", "m2", "m1"] and x0.disable_noise is True
+    assert torch.allclose(x0.sigmas, torch.stack((one.sigmas[-1], torch.tensor(0.0))))
+    assert torch.equal(two.latent["samples"], x0.latent["samples"])
+    # stage 1 (run 1), its x0 (run 2), stage 2 (run 3) from stage 1's latent, stage 3 (run 4)
+    assert decoded_from(stage1_image, 1 + 2) and decoded_from(final_image, 1 + 3 + 4)
+    runs.clear()
+    _, stage1_image, _ = ks.three_stage(s1, s2, "pos", NEG, latent(), 11, 16.67, 83.33, 2048, 2048, "bislerp",
+                                        images=images(ks))
+    assert [r.model for r in runs] == ["m1", "m2", "m1"] and stage1_image.shape == (1, 1024, 1024, 3)
+    assert decoded_from(stage1_image, 1)
+
+
+@pytest.mark.parametrize("percents, size, models, shape", [
+    ((50.0, 50.0), 0, ["m1", "m1", "m1"], (1, 1024, 1024, 3)),  # stage 2 skipped, carry: the x0 run
+    ((50.0, 50.0), 2048, ["m1", "m1"], (1, 1024, 1024, 3)),  # stage 2 skipped, fresh: no extra run
+    ((0.0, 0.0), 0, ["m1"], (0, 1024, 1024, 3)),  # stage 1 does not run before stage 3
+    ((0.0, 83.33), 0, ["m2", "m1"], (0, 1024, 1024, 3)),  # stage 1 skipped
+    ((16.67, 100.0), 0, ["m1", "m1", "m2"], (1, 1024, 1024, 3)),  # the two-stage fallback, carry: the x0 run
+])
+def test_three_stage_stage1_image_branches(ks, runs, percents, size, models, shape):
+    s1, s2 = stages(ks)
+    _, stage1_image, final_image = ks.three_stage(s1, s2, "pos", NEG, latent(), 11, *percents, size, size, "area",
+                                                  images=images(ks))
+    assert [r.model for r in runs] == models and stage1_image.shape == shape and final_image.shape[0] == 1
+
+
+def test_no_images_without_images(ks, runs):
+    s1, s2 = stages(ks)
+    out = ks.three_stage(s1, s2, "pos", NEG, latent(), 11, 16.67, 83.33, 0, 0, "bislerp")
+    assert out[1:] == (None, None) and len(runs) == 3

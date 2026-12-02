@@ -1,5 +1,6 @@
 """One sampler run as core's KSampler node makes it: common_ksampler (ComfyUI's nodes.py, which this pack may not
-import), restated. comfy.sample, comfy.utils and latent_preview are imported on first use."""
+import), restated; core's VAE Decode of a sampler's LATENT, and the 0-frame IMAGE of a decode not wanted.
+comfy.sample, comfy.utils and latent_preview are imported on first use."""
 
 
 def ksampler(model, seed, steps, cfg, sampler_name, scheduler, positive, negative, latent, denoise=1.0, sigmas=None,
@@ -31,3 +32,23 @@ def ksampler(model, seed, steps, cfg, sampler_name, scheduler, positive, negativ
     out.pop("downscale_ratio_temporal", None)
     out["samples"] = samples
     return out
+
+
+def decode(vae, latent):
+    """core's VAE Decode of a LATENT dict: (B, H, W, C), a video VAE's frames joined into the batch."""
+    samples = latent["samples"]
+    if samples.is_nested:
+        samples = samples.unbind()[0]
+    images = vae.decode(samples)
+    if len(images.shape) == 5:
+        images = images.reshape(-1, images.shape[-3], images.shape[-2], images.shape[-1])
+    return images
+
+
+def undecoded(vae, latent):
+    """The 0-frame IMAGE a decode of `latent` would fill: its size, channels and dtype, for an output not wanted."""
+    import torch
+
+    ratio = vae.spacial_compression_decode()
+    height, width = latent["samples"].shape[-2:]
+    return torch.empty((0, height * ratio, width * ratio, vae.output_channels), dtype=vae.vae_output_dtype())

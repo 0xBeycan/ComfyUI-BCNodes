@@ -4,9 +4,29 @@ Krea Two-Stage Sampler, Krea Three-Stage Sampler)
 Derived from Auryg/Krea-2-Two-Stage-Sampler, Copyright (c) 2026 Auryg, MIT License (the license text is in
 THIRD_PARTY_NOTICES). The input names and defaults are the original's. The flows are pipelines/krea2_stages.py; Krea 2's
 shift is Krea 2 Shift's (nodes/krea2_shift.py), which the samplers follow per stage.
+
+The samplers' optional vae and their stage1_image / final_image outputs (after latent) are the pack's own: heavy
+outputs, decoded only when linked; an image output linked without a vae stops the node.
 """
 
+from .common import LINK_INPUTS, drop_unwanted, heavy_wanted, linked_heavy, wants
+
 MAX_RESOLUTION = 16384  # ComfyUI core's nodes.MAX_RESOLUTION
+
+
+def _images(cls, name, vae, prompt_graph, unique_id):
+    """(the heavy outputs wanted, the decodes the flow gives: pipelines/krea2_stages.Images, None without a vae). An
+    image output linked without a vae stops the node."""
+    from ..pipelines.krea2_stages import Images
+
+    wanted = heavy_wanted(cls, prompt_graph, unique_id)
+    if vae is None:
+        linked = sorted(linked_heavy(cls, prompt_graph, unique_id))
+        if linked:
+            raise ValueError(f"{name}: {' and '.join(linked)} {'is' if len(linked) == 1 else 'are'} linked but vae is "
+                             "not: connect the VAE that decodes the latent (Krea 2's), or unlink the image outputs.")
+        return wanted, None
+    return wanted, Images(vae, wants(wanted, "stage1_image"), wants(wanted, "final_image"))
 
 
 def _stage_inputs(n, sampler_names, schedulers, steps, cfg):
@@ -95,29 +115,39 @@ class KreaTwoStageSampler:
                                              "when unconnected."}),
                 "stage2_negative_optional": ("CONDITIONING", {"tooltip": "Stage 2 negative conditioning. Uses negative "
                                              "when unconnected; zeroed at stage 2 CFG 1."}),
+                # added after the node's release, optional so a saved workflow without it loads and runs
+                "vae": ("VAE", {"tooltip": "Decodes stage1_image and final_image (Krea 2's VAE). Needed only when an "
+                                "image output is linked; an image output nothing links is not decoded."}),
             },
+            "hidden": dict(LINK_INPUTS),
         }
 
-    RETURN_TYPES = ("LATENT",)
-    RETURN_NAMES = ("latent",)
+    RETURN_TYPES = ("LATENT", "IMAGE", "IMAGE")
+    RETURN_NAMES = ("latent", "stage1_image", "final_image")
+    # nodes/common.py: an image nothing links is not decoded (stage 1's x0 step not run)
+    HEAVY_OUTPUTS = ("stage1_image", "final_image")
     FUNCTION = "sample"
     CATEGORY = "BCNodes/krea2"
     SEARCH_ALIASES = ["BCNodes", "krea", "two stage", "raw turbo", "hires", "handoff"]
     DESCRIPTION = ("Two models on one schedule: stage 1 (e.g. Krea 2 Raw at cfg 4) samples to handoff_percent, stage 2 "
                    "(e.g. Turbo at cfg 1) continues from the sigma it stopped at, on its own schedule. final_width / "
                    "final_height resize the latent between the stages (stage 2 then adds new noise at that sigma). "
-                   "With Krea 2 Shift on a model, each stage's schedule is planned at its own run's shift.")
+                   "With Krea 2 Shift on a model, each stage's schedule is planned at its own run's shift. With a "
+                   "vae: stage1_image (stage 1's denoised estimate at the handoff) and final_image, each decoded only "
+                   "when linked.")
 
     def sample(self, stage1_model, stage2_model, positive, negative, latent_image, seed, handoff_percent, stage1_steps,
                stage1_cfg, stage1_sampler_name, stage1_scheduler, stage2_steps, stage2_cfg, stage2_sampler_name,
                stage2_scheduler, final_width, final_height, upscale_method="bislerp", stage2_positive_optional=None,
-               stage2_negative_optional=None):
+               stage2_negative_optional=None, vae=None, prompt_graph=None, unique_id=None):
         from ..pipelines.krea2_stages import Stage, two_stage
 
-        return (two_stage(Stage(stage1_model, stage1_steps, stage1_cfg, stage1_sampler_name, stage1_scheduler),
-                          Stage(stage2_model, stage2_steps, stage2_cfg, stage2_sampler_name, stage2_scheduler),
-                          positive, negative, latent_image, seed, handoff_percent, final_width, final_height,
-                          upscale_method, stage2_positive_optional, stage2_negative_optional),)
+        wanted, images = _images(type(self), "Krea Two-Stage Sampler", vae, prompt_graph, unique_id)
+        return drop_unwanted(type(self), two_stage(
+            Stage(stage1_model, stage1_steps, stage1_cfg, stage1_sampler_name, stage1_scheduler),
+            Stage(stage2_model, stage2_steps, stage2_cfg, stage2_sampler_name, stage2_scheduler), positive, negative,
+            latent_image, seed, handoff_percent, final_width, final_height, upscale_method, stage2_positive_optional,
+            stage2_negative_optional, images), wanted)
 
 
 class KreaThreeStageSampler:
@@ -135,27 +165,31 @@ class KreaThreeStageSampler:
         inputs["required"] = required
         return inputs
 
-    RETURN_TYPES = ("LATENT",)
-    RETURN_NAMES = ("latent",)
+    RETURN_TYPES = ("LATENT", "IMAGE", "IMAGE")
+    RETURN_NAMES = ("latent", "stage1_image", "final_image")
+    HEAVY_OUTPUTS = ("stage1_image", "final_image")
     FUNCTION = "sample"
     CATEGORY = "BCNodes/krea2"
     SEARCH_ALIASES = ["BCNodes", "krea", "three stage", "raw turbo", "hires", "handoff"]
     DESCRIPTION = ("Stage 1 to handoff_percent, stage 2 (stage2_model, resized by final_width / final_height) to "
                    "stage3_handoff_percent of stage 1's schedule, then stage 1's model and settings finish that "
                    "schedule on stage 2's latent. With Krea 2 Shift on a model, each stage's schedule is planned at "
-                   "its own run's shift.")
+                   "its own run's shift. With a vae: stage1_image (stage 1's denoised estimate at the first handoff) "
+                   "and final_image, each decoded only when linked.")
 
     def sample(self, stage1_model, stage2_model, positive, negative, latent_image, seed, handoff_percent,
                stage3_handoff_percent, stage1_steps, stage1_cfg, stage1_sampler_name, stage1_scheduler, stage2_steps,
                stage2_cfg, stage2_sampler_name, stage2_scheduler, final_width, final_height, upscale_method="bislerp",
-               stage2_positive_optional=None, stage2_negative_optional=None):
+               stage2_positive_optional=None, stage2_negative_optional=None, vae=None, prompt_graph=None,
+               unique_id=None):
         from ..pipelines.krea2_stages import Stage, three_stage
 
-        return (three_stage(Stage(stage1_model, stage1_steps, stage1_cfg, stage1_sampler_name, stage1_scheduler),
-                            Stage(stage2_model, stage2_steps, stage2_cfg, stage2_sampler_name, stage2_scheduler),
-                            positive, negative, latent_image, seed, handoff_percent, stage3_handoff_percent,
-                            final_width, final_height, upscale_method, stage2_positive_optional,
-                            stage2_negative_optional),)
+        wanted, images = _images(type(self), "Krea Three-Stage Sampler", vae, prompt_graph, unique_id)
+        return drop_unwanted(type(self), three_stage(
+            Stage(stage1_model, stage1_steps, stage1_cfg, stage1_sampler_name, stage1_scheduler),
+            Stage(stage2_model, stage2_steps, stage2_cfg, stage2_sampler_name, stage2_scheduler), positive, negative,
+            latent_image, seed, handoff_percent, stage3_handoff_percent, final_width, final_height, upscale_method,
+            stage2_positive_optional, stage2_negative_optional, images), wanted)
 
 
 NODE_CLASS_MAPPINGS = {
