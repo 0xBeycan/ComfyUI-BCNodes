@@ -3,6 +3,8 @@ adapter's part (core's `h`, then `g`), and its weight is never touched. A quanti
 MXFP8, INT8) keeps its values; merged instead, core adds the LoRA's difference to the dequantized
 weight and quantizes the sum again with stochastic rounding (comfy/ops.py `set_weight`), which on a
 coarse grid (NVFP4: 8 magnitudes per 16-value block) buries a small difference under the rounding.
+A LoRA beside its weights can also change strength between model calls, which a merged one cannot
+without patching the weights again (Scheduled Lora Loader).
 
 Built on core's bypass hook (`comfy.weight_adapter.bypass.BypassForwardHook`). What it adds over
 core's bypass loader as of ComfyUI 0.44.0 (the first two as Comfy-Org/ComfyUI PR #17247, open at
@@ -16,29 +18,81 @@ that version, does them):
   the earlier loaders' adapters and its own, injected in order and ejected in reverse (core's bypass
   loader sets a fixed injection key, so a second one replaces the first, and ModelPatcher ejects its
   injections in the order it injected them);
-- an adapter's weights are on the compute device only while injected (core's hook leaves its
-  device copy in place for as long as the patcher lives).
+- each hook runs a copy of its adapter, made at the inject with its weights on the compute device and
+  dropped at the eject (core's hook moves the adapter's own weights and keeps them there for as long
+  as the patcher lives; the adapter objects are shared by every clone of the model);
+- a strength per model call (below; scheduling ported from ComfyUI-ZQX's Scheduled LoRA (Bypass)).
+
+Rows. Each LoRA a loader adds is a Row: a constant strength, or a schedule giving the strength of
+each model call from the call's sigma (and the run's schedule), and a factor on the strength for the
+uncond chunks of a call. Each adapter of a row may carry a block multiplier. A constant row runs an
+adapter exactly as core's hook does, g(f(x) + h(x)) with the strength as the adapter's multiplier (an
+adapter with its own forward, such as GLoRA, through it), and merges every other patch of the LoRA
+(.diff, a bias difference) into its weight as core's bypass loader does. A scheduled row must change
+and turn off between model calls: its adapters must be additive (LoRA, LoHa, LoKr: no output
+transform, no forward of their own), run at multiplier 1 and scaled by the call's strength, and its
+.diff patches run beside their module (one more matmul, or the bias added); any other patch is an
+error naming the key. At strength 0 a call skips the row's work.
+
+The call's strengths: the injection object is also the patcher's APPLY_MODEL wrapper (`apply_model`,
+model-independent: every model's apply_model has the same arguments). It reads the call's sigma, the
+run's schedule (transformer_options["sample_sigmas"]) and which chunks of the batch are uncond
+(["cond_or_uncond"]), and publishes each scheduled row's strength for the call. A scheduled row's
+module that runs outside a model call is an error. A run's first call prints each scheduled row's
+strength at every step of the run.
 
 ComfyUI is imported inside the functions.
 """
 
+import copy
 import functools
+import logging
+import math
 from dataclasses import dataclass
+from typing import Callable, Optional, Sequence
+
+import torch
 
 INJECTION = "bc_bypass_lora"  # the ModelPatcher injection key of the pack's bypass adapters
+WRAPPER = "bc_bypass_lora"    # the APPLY_MODEL wrapper key: the strengths of a model call
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, eq=False)
+class Row:
+    """One LoRA a loader added. `schedule(sigma, run_sigmas)` gives the strength of a model call at `sigma` in a run
+    over `run_sigmas` (None: `strength`, constant); `uncond_factor` multiplies it on the uncond chunks of a call.
+    `node` and `name` (the loader, the LoRA) name it in messages."""
+    node: str
+    name: str
+    strength: float = 1.0
+    schedule: Optional[Callable[[float, Optional[Sequence[float]]], float]] = None
+    uncond_factor: float = 1.0
+
+    @property
+    def scheduled(self):
+        """True when its strength can differ between model calls."""
+        return self.schedule is not None or self.uncond_factor != 1.0
+
+
+@dataclass(frozen=True, eq=False)
+class Diff:
+    """A .diff (a weight's difference) or .diff_b (a bias's) of a scheduled row, run beside its module."""
+    tensor: torch.Tensor
+    bias: bool
+
+
+@dataclass(frozen=True, eq=False)
 class Adapter:
     module: object        # the adapted torch module (its `weight` is the LoRA key's target)
-    adapter: object       # core's WeightAdapterBase: LoRA, LoHa, LoKr, OFT, BOFT, GLoRA
-    strength: float
+    adapter: object       # core's WeightAdapterBase (LoRA, LoHa, LoKr, OFT, BOFT, GLoRA), or a scheduled row's Diff
     offset: "tuple | None"  # (0, start, size): the output features it covers; None: all of them
+    row: Row
+    weight: float = 1.0   # the block multiplier on the row's strength
 
 
 @dataclass(frozen=True)
 class Applied:
-    bypass: int   # adapters run beside their weights
+    bypass: int   # adapters (and a scheduled row's differences) run beside their weights
     sliced: int   # of those, on a slice of a fused weight
     merged: int   # other patches (.diff, set, a bias difference) merged into their weights
     missed: list  # keys applied neither way
@@ -46,16 +100,20 @@ class Applied:
 
 class _Bypass:
     """One ModelPatcher's bypass adapters, in core's injection protocol (`inject(patcher)`,
-    `eject(patcher)`). The hooks are made at each inject and dropped at the eject, so patchers of
-    one model (a loader's input and its output) share adapters but never a hook's state."""
+    `eject(patcher)`), and its APPLY_MODEL wrapper (`apply_model`). The hooks are made at each inject
+    and dropped at the eject, so patchers of one model (a loader's input and its output) share
+    adapters but never a hook's state."""
 
     def __init__(self, adapters):
         self.adapters = adapters
+        self.rows = tuple(dict.fromkeys(a.row for a in adapters if a.row.scheduled))
         self.hooks = []
+        self.strengths = None  # {row: strength} of the model call running
+        self.run = None        # the last run's sample_sigmas (its strengths printed once)
 
     def inject(self, patcher):
-        hook = _hook_class()
-        self.hooks = [hook(a.module, a.adapter, a.strength, a.offset) for a in self.adapters]
+        hook, diff_hook = _hook_classes()
+        self.hooks = [(diff_hook if isinstance(a.adapter, Diff) else hook)(a, self) for a in self.adapters]
         for h in self.hooks:
             h.inject()
 
@@ -64,25 +122,107 @@ class _Bypass:
             h.eject()
         self.hooks = []
 
+    def strength(self, adapter):
+        """`adapter`'s strength in the model call running: a float, or a (batch,) tensor for an uncond factor."""
+        row = adapter.row
+        if not row.scheduled:
+            return row.strength * adapter.weight
+        if self.strengths is None:
+            raise RuntimeError(f"{row.node}: {row.name} ran outside a sampler's model call, where its strength is not "
+                               "known.")
+        return self.strengths[row] * adapter.weight
+
+    def apply_model(self, executor, x, t, c_concat=None, c_crossattn=None, control=None, transformer_options={},
+                    **kwargs):
+        """The APPLY_MODEL wrapper: each scheduled row's strength for this call, published while it runs."""
+        run = transformer_options.get("sample_sigmas")
+        run_sigmas = None if run is None else run.tolist()
+        if run is not None and run is not self.run:
+            self.run = run
+            _print_run(self.rows, run_sigmas)
+        sigma = float(t.reshape(-1)[0])
+        chunks = transformer_options.get("cond_or_uncond")
+        strengths = {row: _call_strength(row, sigma, run_sigmas, chunks, x.shape[0]) for row in self.rows}
+        previous, self.strengths = self.strengths, strengths
+        try:
+            return executor(x, t, c_concat, c_crossattn, control, transformer_options, **kwargs)
+        finally:
+            self.strengths = previous
+
+
+def _call_strength(row, sigma, run_sigmas, chunks, batch):
+    """`row`'s strength for a call at `sigma`: a float, or a (batch,) tensor when its uncond factor differs between
+    the call's chunks."""
+    strength = row.strength if row.schedule is None else float(row.schedule(sigma, run_sigmas))
+    if not math.isfinite(strength):
+        raise ValueError(f"{row.node}: {row.name}: the strength at sigma {sigma:g} is not a finite number.")
+    if row.uncond_factor == 1.0 or strength == 0.0:
+        return strength
+    if not chunks:
+        raise RuntimeError(f"{row.node}: {row.name}: uncond_factor needs the call's cond / uncond chunks, which this "
+                           "model call does not give (it is not a sampler's).")
+    factors = [row.uncond_factor if chunk == 1 else 1.0 for chunk in chunks]
+    if len(set(factors)) == 1:
+        return strength * factors[0]
+    if batch % len(chunks):
+        raise RuntimeError(f"{row.node}: {row.name}: a batch of {batch} is not {len(chunks)} equal chunks.")
+    return torch.tensor(factors).repeat_interleave(batch // len(chunks)) * strength
+
+
+def _print_run(rows, run_sigmas):
+    """One console line per scheduled row: its strength at each step's sigma (the run's last sigma is its end)."""
+    points = run_sigmas[:-1]
+    for row in rows:
+        if row.schedule is None:
+            continue
+        values = ", ".join(f"{row.schedule(s, run_sigmas):g}" for s in points)
+        logging.info("[BCNodes] %s: %s: strength at steps 1-%d (sigma %s): %s", row.node, row.name, len(points),
+                     ", ".join(f"{s:.3g}" for s in points), values)
+
+
+def _zero(strength):
+    return strength == 0.0 if isinstance(strength, float) else not bool((strength != 0).any())
+
+
+def _scaled(part, strength):
+    """`part` times a call's strength (a (batch,) tensor broadcast over the batch dimension)."""
+    if isinstance(strength, float):
+        return part * strength
+    if part.shape[0] != strength.shape[0]:
+        raise RuntimeError(f"a module output of batch {part.shape[0]} for a strength per chunk of a batch of "
+                           f"{strength.shape[0]}: uncond_factor needs batch-first module inputs.")
+    return part * strength.to(part.device, part.dtype).view(-1, *([1] * (part.ndim - 1)))
+
 
 @functools.cache
-def _hook_class():
-    """Core's bypass hook with an output slice and its device copy dropped on eject; made on first
-    use, as ComfyUI is imported here."""
+def _hook_classes():
+    """(Hook, DiffHook): core's bypass hook with an output slice, a copy of its adapter and a strength per model
+    call; and the hook of a scheduled row's difference. Made on first use, as ComfyUI is imported here."""
+    import comfy.model_management
+    import torch.nn.functional as F
     from comfy.weight_adapter.base import WeightAdapterBase
-    from comfy.weight_adapter.bypass import BypassForwardHook
+    from comfy.weight_adapter.bypass import BypassForwardHook, get_module_type_info
 
-    class SliceHook(BypassForwardHook):
-        def __init__(self, module, adapter, strength, offset):
-            super().__init__(module, adapter, multiplier=strength)
-            self.offset = offset
-            self.out_dim = 1 if adapter.is_conv else -1
-            self.stored_weights = None
+    class Hook(BypassForwardHook):
+        def __init__(self, entry, bypass):
+            self.entry, self.bypass = entry, bypass
+            # a constant row's strength is the adapter's multiplier, as in core's hook; a scheduled row runs at 1
+            strength = 1.0 if entry.row.scheduled else entry.row.strength * entry.weight
+            super().__init__(entry.module, copy.copy(entry.adapter), multiplier=strength)
+            self.offset = entry.offset
+            self.out_dim = 1 if self.adapter.is_conv else -1
 
         def _slice(self, out):
             return out.narrow(self.out_dim, self.offset[1], self.offset[2])
 
         def _bypass_forward(self, x, *args, **kwargs):
+            if self.entry.row.scheduled:
+                out = self.original_forward(x, *args, **kwargs)
+                strength = self.bypass.strength(self.entry)
+                if not _zero(strength):
+                    part = out if self.offset is None else self._slice(out)
+                    part.add_(_scaled(self.adapter.h(x, part), strength))
+                return out
             if self.offset is None:
                 return super()._bypass_forward(x, *args, **kwargs)
             out = self.original_forward(x, *args, **kwargs)
@@ -96,54 +236,135 @@ def _hook_class():
         def _sliced_forward(self, x, *args, **kwargs):
             return self._slice(self.original_forward(x, *args, **kwargs))
 
+    conv = {1: F.conv1d, 2: F.conv2d, 3: F.conv3d}
+
+    class DiffHook:
+        """A scheduled row's .diff / .diff_b beside its module: out += strength x (x . diff), or + strength x bias."""
+
+        def __init__(self, entry, bypass):
+            self.entry, self.bypass, self.module = entry, bypass, entry.module
+            self.info = get_module_type_info(entry.module)
+            self.tensor, self.original_forward = None, None
+
         def inject(self):
-            self.stored_weights = self.adapter.weights
-            super().inject()
+            dtype = getattr(self.module.weight, "dtype", None)
+            dtype = dtype if dtype in (torch.float32, torch.float16, torch.bfloat16) else None
+            self.tensor = self.entry.adapter.tensor.to(device=comfy.model_management.get_torch_device(), dtype=dtype)
+            self.original_forward = self.module.forward
+            self.original_force_forward = getattr(self.module, "comfy_force_forward", False)
+            self.module.comfy_force_forward = True
+            self.module.forward = self._forward
 
         def eject(self):
-            super().eject()
-            self.adapter.weights = self.stored_weights
+            self.module.forward = self.original_forward
+            self.module.comfy_force_forward = self.original_force_forward
+            self.tensor, self.original_forward = None, None
 
-    return SliceHook
+        def _forward(self, x, *args, **kwargs):
+            out = self.original_forward(x, *args, **kwargs)
+            strength = self.bypass.strength(self.entry)
+            if _zero(strength):
+                return out
+            info, offset = self.info, self.entry.offset
+            part = out if offset is None else out.narrow(1 if info["is_conv"] else -1, offset[1], offset[2])
+            if self.entry.adapter.bias:
+                diff = self.tensor.to(part.dtype)
+                diff = diff.view(-1, *([1] * info["conv_dim"])) if info["is_conv"] else diff
+                diff = diff.expand_as(part)
+            elif info["is_conv"]:
+                diff = conv[info["conv_dim"]](x, self.tensor.to(x.dtype), None, info["stride"], info["padding"],
+                                              info["dilation"], info["groups"])
+            else:
+                diff = F.linear(x, self.tensor.to(x.dtype))
+            part.add_(_scaled(diff, strength))
+            return out
+
+    return Hook, DiffHook
 
 
-def _module(model, weight_key):
-    """The module whose `weight` `weight_key` names, or None (another parameter, or no such module)."""
+def _parameter(model, key):
+    """(the module, "weight" or "bias") whose parameter `key` names, or (None, None): another parameter, or no such
+    module."""
     import comfy.utils
 
-    if not weight_key.endswith(".weight"):
-        return None
-    try:
-        module = comfy.utils.get_attr(model, weight_key[:-len(".weight")])
-    except AttributeError:
-        return None
-    return module if getattr(module, "weight", None) is not None else None
+    for param in ("weight", "bias"):
+        if key.endswith("." + param):
+            try:
+                module = comfy.utils.get_attr(model, key[:-len(param) - 1])
+            except AttributeError:
+                return None, None
+            return (module, param) if getattr(module, param, None) is not None else (None, None)
+    return None, None
 
 
-def add_bypass(patcher, patches, strength):
+def _beside(row, key, patch, module, param):
+    """A scheduled row's patch that is not an adapter on a weight: its Diff, or an error naming the key."""
+    linear = isinstance(module, (torch.nn.Linear, torch.nn.Conv1d, torch.nn.Conv2d, torch.nn.Conv3d))
+    if (isinstance(patch, tuple) and len(patch) == 2 and patch[0] == "diff" and module is not None
+            and (param == "bias" or linear)):
+        data = patch[1]
+        if len(data) > 1 and isinstance(data[1], dict) and data[1].get("pad_weight"):
+            raise ValueError(f"{row.node}: {row.name}: the padded difference at {key} cannot run beside its weight; "
+                             "load the LoRA with a constant strength.")
+        return Diff(data[0], param == "bias")
+    kind = patch[0] if isinstance(patch, tuple) else type(patch).__name__
+    raise ValueError(f"{row.node}: {row.name}: the {kind} patch at {key} cannot run beside its weight, so its strength "
+                     "cannot change during a run: load the LoRA with a constant strength.")
+
+
+def _check_additive(row, key, adapter):
+    """A scheduled row's adapter must add h(x) to the output: no output transform, no forward of its own."""
+    from comfy.weight_adapter.base import WeightAdapterBase
+
+    cls = type(adapter)
+    if (cls.h is WeightAdapterBase.h or cls.g is not WeightAdapterBase.g
+            or cls.bypass_forward is not WeightAdapterBase.bypass_forward):
+        raise ValueError(f"{row.node}: {row.name}: the {cls.__name__} adapter at {key} transforms the output or runs "
+                         "its own forward, so its strength cannot change during a run: load the LoRA with a constant "
+                         "strength.")
+
+
+def add_bypass(patcher, patches, row, weights=None):
     """Core's LoRA patches (`comfy.lora.load_lora`'s dict: a weight key, or (key, offset) for a
-    slice, -> its patch) on `patcher`, a clone the caller owns, at `strength`. Every adapter on a
-    module's weight runs beside it, next to the adapters earlier loaders put on this model; every
-    other patch is merged through `add_patches`, as core's bypass loader does (an adapter on another
-    parameter too: core merges it where bypass has no module to hook)."""
+    slice, -> its patch) on `patcher`, a clone the caller owns, as `row`; `weights` gives a weight
+    key's block multiplier (1 for a key it lacks). Every adapter on a module's weight runs beside it,
+    next to the adapters earlier loaders put on this model. A constant row merges every other patch
+    through `add_patches` at its strength times the key's multiplier, as core's bypass loader does
+    (an adapter on another parameter too: core merges it where bypass has no module to hook); a
+    scheduled row runs its differences beside their modules and refuses any other patch."""
+    from comfy.patcher_extension import WrappersMP
     from comfy.weight_adapter import WeightAdapterBase
 
+    weights = weights or {}
     held = patcher.get_injections(INJECTION)
     adapters = list(held[0].adapters) if held else []
-    regular = {}
-    sliced = 0
+    regular = {}  # block multiplier -> {key: patch}
+    added = sliced = 0
     for key, patch in patches.items():
         weight_key, offset = key if isinstance(key, tuple) else (key, None)
-        module = _module(patcher.model, weight_key) if isinstance(patch, WeightAdapterBase) else None
-        if module is None:
-            regular[key] = patch
+        weight = weights.get(weight_key, 1.0)
+        module, param = _parameter(patcher.model, weight_key)
+        if isinstance(patch, WeightAdapterBase) and param == "weight":
+            if row.scheduled:
+                _check_additive(row, weight_key, patch)
+            adapters.append(Adapter(module, patch, offset, row, weight))
+        elif row.scheduled:
+            adapters.append(Adapter(module, _beside(row, weight_key, patch, module, param), offset, row, weight))
+        else:
+            regular.setdefault(weight, {})[key] = patch
             continue
-        adapters.append(Adapter(module, patch, strength, offset))
+        added += 1
         sliced += offset is not None
     # add_patches ejects and re-injects an injected patcher: it runs while the clone still holds its
     # input's injection object, whose hooks are the ones in the modules
-    merged = set(patcher.add_patches(regular, strength)) if regular else set()
-    bypass = len(patches) - len(regular)
-    if bypass:
-        patcher.set_injections(INJECTION, [_Bypass(adapters)])
-    return Applied(bypass, sliced, len(merged), [k for k in regular if k not in merged])
+    merged = set()
+    for weight, group in regular.items():
+        merged.update(patcher.add_patches(group, row.strength * weight))
+    if added:
+        bypass = _Bypass(adapters)
+        patcher.set_injections(INJECTION, [bypass])
+        patcher.remove_wrappers_with_key(WrappersMP.APPLY_MODEL, WRAPPER)
+        if bypass.rows:
+            patcher.add_wrapper_with_key(WrappersMP.APPLY_MODEL, WRAPPER, bypass.apply_model)
+    keys = [k for group in regular.values() for k in group]
+    return Applied(added, sliced, len(merged), [k for k in keys if k not in merged])

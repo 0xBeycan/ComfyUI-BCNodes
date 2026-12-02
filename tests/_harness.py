@@ -174,7 +174,7 @@ def load_package():
                          "postfx", "caption_audit", "social_media_export", "image_quality_gate", "save_image", "save_image_with_caption",
                          "skin_texture", "frequency_merge", "preflight", "qwen_image_shift", "detailer", "vae_loader", "latent_upscale",
                          "dype", "dual_sampler", "dual_sampling_shift", "krea2_shift", "krea2_stages", "krea2_edit", "krea2_control", "krea2_sampler",
-                         "vae_degrid", "krea2_identity_edit", "pose")})
+                         "vae_degrid", "krea2_identity_edit", "pose", "scheduled_lora")})
 
 
 def bind_package(name):

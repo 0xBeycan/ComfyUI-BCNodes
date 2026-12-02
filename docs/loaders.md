@@ -52,6 +52,28 @@ Cost: each adapted layer runs two extra small matmuls per model call (the LoRA's
 
 Do not chain it with ComfyUI's *Load LoRA (Bypass)* on one model: ComfyUI ejects the two in the order it injected them, which leaves a layer both touch with a stale forward (an error on the next run).
 
+## `BC_ScheduledLoraLoader` — Scheduled Lora Loader
+
+`model` (`MODEL`) + `lora_name` (a file in `models/loras`) + `strength_early`, `strength_mid`, `strength_late` (default 1.0 each, -10 to 10) + `uncond_factor` (default 1.0, -2 to 2) + `sigma_early_end` (default 0.85) + `sigma_late_start` (default 0.35) + `blend` (default 0.05, 0 to 0.2) + `block_weights` (default empty) → `MODEL`. Ported from ComfyUI-ZQX's Scheduled LoRA (Bypass).
+
+The LoRA's strength follows the sampler's noise level: `strength_early` while sigma is at or above `sigma_early_end` (the first steps: layout, pose), `strength_late` at or below `sigma_late_start` (the last steps: texture, detail), `strength_mid` between. `sigma_early_end` must be above `sigma_late_start`. With `blend` above 0 each boundary gets a linear ramp `blend` wide, centred on it (the mean of the two phases at the boundary), narrowed so the two ramps never overlap or leave [0, 1]; 0 gives hard switches. The phases are set in sigma, not in a share of the steps: an img2img pass that starts at sigma 0.55 never runs a phase set above it. For a flow model (Qwen-Image, Z-Image, Krea 2, Wan) sigma is the flow time, 1 at pure noise and 0 at the image.
+
+It runs on [Quantized Lora Loader](#bc_quantizedloraloader--quantized-lora-loader)'s engine: the LoRA modules beside their layers, the layers' weights never changed, the strength set again for every model call. So the strength changes inside one sampler run, with no re-patching and no second model load, and a quantized weight keeps its values. The key fix and the errors are every loader's (a file not in `models/loras`, a LoRA the model takes no key of). A scheduled LoRA's `.diff` on a Linear or conv weight and its bias differences run beside their layers too; a patch that cannot (a norm's `.diff`, a `set` patch) stops the node with an error naming the key, and so does a LoRA module type that is not purely additive (one with an output transform or a forward of its own): load such a LoRA with a constant strength. In a model call where the strength is 0 the LoRA does no work.
+
+A constant strength (the three equal, `block_weights` empty, `uncond_factor` 1) is merged into the weights as [Lora Loader (Key Fix)](#bc_loraloaderkeyfix--lora-loader-key-fix) does (no metadata attached). All three at 0 return the model untouched and read no file. Equal strengths with an `uncond_factor` or block weights run beside the weights at that strength.
+
+`uncond_factor` multiplies the strength on the uncond half of a CFG call only (a first-order, weight-space form of LoRAtorio's CFG re-centring, arXiv 2508.11624, sec. 2.2). It does nothing at cfg 1, where ComfyUI runs no uncond pass.
+
+`block_weights` gives the LoRA a multiplier per block, e.g. `0-19:1, 20-59:0.3, other:1, refiner:1`: a numbered block range, or a group (`other`: every layer outside the numbered blocks; `refiner`: Z-Image's noise / context / siglip refiners). A later entry overrides an earlier one; a layer not named gets 1. Numbered blocks are known for Qwen-Image (`transformer_blocks.N`), Z-Image (`layers.N`), Krea 2 and Wan (`blocks.N`); numbered entries on a model with none of these are an error.
+
+The console shows the schedule twice. At load: `my_lora.safetensors: early 1 (sigma >= 0.85), mid 0.6, late 0.3 (sigma <= 0.35), blend 0.05`. At the first model call of each sampler run, the strength at each step with the step's sigma: `my_lora.safetensors: strength at steps 1-8 (sigma 1, 0.948, 0.885, ...): 1, 1, 0.8, ...`, which shows where the boundaries fall in that schedule.
+
+Cost: [Quantized Lora Loader](#bc_quantizedloraloader--quantized-lora-loader)'s (two small extra matmuls per adapted layer and model call, the LoRA's weights on the GPU while the model is loaded), plus one matmul for each `.diff` on a weight.
+
+## `BC_ScheduledLoraStack` — Scheduled Lora Stack
+
+`model` (`MODEL`) + four slots (`lora_N`, default `None`; `strength_early_N`, `strength_mid_N`, `strength_late_N`, default 1.0; `uncond_factor_N`, default 1.0) + `sigma_early_end`, `sigma_late_start`, `blend` and `block_weights`, shared by the slots → `MODEL`. Each slot's LoRA as [Scheduled Lora Loader](#bc_scheduledloraloader--scheduled-lora-loader) applies it, all on one copy of the model, in slot order. A slot set to `None` or with its three strengths at 0 is skipped; with none used the model comes out untouched.
+
 ## `BC_VAELoader` — VAE Loader
 
 `model` + `vae_name` (a file in `models/vae`) → `VAE`. The file is loaded through ComfyUI's own VAE class, as *Load VAE* loads it, and `model` decides what the model's special VAEs get on top. The output goes to ComfyUI's own *VAE Decode*, *VAE Decode (Tiled)* and *VAE Encode*.

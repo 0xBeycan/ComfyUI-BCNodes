@@ -786,6 +786,7 @@ async def main():
     await cond_pipe()
     await lora_key_fix()
     await quantized_lora()
+    await scheduled_lora()
     await vae_loader()
     await latent_upscale()
     pack_models_managed()
@@ -1154,6 +1155,7 @@ def quantized_lora_checks():
     import comfy.lora
     import comfy.lora_convert
     import comfy.model_management
+    import comfy.patcher_extension
     import comfy.sd
     import comfy.utils
     import folder_paths
@@ -1231,13 +1233,16 @@ def quantized_lora_checks():
           "exactly (twice); no weight changed",
           cycles == [True, True] and torch.equal(qkv.weight, weights[0]) and torch.equal(out.weight, weights[1]), f"{cycles}")
 
-    held = one.get_injections("bc_bypass_lora")[0].adapters
-    stored = [a.adapter.weights for a in held]
+    bypass = one.get_injections("bc_bypass_lora")[0]
+    stored = [a.adapter.weights for a in bypass.adapters]
     one.inject_model()
-    moved = [a.adapter.weights for a in held]
+    copies = [h.adapter for h in bypass.hooks]
     one.eject_model()
-    check("QuantizedLoraLoader: an adapter's device copy is made on inject and dropped on eject",
-          all(m is not s for m, s in zip(moved, stored)) and all(a.adapter.weights is s for a, s in zip(held, stored)))
+    check("QuantizedLoraLoader: each hook runs its own copy of its adapter, made on inject and dropped on eject; the "
+          "shared adapters never change; a constant row needs no APPLY_MODEL wrapper",
+          len(copies) == 4 and all(c is not a.adapter for c, a in zip(copies, bypass.adapters)) and bypass.hooks == []
+          and all(a.adapter.weights is s for a, s in zip(bypass.adapters, stored))
+          and not one.get_wrappers(comfy.patcher_extension.WrappersMP.APPLY_MODEL, "bc_bypass_lora"))
 
     (two,), _ = logged(lambda: loader.load(one, "zimage_q.safetensors", 0.5))
     check("QuantizedLoraLoader: chained, both LoRAs on the q slice and the first's k / v / out; the first loader's model "
@@ -1266,7 +1271,8 @@ def quantized_lora_checks():
                                                                                safe_load=True))
             renamed = fix_keys(lora, key_map).renamed
             last = last.clone()
-            lib.add_bypass(last, comfy.lora.load_lora({renamed.get(k, k): v for k, v in lora.items()}, key_map), strength)
+            lib.add_bypass(last, comfy.lora.load_lora({renamed.get(k, k): v for k, v in lora.items()}, key_map),
+                           lib.Row("chain", name, strength))
         return last
 
     chain = chained()
@@ -1274,7 +1280,7 @@ def quantized_lora_checks():
     # compared once both were injected: core's hook sets fields on an adapter at its first inject
     held, chain_held = rows.get_injections("bc_bypass_lora")[0].adapters, chain.get_injections("bc_bypass_lora")[0].adapters
     adapters = len(held) == len(chain_held) == 5 and all(
-        a.module is b.module and (a.strength, a.offset) == (b.strength, b.offset) and same(a.adapter, b.adapter)
+        a.module is b.module and (a.row.strength, a.offset) == (b.row.strength, b.offset) and same(a.adapter, b.adapter)
         for a, b in zip(held, chain_held))
     check("QuantizedPowerLoraLoader: the rows on one clone give the clone-per-row chain's adapters (module, strength, slice, "
           "weights, in row order), its merged patches and its outputs, bit for bit",
@@ -1314,11 +1320,205 @@ def quantized_lora_checks():
 
     a, b = torch.randn(dim, generator=generator), torch.randn(dim, generator=generator)
     shifted = patcher.clone()
-    lib.add_bypass(shifted, {("diffusion_model.layers.0.attention.qkv.weight", (0, dim, dim)): Shift(a, b)}, 1.0)
+    lib.add_bypass(shifted, {("diffusion_model.layers.0.attention.qkv.weight", (0, dim, dim)): Shift(a, b)},
+                   lib.Row("test", "shift"))
     expected = base_qkv.clone()
     expected[..., dim:2 * dim] = F.linear(x + a, qkv.weight[dim:2 * dim]) + b
     check("QuantizedLoraLoader: an adapter with its own forward (GLoRA-like) on the k slice changes that slice only",
           torch.allclose(injected(shifted, qkv), expected, atol=1e-5) and base_back())
+
+
+async def scheduled_lora():
+    """Scheduled Lora Loader and Scheduled Lora Stack on the bypass engine (libs/bypass_lora.py), on a tiny real Z-Image
+    with diffusers-named LoRAs (to_q / to_k / to_v on slices of the fused attention.qkv, to_out.0 with a .diff on its
+    Linear, so a scheduled row runs a difference beside its module too).
+
+    The engine, a model call at a time (its APPLY_MODEL wrapper publishing the strengths): a scheduled row at the
+    call's strength gives what the LoRA merged at that strength gives (each slice and the difference); at strength 0
+    the base outputs exactly; an uncond factor scales the uncond chunk of the batch only; run outside a model call, an
+    error; a scheduled row with a patch that cannot run beside its weight (a norm's .diff) or an adapter with its own
+    forward is refused, naming the key.
+
+    Through ComfyUI's executor: Scheduled Lora Loader at early 0.7 / mid 0 / late 0 with the boundary between steps 2
+    and 3 of a 4-step euler run gives, in one KSampler, what two KSamplerAdvanced runs give (steps 0-2 with the LoRA
+    merged at 0.7 by Lora Loader (Key Fix), steps 2-4 without it); the run prints the LoRA's strength at each step. A
+    constant strength is the merged LoRA exactly (Lora Loader (Key Fix)). The stack with one slot gives the loader's
+    latent exactly; with every slot None or at 0 it is the model connected."""
+    import comfy.model_management
+    import torch
+
+    real_device = comfy.model_management.get_torch_device
+    comfy.model_management.get_torch_device = lambda: torch.device("cpu")
+    try:
+        await scheduled_lora_checks()
+    finally:
+        comfy.model_management.get_torch_device = real_device
+        drop_test_nodes()
+
+
+async def scheduled_lora_checks():
+    """scheduled_lora's checks, on the CPU."""
+    import importlib
+
+    import comfy.lora
+    import comfy.lora_convert
+    import comfy.patcher_extension
+    import comfy.samplers
+    import comfy.utils
+    import folder_paths
+    import torch
+    import torch.nn.functional as F
+    from safetensors.torch import save_file
+
+    root = tempfile.mkdtemp(prefix="bcnodes_slora_")
+    os.makedirs(os.path.join(root, "loras"))
+    folder_paths.add_model_folder_path("loras", os.path.join(root, "loras"))
+    patcher = tiny_zimage()
+    attention = patcher.model.diffusion_model.layers[0].attention
+    qkv, out = attention.qkv, attention.out
+    dim = out.weight.shape[0]
+    prefix = "diffusion_model.layers.0.attention"
+    generator = torch.Generator().manual_seed(4)
+    lora = {}
+    for name in ("to_q", "to_k", "to_v", "to_out.0"):
+        lora[f"{prefix}.{name}.lora_A.weight"] = torch.randn(4, dim, generator=generator) * 0.1
+        lora[f"{prefix}.{name}.lora_B.weight"] = torch.randn(dim, 4, generator=generator) * 0.1
+    lora[f"{prefix}.out.diff"] = torch.randn(dim, dim, generator=generator) * 0.01
+    save_file(lora, os.path.join(root, "loras", "zimage_sched.safetensors"))
+    norm = {**lora, "diffusion_model.layers.0.attention_norm1.diff": torch.randn(dim, generator=generator) * 0.1}
+
+    pkg = nodes.NODE_CLASS_MAPPINGS["BC_ScheduledLoraLoader"].__module__.rsplit(".", 2)[0]
+    lib, fix_keys = importlib.import_module(pkg + ".libs.bypass_lora"), importlib.import_module(pkg + ".libs.lora_keys").fix_keys
+    key_map = comfy.lora.model_lora_keys_unet(patcher.model, {})
+
+    def patches_of(tensors):
+        converted = comfy.lora_convert.convert_lora(dict(tensors))
+        renamed = fix_keys(converted, key_map).renamed
+        return comfy.lora.load_lora({renamed.get(k, k): v for k, v in converted.items()}, key_map)
+
+    x = torch.randn(2, 5, dim, generator=generator)
+    base_qkv, base_out = qkv(x), out(x)
+    def at(strength):
+        """qkv and out on x with the LoRA merged at `strength`: core's calculate_weight in float32 (patch_model merges
+        in lora_compute_dtype, half precision on the CPU)."""
+        m = patcher.clone()
+        m.add_patches(patches_of(lora), strength)
+        weights = {key: comfy.lora.calculate_weight(m.patches[key], comfy.utils.get_attr(patcher.model, key).detach().clone(),
+                                                     key, intermediate_dtype=torch.float32) for key in m.patches}
+        return (F.linear(x, weights[f"{prefix}.qkv.weight"], qkv.bias),
+                F.linear(x, weights[f"{prefix}.out.weight"], out.bias))
+
+    def called(model, sigma, chunks=(0,)):
+        """qkv and out on x inside one model call at `sigma` (the APPLY_MODEL wrapper publishing the strengths)."""
+        wrapper = model.get_wrappers(comfy.patcher_extension.WrappersMP.APPLY_MODEL, "bc_bypass_lora")[0]
+        model.inject_model()
+        try:
+            return wrapper(lambda *a, **k: (qkv(x), out(x)), x, torch.tensor([sigma] * x.shape[0]),
+                           transformer_options={"cond_or_uncond": list(chunks)})
+        finally:
+            model.eject_model()
+
+    scheduled = patcher.clone()
+    row = lib.Row("Test", "sched", 0.0, schedule=lambda sigma, run: 0.7 if sigma >= 0.5 else 0.0)
+    lib.add_bypass(scheduled, patches_of(lora), row)
+    q7, o7 = at(0.7)
+    (q_on, o_on), (q_off, o_off) = called(scheduled, 0.8), called(scheduled, 0.2)
+    check("ScheduledLora engine: a scheduled row at the call's strength gives the LoRA merged at it (q / k / v slices and "
+          "the .diff beside its Linear); at 0 the base outputs exactly",
+          torch.allclose(q_on, q7, atol=1e-5) and torch.allclose(o_on, o7, atol=1e-5) and torch.equal(q_off, base_qkv)
+          and torch.equal(o_off, base_out), f"{(q_on - q7).abs().max()} {(o_on - o7).abs().max()}")
+    halved = patcher.clone()
+    lib.add_bypass(halved, patches_of(lora), lib.Row("Test", "uncond", 0.7, uncond_factor=0.5))
+    (q_mix, _), (q35, _) = called(halved, 0.5, chunks=(0, 1)), at(0.35)
+    check("ScheduledLora engine: an uncond factor scales the uncond chunk only",
+          torch.allclose(q_mix[0], q7[0], atol=1e-5) and torch.allclose(q_mix[1], q35[1], atol=1e-5))
+    scheduled.inject_model()
+    try:
+        outside = qkv(x)
+        outside = "ran"
+    except RuntimeError as e:
+        outside = str(e)
+    finally:
+        scheduled.eject_model()
+    check("ScheduledLora engine: a scheduled row run outside a model call is an error",
+          outside == "Test: sched ran outside a sampler's model call, where its strength is not known.", outside)
+    refused = []
+    for patches in (patches_of(norm),):
+        try:
+            lib.add_bypass(patcher.clone(), patches, row)
+        except ValueError as e:
+            refused.append(str(e))
+    check("ScheduledLora engine: a norm's .diff cannot run beside its weight: refused, naming the key",
+          refused == ["Test: sched: the diff patch at diffusion_model.layers.0.attention_norm1.weight cannot run beside "
+                      "its weight, so its strength cannot change during a run: load the LoRA with a constant strength."],
+          f"{refused}")
+
+    # through ComfyUI's executor
+    sampling = patcher.get_model_object("model_sampling")
+    sigmas = comfy.samplers.calculate_sigmas(sampling, "simple", 4).tolist()
+    boundary = (sigmas[1] + sigmas[2]) / 2
+    caption = torch.randn(1, 8, 32, generator=torch.Generator().manual_seed(1))
+    kept = {}
+    base = dype_test_nodes(patcher, caption, StandInVAE(frames=False), kept)
+    latent = {"4": N("EmptySD3LatentImage", width=64, height=64, batch_size=1)}
+
+    def sampler(model, tag):
+        return {"5": N("KSampler", model=model, seed=3, steps=4, cfg=1.0, sampler_name="euler", scheduler="simple",
+                       positive=["2", 0], negative=["2", 0], latent_image=["4", 0], denoise=1.0),
+                "k": N("BCTest_DKeep", tag=tag, latent=["5", 0])}
+
+    def loader(early, mid, late, block_weights=""):
+        return N("BC_ScheduledLoraLoader", model=["1", 0], lora_name="zimage_sched.safetensors", strength_early=early,
+                 strength_mid=mid, strength_late=late, uncond_factor=1.0, sigma_early_end=boundary, sigma_late_start=0.0,
+                 blend=0.0, block_weights=block_weights)
+
+    def advanced(model, latent_in, start, end, noise, leftover):
+        return N("KSamplerAdvanced", model=model, add_noise="enable" if noise else "disable", noise_seed=3, steps=4,
+                 cfg=1.0, sampler_name="euler", scheduler="simple", positive=["2", 0], negative=["2", 0],
+                 latent_image=latent_in, start_at_step=start, end_at_step=end,
+                 return_with_leftover_noise="enable" if leftover else "disable")
+
+    lines, root_logger = Lines(), logging.getLogger()
+    level = root_logger.level
+    root_logger.addHandler(lines)
+    root_logger.setLevel(logging.INFO)
+    try:
+        await run({**base, **latent, "s": loader(0.7, 0.0, 0.0), **sampler(["s", 0], "scheduled")}, "slora-scheduled")
+        printed = [line for line in lines.lines if "strength at steps" in line]
+        await run({**base, **latent, "m": N("BC_LoraLoaderKeyFix", model=["1", 0], lora_name="zimage_sched.safetensors",
+                                            strength=0.7),
+                   "a": advanced(["m", 0], ["4", 0], 0, 2, True, True), "b": advanced(["1", 0], ["a", 0], 2, 10000, False, False),
+                   "k": N("BCTest_DKeep", tag="split", latent=["b", 0])}, "slora-split")
+        await run({**base, **latent, "s": loader(0.7, 0.7, 0.7, "other:1"), **sampler(["s", 0], "constant")}, "slora-constant")
+        await run({**base, **latent, "m": N("BC_LoraLoaderKeyFix", model=["1", 0], lora_name="zimage_sched.safetensors",
+                                            strength=0.7), **sampler(["m", 0], "merged")}, "slora-merged")
+        slots = {}
+        for i in range(1, 5):
+            slots.update({f"lora_{i}": "zimage_sched.safetensors" if i == 1 else "None", f"strength_early_{i}": 0.7,
+                          f"strength_mid_{i}": 0.0, f"strength_late_{i}": 0.0, f"uncond_factor_{i}": 1.0})
+        await run({**base, **latent, "s": N("BC_ScheduledLoraStack", model=["1", 0], sigma_early_end=boundary,
+                                            sigma_late_start=0.0, blend=0.0, block_weights="", **slots),
+                   **sampler(["s", 0], "stack")}, "slora-stack")
+    finally:
+        root_logger.removeHandler(lines)
+        root_logger.setLevel(level)
+    want = ", ".join(f"{s:.3g}" for s in sigmas[:-1])
+    check("ScheduledLoraLoader: one run prints the LoRA's strength at each step with its sigma",
+          printed[:1] == [f"[BCNodes] Scheduled Lora Loader: zimage_sched.safetensors: strength at steps 1-4 (sigma {want}): "
+                          "0.7, 0.7, 0, 0"], f"{printed}")
+    gap = (kept["scheduled"] - kept["split"]).abs().max()
+    check("ScheduledLoraLoader: early 0.7 / mid 0 / late 0 in one KSampler gives two KSamplerAdvanced runs (steps 0-2 with "
+          "the LoRA merged at 0.7, steps 2-4 without it)", torch.allclose(kept["scheduled"], kept["split"], atol=1e-4), f"{gap}")
+    gap = (kept["constant"] - kept["merged"]).abs().max()
+    check("ScheduledLoraLoader: a constant strength beside the weights gives the LoRA merged by Lora Loader (Key Fix)",
+          torch.allclose(kept["constant"], kept["merged"], atol=1e-4), f"{gap}")
+    check("ScheduledLoraStack: one slot gives the loader's latent exactly", torch.equal(kept["stack"], kept["scheduled"]))
+    stack = nodes.NODE_CLASS_MAPPINGS["BC_ScheduledLoraStack"]()
+    empty = {**slots, "lora_1": "None"}
+    zero = {**slots, "strength_early_1": 0.0}
+    check("ScheduledLoraStack: every slot None or at 0 gives the model connected",
+          stack.load(patcher, boundary, 0.0, 0.0, "", **empty) == (patcher,)
+          and stack.load(patcher, boundary, 0.0, 0.0, "", **zero) == (patcher,))
 
 
 async def vae_loader():

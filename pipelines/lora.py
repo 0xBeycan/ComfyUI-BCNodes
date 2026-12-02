@@ -8,7 +8,9 @@ keys core's loader sees. Two ways in, each adding onto a clone the node made, in
   model (Krea 2 Sampler's sampling model and its model output);
 - `add_bypass_lora`: every adapter on a module's weight runs beside the weight instead
   (libs/bypass_lora.py), so a quantized weight is never requantized with the LoRA in it; Quantized
-  Lora Loader and each row of Quantized Power Lora Loader.
+  Lora Loader and each row of Quantized Power Lora Loader. With a schedule, an uncond factor or block
+  weights (Scheduled Lora Loader) its strength can change between model calls and per block
+  (libs/lora_schedule.py).
 
 A LoRA none of whose keys the model takes (a LoRA for another model) stops the node with an error
 (`_checked`): applied, it would change nothing. A LoRA some of whose keys the model does not take
@@ -96,12 +98,17 @@ def put_patches(model, patches, strength):
             logging.warning("NOT LOADED {}".format(key))
 
 
-def add_bypass_lora(model, path, strength, node, lora_name, *, log_clean, with_metadata):
+def add_bypass_lora(model, path, strength, node, lora_name, *, log_clean, with_metadata, schedule=None,
+                    uncond_factor=1.0, block_weights=""):
     """The LoRA file at `path` added at `strength` onto `model`, a ModelPatcher clone the node made,
     in place: every adapter on a module's weight beside the weight, a slice of a fused weight
     included, on top of the bypass adapters already on the model (earlier rows, earlier loaders);
     every other patch merged as core merges it (libs/bypass_lora.add_bypass). `log_clean` and
-    `with_metadata` as in `add_lora`.
+    `with_metadata` as in `add_lora`. `schedule` (sigma, the run's sigmas -> strength) and
+    `uncond_factor` make it a scheduled row (libs/bypass_lora.Row: its differences beside their
+    modules too, any other patch an error); `block_weights` (libs/lora_schedule's spec) multiplies
+    each key's strength by its block's weight, and a spec naming blocks when no key of the LoRA is in
+    a numbered block is an error.
 
     After the key fix's line, one more: how many adapters run beside their weights (how many of them
     on a slice) and how many patches are merged; a warning naming the first five keys applied
@@ -110,11 +117,12 @@ def add_bypass_lora(model, path, strength, node, lora_name, *, log_clean, with_m
     the plain LoRA."""
     import comfy.lora
 
-    from ..libs.bypass_lora import add_bypass
+    from ..libs.bypass_lora import Row, add_bypass
 
     lora, metadata, key_map = _fixed_lora(model, path, node, lora_name, log_clean)
     patches = _checked(comfy.lora.load_lora(lora, key_map), lora, node, lora_name)
-    applied = add_bypass(model, patches, strength)
+    weights = _block_weights(patches, block_weights, node, lora_name)
+    applied = add_bypass(model, patches, Row(node, lora_name, strength, schedule, uncond_factor), weights)
     if with_metadata and metadata:
         model.set_attachments("lora_metadata", metadata)
     line = (f"[BCNodes] {node}: {lora_name}: {applied.bypass} adapters beside their weights "
@@ -127,3 +135,18 @@ def add_bypass_lora(model, path, strength, node, lora_name, *, log_clean, with_m
     if dora:
         logging.warning("[BCNodes] %s: %s: %d modules carry a DoRA magnitude (.dora_scale), which bypass mode leaves out: "
                         "they get the plain LoRA", node, lora_name, dora)
+
+
+def _block_weights(patches, spec, node, lora_name):
+    """{weight key: block multiplier} of `patches` under a block-weight spec ({} for an empty one)."""
+    from ..libs.lora_schedule import block_of_key, block_weight, parse_block_weights
+
+    blocks, groups = parse_block_weights(spec, node)
+    if not blocks and not groups:
+        return {}
+    keys = [key[0] if isinstance(key, tuple) else key for key in patches]
+    if blocks and all(block_of_key(key)[0] is None for key in keys):
+        raise ValueError(f"{node}: block_weights names blocks, but no key of {lora_name} is in a numbered block of a "
+                         "layout it knows (Qwen-Image transformer_blocks.N, Z-Image layers.N, Krea 2 / Wan blocks.N): "
+                         "use the groups (other, refiner) or clear block_weights.")
+    return {key: block_weight(key, blocks, groups) for key in keys}

@@ -245,13 +245,15 @@ class Patcher:
 
 @pytest.fixture
 def bypass(bcnodes, monkeypatch):
-    """A stand-in for libs/bypass_lora.add_bypass recording (patcher, patches, strength); `bypass.applied`
+    """A stand-in for libs/bypass_lora.add_bypass recording (patcher, patches, the row's strength); `bypass.applied`
     is what it returns."""
     lib = bcnodes["libs.bypass_lora"]
     rec = types.SimpleNamespace(calls=[], applied=lib.Applied(3, 2, 1, []))
 
-    def add_bypass(patcher, patches, strength):
-        rec.calls.append((patcher, patches, strength))
+    def add_bypass(patcher, patches, row, weights=None):
+        # a loader's row: constant, named by the node and the LoRA; no block weights
+        assert not row.scheduled and row.node.endswith("Lora Loader") and weights == {}
+        rec.calls.append((patcher, patches, row.strength))
         return rec.applied
 
     monkeypatch.setattr(lib, "add_bypass", add_bypass)

@@ -35,7 +35,7 @@ nodes/common.py               AnyType, FlexibleOptionalInputType, slot_index, co
                               register_link_stamp, stamps_last, heavy_wanted, linked_heavy, wants, drop_unwanted,
                               drop_unlinked_heavy),
                               edited_fields (a config node's edited and linked fields: LM Config, DyPE Config)
-nodes/<domain>.py             one per domain (48); social_specs.json is the user-editable platform table
+nodes/<domain>.py             one per domain (49); social_specs.json is the user-editable platform table
 nodes/lm.py                   Qwen LM, LM Config, LM Loader (family, model, precision, LoRA, keep -> a BC_LM value, an
                               LMSpec; loads nothing);
                               model_inputs and MODEL_DEFAULTS, the model / precision / lora / lora_strength widgets
@@ -97,7 +97,9 @@ pipelines/krea2_control.py    Krea 2 Control Image Encode: each image on its own
 pipelines/lora.py             a LoRA file through core's conversion and libs/lora_keys' renames, then add_lora (the model
                               half of core's load_lora_for_models, merged: Lora Loader (Key Fix), each Power Lora Loader
                               row) or add_bypass_lora (libs/bypass_lora: Quantized Lora Loader, each Quantized Power Lora
-                              Loader row), in place on the one clone the node makes for all its rows; add_lora's two
+                              Loader row, a Scheduled Lora Loader / Stack LoRA with its schedule, uncond factor and
+                              block weights), in place on the one clone the node makes for all its rows; a LoRA the
+                              model takes no key of an error; add_lora's two
                               steps, lora_patches (the file read once) and put_patches, for one file on two clones of
                               one model (Krea 2 Sampler)
 pipelines/lm.py               the LM flow: one LM node run (family, catalog, model file found or downloaded, LoRA,
@@ -246,7 +248,14 @@ libs/lm_lora.py               LM LoRA files (PEFT, core's names) -> the tensors 
 libs/bypass_lora.py           LoRA adapters beside their weights (bypass mode, for quantized models) over core's bypass
                               hook: a fused weight's slices (Z-Image's q / k / v on attention.qkv), any number of
                               adapters per module, one injection per model that chains loaders (ejected in reverse),
-                              the adapters' device copies dropped on eject
+                              each hook's device copy of its adapter dropped on eject; rows: constant (core's hook,
+                              other patches merged) or scheduled (additive adapters scaled by the call's strength,
+                              .diff / bias differences beside their module, any other patch an error), the strengths
+                              published per model call by the injection's APPLY_MODEL wrapper (sigma, the run's
+                              sample_sigmas, cond_or_uncond), the run's strengths printed at its first call
+libs/lora_schedule.py         Scheduled Lora Loader's three-phase sigma curve (early / mid / late, centred ramps;
+                              ported from ComfyUI-ZQX) and its block-weight spec (numbered blocks per model layout,
+                              the refiner / other groups)
 libs/sage_attention.py        Patch Sage Attention: SageAttention kernels as core's optimized_attention_override (the
                               kernel table from the official code, resolve + one test call, checked once per session
                               with the error the node stops with, core's layouts, the calls that run the original
