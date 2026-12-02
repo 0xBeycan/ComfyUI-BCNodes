@@ -17,16 +17,19 @@ const ROW_TYPE = "BC_LORA_ROW";
 const STEP = 0.05;
 const NONE = "None";
 
+// The LoRA files (core's LoraLoader lists them): read on first use and again on ComfyUI's node-definition
+// refresh (R / Refresh). A failed read is not kept, so the next use asks again.
 let loraList = null;
 async function getLoraList() {
 	if (loraList) return loraList;
 	try {
 		const res = await api.fetchApi("/object_info/LoraLoader");
-		const info = await res.json();
-		loraList = info?.LoraLoader?.input?.required?.lora_name?.[0] ?? [];
+		const list = (await res.json())?.LoraLoader?.input?.required?.lora_name?.[0];
+		if (!Array.isArray(list)) throw new Error(`no LoRA list in the answer (HTTP ${res.status})`);
+		loraList = list;
 	} catch (e) {
 		console.warn("[BCNodes] Power Lora Loader: could not list LoRAs", e);
-		loraList = [];
+		return [];
 	}
 	return loraList;
 }
@@ -306,5 +309,13 @@ app.registerExtension({
 			});
 			return r;
 		};
+	},
+
+	// A node-definition refresh (R / Refresh) calls refreshComboInNodes(defs) with the new definitions: the list
+	// is LoraLoader's lora_name there, or read again when the definitions do not carry it.
+	refreshComboInNodes(defs) {
+		const list = defs?.LoraLoader?.input?.required?.lora_name?.[0];
+		loraList = Array.isArray(list) ? list : null;
+		if (!loraList) getLoraList();
 	},
 });
