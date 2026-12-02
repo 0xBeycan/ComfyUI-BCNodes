@@ -9,8 +9,10 @@ latent and its strength on a clone of the loader's model; sampling the loader's 
 
 Krea 2 Control: one node per mode, the LoRA its own (models/krea2/weights.py). depth: the three nodes' work on one
 clone (the image encode at the depth defaults, the loader at `strength`, the apply at 1). pose: thedeoxen's in-context
-pose LoRA as a model LoRA (pipelines/lora.py) and the pose map as Picture 1 of Text Encode Krea 2 Ostris Edit
-(pipelines/krea2_edit.py). none: the model as it is. Every mode's conditioning comes from the Ostris Edit encode (with
+pose LoRA as a model LoRA (pipelines/lora.py) with the Ostris edit kv_cache it was trained with (models/krea2/edit.py),
+and the pose map, fitted to the latent's pixel size, as Picture 1 of Text Encode Krea 2 Ostris Edit
+(pipelines/krea2_edit.py), its reference latent at that size (core gives a reference the y / x grid of the image from
+0: a 1 megapixel map behind a larger latent lands in its top-left part). none: the model as it is. Every mode's conditioning comes from the Ostris Edit encode (with
 no image: core's plain Krea 2 encode). The mode is chosen here and each branch calls its own pipelines: like
 nodes/preflight.py, an exception to the one-pipeline-call rule (CLAUDE.md).
 """
@@ -149,15 +151,16 @@ class Krea2Control:
                                   "prompt with it; pose also gives it the pose map as Picture 1, which needs a "
                                   "checkpoint with the Qwen3-VL vision weights."}),
                 "vae": ("VAE", {"tooltip": "Krea 2's VAE. depth: encodes the depth map at the latent's size. pose: "
-                                "encodes the pose map as the reference latent. none: not used."}),
-                "latent": ("LATENT", {"tooltip": "The latent the sampler samples. depth: the depth map is encoded at "
-                                      "its size (cover, centre crop). pose and none: not used."}),
+                                "encodes the pose map at the latent's size as the reference latent. none: not used."}),
+                "latent": ("LATENT", {"tooltip": "The latent the sampler samples. depth and pose: the map is fitted "
+                                      "to its size (cover, centre crop). none: not used."}),
                 "prompt": ("STRING", {"multiline": True, "dynamicPrompts": True, "tooltip":
                            "The prompt, every mode. The CONDITIONING output is the sampler's positive."}),
                 "control_type": (list(CONTROL_TYPES), {"default": "depth", "tooltip":
                                  "depth: the depth control LoRA (Patil's, an expanded input projection) with the "
                                  "depth map beside the noisy latent at every step. pose: the in-context pose LoRA "
-                                 "(thedeoxen's) with the pose map as a reference image. none: no control (the model "
+                                 "(thedeoxen's) with the Ostris edit kv_cache and the pose map as a reference image "
+                                 "at the latent's size. none: no control (the model "
                                  "unchanged, a plain text encode, control_image ignored). The LoRA is the pack's own "
                                  "file in models/loras/krea2, downloaded when missing."}),
                 "strength": ("FLOAT", {"default": 1.0, "min": -100.0, "max": 100.0, "step": 0.01, "tooltip":
@@ -202,10 +205,19 @@ class Krea2Control:
 
             apply_depth(patched, path, name, strength, vae, control_image, latent, NODE)
             return (patched, encode_prompt(clip, prompt, None, ()))
+        import torch
+
+        from ..libs.resize import resize_image
+        from ..models.krea2.edit import put_on as put_kv_cache
         from ..pipelines.lora import add_lora
 
+        put_kv_cache(patched, True)
         add_lora(patched, path, strength, NODE, name, log_clean=True, with_metadata=False)
-        return (patched, encode_prompt(clip, prompt, vae, (control_image,)))
+        scale = vae.spacial_compression_encode()
+        height, width = latent["samples"].shape[-2] * scale, latent["samples"].shape[-1] * scale
+        pose_map = resize_image(control_image, None, width, height, "bicubic", "crop", "0, 0, 0", "center", 1,
+                                torch.device("cpu"), want_mask=False)[0]
+        return (patched, encode_prompt(clip, prompt, vae, (pose_map,), keep_size=(True,)))
 
 
 NODE_CLASS_MAPPINGS = {

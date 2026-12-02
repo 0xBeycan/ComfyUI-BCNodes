@@ -6,7 +6,10 @@ Each image goes to the Qwen3-VL text encoder downscaled (never upscaled) to 384 
 "Picture N: <|vision_start|><|image_pad|><|vision_end|>" placeholder before the prompt, in Krea 2's own template (the
 LoRAs were trained on the base text-to-image system prompt). With a VAE each image is also VAE-encoded, downscaled to
 1 megapixel with its sides snapped to 16 (the latent grid then splits into 2 x 2 patches), as a reference latent. Both
-sizes are the ai-toolkit krea2 training's. The conditioning carries the reference latents and core's reference method
+sizes are the ai-toolkit krea2 training's. An image marked in `keep_size` is a reference latent at its own size (sides
+snapped to 16): a spatial control, such as a pose map drawn at the latent's pixel size, then lines up with the latent
+being sampled (core gives every reference the y / x grid of the image tokens from 0, so a reference smaller than the
+latent covers only its top-left part). The conditioning carries the reference latents and core's reference method
 index_timestep_zero (models/krea2/edit.py REF_METHOD), so core's Krea 2 model takes them as the training did.
 """
 
@@ -24,9 +27,10 @@ def fit_size(height, width, max_pixels, snap=1):
     return max(round(height * scale / snap) * snap, snap), max(round(width * scale / snap) * snap, snap)
 
 
-def encode(clip, prompt, vae, images):
+def encode(clip, prompt, vae, images, keep_size=()):
     """The conditioning of `prompt` with `images` (IMAGE tensors, None for an empty slot): the vision placeholders and
-    images for the text encoder and, with a VAE, the reference latents and their method."""
+    images for the text encoder and, with a VAE, the reference latents and their method. `keep_size`: one flag per
+    image (missing ones False); a True image's reference latent keeps its own size."""
     import node_helpers
     from comfy.text_encoders.krea2 import KREA2_TEMPLATE
 
@@ -34,11 +38,12 @@ def encode(clip, prompt, vae, images):
     from ..models.krea2.edit import REF_METHOD
 
     images_vl, ref_latents, image_prompt = [], [], ""
-    for image in images:
+    for i, image in enumerate(images):
         if image is None:
             continue
         h, w = image.shape[1], image.shape[2]
-        sizes = [fit_size(h, w, VLM_MAX_PIXELS)] + ([fit_size(h, w, REF_LATENT_MAX_PIXELS, REF_SNAP)] if vae is not None else [])
+        ref_pixels = h * w if i < len(keep_size) and keep_size[i] else REF_LATENT_MAX_PIXELS
+        sizes = [fit_size(h, w, VLM_MAX_PIXELS)] + ([fit_size(h, w, ref_pixels, REF_SNAP)] if vae is not None else [])
         vl, *ref = fitted(image, sizes)
         images_vl.append(vl)
         if ref:

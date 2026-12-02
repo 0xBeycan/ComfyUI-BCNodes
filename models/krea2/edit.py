@@ -128,6 +128,21 @@ class RefKV:
                         **kwargs)
 
 
+def put_on(patcher, kv_cache):
+    """Krea 2 Ostris Edit Model Patch's work on `patcher`, a clone the caller made, in place: core's reference method
+    REF_METHOD as the model's default, and with `kv_cache` the RefKV and Reset wrappers (any earlier ones of this patch
+    removed). Krea 2 Ostris Edit Model Patch, Krea 2 Control and Krea 2 Sampler (pose)."""
+    from comfy.patcher_extension import WrappersMP
+
+    patcher.add_object_patch("diffusion_model.default_ref_method", REF_METHOD)
+    patcher.remove_wrappers_with_key(WrappersMP.DIFFUSION_MODEL, WRAPPER_KEY)
+    patcher.remove_wrappers_with_key(WrappersMP.OUTER_SAMPLE, WRAPPER_KEY)
+    if kv_cache:
+        cache = Cache()
+        patcher.add_wrapper_with_key(WrappersMP.DIFFUSION_MODEL, WRAPPER_KEY, RefKV(cache))
+        patcher.add_wrapper_with_key(WrappersMP.OUTER_SAMPLE, WRAPPER_KEY, Reset(cache))
+
+
 class Reset:
     """The OUTER_SAMPLE wrapper: the cache emptied when a sampler run starts and when it ends, also on error."""
 

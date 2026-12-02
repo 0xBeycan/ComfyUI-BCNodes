@@ -14,7 +14,7 @@ nodes/  ->  pipelines/  ->  models/  ->  libs/
 
 | layer | holds | never holds |
 |---|---|---|
-| `nodes/` | The ComfyUI surface: `INPUT_TYPES`, tooltips, `DESCRIPTION`, categories. Converting ComfyUI types (IMAGE/MASK tensors, LATENT dicts, hidden `PROMPT`/`EXTRA_PNGINFO`, `ui` payloads, temp/output folders) to library types and back, then one pipeline call (three deliberate exceptions, nodes that pick a flow and call each branch's pipelines: `nodes/preflight.py`, Krea 2 Control in `nodes/krea2_control.py`, one mode per branch, and Krea 2 Sampler in `nodes/krea2_sampler.py`, the shift, each enabled feature's LoRA and control, the encode, the sampler, the decode and VAE DeGrid). One file per domain. The pack's HTTP routes: the downloader's, the LM catalog, Claude Chat's, the PreFlight records, the Process Monitor's. | algorithms |
+| `nodes/` | The ComfyUI surface: `INPUT_TYPES`, tooltips, `DESCRIPTION`, categories. Converting ComfyUI types (IMAGE/MASK tensors, LATENT dicts, hidden `PROMPT`/`EXTRA_PNGINFO`, `ui` payloads, temp/output folders) to library types and back, then one pipeline call (three deliberate exceptions, nodes that pick a flow and call each branch's pipelines: `nodes/preflight.py`, Krea 2 Control in `nodes/krea2_control.py`, one mode per branch, and Krea 2 Sampler in `nodes/krea2_sampler.py`, the shift, each enabled feature's LoRA and control, the encode, the sampler (the control's steps, then the rest without it), the decode and VAE DeGrid). One file per domain. The pack's HTTP routes: the downloader's, the LM catalog, Claude Chat's, the PreFlight records, the Process Monitor's. | algorithms |
 | `pipelines/` | Flows that combine models and libs. Config and contract types (dataclasses, TypedDicts). | model architectures, ComfyUI node classes |
 | `models/` | One package per model: architecture, weights, cache, model-specific pre/post-processing, adapters over ComfyUI core models. `models/common/` holds the registry and the weight download. | pipeline logic |
 | `libs/` | Model-independent helpers. | imports of `models/`, `pipelines/` or `nodes/`; ComfyUI node classes |
@@ -82,7 +82,9 @@ pipelines/krea2_stages.py     the Krea stage samplers and the resolution selecto
                               x0 from one euler run to 0, stage_x0; the final latent), decoded only when wanted
 pipelines/krea2_edit.py       Text Encode Krea 2 Ostris Edit (derived from ostris/ComfyUI-Krea2-Ostris-Edit, MIT,
                               THIRD_PARTY_NOTICES): the ai-toolkit sizes, the images frame by frame, "Picture N" in Krea
-                              2's template, the reference latents with core's index_timestep_zero method
+                              2's template, the reference latents with core's index_timestep_zero method; keep_size, a
+                              reference latent at its own size (the pose map at the latent's size: Krea 2 Control, Krea
+                              2 Sampler)
 pipelines/krea2_identity_edit.py   Krea 2 Edit (derived from lbouaraba/comfyui-krea2edit v2.0.0, Apache-2.0,
                               THIRD_PARTY_NOTICES): the model patch's references (latents, or images fitted in pixels and
                               VAE-encoded once per latent size, before sampling with target_latent; their sizes without
@@ -183,7 +185,9 @@ models/krea2/                 Krea 2 over core's port (no registry): shift (the 
                               Model Patch's kv_cache, derived from ostris/ComfyUI-Krea2-Ostris-Edit, MIT: the reference
                               keys and values from one pass at timestep 0 through core's blocks, appended in each block
                               by an attn1 patch that applies RoPE itself; RefKV, a DIFFUSION_MODEL wrapper, cached by
-                              content and batch; Reset, an OUTER_SAMPLE wrapper emptying the cache around a run); control
+                              content and batch; Reset, an OUTER_SAMPLE wrapper emptying the cache around a run; put_on,
+                              the patch's work on a clone: Krea 2 Ostris Edit Model Patch, the pose of Krea 2 Control and
+                              Krea 2 Sampler); control
                               (control LoRAs with an expanded input projection, written from Patil/Krea-2-depth-controlnet's
                               model card and checkpoint: read against the live weights, the block LoRA as core LoRA
                               patches, first's trained image half and bias as "set" patches; Project, a DIFFUSION_MODEL
@@ -260,7 +264,9 @@ install.py                    run by ComfyUI-Manager with ComfyUI's Python: the 
 tools/install_sageattention.sh   builds SageAttention 2.2 against ComfyUI's torch where no wheel matches; never run
                               automatically
 libs/sampling.py              ksampler: one sampler run as core's common_ksampler (Detailer, Dual Sampler, the Krea stage
-                              samplers); a schedule of the caller's through core's own sigmas argument; disable_noise;
+                              samplers, Krea 2 Sampler); a schedule of the caller's through core's own sigmas argument;
+                              disable_noise; a step range (KSamplerAdvanced's start_step, last_step, force_full_denoise:
+                              Krea 2 Sampler's control handover);
                               decode (core's VAE Decode of a LATENT) and undecoded (the 0-frame IMAGE of a decode not
                               wanted): Dual Sampler, the Krea stage samplers, Krea 2 Sampler; zero_out (core's
                               ConditioningZeroOut): the Krea stage samplers, Krea 2 Sampler

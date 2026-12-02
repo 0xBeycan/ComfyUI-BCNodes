@@ -8,7 +8,8 @@ without the loader's wrapper stops.
 Krea 2 Control: depth runs the three nodes' work on one clone of the input (the depth file through the loader's
 read, the image encode at the depth defaults, the control at 1) with a plain prompt encode; pose adds the pose file
 as a model LoRA on one clone and encodes the prompt with the pose map as Picture 1 and the VAE; none returns the
-input model and a plain encode, control_image ignored. depth or pose without control_image stops before any work, and
+input model and a plain encode, control_image ignored. pose also puts the Ostris edit kv_cache on that clone and
+fits the pose map to the latent's pixel size (cover, centre crop), its reference latent kept at that size. depth or pose without control_image stops before any work, and
 no mode touches another mode's file, LoRA or encode (spies that fail when called).
 
 The patcher is a stand-in with ModelPatcher's clone semantics for wrappers, patches and model_options; comfy.utils,
@@ -135,10 +136,13 @@ DEPTH_NAME = "krea2/krea2_depth_controlnet.safetensors"
 def auto(mod, bcnodes, monkeypatch):
     """Krea 2 Control with its file lookup, the prompt encode, the control image encode and the model LoRA recorded:
     calls[name] lists each call's arguments."""
-    calls = {"lora_path": [], "prompt": [], "control": [], "add_lora": []}
+    calls = {"lora_path": [], "prompt": [], "control": [], "add_lora": [], "kv_cache": []}
     weights, edit = bcnodes["models.krea2.weights"], bcnodes["pipelines.krea2_edit"]
     monkeypatch.setattr(weights, "lora_path", lambda m: calls["lora_path"].append(m) or f"/loras/krea2/krea2_{m}.st")
-    monkeypatch.setattr(edit, "encode", lambda *a: calls["prompt"].append(a) or "conditioning")
+    monkeypatch.setattr(edit, "encode", lambda *a, **kw: calls["prompt"].append(a + ((kw,) if kw else ()))
+                        or "conditioning")
+    monkeypatch.setattr(bcnodes["models.krea2.edit"], "put_on",
+                        lambda patcher, kv_cache: calls["kv_cache"].append((patcher, kv_cache)))
     monkeypatch.setattr(bcnodes["pipelines.krea2_control"], "encode",
                         lambda *a: calls["control"].append(a) or {"samples": torch.ones(1, 16, 3, 4)})
     monkeypatch.setattr(bcnodes["pipelines.lora"], "add_lora",
@@ -183,17 +187,25 @@ def test_auto_depth(auto):
     assert model.patches == [] and model.wrappers == {} and model.model_options == {"transformer_options": {}}
 
 
+class VAE:
+    def spacial_compression_encode(self):
+        return 8
+
+
 def test_auto_pose(auto):
-    model, image = Patcher(), torch.rand(1, 8, 8, 3)
-    out, positive = auto.Krea2Control().apply(model, "clip", "vae", {"samples": None}, PROMPT, "pose", 0.8,
-                                              control_image=image)
+    model, image, vae = Patcher(), torch.rand(1, 30, 20, 3), VAE()
+    out, positive = auto.Krea2Control().apply(model, "clip", vae, {"samples": torch.zeros(1, 16, 6, 5)}, PROMPT,
+                                              "pose", 0.8, control_image=image)
     calls = auto.calls
     assert calls["lora_path"] == ["pose"] and auto.read_calls == [] and calls["control"] == []
-    assert out.parent is model and out.patches == [] and out.wrappers == {}
+    assert out.parent is model and out.patches == [] and out.wrappers == {} and calls["kv_cache"] == [(out, True)]
     assert calls["add_lora"] == [((out, "/loras/krea2/krea2_pose.st", 0.8, "Krea 2 Control",
                                    "krea2/krea2_pose_controlnet.safetensors"),
                                   {"log_clean": True, "with_metadata": False})]
-    assert positive == "conditioning" and calls["prompt"] == [("clip", PROMPT, "vae", (image,))]
+    ((clip, prompt, given_vae, (pose_map,), kw),) = calls["prompt"]
+    assert positive == "conditioning" and (clip, prompt, given_vae, kw) == ("clip", PROMPT, vae, {"keep_size": (True,)})
+    # the map fitted to the latent's 48 x 40 pixels: scaled to cover (60 x 40), then the centre rows
+    assert pose_map.shape == (1, 48, 40, 3)
 
 
 @pytest.mark.parametrize("image", [None, torch.rand(1, 8, 8, 3)])

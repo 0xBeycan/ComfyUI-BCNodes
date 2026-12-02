@@ -565,16 +565,17 @@ def test_pose_detection_draws_the_pose_images_only_when_linked(bcnodes, common, 
 @pytest.mark.parametrize("cfg", [1.0, 4.5])
 @pytest.mark.parametrize("linked", [(), ("image",), ("positive",), ("negative",), ("image", "positive", "negative")])
 def test_krea2_sampler_decodes_and_encodes_only_what_is_linked(sampler, common, linked, cfg):
-    # pose and style on: the detailer's positive (style only) is an encode of its own, run only when positive is
-    # linked, or negative below cfg 2 (the positive zeroed out); image is not decoded when not linked
+    # pose and style on, the control to the end (control_end 1: no second stage needs it): the detailer's positive
+    # (style only) is an encode of its own, run only when positive is linked, or negative below cfg 2 (the positive
+    # zeroed out); image is not decoded when not linked
     from test_node_krea2_sampler import POSITIVE, images, run
 
     control_image, style_image = images()
     cls = sampler.Krea2Sampler
-    full = run(sampler, "pose", True, cfg, control_image=control_image, style_image=style_image)[1]
+    full = run(sampler, "pose", True, cfg, control_image=control_image, style_image=style_image, control_end=1.0)[1]
     for seen in sampler.calls.values():
         seen.clear()
-    out = run(sampler, "pose", True, cfg, control_image=control_image, style_image=style_image,
+    out = run(sampler, "pose", True, cfg, control_image=control_image, style_image=style_image, control_end=1.0,
               **hidden(common, cls, linked))[1]
     calls = sampler.calls
     assert emptied(out[0], full[0]) if "image" not in linked else same(out[0], full[0])

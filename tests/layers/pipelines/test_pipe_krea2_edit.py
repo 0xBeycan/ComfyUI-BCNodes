@@ -5,7 +5,8 @@ node_helpers replaced by stand-ins:
     multiple of 16 (reference latents), never upscaled beyond the snap, Python's round as the original;
   - encode: one "Picture N" placeholder per linked image, numbered in order, before the prompt, Krea 2's template;
     the images at the text encoder's size; with a VAE the reference latents (RGB only) appended to any the
-    conditioning has and the reference method index_timestep_zero; without a VAE neither.
+    conditioning has and the reference method index_timestep_zero; without a VAE neither; an image marked in
+    keep_size a reference latent at its own size (sides snapped to 16), the others at 1 megapixel.
 """
 
 import sys
@@ -102,6 +103,15 @@ def test_encode_with_images_and_vae(pipe):
     refs = cond[1]["reference_latents"]
     assert refs[0] == "earlier" and [float(r.max()) for r in refs[1:]] == [1.0, 2.0]
     assert cond[1]["reference_latents_method"] == "index_timestep_zero"
+
+
+def test_keep_size_keeps_a_reference_at_its_own_size(pipe):
+    clip, vae = Clip(), VAE()
+    big, odd, other = torch.rand(1, 2048, 1536, 3), torch.rand(1, 1000, 1000, 3), torch.rand(1, 2048, 1536, 3)
+    pipe.encode(clip, "a pose", vae, (big, None, odd, other), keep_size=(True, False, True))
+    assert [tuple(p.shape) for p in vae.encoded] == [(1, 2048, 1536, 3), (1, 992, 992, 3), (1, 1184, 880, 3)]
+    assert torch.equal(vae.encoded[0], big)
+    assert [tuple(i.shape) for i in clip.tokenized[0][1]] == [(1, 443, 333, 3), (1, 384, 384, 3), (1, 443, 333, 3)]
 
 
 def test_encode_without_vae_or_images(pipe):

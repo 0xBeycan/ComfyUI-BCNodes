@@ -4,13 +4,15 @@ ConditioningZeroOut. comfy.sample, comfy.utils and latent_preview are imported o
 
 
 def ksampler(model, seed, steps, cfg, sampler_name, scheduler, positive, negative, latent, denoise=1.0, sigmas=None,
-             disable_noise=False):
+             disable_noise=False, start_step=None, last_step=None, force_full_denoise=False):
     """core's common_ksampler on the LATENT dict `latent`: its empty-latent channel fix, its noise (seed, the
     latent's batch_index), its noise_mask, the preview callback and progress bar -> the LATENT dict it returns
     (`latent`'s other fields kept, the downscale ratios dropped). `sigmas`: a schedule of the caller's in place of
     the one steps, scheduler and denoise give (core's KSampler.sample takes it as it is); the progress bar counts the
     steps of the schedule the sampler runs. `disable_noise`: core's all-zero noise on the CPU (KSamplerAdvanced's
-    add_noise off), the latent continued as it is."""
+    add_noise off), the latent continued as it is. `start_step`, `last_step`, `force_full_denoise`: core's, as
+    KSamplerAdvanced passes them (a run of steps [start_step, last_step) of the schedule; force_full_denoise off leaves
+    the leftover noise in the latent)."""
     import comfy.sample
     import comfy.utils
     import latent_preview
@@ -25,6 +27,7 @@ def ksampler(model, seed, steps, cfg, sampler_name, scheduler, positive, negativ
         noise = comfy.sample.prepare_noise(latent_image, seed, latent.get("batch_index", None))
     samples = comfy.sample.sample(model, noise, steps, cfg, sampler_name, scheduler, positive, negative, latent_image,
                                   denoise=denoise, noise_mask=latent.get("noise_mask", None), sigmas=sigmas,
+                                  start_step=start_step, last_step=last_step, force_full_denoise=force_full_denoise,
                                   callback=latent_preview.prepare_callback(model, steps),
                                   disable_pbar=not comfy.utils.PROGRESS_BAR_ENABLED, seed=seed)
     out = latent.copy()

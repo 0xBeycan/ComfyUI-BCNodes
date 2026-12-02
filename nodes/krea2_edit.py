@@ -76,21 +76,14 @@ class Krea2OstrisEditModelPatch:
         if model is None:
             return (model,)
         from comfy.model_base import Krea2
-        from comfy.patcher_extension import WrappersMP
 
-        from ..models.krea2.edit import REF_METHOD, WRAPPER_KEY, Cache, RefKV, Reset
+        from ..models.krea2.edit import put_on
 
         if not isinstance(model.model, Krea2):
             raise ValueError(f"Krea 2 Ostris Edit Model Patch: the model is {type(model.model).__name__}, not Krea 2. "
                              "Link a Krea 2 model (Raw or Turbo).")
         patched = model.clone()
-        patched.add_object_patch("diffusion_model.default_ref_method", REF_METHOD)
-        patched.remove_wrappers_with_key(WrappersMP.DIFFUSION_MODEL, WRAPPER_KEY)
-        patched.remove_wrappers_with_key(WrappersMP.OUTER_SAMPLE, WRAPPER_KEY)
-        if kv_cache:
-            cache = Cache()
-            patched.add_wrapper_with_key(WrappersMP.DIFFUSION_MODEL, WRAPPER_KEY, RefKV(cache))
-            patched.add_wrapper_with_key(WrappersMP.OUTER_SAMPLE, WRAPPER_KEY, Reset(cache))
+        put_on(patched, kv_cache)
         return (patched,)
 
 

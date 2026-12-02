@@ -21,7 +21,7 @@ Sampler's) comes out empty too, and the encode does not run. Connecting such an 
 | VAE DeGrid | `removed_grid` | not built |
 | Pose Detection | `pose_images` | not drawn |
 | Krea 2 Sampler | `image` | not decoded (nor DeGrid) |
-| Krea 2 Sampler | `positive`, `negative` | empty (no conditioning); with pose on, the style-only positive is not encoded unless `positive`, or `negative` below cfg 2, is connected |
+| Krea 2 Sampler | `positive`, `negative` | empty (no conditioning); with pose on to the last step (`control_end` 1), the style-only positive is not encoded unless `positive`, or `negative` below cfg 2, is connected (an earlier hand-over samples with it) |
 | VAE DeGrid | `image` | computed (the report needs the measurement), dropped |
 | Dual Sampler | `first_image` | not decoded, unless `blend_factor` is above 0: the pixel way decodes the first latent, and that image is dropped |
 | Krea Two-Stage Sampler, Krea Three-Stage Sampler | `final_image` | not decoded |

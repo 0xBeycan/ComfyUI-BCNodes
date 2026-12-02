@@ -3,11 +3,15 @@ loads, Depth Anything, Pose Detection, the depth control, the prompt encode, the
 
   - the surface: inputs in order (sockets, widgets, the prompt boxes last), defaults, outputs, heavy outputs;
   - every combination of control (none, depth, pose), style (off, on) and cfg (1, 4.5): two clones of the input, both
-    with Krea 2 Shift auto; the style LoRA read once and put on both; the pose LoRA (with the pose map at the latent's
-    pixel size) and the depth control (the depth map at that size) on the sampled clone only; exactly one encode of
-    the positive for sampling, its references the pose map then the style image (none: a plain encode, no VAE); below
-    cfg 2 the negative is the positive zeroed out (the negative prompt not encoded, one console line when it is not
-    empty), at 2 or more a plain encode of the negative prompt; a disabled feature does no work, its image ignored;
+    with Krea 2 Shift auto; the style LoRA read once and put on both; the pose LoRA with the kv_cache (the pose map of
+    the photo fitted to the latent's pixel size, a reference at its own size) and the depth control (the depth map at
+    that size) on the sampled clone only; exactly one encode of the positive for sampling, its references the pose map
+    then the style image (none: a plain encode, no VAE); below cfg 2 the negative is the positive zeroed out (the
+    negative prompt not encoded, one console line when it is not empty), at 2 or more a plain encode of the negative
+    prompt; a disabled feature does no work, its image ignored;
+  - control_end: a control runs steps [0, steps x control_end) on the sampled clone, the rest continues on the second
+    clone (no new noise, fully denoised) with the style-only conditioning; 1 (or a share rounding to every step) and
+    control none: one run on the sampled clone;
   - the outputs for a detailer: the model output carries the shift and the style LoRA only; positive is the sampled
     positive unless it holds the pose map, then an encode of its own with the style image only; negative its negative;
   - errors before any work: an enabled feature without its image, a batch of more than one image;
@@ -40,17 +44,17 @@ class VAE:
 @pytest.fixture
 def sampler(bcnodes, monkeypatch):
     """The node module with its layers recorded in `calls` (each call's arguments, in order, by name)."""
-    calls = {name: [] for name in ("put_on", "lora_path", "lora_patches", "put_patches", "add_lora", "estimate",
-                                   "apply_depth", "pose_models", "pose_detection", "encode", "ksampler", "decode",
-                                   "undecoded", "degrid")}
+    calls = {name: [] for name in ("put_on", "kv_cache", "lora_path", "lora_patches", "put_patches", "add_lora",
+                                   "estimate", "apply_depth", "pose_models", "pose_detection", "encode", "ksampler",
+                                   "decode", "undecoded", "degrid")}
     files = bcnodes["models.krea2.weights"].FILES
 
     def put_on(patcher, mode, manual):
         calls["put_on"].append((patcher, mode, manual))
         patcher.shift = (mode, manual)
 
-    def encode(clip, prompt, vae, images):
-        calls["encode"].append((clip, prompt, vae, images))
+    def encode(clip, prompt, vae, images, keep_size=()):
+        calls["encode"].append((clip, prompt, vae, images, keep_size))
         return [[torch.full((1, 3, 4), float(len(calls["encode"]))), {"prompt": prompt, "images": images}]]
 
     def put_patches(model, patches, strength):
@@ -65,13 +69,14 @@ def sampler(bcnodes, monkeypatch):
         calls["apply_depth"].append((patcher, path, name, strength, vae, depth_map, latent, node))
         patcher.control = ("depth", strength)
 
-    def pose_detection(images, detector, vitpose, size=None):
-        calls["pose_detection"].append((images, detector, vitpose, size))
-        return torch.full((1, size[1], size[0], 3), 0.5), {}, [], ""
+    def pose_detection(images, detector, vitpose):
+        calls["pose_detection"].append((images, detector, vitpose))
+        return torch.full((*images.shape[:3], 3), 0.5), {}, [], ""
 
-    def ksampler(model, seed, steps, cfg, sampler_name, scheduler, positive, negative, latent):
-        calls["ksampler"].append((model, seed, steps, cfg, sampler_name, scheduler, positive, negative, latent))
-        return {"samples": torch.ones_like(latent["samples"])}
+    def ksampler(model, seed, steps, cfg, sampler_name, scheduler, positive, negative, latent, **kw):
+        out = {"samples": latent["samples"] + 1}
+        calls["ksampler"].append((model, seed, steps, cfg, sampler_name, scheduler, positive, negative, latent, kw, out))
+        return out
 
     def decode(vae, latent):
         calls["decode"].append(latent)
@@ -88,6 +93,7 @@ def sampler(bcnodes, monkeypatch):
     shift, lora, sampling = bcnodes["models.krea2.shift"], bcnodes["pipelines.lora"], bcnodes["libs.sampling"]
     for module, name, value in (
         (shift, "put_on", put_on),
+        (bcnodes["models.krea2.edit"], "put_on", lambda patcher, kv_cache: calls["kv_cache"].append((patcher, kv_cache))),
         (bcnodes["models.krea2.weights"], "lora_path",
          lambda mode, node: calls["lora_path"].append((mode, node)) or f"/loras/{files[mode]}"),
         (lora, "lora_patches", lambda model, path, node, name, **kw: calls["lora_patches"].append(
@@ -112,11 +118,11 @@ def sampler(bcnodes, monkeypatch):
 
 
 def run(sampler, control="none", style=False, cfg=1.0, control_image=None, style_image=None, degrid=True,
-        negative=NEGATIVE, **hidden):
+        negative=NEGATIVE, control_end=0.5, **hidden):
     model = Patcher()
     out = sampler.Krea2Sampler().sample(model, "clip", VAE(), LATENT, 7, "turbo", 8, cfg, "euler", "simple", control,
-                                        0.8, style, 0.6, degrid, POSITIVE, negative, control_image=control_image,
-                                        style_image=style_image, **hidden)
+                                        0.8, control_end, style, 0.6, degrid, POSITIVE, negative,
+                                        control_image=control_image, style_image=style_image, **hidden)
     return model, out
 
 
@@ -128,8 +134,8 @@ def test_the_surface(sampler):
     spec = sampler.Krea2Sampler.INPUT_TYPES()
     req, opt = spec["required"], spec["optional"]
     assert list(req) == ["model", "clip", "vae", "latent", "seed", "preset", "steps", "cfg", "sampler_name",
-                         "scheduler", "control", "control_strength", "style", "style_strength", "degrid", "positive",
-                         "negative"]
+                         "scheduler", "control", "control_strength", "control_end", "style", "style_strength", "degrid",
+                         "positive", "negative"]
     assert [req[name][0] for name in ("model", "clip", "vae", "latent")] == ["MODEL", "CLIP", "VAE", "LATENT"]
     assert list(opt) == ["control_image", "style_image"] and {v[0] for v in opt.values()} == {"IMAGE"}
     assert req["seed"][1]["control_after_generate"] is True
@@ -138,6 +144,8 @@ def test_the_surface(sampler):
     assert (req["sampler_name"][1]["default"], req["scheduler"][1]["default"]) == ("euler", "simple")
     assert req["control"][0] == ["none", "depth", "pose"] and req["control"][1]["default"] == "none"
     assert (req["control_strength"][1]["default"], req["style_strength"][1]["default"]) == (1.0, 1.0)
+    end = req["control_end"]
+    assert end[0] == "FLOAT" and (end[1]["default"], end[1]["min"], end[1]["max"]) == (0.5, 0.05, 1.0)
     assert (req["style"][1]["default"], req["degrid"][1]["default"]) == (False, True)
     assert req["positive"][1]["multiline"] and req["negative"][1]["multiline"]
     cls = sampler.Krea2Sampler
@@ -156,7 +164,8 @@ def test_every_combination(sampler, control, style, cfg):
         sampler, control, style, cfg, control_image=control_image, style_image=style_image)
     calls = sampler.calls
     # two clones of the input, both shifted (auto); the sampled one is not the model output
-    (sampled, *_), = calls["ksampler"]
+    runs = calls["ksampler"]
+    sampled = runs[0][0]
     assert sampled.parent is model and out_model.parent is model and sampled is not out_model
     assert [(p, m, mu) for p, m, mu in calls["put_on"]] == [(sampled, "auto", 1.15), (out_model, "auto", 1.15)]
     # the LoRAs
@@ -170,10 +179,12 @@ def test_every_combination(sampler, control, style, cfg):
     assert out_model.patches == ([({"style": "patches"}, 0.6)] if style else []) and out_model.control is None
     if control == "pose":
         (pose_call,) = calls["pose_detection"]
-        assert pose_call[0] is control_image and pose_call[3] == (80, 96) and calls["pose_models"] == [True]
+        # the photo fitted to the latent's pixel size (cover, centre crop) before the detection
+        assert pose_call[0].shape == (1, 96, 80, 3) and pose_call[1:] == ("yolo", "vitpose")
+        assert calls["pose_models"] == [True] and calls["kv_cache"] == [(sampled, True)]
         assert [(c[0], c[2], c[4]) for c in calls["add_lora"]] == [(sampled, 0.8, "krea2/krea2_pose_controlnet.safetensors")]
     else:
-        assert calls["pose_detection"] == calls["pose_models"] == calls["add_lora"] == []
+        assert calls["pose_detection"] == calls["pose_models"] == calls["add_lora"] == calls["kv_cache"] == []
     if control == "depth":
         ((rgb, name, resolution, size),) = calls["estimate"]
         assert rgb is control_image and (name, resolution, size) == ("v2-small", 518, (96, 80))
@@ -193,28 +204,40 @@ def test_every_combination(sampler, control, style, cfg):
         assert refs[0].shape == (1, 96, 80, 3) and float(refs[0][0, 0, 0, 0]) == 0.5
     if style:
         assert refs[-1] is style_image
+    # the pose map a reference at its own size, the style image at 1 megapixel
+    assert sampling_encode[4] == ((True,) if control == "pose" else ()) + ((False,) if style else ())
     assert (sampling_encode[2] is None) == (not refs) and (not refs or isinstance(sampling_encode[2], VAE))
-    # the detailer's positive: its own encode only when the sampled one holds the pose map
+    # the style-only positive (stage two's, the detailer's): its own encode only when the sampled one holds the pose map
     assert len(positive_encodes) == 1 + (control == "pose")
-    _, _, _, _, _, _, positive, negative, _ = calls["ksampler"][0]
+    _, _, _, _, _, _, positive, negative, _, _, _ = runs[0]
     assert positive[0][1]["images"] is refs
     if cfg < 2:
         assert not negative[0][0].any() and negative[0][1]["images"] is refs
         assert [c for c in calls["encode"] if c[1] == NEGATIVE] == []
     else:
-        assert [c[1:] for c in calls["encode"] if c[1] == NEGATIVE] == [(NEGATIVE, None, ())]
+        assert [c[1:] for c in calls["encode"] if c[1] == NEGATIVE] == [(NEGATIVE, None, (), ())]
         assert negative[0][1]["prompt"] == NEGATIVE
     if control == "pose":
         detailer = positive_encodes[1]
         assert detailer[3] == ((style_image,) if style else ()) and (detailer[2] is None) == (not style)
-        assert out_positive[0][1]["images"] is detailer[3]
+        assert detailer[4] == () and out_positive[0][1]["images"] is detailer[3]
     else:
         assert out_positive is positive
     if cfg < 2:
         assert not out_negative[0][0].any() and out_negative[0][1]["images"] is out_positive[0][1]["images"]
     else:
         assert out_negative is negative
-    assert torch.equal(image, torch.full((1, 96, 80, 3), 0.5)) and torch.equal(latent["samples"], torch.ones(1, 16, 12, 10))
+    # a control runs the first half of the steps, the second clone the rest with the style-only conditioning
+    if control == "none":
+        assert len(runs) == 1 and runs[0][9] == {}
+    else:
+        first, second = runs
+        assert first[9] == {"last_step": 4} and first[8] is LATENT
+        assert second[0] is out_model and second[8] is first[10] and second[1:6] == first[1:6]
+        assert second[9] == {"disable_noise": True, "start_step": 4, "force_full_denoise": True}
+        assert second[6] is out_positive and second[7] is out_negative
+    assert torch.equal(image, torch.full((1, 96, 80, 3), 0.5))
+    assert torch.equal(latent["samples"], torch.full((1, 16, 12, 10), float(len(runs))))
 
 
 def test_disabled_features_ignore_their_images(sampler):
@@ -222,13 +245,39 @@ def test_disabled_features_ignore_their_images(sampler):
     run(sampler, "none", False, control_image=control_image, style_image=style_image)
     calls = sampler.calls
     assert calls["lora_path"] == calls["estimate"] == calls["pose_detection"] == calls["lora_patches"] == []
-    assert calls["encode"] == [("clip", POSITIVE, None, ())]
+    assert calls["encode"] == [("clip", POSITIVE, None, (), ())]
 
 
 def test_the_sampler_gets_the_widgets(sampler):
     model, _ = run(sampler, cfg=1.0)
-    ((_, seed, steps, cfg, sampler_name, scheduler, _, _, latent),) = sampler.calls["ksampler"]
+    ((_, seed, steps, cfg, sampler_name, scheduler, _, _, latent, _, _),) = sampler.calls["ksampler"]
     assert (seed, steps, cfg, sampler_name, scheduler, latent) == (7, 8, 1.0, "euler", "simple", LATENT)
+
+
+@pytest.mark.parametrize("control_end, control_steps", [(0.05, 1), (0.0625, 1), (0.375, 3), (0.5, 4), (0.9, 7),
+                                                        (0.95, 8), (1.0, 8)])
+@pytest.mark.parametrize("control", ["depth", "pose"])
+def test_control_end_splits_the_steps(sampler, control, control_end, control_steps):
+    control_image, _ = images()
+    model, (_, _, out_model, out_positive, _) = run(sampler, control, control_image=control_image,
+                                                    control_end=control_end)
+    runs = sampler.calls["ksampler"]
+    if control_steps == 8:  # the control to the end: one run on the sampled clone, the pose map in its conditioning
+        ((sampled, *_, positive, _, _, kw, _),) = runs
+        assert sampled is not out_model and kw == {}
+        assert len(positive[0][1]["images"]) == (control == "pose")
+    else:
+        first, second = runs
+        assert first[9] == {"last_step": control_steps} and first[0] is not out_model
+        assert second[9] == {"disable_noise": True, "start_step": control_steps, "force_full_denoise": True}
+        assert second[0] is out_model and second[6] is out_positive and second[6][1:] == []
+        assert second[6][0][1]["images"] == ()
+
+
+def test_control_end_is_not_used_without_a_control(sampler):
+    run(sampler, "none", control_end=0.25)
+    ((_, *_, kw, _),) = sampler.calls["ksampler"]
+    assert kw == {}
 
 
 def test_degrid_on_and_off(sampler):
@@ -263,8 +312,8 @@ def test_the_console_line(sampler, caplog):
     (line,) = [r.getMessage() for r in caplog.records if "preset" in r.getMessage()]
     assert line.startswith("[BCNodes] Krea 2 Sampler: preset turbo, steps 8, cfg 4.5; shift auto -> raw, mu ")
     assert ("; style at 0.6 (LoRA /loras/krea2/krea2_style_reference.safetensors), pose at 0.8 (LoRA "
-            "/loras/krea2/krea2_pose_controlnet.safetensors); references: Picture 1 pose map, Picture 2 style image; "
-            "degrid on") in line
+            "/loras/krea2/krea2_pose_controlnet.safetensors, kv_cache); control for steps 1-4 of 8; references: "
+            "Picture 1 pose map, Picture 2 style image; degrid on") in line
     caplog.clear()
     with caplog.at_level("INFO"):
         run(sampler, cfg=1.0)

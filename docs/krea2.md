@@ -101,7 +101,7 @@ For a LoRA trained with `kv_cache`, add Krea 2 Ostris Edit Model Patch with `kv_
 
 The model's other patches stay: a Krea 2 Shift, a LoRA or an attention patch before or after it.
 
-thedeoxen's in-context pose LoRAs for Krea 2 run with Text Encode Krea 2 Ostris Edit (the pose map as an image, no model patch), not with the control nodes below; [Krea 2 Control](#bc_krea2control--krea-2-control)'s `pose` mode does this in one node.
+thedeoxen's in-context pose LoRAs for Krea 2 run with Text Encode Krea 2 Ostris Edit (the pose map as an image) and this patch with `kv_cache` on, as they were trained (thedeoxen's workflow turns it on); without it the pose map leaks into the image as black blobs and coloured patches. They are not used with the control nodes below; [Krea 2 Control](#bc_krea2control--krea-2-control)'s `pose` mode does this in one node.
 
 ## Krea 2 Edit
 
@@ -183,12 +183,13 @@ For the usual cases [Krea 2 Control](#bc_krea2control--krea-2-control) does the 
 | `control_type` | `depth` | `depth`, `pose` or `none` |
 | `strength` | 1.0 (-100 to 100, step 0.01) | `depth` and `pose`: the LoRA's strength |
 | `vae` | — | `depth` (the depth map's encode), `pose` (the reference latent) |
-| `latent` | — | `depth` (the size the depth map is encoded at) |
+| `latent` | — | `depth` and `pose` (the size the map is fitted to) |
 | `control_image` | — | `depth` and `pose`; `none` ignores it, so it can stay linked |
 
 - **`depth`**: the depth control LoRA, as Krea 2 Control Image Encode (`grayscale`, `per_image_minmax`, `invert` off, at `latent`'s size) → Krea 2 Control LoRA Loader (`strength`, the official `lora_scale`) → Krea 2 Control Apply (strength 1), all on one clone of `model`. The prompt is encoded with Krea 2's own template (as CLIPTextEncode).
-- **`pose`**: the in-context pose LoRA on one clone of `model`, as a model-only LoRA at `strength` (Lora Loader (Key Fix)'s loading, without the metadata), and the prompt encoded as Text Encode Krea 2 Ostris Edit with `vae` and the pose map as `image1`: Picture 1 for the Qwen3-VL text encoder (the CLIP needs the vision weights) and a reference latent taken at timestep 0. No Krea 2 Ostris Edit Model Patch (no `kv_cache`).
+- **`pose`**: the in-context pose LoRA on one clone of `model`, as a model-only LoRA at `strength` (Lora Loader (Key Fix)'s loading, without the metadata), with Krea 2 Ostris Edit Model Patch's `kv_cache` on that clone, and the prompt encoded as Text Encode Krea 2 Ostris Edit with `vae` and the pose map as `image1`: Picture 1 for the Qwen3-VL text encoder (the CLIP needs the vision weights) and a reference latent taken at timestep 0. The pose map is first fitted to `latent`'s pixel size (cover, centre crop) and its reference latent kept at that size, not the edit encode's 1 megapixel: core gives a reference the y / x positions of the image from 0, so a smaller map would cover only the top-left part of a larger latent (a second person appears there).
 - **`none`**: `model` as it is and the plain prompt encode; nothing is loaded or encoded but the prompt.
+- Above about 1 megapixel, a control run to the last step overcooks the image (both LoRAs were trained at about 1 megapixel): sample the model output for the first half of the steps only (KSamplerAdvanced with the leftover noise, then the input model from that step without new noise), as [Krea 2 Sampler](#bc_krea2sampler--krea-2-sampler)'s `control_end` does.
 - `depth` or `pose` without `control_image` stops the node with an error that says to connect it. Only the selected mode looks up, downloads, loads or encodes anything.
 - A model that already carries a control LoRA (from Krea 2 Control LoRA Loader) stops `depth` with an error: one control LoRA per model.
 
@@ -247,6 +248,7 @@ Each image is resized to `latent`'s pixel size (the VAE's compression × the lat
 | `sampler_name`, `scheduler` | `euler`, `simple` | ComfyUI's samplers and schedulers |
 | `control` | `none` | `none`, `depth` or `pose` |
 | `control_strength` | 1.0 | -10 to 10, step 0.01: the depth or pose LoRA's strength |
+| `control_end` | 0.5 | 0.05 to 1, step 0.05: the share of the steps the control runs (below) |
 | `style` | off | the style reference LoRA and `style_image` |
 | `style_strength` | 1.0 | -10 to 10, step 0.01: the style LoRA's strength |
 | `degrid` | on | VAE DeGrid on the decoded image, at its defaults (`auto`, limit 0.02, clean images unchanged) |
@@ -259,16 +261,24 @@ Each image is resized to `latent`'s pixel size (the VAE's compression × the lat
 **Features.** Only an enabled feature does any work, and its image is ignored when it is off.
 
 - `control` `depth`: Depth Anything V2 Small makes the depth map of `control_image` at the latent's pixel size (near = white; [Depth Anything](image.md#bc_depthanythingv2--depth-anything) at resolution 518), and the depth control LoRA samples beside it at `control_strength`, as [Krea 2 Control](#bc_krea2control--krea-2-control)'s `depth`.
-- `control` `pose`: [Pose Detection](image.md#bc_posedetection--pose-detection) (ViTPose-H, its default widgets and Pose Config) draws the pose map of `control_image` at the latent's pixel size; the pose LoRA goes on at `control_strength` and the pose map is a reference image.
+- `control` `pose`: `control_image` is fitted to the latent's pixel size (cover, centre crop, as the depth map) and [Pose Detection](image.md#bc_posedetection--pose-detection) (ViTPose-H, its default widgets and Pose Config) draws its pose map at that size; the pose LoRA goes on at `control_strength` with Krea 2 Ostris Edit Model Patch's `kv_cache`, and the pose map is a reference image whose reference latent keeps the latent's size.
 - `style` on: the style reference LoRA at `style_strength`, and `style_image` a reference image.
 - The positive is encoded once, as Text Encode Krea 2 Ostris Edit with `vae`, its references in this order: the pose map, then the style image (Picture 1, Picture 2). With no reference it is a plain Krea 2 encode, identical to CLIPTextEncode.
-- The order on the model: one clone of `model`, Krea 2 Shift, the style and pose LoRAs, the depth control; then the encode, KSampler, VAE Decode and VAE DeGrid.
+- The order on the model: one clone of `model`, Krea 2 Shift, the style and pose LoRAs, the depth control; then the encode, the sampler (the control's steps, then the rest on the second clone), VAE Decode and VAE DeGrid.
 - An enabled feature without its image stops the node before any work with an error naming the input; a `control_image` or `style_image` of more than one image stops it too (one image expected).
-- One console line per run names the preset, steps and cfg, the shift's side and mu, the features with their LoRA files, and the references in order.
+- One console line per run names the preset, steps and cfg, the shift's side and mu, the features with their LoRA files, the control's steps, and the references in order.
 
-**Pose and style together are untested**: the pose and style LoRAs were each trained with one reference image as Picture 1. With both on, the pose map is Picture 1 and the style image Picture 2.
+**`control_end`.** A control (depth or pose: its LoRA and its map) runs the first `steps × control_end` steps (rounded, at least 1) on the sampled clone, as KSamplerAdvanced with the leftover noise; the rest run on the second clone (Krea 2 Shift and the style LoRA, the `model` output) with the style-only conditioning, as KSamplerAdvanced from that step without new noise. At 8 steps, 0.5 is 4 and 4. `control_end` 1 runs the control to the last step on one sampler run; with `control` `none` it is not used and the run is a single KSampler.
 
-**The outputs for a detailer** (Face Detailer, say) carry the style only, since a control does not fit a detailer's crop: `model` is a second clone of the input with Krea 2 Shift and the style LoRA (no depth, no pose LoRA); `positive` is the positive with the style reference only (no pose map), and `negative` its negative (below cfg 2 that positive zeroed out). With pose on, that positive is an encode of its own, run only when `positive` is linked, or `negative` below cfg 2. `image` is not decoded, and `positive` and `negative` come out empty, when nothing is connected to them ([Unused outputs](unused-outputs.md)).
+Why: both control LoRAs were trained at about 1 megapixel. Run to the last step at 1664 × 2496 (4 megapixels, Turbo, 8 steps), the depth LoRA turned the skin orange and over-contrasted with exaggerated freckles and pores, and the pose LoRA saturated the colours and coarsened the texture; a lower `control_strength` kept that damage and lost the pose. The composition and the pose are set in the first steps, so the control is handed over once they are: from the first half on, the image keeps the colour and texture of a run without control (measured on the skin against that run: RGB 165 / 129 / 109 without control, 152 / 122 / 103 depth to the end, 157 / 126 / 109 depth with `control_end` 0.5) and still holds the control. The images: 3 seeds, 1664 × 2496 and 832 × 1248, `control_end` 0.375, 0.5 and 1, `control_strength` 0.6, 0.8 and 1.0 (Turbo int8, 8 steps, cfg 1, euler / simple).
+
+**Pose: what was wrong before.** The pose LoRA ran without `kv_cache` and its map was a 1 megapixel reference latent. Without `kv_cache` (the LoRA was trained with it) the map leaked into the image as black blobs and coloured patches; with `kv_cache` but a 1 megapixel map behind a larger latent, the map covered only the latent's top-left part (core gives a reference the image's y / x positions from 0) and a second person appeared there. The pose map was also stretched to the latent's aspect ratio; it is now drawn on the photo fitted (cover, centre crop) as the depth map is.
+
+**Recommended:** `control_end` 0.5 and `control_strength` 1.0 for both controls, at any size up to 1664 × 2496 (1 megapixel is not needed). At 0.8 depth and pose held as well as at 1.0 (3 seeds); at 0.6 the pose was looser. With pose at 4 megapixels the person comes out a little smaller in the frame than at 1 megapixel.
+
+**Pose and style together**: the pose map is Picture 1 and the style image Picture 2, and the `kv_cache` the pose LoRA needs applies to the style image as well (the style LoRA was trained without it), in the control's steps only. In one test at 1664 × 2496 the pose held and the style came through weaker than with depth and style.
+
+**The outputs for a detailer** (Face Detailer, say) carry the style only, since a control does not fit a detailer's crop: `model` is a second clone of the input with Krea 2 Shift and the style LoRA (no depth, no pose LoRA); `positive` is the positive with the style reference only (no pose map), and `negative` its negative (below cfg 2 that positive zeroed out). With pose on, that positive is an encode of its own, run when the control hands over before the last step (`control_end` below 1: the steps after it use it), or when `positive` is linked, or `negative` below cfg 2. `image` is not decoded, and `positive` and `negative` come out empty, when nothing is connected to them ([Unused outputs](unused-outputs.md)).
 
 **The LoRA files**, the pack's own names in ComfyUI's `loras` folder: a file present there is used as it is; a missing one is downloaded there from `https://huggingface.co/beycanai/image-models/resolve/main/loras/krea2/<name>`, which mirrors the source unchanged, and every file is checked from its header for its kind (as [Krea 2 Control](#bc_krea2control--krea-2-control)'s files; the style file must be a plain LoRA, `lora_A` / `lora_B` keys only).
 
