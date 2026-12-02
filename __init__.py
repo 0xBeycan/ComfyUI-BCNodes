@@ -52,6 +52,8 @@ Nodes:
     BC_KreaDualResolutionSelector  base and final width / height of one aspect ratio by megapixels (Random modes by seed)
     BC_KreaTwoStageSampler       two models on one schedule, handed off at a sigma (Krea 2 Raw -> Turbo), resize between
     BC_KreaThreeStageSampler     stage 1 -> stage 2 (resized) -> stage 1's model finishes its schedule
+    BC_TextEncodeKrea2OstrisEdit prompt + up to 3 images -> Krea 2 edit conditioning (Qwen3-VL pictures, reference latents)
+    BC_Krea2OstrisEditModelPatch MODEL -> Krea 2 taking reference latents at timestep 0; kv_cache: one cached reference pass per run
     BC_AnythingEverywhere        feeds unconnected inputs of a type at prompt time
     BC_FastGroupsBypasser        one bypass toggle per group
     BC_CondPipePack              positive / negative / cn_positive / cn_negative -> one BC_COND_PIPE link
@@ -97,7 +99,7 @@ from .nodes import (
     image_comparer, image_quality_gate, image_scale, kandinsky, latent_upscale, lists, lm, logic, lora_key_fix, mask, math_expression, postfx,
     power_lora_loader, preflight, prompt_list, qwen_image_shift, sage_attention, save_image, save_image_with_caption, seed, seedvr2,
     select_switch, show_text, skin_texture, social_media_export, vae_loader, dual_sampler, dual_sampling_shift, krea2_shift,
-    krea2_stages,
+    krea2_stages, krea2_edit,
 )
 from .nodes.common import register_link_stamp
 from .nodes import process_monitor  # noqa: F401  (no nodes: the monitor's routes and, when on, its sampler)
@@ -106,7 +108,7 @@ NODE_CLASS_MAPPINGS = {}
 NODE_DISPLAY_NAME_MAPPINGS = {}
 for _module in (logic, mask, image_scale, lists, birefnet, depth_anything, kandinsky, downloader, math_expression, prompt_list, any_switch, select_switch, seed, show_text,
                 lm, claude, image_comparer, power_lora_loader, lora_key_fix, vae_loader, latent_upscale, sage_attention, detail_boost, qwen_image_shift,
-                krea2_shift, dual_sampling_shift, dype, dual_sampler, krea2_stages, everywhere,
+                krea2_shift, dual_sampling_shift, dype, dual_sampler, krea2_stages, krea2_edit, everywhere,
                 cond_pipe, seedvr2, postfx, caption_audit, social_media_export, image_quality_gate, save_image, save_image_with_caption, skin_texture,
                 frequency_merge, detailer, preflight):
     NODE_CLASS_MAPPINGS.update(_module.NODE_CLASS_MAPPINGS)

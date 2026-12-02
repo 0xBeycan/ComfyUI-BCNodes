@@ -4,6 +4,8 @@ Nodes for Krea 2 (Raw and Turbo) beside ComfyUI's own Krea 2 support. Krea 2's s
 
 The stage samplers and the resolution selector are derived from Auryg/Krea-2-Two-Stage-Sampler (MIT; the notice is in `THIRD_PARTY_NOTICES`). Their inputs keep the original's names and defaults. The original's Krea 2 Model Sampling node is not here: use Krea 2 Shift, which takes Raw's shift from each run's latent instead of fixed width and height widgets.
 
+The edit nodes (Text Encode Krea 2 Ostris Edit, Krea 2 Ostris Edit Model Patch) are derived from ostris/ComfyUI-Krea2-Ostris-Edit (MIT; the notice is in `THIRD_PARTY_NOTICES`), with the original's input names and defaults.
+
 ## `BC_KreaDualResolutionSelector` — Krea Dual Resolution Selector
 
 `aspect_ratio` + `base_megapixels` + `final_megapixels` + `multiple` + `random_seed` → `base_width`, `base_height`, `final_width`, `final_height` (`INT`), `seed` (`INT`): two sizes of one aspect ratio, for a stage sampler's empty latent (the base size) and its `final_width` / `final_height`.
@@ -63,3 +65,24 @@ The Two-Stage Sampler's inputs, with `stage3_handoff_percent` (default 83.33, 0 
 - `stage3_handoff_percent` 100 runs the Two-Stage Sampler.
 - Equal percents skip stage 2: stage 1, the resize, then stage 1's model again (both 0: stage 1's model alone on the resized latent).
 - `handoff_percent` 0 skips stage 1: stage 2 starts its schedule on the resized latent with new noise.
+
+## `BC_TextEncodeKrea2OstrisEdit` — Text Encode Krea 2 Ostris Edit
+
+`clip` (`CLIP`) + `prompt` (`STRING`, multiline) + optional `vae` (`VAE`), `image1`, `image2`, `image3` (`IMAGE`) → `CONDITIONING`: a prompt with up to three reference images, for a Krea 2 edit LoRA trained with ai-toolkit (the `krea2` architecture with `model_kwargs.edit: true`).
+
+- The text encoder is Krea 2's (CLIPLoader type `krea2`), a checkpoint with the Qwen3-VL vision weights: without them the images cannot be encoded.
+- Each linked image goes to the text encoder as `Picture N: <|vision_start|><|image_pad|><|vision_end|>` before the prompt, numbered in order over the linked slots, in Krea 2's own template (the LoRAs are trained on it). The encoder gets the image downscaled to 384 × 384 pixels in all (a smaller image as it is).
+- With `vae` linked, each image is also VAE-encoded as a reference latent: downscaled to 1 megapixel, each side rounded to a multiple of 16 (Python's rounding: a 600 px side becomes 608). An alpha channel is dropped for the VAE. The reference latents are appended to any the conditioning already has, and the conditioning sets core's reference method `index_timestep_zero`: core's Krea 2 model appends the reference tokens to the image tokens (each reference its own position index 1, 2, 3) and modulates them at timestep 0, as ai-toolkit trains them. Without `vae` the images reach the text encoder only.
+- Both sizes are ai-toolkit's `krea2` training sizes. A half-precision image is read frame by frame.
+
+For a LoRA trained with `kv_cache`, add Krea 2 Ostris Edit Model Patch with `kv_cache` on. Without `kv_cache` the model patch is not needed after this node; it is for reference latents from other nodes (ReferenceLatent), which set no method.
+
+## `BC_Krea2OstrisEditModelPatch` — Krea 2 Ostris Edit Model Patch
+
+`model` (`MODEL`) + `kv_cache` (`BOOLEAN`, default off) → `MODEL`: a clone of a Krea 2 model that takes reference latents by `index_timestep_zero`, also those without a method (core's own Krea 2 drops a reference latent that carries no method: ReferenceLatent alone does nothing). A model that is not Krea 2 stops with an error.
+
+`kv_cache`: for a LoRA trained with ai-toolkit's `kv_cache` model option, whose reference tokens attend only to each other. Their attention keys and values are then the same at every step: one pass of the references alone at timestep 0 records them in each block, and every step runs without the reference tokens, each block's attention given the cached keys and values as extra keys. The output equals the joint pass with the references masked from the other tokens. The pass runs once per sampler run and per set of references (a negative with other references gets its own); the cache is emptied when the run starts and when it ends. Leave it off for other edit LoRAs: they were trained with the references attending to the whole sequence.
+
+The model's other patches stay: a Krea 2 Shift, a LoRA or an attention patch before or after it.
+
+thedeoxen's in-context pose LoRAs for Krea 2 run with these two nodes, not with a control LoRA.
