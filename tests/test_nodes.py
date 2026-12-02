@@ -699,6 +699,21 @@ def main():
     check("FrequencyMerge detail = base -> base", lambda: torch.allclose(fm.merge(pic, pic, 3.0, 1.0)[0], pic, atol=1e-6) or _fail())
     check("FrequencyMerge on the gpu choice runs (ComfyUI's device)", lambda: fm.merge(pic, pic, 3.0, 1.0, device="gpu")[0].shape == pic.shape or _fail())
 
+    # --- VAE DeGrid ---------------------------------------------------------
+    vd = m["vae_degrid"].VAEDeGrid()
+    vd_kw = dict(enabled=True, mode="auto", limit=0.02, skip_when_clean=True)
+    flat = torch.full((2, 32, 40, 3), 0.5)
+    check("VAEDeGrid None -> ValueError", lambda: _raises(ValueError, lambda: vd.run(None, **vd_kw)))
+    check("VAEDeGrid empty batch -> an empty batch", lambda: vd.run(torch.zeros(0, 32, 40, 3), **vd_kw)[0].shape == (0, 32, 40, 3) or _fail())
+    check("VAEDeGrid clean image -> the input itself", lambda: vd.run(flat, **vd_kw)[0] is flat or _fail())
+    check("VAEDeGrid off -> the input itself, a grey removed grid",
+          lambda: (lambda o: o[0] is flat and torch.equal(o[1], torch.full((2, 32, 40, 3), 0.5)) and "off" in o[2])(
+              vd.run(flat, **dict(vd_kw, enabled=False))) or _fail())
+    check("VAEDeGrid too small -> ValueError", lambda: _raises(ValueError, lambda: vd.run(torch.rand(1, 20, 40, 3), **vd_kw)))
+    check("VAEDeGrid checkerboard -> removed, one report line per image",
+          lambda: (lambda o: float((o[0] - 0.5).abs().max()) < 1e-3 and len(o[2].splitlines()) == 3)(
+              vd.run(flat + 0.01 * (1 - 2 * ((torch.arange(32)[:, None] + torch.arange(40)[None, :]) % 2)).float()[None, :, :, None], **vd_kw)) or _fail())
+
     # --- Detailer / Face Detailer -------------------------------------------
     dt = m["detailer"]
     sampling = dict(seed=0, steps=1, cfg=1.0, sampler_name="euler", scheduler="simple", denoise=0.5)

@@ -1,10 +1,10 @@
 # Image
 
-Half-precision input (float16 or bfloat16, e.g. BCVideoNodes' Load Video or SeedVR2 PostProcess): Image Resize, Depth Anything, Kandinsky Image Upscale, Skin Texture and Frequency Merge read it a frame at a time as float32 and work in float32; float32 input works as before. A float16 frame whose values all lie within 1/16 of an 8-bit level is 8-bit data (Load Video's) and is read as those levels, exactly its float32 source; any other half frame as its exact values. Image Scale By Aspect Ratio, Image Resize, Depth Anything, Kandinsky Image Upscale and Skin Texture give their outputs in the input's dtype, Frequency Merge in its two inputs' promoted dtype ([below](#bc_frequencymerge--frequency-merge)).
+Half-precision input (float16 or bfloat16, e.g. BCVideoNodes' Load Video or SeedVR2 PostProcess): Image Resize, VAE DeGrid, Depth Anything, Kandinsky Image Upscale, Skin Texture and Frequency Merge read it a frame at a time as float32 and work in float32; float32 input works as before. A float16 frame whose values all lie within 1/16 of an 8-bit level is 8-bit data (Load Video's) and is read as those levels, exactly its float32 source; any other half frame as its exact values. Image Scale By Aspect Ratio, Image Resize, VAE DeGrid, Depth Anything, Kandinsky Image Upscale and Skin Texture give their outputs in the input's dtype, Frequency Merge in its two inputs' promoted dtype ([below](#bc_frequencymerge--frequency-merge)).
 
 The 8-bit conversions (Save Image, Save Image With Caption, Social Media Export, the lanczos resizes, Image Scale By Aspect Ratio) read a half frame the same way, then convert as for float32, so an 8-bit clip given as float16 gives exactly the uint8 of its float32 source: float16(1/255) x 255 is 0.99998, which a plain cast truncates to 0. A bfloat16 value gets 1/2 added before the truncation (its error on a level is up to 0.498).
 
-Image Scale By Aspect Ratio, Image Resize and Skin Texture leave out an image or mask output that nothing is connected to: [Unused outputs](unused-outputs.md).
+Image Scale By Aspect Ratio, Image Resize, VAE DeGrid and Skin Texture leave out an image or mask output that nothing is connected to: [Unused outputs](unused-outputs.md).
 
 ## `BC_ImageScaleByAspectRatio` — Image Scale By Aspect Ratio
 
@@ -55,6 +55,27 @@ Frames are processed one at a time into one preallocated output; nothing is spli
 - `pillarbox_blur` returns one mask per incoming mask frame, not one per image frame.
 - A `pad_color` that cannot be read, or whose value count does not match the image's channels, raises with what to fix instead of padding black; it is read only when `pad` actually pads.
 - Settings that would give a side of 0 pixels raise.
+
+## `BC_VAEDeGrid` — VAE DeGrid
+
+`image` (`IMAGE`), widgets `enabled` (default on), `mode` (`auto` / `manual`, default `auto`), `limit` (0..1 image units, default `0.02`, about 5 of 255 levels), `skip_when_clean` (default on).
+
+| Output | Type | Value |
+| --- | --- | --- |
+| `image` | `IMAGE` | the images without the grid, in the input's dtype |
+| `removed_grid` | `IMAGE` | what was subtracted, around grey: `0.5 + 0.5 × correction / limit` (grey: nothing removed; black and white: the limit), RGB |
+| `report` | `STRING` | per image: the grid strength along x, along y and as a checkerboard in 8-bit levels, and what was done |
+
+Removes the faint 2-pixel grid the Qwen-Image VAE (also Krea 2's) leaves in flat areas such as skin and sky. **Put it right after VAE Decode, before any upscaler or sharpener (SeedVR2 included):** an upscaler makes the grid larger and a sharpener makes it stronger, and neither is then a 2-pixel pattern this node can find.
+
+A pattern of 2-pixel period is three components: columns alternating (+/- along x), rows alternating (along y) and a checkerboard. Per image and channel, in float32:
+
+- **Measure.** Each component's local amplitude is the image multiplied by its +/- pattern, then low-passed (a [1, 2, 1] / 4 filter, which is exactly zero at the Nyquist frequency, so flat areas and ramps give nothing, and a Gaussian of 4 px): a narrow notch at exactly that frequency.
+- **Relative to the local content.** Real detail (pores, fabric, hair, edges, thin lines) has energy at that frequency too. A one-pixel line puts the most into the notch for the local energy of its second differences, so each pixel keeps only the share of the estimate that this bound (twice over) cannot explain: all of it on a grid over smooth skin or sky, none where the detail explains it. The grid next to a strong edge or inside strong texture stays, where it is not visible.
+- **Correct.** That share is subtracted, each pixel's change clamped to `limit` (`manual`), or to 3 × the grid's RMS where it dominates, never above `limit` (`auto`); the result is clamped to [0, 1]. Alpha passes unchanged.
+- **Skip.** With `skip_when_clean`, an image whose measured grid is below a quarter of an 8-bit level on every axis comes back unchanged, bit for bit; a batch of clean images is the input itself. `enabled` off passes every image unchanged.
+
+Near the image edges the shading is extended outwards (reflected, its slope continued), so a grid there is removed to within half a level. On synthetic images (`tests/layers/libs/test_lib_degrid.py`): a grid of 1–2 levels per component on smooth shading comes back within 0.05 levels RMS of the image without it; 2–3 px textures, noise, edges and one-pixel lines without a grid change by less than a quarter of a level. Not yet checked on real Krea 2 or Qwen-Image decodes. A 1024 × 1024 image takes about 0.3 s on a CPU (Apple M-series). Images need at least 27 px a side.
 
 ## `BC_JoinImageLists` — Join Image Lists
 

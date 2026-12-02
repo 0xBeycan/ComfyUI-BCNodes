@@ -41,7 +41,7 @@ NODE_MODULES = ["logic", "mask", "image_scale", "lists", "birefnet", "depth_anyt
                 "lm", "claude", "image_comparer", "power_lora_loader", "lora_key_fix", "sage_attention", "detail_boost", "everywhere", "cond_pipe", "seedvr2",
                 "postfx", "caption_audit", "social_media_export", "image_quality_gate", "save_image", "save_image_with_caption", "skin_texture",
                 "frequency_merge", "preflight", "qwen_image_shift", "detailer", "vae_loader", "latent_upscale", "dype", "dual_sampler",
-                "dual_sampling_shift", "krea2_shift", "krea2_stages", "krea2_edit", "krea2_control"]
+                "dual_sampling_shift", "krea2_shift", "krea2_stages", "krea2_edit", "krea2_control", "vae_degrid"]
 HEAVY = [
     "transformers", "timm", "scipy", "cv2", "PIL", "huggingface_hub",
     "safetensors", "kornia", "einops", "torchvision", "folder_paths",
@@ -148,7 +148,7 @@ def main():
 
     expected = {
         "BC_LogicBoolean", "BC_IsMaskEmpty", "BC_MaskFillHoles", "BC_MaskGrow", "BC_DrawMaskOnImage", "BC_BlockifyMask",
-        "BC_RepeatMaskBatch", "BC_ImageScaleByAspectRatio", "BC_ImageResize",
+        "BC_RepeatMaskBatch", "BC_ImageScaleByAspectRatio", "BC_ImageResize", "BC_VAEDeGrid",
         "BC_JoinImageLists", "BC_BiRefNetRemoveBackground", "BC_DepthAnythingV2", "BC_KandinskyImageUpscale", "BC_AutoModelDownloader",
         "BC_MathExpression", "BC_PromptList", "BC_AspectPromptList", "BC_AnySwitch", "BC_SelectSwitch", "BC_Seed", "BC_ShowText",
         "BC_QwenLM", "BC_LMConfig", "BC_LMLoader", "BC_Claude", "BC_ClaudeConfig",

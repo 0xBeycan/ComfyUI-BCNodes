@@ -14,7 +14,7 @@
   trailing shape, every other output equals the full run's, and where the output is a step of its
   own the step does not run (Image Resize's frames, Image Scale By Aspect Ratio's fits, BiRefNet's
   composite and mask image, SeedVR2 Resize's two resizes, Skin Texture's texture, Detailer's sampling, Dual
-  Sampler's decodes);
+  Sampler's decodes, VAE DeGrid's removed grid);
   Face Detailer computes both (its mask reads the detailed image) and drops the unlinked one at return.
 
 The full run is the same node call without a stamp. The runtime behaviour through ComfyUI's
@@ -39,6 +39,7 @@ HEAVY = {
     "BC_Detailer": ("image", "mask"),
     "BC_FaceDetailer": ("image", "mask"),
     "BC_DualSampler": ("first_image", "second_image"),
+    "BC_VAEDeGrid": ("image", "removed_grid"),
 }
 
 
@@ -409,6 +410,20 @@ def test_skin_texture_applies_the_texture_only_when_linked(bcnodes, common, monk
     out = cls().run(image, **widgets, **hidden(common, cls, linked))
     check_outputs(cls, out, full, set(cls.HEAVY_OUTPUTS) - set(linked))
     assert len(textured) == 2 * ("image" in linked)  # one frame at a time
+
+
+@pytest.mark.parametrize("enabled", [True, False])
+@pytest.mark.parametrize("linked", [(), ("image",), ("removed_grid",)])
+def test_vae_degrid_builds_the_removed_grid_only_when_linked(bcnodes, common, monkeypatch, enabled, linked):
+    cls, lib = bcnodes["vae_degrid"].VAEDeGrid, bcnodes["libs.degrid"]
+    y, x = torch.arange(32)[:, None], torch.arange(40)[None, :]
+    image = (0.5 + 0.01 * (1 - 2 * ((x + y) % 2)).float())[None, :, :, None].repeat(2, 1, 1, 3)  # a checkerboard
+    widgets = dict(enabled=enabled, mode="manual", limit=0.02, skip_when_clean=True)
+    full = cls().run(image, **widgets)
+    calls = spy(monkeypatch, lib, "degrid")
+    out = cls().run(image, **widgets, **hidden(common, cls, linked))
+    check_outputs(cls, out, full, set(cls.HEAVY_OUTPUTS) - set(linked))
+    assert [args[4] for args in calls] == ([("removed_grid" in linked)] if enabled else [])
 
 
 DETAILER_WIDGETS = dict(model=None, vae=None, positive=[], negative=[], seed=0, steps=1, cfg=1.0, sampler_name="euler",

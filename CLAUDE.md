@@ -34,7 +34,7 @@ nodes/common.py               AnyType, FlexibleOptionalInputType, slot_index, co
                               registered; Qwen LM and PreFlight Observe), the unused-heavy-outputs helper (LinkStamp,
                               register_link_stamp, stamps_last, heavy_wanted, wants, drop_unwanted, drop_unlinked_heavy),
                               edited_fields (a config node's edited and linked fields: LM Config, DyPE Config)
-nodes/<domain>.py             one per domain (44); social_specs.json is the user-editable platform table
+nodes/<domain>.py             one per domain (45); social_specs.json is the user-editable platform table
 nodes/lm.py                   Qwen LM, LM Config, LM Loader (family, model, precision, LoRA, keep -> a BC_LM value, an
                               LMSpec; loads nothing);
                               model_inputs and MODEL_DEFAULTS, the model / precision / lora / lora_strength widgets
@@ -181,6 +181,10 @@ libs/image.py                 is_half, float_frame, output_dtype (half-precision
                               pil_to_tensor_hwc, fit_image
 libs/mask.py filters.py       mask ops; the two Gaussians (reflect / replicate), kept apart on purpose
 libs/frequency.py             Frequency Merge: one image's Gaussian low-pass + another's high-pass
+libs/degrid.py                VAE DeGrid: a notch at the three Nyquist points (columns, rows, checkerboard; demodulated,
+                              [1, 2, 1] / 4, Gaussian), each pixel's share of it against the one-pixel-line bound of its
+                              local second-difference energy, clamped to the limit (auto: from the grid found); the image
+                              extended at its edges (reflected, the edge slope continued)
 libs/color.py texture.py image_metrics.py   (color.match_band: a patch's colour matched over a band, the detailer's paste)
 libs/blend.py                 Laplacian-pyramid (multiband) blend
 libs/geometry.py              integer size arithmetic; short_side_size (a ControlNet preprocessor's output size)

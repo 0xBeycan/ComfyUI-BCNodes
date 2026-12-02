@@ -17,6 +17,8 @@ the step does not run at all. Connecting such an output later runs the node agai
 | Detailer | `mask` | dropped |
 | Face Detailer | `image`, `mask` | both computed (the eyes are found on the detailed face), the unconnected one dropped |
 | Dual Sampler | `second_image` | not decoded |
+| VAE DeGrid | `removed_grid` | not built |
+| VAE DeGrid | `image` | computed (the report needs the measurement), dropped |
 | Dual Sampler | `first_image` | not decoded, unless `blend_factor` is above 0: the pixel way decodes the first latent, and that image is dropped |
 
 When a prompt is queued, the pack writes which of these outputs are connected into the node's
