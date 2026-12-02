@@ -53,12 +53,13 @@ def encode(vae, image, latent, channel_mode, normalize, invert):
     return {"samples": out}
 
 
-def apply_depth(patcher, path, name, strength, vae, depth_map, latent, node):
+def apply_depth(patcher, path, name, strength, vae, depth_map, latent, node, window=None):
     """The depth control on `patcher`, a clone the node made, in place: the control LoRA file at `path` (`name` in
     messages) at `strength`, and `depth_map` (near = white) encoded at `latent`'s size with the depth defaults
-    (grayscale, per-image min-max, not inverted) as the control latent at 1. Krea 2 Control and Krea 2 Sampler."""
+    (grayscale, per-image min-max, not inverted) as the control latent at 1; with a `window` (libs/step_window) only in
+    its steps. Krea 2 Control and Krea 2 Sampler."""
     from ..models.krea2.control import attach, set_control
 
-    attach(patcher, path, name, strength, node)
+    attach(patcher, path, name, strength, node, window)
     set_control(patcher, encode(vae, depth_map, latent, "grayscale", "per_image_minmax", False), 1.0)
 

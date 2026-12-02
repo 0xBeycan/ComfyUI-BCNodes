@@ -3036,13 +3036,22 @@ async def krea2_sampler():
     """Krea 2 Sampler inside ComfyUI, through validate_prompt + PromptExecutor, on a tiny Krea 2, a tiny Wan 2.1 VAE and
     tiny depth, pose and style LoRAs at the pack's names in a loras folder put first (nothing downloaded), a stand-in
     CLIP (each encode a seeded conditioning of its text and image count), a stand-in depth map (Depth Anything's
-    estimate) and stand-in pose models (tests/_pose_fakes.py), each the same for the node and the chain:
+    estimate) and stand-in pose models (tests/_pose_fakes.py), each the same for the node and the chain; the model and
+    core's LoRA merges in float32 (core merges a LoRA's difference in float16 on a GPU or MPS, lora_compute_dtype, and
+    the windows' rows run beside the weights unmerged, so in half precision the merge's rounding would be measured):
       - control none, style off, cfg 1: the latent and the image bit-identical to Krea 2 Shift (auto) -> CLIPTextEncode
         -> ConditioningZeroOut -> KSampler -> VAE Decode -> VAE DeGrid (defaults);
-      - depth + style, cfg 4.5, control_end 0.5 (2 of 3 steps): equal to Krea 2 Shift -> LoraLoaderModelOnly (style)
-        -> Depth Anything at the latent's size -> Krea 2 Control (depth) -> Text Encode Krea 2 Ostris Edit (the style
-        image) and CLIPTextEncode (the negative) -> KSamplerAdvanced steps 0-2 with the leftover noise ->
-        KSamplerAdvanced on the style model from step 2, no new noise -> VAE Decode -> VAE DeGrid;
+      - depth + style, cfg 4.5, control_end 0.5 (2 of 3 steps), in one run (the depth control beside the weights in
+        its window): the latent within 1e-4 of the split chain's Krea 2 Shift -> LoraLoaderModelOnly (style) -> Depth
+        Anything at the latent's size -> Krea 2 Control (depth) -> Text Encode Krea 2 Ostris Edit (the style image)
+        and CLIPTextEncode (the negative) -> KSamplerAdvanced steps 0-2 with the leftover noise -> KSamplerAdvanced on
+        the style model from step 2, no new noise (the images are not compared: the VAE decodes in the device's half
+        type);
+      - pose, cfg 1, control_end 0.67 (2 of 3 steps), in one run: the latent within 1e-4 of KSamplerAdvanced steps 0-2
+        on the pose chain (kv_cache, pose LoRA, the pose map's conditioning) then steps 2-3 on Krea 2 Shift with
+        CLIPTextEncode;
+      - style, cfg 1, style_start 0.34 (steps 2-3 of 3), in one run: the latent within 1e-4 of KSamplerAdvanced step
+        0-1 on Krea 2 Shift with CLIPTextEncode then steps 1-3 on the style LoRA with the style image's encode;
       - pose, style off, cfg 1, control_end 1: equal to Krea 2 Shift -> Krea 2 Ostris Edit Model Patch (kv_cache) ->
         pose LoRA -> Image Resize to the latent's size (crop, centre) -> Pose Detection -> Text Encode Krea 2 Ostris
         Edit (the pose map) -> ConditioningZeroOut -> KSampler -> decode -> DeGrid; its model, positive and negative
@@ -3054,6 +3063,8 @@ async def krea2_sampler():
     import zlib
 
     import comfy.ldm.wan.vae
+    import comfy.model_management
+    import comfy.sd
     import folder_paths
     import server
     import torch
@@ -3113,6 +3124,20 @@ async def krea2_sampler():
         def make(self, which):
             return ({"control": control_image, "style": style_image}[which],)
 
+    class Unet:
+        """The tiny Krea 2 in float32 (UNETLoader's default is the device's half type)."""
+        RETURN_TYPES = ("MODEL",)
+        FUNCTION = "load"
+        CATEGORY = "testing"
+
+        @classmethod
+        def INPUT_TYPES(cls):
+            return {"required": {}}
+
+        def load(self):
+            path = folder_paths.get_full_path("diffusion_models", "tiny_krea2_sampler.safetensors")
+            return (comfy.sd.load_diffusion_model(path, model_options={"dtype": torch.float32}),)
+
     class Keep:
         RETURN_TYPES = ()
         FUNCTION = "keep"
@@ -3128,7 +3153,7 @@ async def krea2_sampler():
             kept[key] = (samples["samples"] if samples is not None else image).clone()
             return {}
 
-    test_nodes = {"BCTest_KSClip": Clip, "BCTest_KSImages": Images, "BCTest_KSKeep": Keep}
+    test_nodes = {"BCTest_KSClip": Clip, "BCTest_KSImages": Images, "BCTest_KSKeep": Keep, "BCTest_KSUnet": Unet}
     nodes.NODE_CLASS_MAPPINGS.update(test_nodes)
 
     def fake_estimate(rgb, model, resolution, size=None):
@@ -3147,11 +3172,12 @@ async def krea2_sampler():
     pose_pipe._to_device = lambda *models: None
     pose_loader.load_pose_models = lambda detector=True: (FakeDetector() if detector else None, FakePose())
 
-    def node(control, style, cfg, seed=5, control_end=0.5):
+    def node(control, style, cfg, seed=5, control_end=0.5, style_start=0.0):
         return N("BC_Krea2Sampler", model=["1", 0], clip=["2", 0], vae=["4", 0], latent=["3", 0], seed=seed,
                  preset="turbo", steps=3, cfg=cfg, sampler_name="euler", scheduler="simple", control=control,
                  control_strength=0.7, control_end=control_end, style=style, style_strength=0.6, degrid=True,
-                 positive="a dancer on a roof", negative="blurry", control_image=["5", 0], style_image=["6", 0])
+                 positive="a dancer on a roof", negative="blurry", style_start=style_start, style_end=1.0,
+                 control_image=["5", 0], style_image=["6", 0])
 
     def advanced(model, positive, negative, cfg, latent, start, end, noise):
         return N("KSamplerAdvanced", model=model, add_noise="enable" if noise else "disable", noise_seed=5, steps=3,
@@ -3171,7 +3197,7 @@ async def krea2_sampler():
         prompt[str(int(first) + 3)] = N("BCTest_KSKeep", key=f"{key}_image", image=[str(int(first) + 1), 0])
 
     base = {
-        "1": N("UNETLoader", unet_name="tiny_krea2_sampler.safetensors", weight_dtype="default"),
+        "1": N("BCTest_KSUnet"),
         "2": N("BCTest_KSClip"),
         "3": N("EmptyHunyuanLatentVideo", width=128, height=96, length=1, batch_size=1),
         "4": N("VAELoader", vae_name="tiny_krea2_sampler_vae.safetensors"),
@@ -3224,21 +3250,55 @@ async def krea2_sampler():
         "33": N("BCTest_KSKeep", key="chain_detail", samples=["32", 0]),
     })
     finish(pose, "26", "25", "chain")
+    pose_window = dict(base, **{
+        "10": node("pose", False, 1.0, control_end=0.67),
+        "11": N("BCTest_KSKeep", key="node_latent", samples=["10", 1]), "12": N("BCTest_KSKeep", key="node_image", image=["10", 0]),
+        **{k: pose[k] for k in ("40", "21", "41", "22", "23", "24", "30", "31")},
+        "25": advanced(["21", 0], ["23", 0], ["24", 0], 1.0, ["3", 0], 0, 2, True),
+        "32": advanced(["7", 0], ["30", 0], ["31", 0], 1.0, ["25", 0], 2, 10000, False),
+    })
+    finish(pose_window, "26", "32", "chain")
+    style_window = dict(base, **{
+        "10": node("none", True, 1.0, style_start=0.34),
+        "11": N("BCTest_KSKeep", key="node_latent", samples=["10", 1]), "12": N("BCTest_KSKeep", key="node_image", image=["10", 0]),
+        "20": style_lora,
+        "21": N("CLIPTextEncode", clip=["2", 0], text="a dancer on a roof"),
+        "22": N("ConditioningZeroOut", conditioning=["21", 0]),
+        "23": N("BC_TextEncodeKrea2OstrisEdit", clip=["2", 0], prompt="a dancer on a roof", vae=["4", 0], image1=["6", 0]),
+        "24": N("ConditioningZeroOut", conditioning=["23", 0]),
+        "25": advanced(["7", 0], ["21", 0], ["22", 0], 1.0, ["3", 0], 0, 1, True),
+        "30": advanced(["20", 0], ["23", 0], ["24", 0], 1.0, ["25", 0], 1, 10000, False),
+    })
+    finish(style_window, "26", "30", "chain")
     alone = {key: base[key] for key in ("1", "2", "3", "4", "5", "6")}
     alone.update({"10": node("pose", True, 1.0, control_end=1.0), "11": N("BCTest_KSKeep", key="alone", image=["10", 0])})
     linked = dict(alone, **{"12": ksampler(["10", 2], ["10", 3], ["10", 4], 1.0),
                             "13": N("BCTest_KSKeep", key="linked", samples=["12", 0])})
 
-    def same_run():
-        return ("node_latent" in kept and torch.equal(kept["node_latent"], kept.get("chain_latent"))
-                and torch.equal(kept["node_image"], kept.get("chain_image")))
+    def same_run(tolerance):
+        if "node_latent" not in kept or "chain_latent" not in kept:
+            return False
+        if tolerance is None:
+            return (torch.equal(kept["node_latent"], kept["chain_latent"])
+                    and torch.equal(kept["node_image"], kept.get("chain_image")))
+        # the latent only: the VAE decodes in the device's half type (float16 on MPS), where the latents' float32
+        # rounding becomes a few half steps; the decode and DeGrid are the same code, bit-identical in the cases above
+        return torch.allclose(kept["node_latent"], kept["chain_latent"], atol=tolerance)
 
-    results = {}
+    results, gaps = {}, {}
+    device = comfy.model_management.get_torch_device()
+    lora_dtype = comfy.model_management.LORA_COMPUTE_DTYPES.get(device)
+    comfy.model_management.LORA_COMPUTE_DTYPES[device] = torch.float32
     try:
-        for label, prompt in (("plain", plain), ("depth", depth), ("pose", pose)):
+        for label, prompt, tolerance in (("plain", plain, None), ("depth", depth, 1e-4), ("pose", pose, None),
+                                         ("pose_window", pose_window, 1e-4), ("style_window", style_window, 1e-4)):
             kept.clear()
             out, _ = await run(prompt, f"krea2-sampler-{label}", {"client_id": "test"})
-            results[label] = (out is not None and same_run(), dict(kept))
+            results[label] = (out is not None and same_run(tolerance), dict(kept))
+            if "node_latent" in kept and "chain_latent" in kept:
+                # (the largest difference, the largest value) of the latents
+                gaps[label] = (float((kept["node_latent"] - kept["chain_latent"]).abs().max()),
+                               float(kept["chain_latent"].abs().max()))
         counts = {}
         for label, prompt in (("alone", alone), ("linked", linked)):
             encodes.clear()
@@ -3248,6 +3308,10 @@ async def krea2_sampler():
             out, _ = await run(stamped, f"krea2-sampler-{label}", {"client_id": "test"})
             counts[label] = (out is not None, sum(text.endswith("a dancer on a roof") for text in encodes))
     finally:
+        if lora_dtype is None:
+            comfy.model_management.LORA_COMPUTE_DTYPES.pop(device, None)
+        else:
+            comfy.model_management.LORA_COMPUTE_DTYPES[device] = lora_dtype
         for key in test_nodes:
             del nodes.NODE_CLASS_MAPPINGS[key]
         depth_pipe.estimate, pose_pipe._to_device, pose_loader.load_pose_models = saved
@@ -3256,10 +3320,16 @@ async def krea2_sampler():
     check("Krea 2 Sampler: control none, style off, cfg 1: the latent and the image bit-identical to Krea 2 Shift -> "
           "CLIPTextEncode -> ConditioningZeroOut -> KSampler -> VAE Decode -> VAE DeGrid", results["plain"][0],
           f"{sorted(results['plain'][1])}")
-    check("Krea 2 Sampler: depth + style at cfg 4.5, control_end 0.5, equal to Krea 2 Shift -> style LoRA -> Depth "
-          "Anything at the latent's size -> Krea 2 Control (depth) -> Ostris encode (style image), CLIPTextEncode "
-          "(negative) -> KSamplerAdvanced steps 0-2 (leftover noise) -> KSamplerAdvanced on the style model from step 2 "
-          "-> decode -> DeGrid", results["depth"][0], f"{sorted(results['depth'][1])}")
+    check("Krea 2 Sampler: depth + style at cfg 4.5, control_end 0.5, one run's latent within 1e-4 of Krea 2 Shift -> "
+          "style LoRA -> Depth Anything at the latent's size -> Krea 2 Control (depth) -> Ostris encode (style image), "
+          "CLIPTextEncode (negative) -> KSamplerAdvanced steps 0-2 (leftover noise) -> KSamplerAdvanced on the style "
+          "model from step 2", results["depth"][0], f"{gaps.get('depth')}")
+    check("Krea 2 Sampler: pose at cfg 1, control_end 0.67, one run's latent within 1e-4 of KSamplerAdvanced steps 0-2 "
+          "on the pose chain (kv_cache, LoRA, pose map) -> steps 2-3 on Krea 2 Shift with the plain prompt",
+          results["pose_window"][0], f"{gaps.get('pose_window')}")
+    check("Krea 2 Sampler: style from step 2 of 3 (style_start 0.34), one run's latent within 1e-4 of KSamplerAdvanced "
+          "step 0-1 on Krea 2 Shift with the plain prompt -> steps 1-3 on the style LoRA with the style image",
+          results["style_window"][0], f"{gaps.get('style_window')}")
     pose_kept = results["pose"][1]
     check("Krea 2 Sampler: pose at cfg 1, control_end 1, equal to Krea 2 Shift -> Krea 2 Ostris Edit Model Patch "
           "(kv_cache) -> pose LoRA -> Image Resize (crop) -> Pose Detection -> Ostris encode (pose map) -> "

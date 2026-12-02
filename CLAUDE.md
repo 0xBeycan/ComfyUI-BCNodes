@@ -14,7 +14,7 @@ nodes/  ->  pipelines/  ->  models/  ->  libs/
 
 | layer | holds | never holds |
 |---|---|---|
-| `nodes/` | The ComfyUI surface: `INPUT_TYPES`, tooltips, `DESCRIPTION`, categories. Converting ComfyUI types (IMAGE/MASK tensors, LATENT dicts, hidden `PROMPT`/`EXTRA_PNGINFO`, `ui` payloads, temp/output folders) to library types and back, then one pipeline call (three deliberate exceptions, nodes that pick a flow and call each branch's pipelines: `nodes/preflight.py`, Krea 2 Control in `nodes/krea2_control.py`, one mode per branch, and Krea 2 Sampler in `nodes/krea2_sampler.py`, the shift, each enabled feature's LoRA and control, the encode, the sampler (the control's steps, then the rest without it), the decode and VAE DeGrid). One file per domain. The pack's HTTP routes: the downloader's, the LM catalog, Claude Chat's, the PreFlight records, the Process Monitor's. | algorithms |
+| `nodes/` | The ComfyUI surface: `INPUT_TYPES`, tooltips, `DESCRIPTION`, categories. Converting ComfyUI types (IMAGE/MASK tensors, LATENT dicts, hidden `PROMPT`/`EXTRA_PNGINFO`, `ui` payloads, temp/output folders) to library types and back, then one pipeline call (three deliberate exceptions, nodes that pick a flow and call each branch's pipelines: `nodes/preflight.py`, Krea 2 Control in `nodes/krea2_control.py`, one mode per branch, and Krea 2 Sampler in `nodes/krea2_sampler.py`, the shift, each enabled feature's LoRA and control, the encodes, one sampler run with each feature in its step window, the decode and VAE DeGrid). One file per domain. The pack's HTTP routes: the downloader's, the LM catalog, Claude Chat's, the PreFlight records, the Process Monitor's. | algorithms |
 | `pipelines/` | Flows that combine models and libs. Config and contract types (dataclasses, TypedDicts). | model architectures, ComfyUI node classes |
 | `models/` | One package per model: architecture, weights, cache, model-specific pre/post-processing, adapters over ComfyUI core models. `models/common/` holds the registry and the weight download. | pipeline logic |
 | `libs/` | Model-independent helpers. | imports of `models/`, `pipelines/` or `nodes/`; ComfyUI node classes |
@@ -187,8 +187,9 @@ models/krea2/                 Krea 2 over core's port (no registry): shift (the 
                               Model Patch's kv_cache, derived from ostris/ComfyUI-Krea2-Ostris-Edit, MIT: the reference
                               keys and values from one pass at timestep 0 through core's blocks, appended in each block
                               by an attn1 patch that applies RoPE itself; RefKV, a DIFFUSION_MODEL wrapper, cached by
-                              content and batch, its first `keep` references left to core's own pass (Krea 2 Sampler's
-                              style image beside the pose map); Reset, an OUTER_SAMPLE wrapper emptying the cache around a run; put_on,
+                              content and batch, its first `keep` references left to core's own pass (a negative `keep`:
+                              all but the last -keep; Krea 2 Sampler's style image beside the pose map), on in a step
+                              window's steps only when given one; Reset, an OUTER_SAMPLE wrapper emptying the cache around a run; put_on,
                               the patch's work on a clone: Krea 2 Ostris Edit Model Patch, the pose of Krea 2 Control and
                               Krea 2 Sampler); control
                               (control LoRAs with an expanded input projection, written from Patil/Krea-2-depth-controlnet's
@@ -196,7 +197,9 @@ models/krea2/                 Krea 2 over core's port (no registry): shift (the 
                               patches, first's trained image half and bias as "set" patches; Project, a DIFFUSION_MODEL
                               wrapper adding the control half . control tokens through a post_input patch on the call's
                               own options; attach and set_control, the loader's and the apply's work on a clone the node
-                              made); weights (the depth, pose and style LoRA files of Krea 2 Control and Krea 2 Sampler:
+                              made; in a step window (Krea 2 Sampler's control_end) the block LoRA and first's
+                              differences from the model's own as one scheduled libs/bypass_lora row, Project on in the
+                              window only); weights (the depth, pose and style LoRA files of Krea 2 Control and Krea 2 Sampler:
                               one per kind at the pack's name in loras/krea2, downloaded from beycanai/image-models when
                               missing, each checked for its kind from its header, the asking node named); identity_edit (Krea 2 Edit Model Patch's Edit, a DIFFUSION_MODEL wrapper
                               derived from lbouaraba/comfyui-krea2edit, Apache-2.0: the references handed to core's
@@ -275,11 +278,15 @@ tools/install_sageattention.sh   builds SageAttention 2.2 against ComfyUI's torc
                               automatically
 libs/sampling.py              ksampler: one sampler run as core's common_ksampler (Detailer, Dual Sampler, the Krea stage
                               samplers, Krea 2 Sampler); a schedule of the caller's through core's own sigmas argument;
-                              disable_noise; a step range (KSamplerAdvanced's start_step, last_step, force_full_denoise:
-                              Krea 2 Sampler's control handover);
+                              disable_noise;
                               decode (core's VAE Decode of a LATENT) and undecoded (the 0-frame IMAGE of a decode not
                               wanted): Dual Sampler, the Krea stage samplers, Krea 2 Sampler; zero_out (core's
                               ConditioningZeroOut): the Krea stage samplers, Krea 2 Sampler
+libs/step_window.py           a part of one sampler run in its steps, resolved at each model call against the run's own
+                              schedule (sample_sigmas; a call belongs to the step whose midpoint-split interval holds its
+                              sigma): step_of, Window (on / off, a libs/bypass_lora schedule), call_sigmas, CondSwitch (a
+                              CALC_COND_BATCH wrapper keeping the conds tagged for the call's step); Krea 2 Sampler's
+                              control and style windows
 libs/start_sigma.py           where a refine pass starts: cut_schedule (a schedule cut at a start sigma on its own curve,
                               even in its step index), remaining_fraction, StartAt (the OUTER_SAMPLE wrapper putting the
                               cut in the run; auto steps; core's penultimate-discarding samplers), radial_profile,

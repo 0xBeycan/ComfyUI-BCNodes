@@ -1,7 +1,6 @@
 """One sampler run as core's common_ksampler makes it (libs/sampling.py): the empty-latent fix gets the latent's
 downscale ratios, the noise its seed and batch_index, the sampler the latent's noise_mask, the denoise, the seed,
-the preview callback and the progress-bar flag, a schedule of the caller's (none by default) and a step range
-(KSamplerAdvanced's start_step / last_step / force_full_denoise; none, none, off by default); disable_noise gives
+the preview callback and the progress-bar flag, and a schedule of the caller's (none by default); disable_noise gives
 core's all-zero CPU noise in the latent's dtype and asks no seeded noise; the returned LATENT
 keeps the input's other fields, drops the downscale ratios and holds the samples. zero_out is core's
 ConditioningZeroOut. comfy.sample and latent_preview are stand-ins recording their calls."""
@@ -59,19 +58,6 @@ def test_a_plain_latent(bcnodes, calls):
     assert calls["fix"] == ("model", None, None) and calls["noise"] == (0, None)
     assert calls["sample"]["noise_mask"] is None and calls["sample"]["denoise"] == 1.0 and set(out) == {"samples"}
     assert calls["sample"]["sigmas"] is None
-    s = calls["sample"]
-    assert (s["start_step"], s["last_step"], s["force_full_denoise"]) == (None, None, False)
-
-
-def test_a_step_range(bcnodes, calls):
-    bcnodes["libs.sampling"].ksampler("model", 0, 8, 1.0, "euler", "simple", "p", "n", {"samples": torch.zeros(1, 4, 2, 2)},
-                                      disable_noise=True, start_step=3, force_full_denoise=True)
-    s = calls["sample"]
-    assert (s["start_step"], s["last_step"], s["force_full_denoise"], s["steps"]) == (3, None, True, 8)
-    bcnodes["libs.sampling"].ksampler("model", 0, 8, 1.0, "euler", "simple", "p", "n", {"samples": torch.zeros(1, 4, 2, 2)},
-                                      last_step=3)
-    s = calls["sample"]
-    assert (s["start_step"], s["last_step"], s["force_full_denoise"]) == (None, 3, False)
 
 
 def test_a_schedule_of_the_callers(bcnodes, calls):

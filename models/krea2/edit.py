@@ -115,30 +115,37 @@ class Cache:
 class RefKV:
     """The DIFFUSION_MODEL wrapper: (executor, x, timesteps, context, attention_mask, ref_latents, transformer_options,
     **kwargs), as SingleStreamDiT.forward. A call with reference latents runs without the cached ones (all but the
-    first `keep`), their keys and values appended in every block; the first `keep` go to core's own pass."""
+    first `keep`; a negative `keep`: the last -keep), their keys and values appended in every block; the others go to
+    core's own pass. With a `window` (libs/step_window.Window), a call outside its steps runs as it is."""
 
-    def __init__(self, cache, keep=0):
-        self.cache, self.keep = cache, keep
+    def __init__(self, cache, keep=0, window=None):
+        self.cache, self.keep, self.window = cache, keep, window
 
     def __call__(self, executor, x, timesteps, context, attention_mask=None, ref_latents=None, transformer_options={},
                  **kwargs):
-        cached = list(ref_latents or ())[self.keep:]
+        refs = list(ref_latents or ())
+        keep = self.keep if self.keep >= 0 else max(0, len(refs) + self.keep)
+        cached = refs[keep:]
+        if cached and self.window is not None:
+            from ...libs.step_window import call_sigmas
+
+            cached = cached if self.window.on(*call_sigmas(transformer_options)) else []
         if not cached:
             return executor(x, timesteps, context, attention_mask, ref_latents, transformer_options, **kwargs)
         key = fingerprint(cached, x.shape[0] * (x.shape[2] if x.ndim == 5 else 1))
         kv = self.cache.kv.get(key)
         if kv is None:
             kv = self.cache.kv[key] = precompute(executor.class_obj, x, timesteps, cached, transformer_options,
-                                                 self.keep + 1)
-        joint = list(ref_latents[:self.keep]) or None
+                                                 keep + 1)
+        joint = refs[:keep] or None
         return executor(x, timesteps, context, attention_mask, joint, _with_patch(transformer_options, Append(kv)),
                         **kwargs)
 
 
-def put_on(patcher, kv_cache, keep=0):
+def put_on(patcher, kv_cache, keep=0, window=None):
     """Krea 2 Ostris Edit Model Patch's work on `patcher`, a clone the caller made, in place: core's reference method
-    REF_METHOD as the model's default, and with `kv_cache` the RefKV (its `keep`) and Reset wrappers (any earlier ones
-    of this patch removed). Krea 2 Ostris Edit Model Patch, Krea 2 Control and Krea 2 Sampler (pose)."""
+    REF_METHOD as the model's default, and with `kv_cache` the RefKV (its `keep` and `window`) and Reset wrappers (any
+    earlier ones of this patch removed). Krea 2 Ostris Edit Model Patch, Krea 2 Control and Krea 2 Sampler (pose)."""
     from comfy.patcher_extension import WrappersMP
 
     patcher.add_object_patch("diffusion_model.default_ref_method", REF_METHOD)
@@ -146,7 +153,7 @@ def put_on(patcher, kv_cache, keep=0):
     patcher.remove_wrappers_with_key(WrappersMP.OUTER_SAMPLE, WRAPPER_KEY)
     if kv_cache:
         cache = Cache()
-        patcher.add_wrapper_with_key(WrappersMP.DIFFUSION_MODEL, WRAPPER_KEY, RefKV(cache, keep))
+        patcher.add_wrapper_with_key(WrappersMP.DIFFUSION_MODEL, WRAPPER_KEY, RefKV(cache, keep, window))
         patcher.add_wrapper_with_key(WrappersMP.OUTER_SAMPLE, WRAPPER_KEY, Reset(cache))
 
 

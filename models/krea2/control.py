@@ -18,6 +18,12 @@ output inside each model call, through a post_input patch on that call's own opt
 after the call). The control tokens are the control latent (process_latent_in, as the official encode's normalisation)
 patchified by core's own process_img, so they line up with the noisy tokens; reference tokens after them (an edit's)
 get no control.
+
+In a step window (Krea 2 Sampler's control_end), the control runs beside the weights on libs/bypass_lora's engine
+instead, one scheduled row on at 1 inside the window and at 0 outside: the block LoRA with each key's multiplier the
+loader's strength, and first's trained image half and bias as their differences from the model's own (W_t - W_o,
+b_t - b_o) beside first, so first is the trained one inside the window and the model's own outside it; Project adds
+the control half inside the window only.
 """
 
 from dataclasses import dataclass
@@ -110,10 +116,12 @@ def read(state_dict, model, name, node):
     return ControlLoRA(blocks, weight[:, :image].contiguous(), bias.contiguous(), weight[:, image:].contiguous())
 
 
-def attach(patcher, path, name, strength, node):
+def attach(patcher, path, name, strength, node, window=None):
     """The control LoRA file at `path` (`name` in messages) on `patcher`, a clone the node made, in place: the block
     LoRA at `strength` (none at 0), the trained first's image half and bias as core "set" patches, the Project wrapper.
-    A model that already has a control LoRA stops with an error prefixed with the `node` name."""
+    With a `window` (libs/step_window.Window) all of it only in the window's steps: the block LoRA and first's
+    differences as one scheduled bypass row. A model that already has a control LoRA stops with an error prefixed with
+    the `node` name."""
     import comfy.utils
     from comfy.patcher_extension import WrappersMP
 
@@ -121,11 +129,29 @@ def attach(patcher, path, name, strength, node):
     if present is not None:
         raise ValueError(f"{node}: the model already has the control LoRA {present.name}; one control LoRA per model.")
     lora = read(comfy.utils.load_torch_file(path, safe_load=True), patcher.model, name, node)
-    if strength != 0:
-        patcher.add_patches(lora.blocks, strength)
-    patcher.add_patches({PREFIX + "first.weight": ("set", (lora.first_weight,)),
-                         PREFIX + "first.bias": ("set", (lora.first_bias,))}, 1.0)
-    patcher.add_wrapper_with_key(WrappersMP.DIFFUSION_MODEL, WRAPPER_KEY, Project(lora.control_weight, name))
+    if window is None:
+        if strength != 0:
+            patcher.add_patches(lora.blocks, strength)
+        patcher.add_patches({PREFIX + "first.weight": ("set", (lora.first_weight,)),
+                             PREFIX + "first.bias": ("set", (lora.first_bias,))}, 1.0)
+    else:
+        from ...libs.bypass_lora import Row, add_bypass
+
+        first = {PREFIX + "first." + part: ("diff", (trained.float() - _own(patcher.model, "first." + part),))
+                 for part, trained in (("weight", lora.first_weight), ("bias", lora.first_bias))}
+        blocks = lora.blocks if strength != 0 else {}
+        add_bypass(patcher, {**blocks, **first}, Row(node, name, 1.0, window.strength(1.0)),
+                   {(key[0] if isinstance(key, tuple) else key): strength for key in blocks})
+    patcher.add_wrapper_with_key(WrappersMP.DIFFUSION_MODEL, WRAPPER_KEY, Project(lora.control_weight, name, window))
+
+
+def _own(model, key):
+    """The model's own diffusion_model.`key` in float32 on the CPU, dequantized when it is a quantized tensor."""
+    import comfy.utils
+
+    tensor = comfy.utils.get_attr(model, PREFIX + key).data
+    tensor = tensor.dequantize() if hasattr(tensor, "dequantize") else tensor
+    return tensor.float().cpu()
 
 
 def set_control(patcher, control_latent, strength):
@@ -167,14 +193,21 @@ def control_tokens(dit, x, latent):
 class Project:
     """The DIFFUSION_MODEL wrapper: (executor, x, timesteps, context, attention_mask, ref_latents, transformer_options,
     **kwargs), as SingleStreamDiT.forward. Adds strength x control half . control tokens to first's output for the
-    noisy tokens through a post_input patch, the first of the call's own; a call without a control latent stops."""
+    noisy tokens through a post_input patch, the first of the call's own; a call without a control latent stops. With
+    a `window` (libs/step_window.Window), a call outside its steps runs as it is."""
 
-    def __init__(self, control_weight, name):
+    def __init__(self, control_weight, name, window=None):
         self.control_weight = control_weight
         self.name = name
+        self.window = window
 
     def __call__(self, executor, x, timesteps, context, attention_mask=None, ref_latents=None, transformer_options={},
                  **kwargs):
+        if self.window is not None:
+            from ...libs.step_window import call_sigmas
+
+            if not self.window.on(*call_sigmas(transformer_options)):
+                return executor(x, timesteps, context, attention_mask, ref_latents, transformer_options, **kwargs)
         control = transformer_options.get(CONTROL_KEY)
         if control is None:
             raise ValueError(f"Krea 2 Control LoRA {self.name}: no control latent. Add Krea 2 Control Apply after the "
