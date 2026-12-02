@@ -1408,12 +1408,14 @@ async def scheduled_lora_checks():
         return (F.linear(x, weights[f"{prefix}.qkv.weight"], qkv.bias),
                 F.linear(x, weights[f"{prefix}.out.weight"], out.bias))
 
-    def called(model, sigma, chunks=(0,)):
-        """qkv and out on x inside one model call at `sigma` (the APPLY_MODEL wrapper publishing the strengths)."""
+    def called(model, sigma, chunks=(0,), inputs=None):
+        """qkv and out on `inputs` (default x) inside one model call at `sigma` on x (the APPLY_MODEL wrapper
+        publishing the strengths)."""
         wrapper = model.get_wrappers(comfy.patcher_extension.WrappersMP.APPLY_MODEL, "bc_bypass_lora")[0]
+        inputs = x if inputs is None else inputs
         model.inject_model()
         try:
-            return wrapper(lambda *a, **k: (qkv(x), out(x)), x, torch.tensor([sigma] * x.shape[0]),
+            return wrapper(lambda *a, **k: (qkv(inputs), out(inputs)), x, torch.tensor([sigma] * x.shape[0]),
                            transformer_options={"cond_or_uncond": list(chunks)})
         finally:
             model.eject_model()
@@ -1432,6 +1434,18 @@ async def scheduled_lora_checks():
     (q_mix, _), (q35, _) = called(halved, 0.5, chunks=(0, 1)), at(0.35)
     check("ScheduledLora engine: an uncond factor scales the uncond chunk only",
           torch.allclose(q_mix[0], q7[0], atol=1e-5) and torch.allclose(q_mix[1], q35[1], atol=1e-5))
+    folded = torch.cat([x[:1].expand(3, -1, -1), x[1:].expand(3, -1, -1)])  # (2, 3, 5, dim) folded batch-major
+    (q_fold, _), (q_odd, _) = called(halved, 0.5, chunks=(0, 1), inputs=folded), (None, None)
+    try:
+        called(halved, 0.5, chunks=(0, 1), inputs=x[:1].expand(3, -1, -1))
+    except RuntimeError as e:
+        q_odd = str(e)
+    check("ScheduledLora engine: a module input folding k rows into each batch item (Krea 2's text fusion) gets each "
+          "item's strength on its k rows; rows that are no multiple of the batch are an error",
+          torch.allclose(q_fold[:3], q7[0].expand(3, -1, -1), atol=1e-5)
+          and torch.allclose(q_fold[3:], q35[1].expand(3, -1, -1), atol=1e-5)
+          and q_odd == "a module output of 3 rows for a strength per chunk of a batch of 2: uncond_factor needs "
+                       "module inputs with the batch first (or folded into the first dimension, batch-major).", f"{q_odd}")
     scheduled.inject_model()
     try:
         outside = qkv(x)

@@ -185,12 +185,17 @@ def _zero(strength):
 
 
 def _scaled(part, strength):
-    """`part` times a call's strength (a (batch,) tensor broadcast over the batch dimension)."""
+    """`part` times a call's strength: a float, or a (batch,) tensor over the batch dimension. A module whose input
+    folds k rows into each batch item ((batch * k, ...), as core's Krea 2 text fusion reshapes (b, l, n, d) to
+    (b * l, n, d)) gets each item's strength on its k rows, batch-major as torch's reshape folds them."""
     if isinstance(strength, float):
         return part * strength
-    if part.shape[0] != strength.shape[0]:
-        raise RuntimeError(f"a module output of batch {part.shape[0]} for a strength per chunk of a batch of "
-                           f"{strength.shape[0]}: uncond_factor needs batch-first module inputs.")
+    rows, batch = part.shape[0], strength.shape[0]
+    if rows % batch:
+        raise RuntimeError(f"a module output of {rows} rows for a strength per chunk of a batch of {batch}: "
+                           "uncond_factor needs module inputs with the batch first (or folded into the first "
+                           "dimension, batch-major).")
+    strength = strength.repeat_interleave(rows // batch) if rows != batch else strength
     return part * strength.to(part.device, part.dtype).view(-1, *([1] * (part.ndim - 1)))
 
 
