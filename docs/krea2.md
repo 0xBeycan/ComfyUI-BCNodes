@@ -1,0 +1,65 @@
+# Krea 2
+
+Nodes for Krea 2 (Raw and Turbo) beside ComfyUI's own Krea 2 support. Krea 2's sampling shift is [Krea 2 Shift](model.md#bc_krea2shift--krea-2-shift), on the Model page.
+
+The stage samplers and the resolution selector are derived from Auryg/Krea-2-Two-Stage-Sampler (MIT; the notice is in `THIRD_PARTY_NOTICES`). Their inputs keep the original's names and defaults. The original's Krea 2 Model Sampling node is not here: use Krea 2 Shift, which takes Raw's shift from each run's latent instead of fixed width and height widgets.
+
+## `BC_KreaDualResolutionSelector` — Krea Dual Resolution Selector
+
+`aspect_ratio` + `base_megapixels` + `final_megapixels` + `multiple` + `random_seed` → `base_width`, `base_height`, `final_width`, `final_height` (`INT`), `seed` (`INT`): two sizes of one aspect ratio, for a stage sampler's empty latent (the base size) and its `final_width` / `final_height`.
+
+| Widget | Default | Range |
+| --- | --- | --- |
+| `aspect_ratio` | `1:1` | `Random`, `Random Vertical`, `Random Horizontal`, `Random Constrained`, `1:1`, `4:5`, `5:4`, `2:3`, `3:2`, `3:4`, `4:3`, `9:16`, `16:9`, `2.35:1`, `21:9` |
+| `base_megapixels` | 1.0 | 0.1 to 16, step 0.1 |
+| `final_megapixels` | 2.0 | 0.1 to 16, step 0.1 |
+| `multiple` | 16 | 8 to 128, step 8 |
+| `random_seed` | 0 | any seed (advanced) |
+
+A size of n megapixels has n × 1024 × 1024 pixels at the ratio; each side is rounded to a multiple of `multiple` (at least `multiple`). 16:9 at 1.0 and 2.0 gives 1360 × 768 and 1936 × 1088. A Random mode picks one ratio with `random_seed`: any of the eleven, the vertical ones (4:5, 2:3, 3:4, 9:16), the horizontal ones, or Constrained (1:1, 4:5, 5:4, 2:3, 3:2, 3:4, 4:3). The same seed picks the same ratio for both sizes. `seed` passes `random_seed` on.
+
+## `BC_KreaTwoStageSampler` — Krea Two-Stage Sampler
+
+`stage1_model`, `stage2_model` (`MODEL`) + `positive`, `negative` (`CONDITIONING`) + `latent_image` (`LATENT`) + the widgets below + optional `stage2_positive_optional`, `stage2_negative_optional` (`CONDITIONING`) → `latent` (`LATENT`): two models on one denoising run, for example Krea 2 Raw at cfg 4 for the composition and Turbo at cfg 1 for the rest.
+
+| Widget | Default | Range |
+| --- | --- | --- |
+| `seed` | 0 | every stage's noise |
+| `handoff_percent` | 16.67 | 0 to 100, step 0.01 |
+| `stage1_steps` | 52 | 2 to 10000 |
+| `stage1_cfg` | 4.0 | 0 to 100, step 0.1 |
+| `stage1_sampler_name`, `stage1_scheduler` | the first in the list | ComfyUI's samplers and schedulers |
+| `stage2_steps` | 12 | 2 to 10000 |
+| `stage2_cfg` | 1.0 | 0 to 100, step 0.1 |
+| `stage2_sampler_name`, `stage2_scheduler` | the first in the list | ComfyUI's samplers and schedulers |
+| `final_width`, `final_height` | 0, 0 | 0 to 16384, step 8 |
+| `upscale_method` | `bislerp` | `nearest-exact`, `bilinear`, `area`, `bicubic`, `bislerp`, `sesquilsr_wan21` (advanced) |
+
+### The handoff
+
+Each stage has its own whole schedule: `stage1_steps` with stage 1's sampler and scheduler, `stage2_steps` with stage 2's. Stage 1 runs round(`stage1_steps` × `handoff_percent` / 100) steps of its schedule (at least 1, and never its last one). Stage 2 starts at the step of its own schedule whose sigma is nearest the sigma stage 1 stopped at, among the steps after a higher sigma, with that step's sigma set to stage 1's. So stage 2 continues at the noise level stage 1 left, at stage 2's own step density. 0% runs stage 2 alone on its whole schedule, 100% stage 1 alone. A handoff sigma at or above the top of stage 2's schedule stops the node with an error.
+
+Stage 2's positive and negative are `stage2_positive_optional` and `stage2_negative_optional`, or `positive` and `negative` when those are not linked. At stage 2 cfg 1 its negative is zeroed, as ConditioningZeroOut does.
+
+### `final_width`, `final_height`
+
+Both 0: no resize. Stage 2 continues stage 1's latent with the noise stage 1 left in it and adds none (`carry_leftover`).
+
+Otherwise the latent is resized to `final_width` × `final_height` pixels between the stages (a 0 side follows the latent's aspect; at least 64 px a side). Stage 1 then denoises to the end in its last step (its last sigma set to 0), and stage 2 adds new noise at the handoff sigma (`fresh_high_res`). A size equal to the latent's own is no resize.
+
+`upscale_method`: core's latent upscale methods (Upscale Latent's), or `sesquilsr_wan21`, the SesquiLSR custom node's Wan 2.1 latent upscaler (a Wan 2.1 latent, such as Krea 2's). It is optional: without SesquiLSR in `custom_nodes`, that method stops with an install message. Its model stays loaded between runs, under ComfyUI's model management, and the Process Monitor's full clear drops it.
+
+### With Krea 2 Shift
+
+Krea 2 Shift sets each run's shift when the run starts: its `auto` mode gives a run at cfg 4 Raw's shift for its latent and a run at cfg 1 Turbo's. A schedule planned before the run is the scheduler's plain grid. The sampler plans each stage's schedule at the shift its own run will take (its cfg, its latent size), finds the handoffs on those sigmas, and hands each run the grid its shift turns back into them. So stage 2 starts at the sigma stage 1 stopped at, even when the two runs take different shifts. A model without Krea 2 Shift runs its schedule as it is.
+
+The console prints each run's shift (Krea 2 Shift) and one line per sampler: the stage indexes, the handoff sigma and the noise mode, for example `[BCNodes] Krea Two-Stage Sampler: stage1_end=9, stage2_start=2, boundary_sigma=0.82692307, noise_mode=carry_leftover`.
+
+## `BC_KreaThreeStageSampler` — Krea Three-Stage Sampler
+
+The Two-Stage Sampler's inputs, with `stage3_handoff_percent` (default 83.33, 0 to 100, step 0.01) after `handoff_percent` → `latent` (`LATENT`). Stage 1 runs to `handoff_percent`, stage 2 (resized by `final_width` / `final_height`, as above) to the sigma of stage 1's schedule at `stage3_handoff_percent`, and stage 3, stage 1's model, settings and conditioning, finishes stage 1's schedule from there on stage 2's latent, adding no noise.
+
+- `stage3_handoff_percent` below `handoff_percent` is an error, and so is a pair whose two handoff sigmas are the same step of stage 1's schedule.
+- `stage3_handoff_percent` 100 runs the Two-Stage Sampler.
+- Equal percents skip stage 2: stage 1, the resize, then stage 1's model again (both 0: stage 1's model alone on the resized latent).
+- `handoff_percent` 0 skips stage 1: stage 2 starts its schedule on the resized latent with new noise.

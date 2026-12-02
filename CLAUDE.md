@@ -34,7 +34,7 @@ nodes/common.py               AnyType, FlexibleOptionalInputType, slot_index, co
                               registered; Qwen LM and PreFlight Observe), the unused-heavy-outputs helper (LinkStamp,
                               register_link_stamp, stamps_last, heavy_wanted, wants, drop_unwanted, drop_unlinked_heavy),
                               edited_fields (a config node's edited and linked fields: LM Config, DyPE Config)
-nodes/<domain>.py             one per domain (41); social_specs.json is the user-editable platform table
+nodes/<domain>.py             one per domain (42); social_specs.json is the user-editable platform table
 nodes/lm.py                   Qwen LM, LM Config, LM Loader (family, model, precision, LoRA, keep -> a BC_LM value, an
                               LMSpec; loads nothing);
                               model_inputs and MODEL_DEFAULTS, the model / precision / lora / lora_strength widgets
@@ -69,6 +69,11 @@ pipelines/kandinsky_imagesr.py   Kandinsky Image Upscale: the official ImageSR 2
                               VAE encode, one transformer call per tile, decode, Hann blend), the tiles of an image step by
                               step (all encodes, all transformer calls, all decodes); attention: core's, or the pack's Sage
                               override as Patch Sage Attention applies it
+pipelines/krea2_stages.py     the Krea stage samplers and the resolution selector's sizes (derived from
+                              Auryg/Krea-2-Two-Stage-Sampler, MIT, THIRD_PARTY_NOTICES): each stage's schedule planned at
+                              its own run's Krea 2 Shift mu, the handoffs on those sigmas, each run handed the grid its
+                              wrapper shifts back (models/krea2/shift unshift); carry_leftover / fresh_high_res; core's or
+                              SesquiLSR's latent resize
 pipelines/lora.py             a LoRA file through core's conversion and libs/lora_keys' renames, then add_lora (the model
                               half of core's load_lora_for_models, merged: Lora Loader (Key Fix), each Power Lora Loader
                               row) or add_bypass_lora (libs/bypass_lora: Quantized Lora Loader, each Quantized Power Lora
@@ -146,11 +151,15 @@ models/z_image/               "Z-Image" in the dype family (core's ZImage config
                               NOTICE)
 models/krea2/                 Krea 2 over core's port (no registry): shift (the official mu: turbo 1.15, raw on the line
                               (256 tokens, 0.5) -> (6400, 1.15); run_mu, auto by the run's cfg; flux_sampling, core's
-                              ModelSamplingFlux + CONST; Shift, Krea 2 Shift's OUTER_SAMPLE wrapper: mu 0 outside a run)
+                              ModelSamplingFlux + CONST; Shift, Krea 2 Shift's OUTER_SAMPLE wrapper: mu 0 outside a run;
+                              on_model and unshift for a sampler that plans its runs' sigmas)
 models/qwen_image/            "Qwen-Image" in the dype family (core's QwenImage config only; 2.1 is not): adapter (values,
                               the InstantX ControlNet's own embedder, the embedder of one call), dype/ (the Qwen-Image
                               rotary embedder: each axis's scale from the latent, derived from ComfyUI-DyPE, Apache-2.0,
                               LICENSE + NOTICE)
+models/sesqui_lsr/            SesquiLSR's Wan 2.1 latent upscaler, an optional custom node (its sesqui_lsr package and
+                              weights; nothing vendored or downloaded; no registry): loader (single slot, in
+                              release_pack_models), inference (any target size, frame by frame)
 models/wan_latent_upscale/    "Wan 2.1 2x" in the latent_upscale family (Latent Upscale): arch/ (vendored, MIT), loader (the
                               file the node picks from core's latent_upscale_models folder, single slot keyed by path, in
                               release_pack_models; nothing downloaded), inference
@@ -197,8 +206,8 @@ install.py                    run by ComfyUI-Manager with ComfyUI's Python: the 
                               sha256-checked, --no-deps; never compiles, never fails the pack's install
 tools/install_sageattention.sh   builds SageAttention 2.2 against ComfyUI's torch where no wheel matches; never run
                               automatically
-libs/sampling.py              ksampler: one sampler run as core's common_ksampler (Detailer, Dual Sampler); a schedule of the
-                              caller's through core's own sigmas argument
+libs/sampling.py              ksampler: one sampler run as core's common_ksampler (Detailer, Dual Sampler, the Krea stage
+                              samplers); a schedule of the caller's through core's own sigmas argument; disable_noise
 libs/start_sigma.py           where a refine pass starts: cut_schedule (a schedule cut at a start sigma on its own curve,
                               even in its step index), remaining_fraction, StartAt (the OUTER_SAMPLE wrapper putting the
                               cut in the run; auto steps; core's penultimate-discarding samplers), radial_profile,
@@ -332,7 +341,7 @@ where it is.
 ## How to add a node
 
 - Key `BC_<Name>`, a display name, and a `CATEGORY` under `BCNodes/`. The groups today:
-  `analysis`, `detailer`, `image`, `latent`, `lm`, `loaders`, `logic`, `mask`, `model`, `postfx`, `preflight`, `sampling`, `seedvr2` (with
+  `analysis`, `detailer`, `image`, `krea2`, `latent`, `lm`, `loaders`, `logic`, `mask`, `model`, `postfx`, `preflight`, `sampling`, `seedvr2` (with
   its subcategory `seedvr2/compact`), `text`, `workflow`. A new group is added when a new kind of node needs one.
 - A literal `INPUT_TYPES` in the node class. The node file holds the surface only; the work goes
   to a pipeline (or straight to libs/models when there is no flow).

@@ -367,6 +367,8 @@ With `simple` at a step count that divides 10000 (8, 16, 20, 25, 40, 50; not 28)
 
 ComfyUI chains wrappers, so the model's other wrappers stay; a second Krea 2 Shift replaces the first one's. Qwen Image Shift and Dual Sampling Shift also set the model's shift: keep one of them.
 
+The [Krea stage samplers](krea2.md#with-krea-2-shift) plan each stage at the shift its run takes, so their handoffs hold when the stages take different shifts.
+
 ## `BC_DyPEPatcher` — DyPE Patcher
 
 `model` (`MODEL`) + `mode` + `dype_start_sigma` + optional `dype_config` (`BC_DYPE_CONFIG`) → `MODEL`: a clone with DyPE (Dynamic Position Extrapolation) on the model's rotary position embedding. The input model is never changed. Z-Image and Qwen-Image (2512).

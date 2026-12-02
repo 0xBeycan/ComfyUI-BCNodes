@@ -132,7 +132,7 @@ def _comfyui_free(clear):
 
 def release_pack_models():
     """This pack's full-clear hook: drops its model slots (BiRefNet, Depth Anything V2 and 3, SAM 3, the Wan
-    2.1 latent upscaler, Kandinsky ImageSR's transformer and VAE) and unloads every registered LM backend
+    2.1 latent upscaler, Kandinsky ImageSR's transformer and VAE, SesquiLSR's upscaler) and unloads every registered LM backend
     (models/common/registry.py LM_BACKEND: the LM nodes' model file and LoRA clone); {model name: bytes of its
     weights}."""
     from ...models.birefnet import loader as birefnet
@@ -143,9 +143,10 @@ def release_pack_models():
     from ...models.kandinsky_imagesr import loader as kandinsky_imagesr
     from ...models.sam3 import loader as sam3
     from ...models.wan_latent_upscale import loader as wan_latent_upscale
+    from ...models.sesqui_lsr import loader as sesqui_lsr
 
     freed = {**birefnet.unload(), **depth_anything_v2.unload(), **depth_anything_3.unload(), **sam3.unload(),
-             **wan_latent_upscale.unload(), **kandinsky_imagesr.unload()}
+             **wan_latent_upscale.unload(), **kandinsky_imagesr.unload(), **sesqui_lsr.unload()}
     for name in registry.names(LM_BACKEND):
         freed.update(registry.get(LM_BACKEND, name).unload())
     return freed

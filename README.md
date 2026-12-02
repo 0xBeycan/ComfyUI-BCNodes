@@ -30,6 +30,7 @@ Optional packages, in no requirements file:
 | `nvidia-vfx` (with an NVIDIA RTX GPU) | Image Resize's `nvidia_rtx_vsr` | that method stops with an install message |
 | `pillow-avif-plugin`, `pillow-jxl-plugin` | Save Image's `.avif` and `.jxl` | those extensions are not offered |
 | `nvidia-ml-py` | the Process Monitor's GPU load meter | no GPU load meter; on CUDA the device-wide VRAM comes from `cudaMemGetInfo` |
+| SesquiLSR (a custom node, in `custom_nodes`) | the Krea stage samplers' `sesquilsr_wan21` upscale | that method stops with an install message |
 
 ## Documentation
 
@@ -45,8 +46,9 @@ Each node has a section in the page of its menu category, under a heading with i
 - [PreFlight](docs/preflight.md) — how Instagram, TikTok and X would likely treat an image or video before it is published: the observation sensor, the rules engine, reading a verdict, the feedback loop and calibration
 - [Loaders](docs/loaders.md) — LoRA loading (with the key fix for LoRAs core loads only in part), VAE loading per model (the Wan 2.1 upscale 2x VAE) and the model downloader
 - [Latent](docs/latent.md) — latent upscaling with a model (Wan 2.1 2x) for a second sampling pass
-- [Model](docs/model.md) — per-model patches: Patch Sage Attention (the modes, `qk_quant`, long sequences, the calls that run the original attention, `nan_guard`, `triton_cache`, the console, install, an A/B test), Detail Boost, Qwen Image Shift, Dual Sampling Shift, DyPE Patcher and DyPE Config
+- [Model](docs/model.md) — per-model patches: Patch Sage Attention (the modes, `qk_quant`, long sequences, the calls that run the original attention, `nan_guard`, `triton_cache`, the console, install, an A/B test), Detail Boost, Qwen Image Shift, Dual Sampling Shift, Krea 2 Shift, DyPE Patcher and DyPE Config
 - [Sampling](docs/sampling.md) — Dual Sampler: a two-pass hires fix for any model, an optional second model for the second pass, the upscale (latent, pixel or a blend of the two), DyPE on the second pass (Z-Image, Qwen-Image), the chain of core nodes it replaces
+- [Krea 2](docs/krea2.md) — the Krea stage samplers: two or three stages on two models (Raw and Turbo) handed off at a sigma, a resize between them, and the resolution selector
 - [Detailer](docs/detailer.md) — a mask region or every face sampled again at the model's size and pasted back: the crop, the sampling, ControlNet hints, the paste; the character and `model_no_lora`, the size gate, the face and eye passes
 - [SeedVR2](docs/seedvr2.md) — the downscale factor from the framing, the SeedVR2 input stage, streaming VAE encode / decode, the chunk size and the VAE tile for the card, post-processing
 - [Workflow](docs/workflow.md) — image comparer, Anything Everywhere, group bypass, the conditioning pipe, Auto Bypass, and the Align buttons in the selection toolbox (not a node)

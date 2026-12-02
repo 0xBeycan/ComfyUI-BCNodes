@@ -1,6 +1,7 @@
 """One sampler run as core's common_ksampler makes it (libs/sampling.py): the empty-latent fix gets the latent's
 downscale ratios, the noise its seed and batch_index, the sampler the latent's noise_mask, the denoise, the seed,
-the preview callback and the progress-bar flag, and a schedule of the caller's (none by default); the returned LATENT
+the preview callback and the progress-bar flag, and a schedule of the caller's (none by default); disable_noise gives
+core's all-zero CPU noise in the latent's dtype and asks no seeded noise; the returned LATENT
 keeps the input's other fields, drops the downscale ratios and holds the samples. comfy.sample and latent_preview are
 stand-ins recording their calls."""
 
@@ -25,7 +26,8 @@ def calls(monkeypatch, comfy_stubs):
         return torch.zeros_like(latent)
 
     def run(model, noise, steps, cfg, sampler_name, scheduler, positive, negative, latent, **kw):
-        seen["sample"] = dict(kw, steps=steps, cfg=cfg, sampler_name=sampler_name, scheduler=scheduler, latent=latent)
+        seen["sample"] = dict(kw, steps=steps, cfg=cfg, sampler_name=sampler_name, scheduler=scheduler, latent=latent,
+                              noise=noise)
         return latent * 2
 
     sample.fix_empty_latent_channels, sample.prepare_noise, sample.sample = fix, noise, run
@@ -63,3 +65,12 @@ def test_a_schedule_of_the_callers(bcnodes, calls):
     bcnodes["libs.sampling"].ksampler("model", 0, 4, 1.0, "euler", "simple", "p", "n", {"samples": torch.zeros(1, 4, 2, 2)},
                                       sigmas=sigmas)
     assert calls["sample"]["sigmas"] is sigmas
+
+
+def test_disable_noise_is_cores_zero_noise(bcnodes, calls):
+    latent = {"samples": torch.zeros(1, 16, 4, 4, dtype=torch.float16)}
+    bcnodes["libs.sampling"].ksampler("model", 5, 3, 1.0, "euler", "simple", "p", "n", latent, sigmas=torch.tensor([0.5, 0.0]),
+                                      disable_noise=True)
+    noise = calls["sample"]["noise"]
+    assert "noise" not in calls and noise.dtype == torch.float16 and noise.device.type == "cpu"
+    assert noise.shape == (1, 16, 4, 4) and not noise.any()

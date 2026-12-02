@@ -10,7 +10,9 @@ is a far weaker one. Core's ModelSamplingFlux node puts its line's second point 
 Shift is the OUTER_SAMPLE wrapper Krea 2 Shift puts on its clone: the clone's model_sampling (ModelSamplingFlux +
 CONST, core's class for Krea 2) is held at mu 0 outside a run, so a scheduler gives its plain grid t, and each run
 gets time_snr_shift(e^mu, t) with its own mu, model_sampling at that mu for the run (percent_to_sigma: ControlNet and
-conditioning ranges) and back at 0 after it, also when the run fails.
+conditioning ranges) and back at 0 after it, also when the run fails. A sampler that plans its runs' sigmas ahead (the
+Krea stage samplers) finds the wrapper (on_model), takes each run's mu as it will (run_mu) and hands the run the grid
+that shifts to its plan (unshift).
 """
 
 import logging
@@ -40,6 +42,21 @@ def run_mu(mode: str, manual: float, cfg, height: int, width: int):
     if side == "raw":
         return raw_mu(height, width), side
     return manual, side
+
+
+def on_model(model):
+    """The Krea 2 Shift wrapper on `model` (a ModelPatcher), or None."""
+    from comfy.patcher_extension import WrappersMP
+
+    found = model.get_wrappers(WrappersMP.OUTER_SAMPLE, WRAPPER_KEY)
+    return found[-1] if found else None
+
+
+def unshift(mu: float, sigmas):
+    """The grid t whose shift by mu is `sigmas`: the inverse of time_snr_shift(e^mu, t), t = s / (S - (S - 1) s) with
+    S = e^mu, so a schedule handed to a run through Shift runs at `sigmas`."""
+    scale = math.exp(mu)
+    return sigmas / (scale - (scale - 1) * sigmas)
 
 
 def flux_sampling(model, mu: float):

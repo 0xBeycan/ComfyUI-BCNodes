@@ -793,6 +793,7 @@ async def main():
     await sage_attention()
     await detail_boost()
     await qwen_image_shift()
+    await krea2_stages()
     await dype_models()
     detailer_zimage_patch()
     detailer_qwen_fun_controlnet()
@@ -2171,6 +2172,125 @@ async def qwen_image_shift():
           and split_lines == [f"[BCNodes] Qwen Image Shift: latent 64x48, refine: no, tokens {seq1}, mu {mu1:.4f}, "
                               f"shift {math.exp(mu1):.4f}"] * 2,
           f"{head and head[0]} {tail and tail[0]} {own} {split_lines}")
+
+
+async def krea2_stages():
+    """Krea 2 Shift and the Krea Two-Stage Sampler inside ComfyUI, through validate_prompt + PromptExecutor, a tiny
+    Wan 2.1 (a Wan 2.1 latent, as Krea 2's) standing in for Krea 2. One model with Krea 2 Shift auto in both stages:
+    stage 1 at cfg 4 (Raw's mu for the 512x384 latent), stage 2 at cfg 1 (Turbo's 1.15), simple, 8 steps each,
+    handoff 25%. Each run's schedule is the official one for its mu (the scheduler's grid shifted), model_sampling has
+    the run's mu during it and 0 after; carry_leftover (no resize): stage 2's schedule starts at the sigma stage 1's
+    ended at, and its model calls are at stage 2's own planned steps; fresh_high_res (final 640 px wide): stage 1 ends
+    at 0, stage 2 on the 80x60 latent starts at the handoff sigma. One console line per sampler and per run."""
+    import torch
+    from comfy.model_sampling import time_snr_shift
+
+    kept = tiny_wan("tiny_krea_wan.safetensors")
+    seen = []  # (sigma the model got, the run's schedule, model_sampling's shift) per model call
+    models = []
+
+    class RecordRun:
+        """A test-only node: records each model call's sigma, the run's schedule and model_sampling's shift."""
+        RETURN_TYPES = ("MODEL",)
+        FUNCTION = "patch"
+        CATEGORY = "testing"
+
+        @classmethod
+        def INPUT_TYPES(cls):
+            return {"required": {"model": ("MODEL",)}}
+
+        def patch(self, model):
+            def record(apply_model, args):
+                seen.append((float(args["timestep"].max()), args["c"]["transformer_options"]["sample_sigmas"].tolist(),
+                             apply_model.__self__.model_sampling.shift))
+                return apply_model(args["input"], args["timestep"], **args["c"])
+
+            models.append(model)
+            patched = model.clone()
+            patched.set_model_unet_function_wrapper(record)
+            return (patched,)
+
+    nodes.NODE_CLASS_MAPPINGS["BCTest_KreaRecordRun"] = RecordRun
+
+    def prompt(final_width):
+        return {
+            "1": N("UNETLoader", unet_name="tiny_krea_wan.safetensors", weight_dtype="default"),
+            "2": N("BC_Krea2Shift", model=["1", 0], mode="auto", mu=1.15),
+            "3": N("BCTest_KreaRecordRun", model=["2", 0]),
+            "4": N("BCTest_WanCond"),
+            "5": N("EmptyHunyuanLatentVideo", width=512, height=384, length=1, batch_size=1),
+            "6": N("BC_KreaTwoStageSampler", stage1_model=["3", 0], stage2_model=["3", 0], positive=["4", 0],
+                   negative=["4", 0], latent_image=["5", 0], seed=0, handoff_percent=25.0, stage1_steps=8,
+                   stage1_cfg=4.0, stage1_sampler_name="euler", stage1_scheduler="simple", stage2_steps=8,
+                   stage2_cfg=1.0, stage2_sampler_name="euler", stage2_scheduler="simple", final_width=final_width,
+                   final_height=0, upscale_method="bislerp"),
+            "7": N("BCTest_KeepLatent", samples=["6", 0]),
+        }
+
+    async def sample(final_width, label):
+        kept.clear()
+        seen.clear()
+        models.clear()
+        lines, root_logger = Lines(), logging.getLogger()
+        level = root_logger.level
+        root_logger.addHandler(lines)
+        root_logger.setLevel(logging.INFO)
+        try:
+            out, _ = await run(prompt(final_width), label)
+        finally:
+            root_logger.removeHandler(lines)
+            root_logger.setLevel(level)
+        return out, list(kept), list(seen), [line for line in lines.lines if "Krea" in line]
+
+    try:
+        carry = await sample(0, "krea2-stages-carry")
+        fresh = await sample(640, "krea2-stages-fresh")
+    finally:
+        for key in ("BCTest_WanCond", "BCTest_KeepLatent", "BCTest_KreaRecordRun"):
+            del nodes.NODE_CLASS_MAPPINGS[key]
+
+    raw = 0.5 + 0.65 * (24 * 32 - 256) / (6400 - 256)  # 512x384: 768 tokens
+    grid = torch.linspace(1, 0, 9)
+    plan_1 = time_snr_shift(math.exp(raw), grid).tolist()
+    plan_2 = time_snr_shift(math.exp(1.15), grid).tolist()
+    # stage 1 to round(8 x 25%) = step 2; stage 2 from its step nearest that sigma
+    boundary = plan_1[2]
+    start = min((i for i in range(1, 8) if plan_2[i - 1] > boundary), key=lambda i: abs(plan_2[i] - boundary))
+    want_2 = [boundary] + plan_2[start + 1:]
+
+    def close(a, b):
+        return len(a) == len(b) and all(abs(x - y) <= 1e-5 for x, y in zip(a, b))
+
+    out, latents, calls, lines = carry
+    first = [c for c in calls if math.isclose(c[2], raw, rel_tol=1e-9)]
+    second = [c for c in calls if math.isclose(c[2], 1.15, rel_tol=1e-9)]
+    check("Krea Two-Stage Sampler under Krea 2 Shift auto: the prompt runs, stage 1 (cfg 4) at Raw's mu for 512x384, "
+          "stage 2 (cfg 1) at Turbo's 1.15, every call in one of them",
+          out is not None and len(latents) == 1 and len(first) == 2 and len(first) + len(second) == len(calls),
+          f"{[(round(c[0], 5), c[2]) for c in calls]}")
+    check("Krea Two-Stage Sampler: stage 1's run is the official Raw schedule to the handoff, the model called at it",
+          bool(first) and close(first[0][1], plan_1[:3]) and close([c[0] for c in first], plan_1[:2]),
+          f"{first and first[0][1]} {plan_1[:3]}")
+    check("Krea Two-Stage Sampler: carry_leftover: stage 2 starts at the sigma stage 1 ended at, then Turbo's own steps",
+          bool(second) and close(second[0][1], want_2) and abs(second[0][1][0] - first[0][1][-1]) <= 1e-6
+          and close([c[0] for c in second], want_2[:-1]), f"{second and second[0][1]} {want_2}")
+    check("Krea 2 Shift: model_sampling back at mu 0 after the runs",
+          len(models) == 1 and models[0].get_model_object("model_sampling").shift == 0.0,
+          f"{[m.get_model_object('model_sampling').shift for m in models]}")
+    check("Krea Two-Stage Sampler: one sampler line (carry_leftover) and one Krea 2 Shift line per run",
+          sum("Krea Two-Stage Sampler: stage1_end=2" in line and "carry_leftover" in line for line in lines) == 1
+          and sum("Krea 2 Shift: auto -> raw (cfg 4)" in line for line in lines) == 1
+          and sum("Krea 2 Shift: auto -> turbo (cfg 1)" in line for line in lines) == 1, f"{lines}")
+
+    out, latents, calls, lines = fresh
+    first = [c for c in calls if math.isclose(c[2], raw, rel_tol=1e-9)]
+    second = [c for c in calls if math.isclose(c[2], 1.15, rel_tol=1e-9)]
+    check("Krea Two-Stage Sampler: fresh_high_res (640 wide): stage 1 ends at 0, stage 2 on the 80x60 latent starts at "
+          "the handoff sigma",
+          out is not None and len(latents) == 1 and tuple(latents[0].shape[-2:]) == (60, 80) and bool(first)
+          and first[0][1][-1] == 0.0 and close(first[0][1][:-1], plan_1[:2]) and bool(second)
+          and close(second[0][1], want_2) and any("fresh_high_res" in line for line in lines),
+          f"{first and first[0][1]} {second and second[0][1]} {latents and latents[0].shape} {lines}")
 
 
 def tiny_zimage(kind="ZImage"):
