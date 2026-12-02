@@ -34,7 +34,7 @@ nodes/common.py               AnyType, FlexibleOptionalInputType, slot_index, co
                               registered; Qwen LM and PreFlight Observe), the unused-heavy-outputs helper (LinkStamp,
                               register_link_stamp, stamps_last, heavy_wanted, wants, drop_unwanted, drop_unlinked_heavy),
                               edited_fields (a config node's edited and linked fields: LM Config, DyPE Config)
-nodes/<domain>.py             one per domain (45); social_specs.json is the user-editable platform table
+nodes/<domain>.py             one per domain (46); social_specs.json is the user-editable platform table
 nodes/lm.py                   Qwen LM, LM Config, LM Loader (family, model, precision, LoRA, keep -> a BC_LM value, an
                               LMSpec; loads nothing);
                               model_inputs and MODEL_DEFAULTS, the model / precision / lora / lora_strength widgets
@@ -77,6 +77,10 @@ pipelines/krea2_stages.py     the Krea stage samplers and the resolution selecto
 pipelines/krea2_edit.py       Text Encode Krea 2 Ostris Edit (derived from ostris/ComfyUI-Krea2-Ostris-Edit, MIT,
                               THIRD_PARTY_NOTICES): the ai-toolkit sizes, the images frame by frame, "Picture N" in Krea
                               2's template, the reference latents with core's index_timestep_zero method
+pipelines/krea2_identity_edit.py   Krea 2 Edit (derived from lbouaraba/comfyui-krea2edit v2.0.0, Apache-2.0,
+                              THIRD_PARTY_NOTICES): the model patch's references (latents, or images fitted in pixels and
+                              VAE-encoded once per latent size, before sampling with target_latent), the grounded prompt
+                              (the images in Qwen3-VL's user turn, a custom system prompt through core's system_prompt)
 pipelines/krea2_control.py    Krea 2 Control Image Encode: each image on its own (Krea 2's VAE reads a batch as one video),
                               resized to the latent's pixel size (libs/resize), grey / RGB, min-max, invert, VAE encode
 pipelines/lora.py             a LoRA file through core's conversion and libs/lora_keys' renames, then add_lora (the model
@@ -166,7 +170,11 @@ models/krea2/                 Krea 2 over core's port (no registry): shift (the 
                               model card and checkpoint: read against the live weights, the block LoRA as core LoRA
                               patches, first's trained image half and bias as "set" patches; Project, a DIFFUSION_MODEL
                               wrapper adding the control half . control tokens through a post_input patch on the call's
-                              own options)
+                              own options); identity_edit (Krea 2 Edit Model Patch's Edit, a DIFFUSION_MODEL wrapper
+                              derived from lbouaraba/comfyui-krea2edit, Apache-2.0: the references handed to core's
+                              forward by its "index" method, after the target; their RoPE positions (stride 1 at the
+                              centre for fit references; aligned / beside / bag of features) by a post_input patch, the
+                              boost by an attn1 bias, both on the call's own options; the original's pixel and latent fit)
 models/qwen_image/            "Qwen-Image" in the dype family (core's QwenImage config only; 2.1 is not): adapter (values,
                               the InstantX ControlNet's own embedder, the embedder of one call), dype/ (the Qwen-Image
                               rotary embedder: each axis's scale from the latent, derived from ComfyUI-DyPE, Apache-2.0,
@@ -178,7 +186,8 @@ models/wan_latent_upscale/    "Wan 2.1 2x" in the latent_upscale family (Latent 
                               file the node picks from core's latent_upscale_models folder, single slot keyed by path, in
                               release_pack_models; nothing downloaded), inference
 libs/image.py                 is_half, float_frame, output_dtype (half-precision inputs), tensor_to_u8, tensor_to_pil_u8,
-                              pil_to_tensor_hwc, fit_image
+                              pil_to_tensor_hwc, fit_image, fitted (each frame at given sizes by core's area resize: the
+                              Krea 2 edit encodes)
 libs/mask.py filters.py       mask ops; the two Gaussians (reflect / replicate), kept apart on purpose
 libs/frequency.py             Frequency Merge: one image's Gaussian low-pass + another's high-pass
 libs/degrid.py                VAE DeGrid: a notch at the three Nyquist points (columns, rows, checkerboard; demodulated,
@@ -512,6 +521,10 @@ python -m pytest tests -q                             # layer rule, unit tests
   of core models built on the meta device, the base-model and tied-head checks) and `lm_nodes` (the
   catalog route, the Qwen-LM folder, LM Config -> Qwen LM through `validate_prompt` +
   `PromptExecutor` with a stand-in backend).
+- `tests/_krea2edit_original.py` is lbouaraba/comfyui-krea2edit v2.0.0's code, verbatim (Apache-2.0): the
+  oracle the Krea 2 Edit tests compare the port against (the `krea2edit_original` fixture in
+  `tests/conftest.py` loads it under stand-ins; `tests/test_runtime.py`'s `krea2_identity_edit` on core). Never
+  edited, never imported by the pack.
 - `tests/parity_seedvr2_video.py` compares the SeedVR2 nodes with ComfyUI's own and needs a GPU
   for the VAE; it is not part of the suite.
 - `tests/compare_sage_attention.py` measures Patch Sage Attention's kernels against torch SDPA on a

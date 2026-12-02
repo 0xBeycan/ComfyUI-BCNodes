@@ -89,6 +89,23 @@ def pil_to_tensor_hwc(pil):
     return torch.from_numpy(np.array(pil).astype(np.float32) / 255.0)
 
 
+def fitted(image, sizes):
+    """An IMAGE (B, H, W, C) at each (h, w) of `sizes`, float32, frame by frame (a half frame read through
+    float_frame): core's area resize, a copy at the image's own size."""
+    import comfy.utils
+
+    b, h, w, c = image.shape
+    outs = [torch.empty((b, sh, sw, c), dtype=torch.float32, device=image.device) for sh, sw in sizes]
+    for i in range(b):
+        frame = float_frame(image[i])
+        for out, (sh, sw) in zip(outs, sizes):
+            if (sh, sw) == (h, w):
+                out[i] = frame
+            else:
+                out[i] = comfy.utils.common_upscale(frame.movedim(-1, 0)[None], sw, sh, "area", "disabled")[0].movedim(0, -1)
+    return outs
+
+
 def fit_image(image, target_width, target_height, fit, sampler, background):
     """letterbox: whole image inside the target, `background` around it.
     crop: centre crop to the target ratio, then resize. fill: plain resize."""

@@ -12,8 +12,6 @@ index_timestep_zero (models/krea2/edit.py REF_METHOD), so core's Krea 2 model ta
 
 import math
 
-import torch
-
 VLM_MAX_PIXELS = 384 * 384
 REF_LATENT_MAX_PIXELS = 1024 * 1024
 REF_SNAP = 16
@@ -26,31 +24,13 @@ def fit_size(height, width, max_pixels, snap=1):
     return max(round(height * scale / snap) * snap, snap), max(round(width * scale / snap) * snap, snap)
 
 
-def fitted(image, sizes):
-    """An IMAGE (B, H, W, C) at each (h, w) of `sizes`, float32, frame by frame (a half frame read through
-    libs/image.float_frame): core's area resize, a copy at the image's own size."""
-    import comfy.utils
-
-    from ..libs.image import float_frame
-
-    b, h, w, c = image.shape
-    outs = [torch.empty((b, sh, sw, c), dtype=torch.float32, device=image.device) for sh, sw in sizes]
-    for i in range(b):
-        frame = float_frame(image[i])
-        for out, (sh, sw) in zip(outs, sizes):
-            if (sh, sw) == (h, w):
-                out[i] = frame
-            else:
-                out[i] = comfy.utils.common_upscale(frame.movedim(-1, 0)[None], sw, sh, "area", "disabled")[0].movedim(0, -1)
-    return outs
-
-
 def encode(clip, prompt, vae, images):
     """The conditioning of `prompt` with `images` (IMAGE tensors, None for an empty slot): the vision placeholders and
     images for the text encoder and, with a VAE, the reference latents and their method."""
     import node_helpers
     from comfy.text_encoders.krea2 import KREA2_TEMPLATE
 
+    from ..libs.image import fitted
     from ..models.krea2.edit import REF_METHOD
 
     images_vl, ref_latents, image_prompt = [], [], ""

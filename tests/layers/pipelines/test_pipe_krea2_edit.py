@@ -3,8 +3,6 @@ node_helpers replaced by stand-ins:
 
   - fit_size: the ai-toolkit krea2 sizes, downscaled to 384 x 384 pixels (text encoder) or 1 megapixel with sides a
     multiple of 16 (reference latents), never upscaled beyond the snap, Python's round as the original;
-  - fitted: one area resize per frame and size, a copy at the image's own size, float32 out; a float16 image is read
-    frame by frame and gives the float32 image's result;
   - encode: one "Picture N" placeholder per linked image, numbered in order, before the prompt, Krea 2's template;
     the images at the text encoder's size; with a VAE the reference latents (RGB only) appended to any the
     conditioning has and the reference method index_timestep_zero; without a VAE neither.
@@ -68,24 +66,6 @@ def pipe(bcnodes, monkeypatch):
 ])
 def test_fit_size(pipe, h, w, max_pixels, snap, want):
     assert pipe.fit_size(h, w, max_pixels, snap) == want
-
-
-def test_fitted_resizes_each_frame(pipe):
-    image = torch.rand(2, 40, 30, 4)
-    small, same = pipe.fitted(image, [(20, 15), (40, 30)])
-    assert small.dtype == same.dtype == torch.float32 and small.shape == (2, 20, 15, 4) and torch.equal(same, image)
-    assert pipe.upscales == [((1, 4, 40, 30), 15, 20, "area", "disabled", torch.float32)] * 2
-    want = F.interpolate(image.movedim(-1, 1), size=(20, 15), mode="area").movedim(1, -1)
-    assert torch.allclose(small, want, atol=1e-6)
-
-
-def test_fitted_reads_a_half_image_frame_by_frame(pipe):
-    source = (torch.rand(3, 16, 12, 3) * 255).round() / 255
-    want = pipe.fitted(source, [(8, 6), (16, 12)])
-    pipe.upscales.clear()
-    got = pipe.fitted(source.half(), [(8, 6), (16, 12)])
-    assert all(g.dtype == torch.float32 and torch.equal(g, w) for g, w in zip(got, want))
-    assert [c[0] for c in pipe.upscales] == [(1, 3, 16, 12)] * 3 and {c[5] for c in pipe.upscales} == {torch.float32}
 
 
 class Clip:

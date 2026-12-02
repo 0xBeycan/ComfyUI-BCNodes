@@ -22,3 +22,48 @@ def bcnodes(comfy_stubs):
     """The pack bound as bcnodes_under_test (no root __init__) under the stub_comfy set: the
     ModuleMap of _harness.load_package."""
     return _harness.load_package()
+
+
+@pytest.fixture
+def krea2edit_original(bcnodes, monkeypatch):
+    """tests/_krea2edit_original.py, the original Krea 2 Edit nodes (a test-only oracle), loaded under stand-ins for
+    the ComfyUI modules it imports at module level: core's pad_to_patch_size restated (comfy/ldm/common_dit.py),
+    WrappersMP's names, placeholders for the rest (the original's forward runs on core in tests/test_runtime.py). The
+    pack's modules see the same stand-ins."""
+    import importlib.util
+    import os
+    import sys
+    import types
+
+    import torch
+
+    def pad_to_patch_size(img, patch_size=(2, 2), padding_mode="circular"):
+        pad = ()
+        for i in range(img.ndim - 2):
+            pad = (0, (patch_size[i] - img.shape[i + 2] % patch_size[i]) % patch_size[i]) + pad
+        return torch.nn.functional.pad(img, pad, mode=padding_mode)
+
+    def unused(*args, **kwargs):
+        raise AssertionError("a ComfyUI function the unit tests do not stand in for")
+
+    attrs = {
+        "comfy.patcher_extension": {"WrappersMP": types.SimpleNamespace(DIFFUSION_MODEL="diffusion_model",
+                                                                        OUTER_SAMPLE="outer_sample")},
+        "comfy.ldm.common_dit": {"pad_to_patch_size": pad_to_patch_size},
+        "comfy.ldm.flux": {},
+        "comfy.ldm.flux.layers": {"timestep_embedding": unused},
+        "comfy.ldm.flux.math": {"apply_rope": unused},
+        "comfy.ldm.modules": {},
+        "comfy.ldm.modules.attention": {"optimized_attention_masked": unused},
+    }
+    for name, values in attrs.items():
+        module = types.ModuleType(name)
+        module.__dict__.update(values)
+        monkeypatch.setitem(sys.modules, name, module)
+        parent, _, child = name.rpartition(".")
+        monkeypatch.setattr(sys.modules[parent], child, module, raising=False)
+    path = os.path.join(os.path.dirname(__file__), "_krea2edit_original.py")
+    spec = importlib.util.spec_from_file_location("krea2edit_original", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module

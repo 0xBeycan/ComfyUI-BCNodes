@@ -6,6 +6,8 @@ The stage samplers and the resolution selector are derived from Auryg/Krea-2-Two
 
 The edit nodes (Text Encode Krea 2 Ostris Edit, Krea 2 Ostris Edit Model Patch) are derived from ostris/ComfyUI-Krea2-Ostris-Edit (MIT; the notice is in `THIRD_PARTY_NOTICES`), with the original's input names and defaults.
 
+The Krea 2 Edit nodes (Krea 2 Edit Model Patch, Krea 2 Edit Grounded Encode) are derived from lbouaraba/comfyui-krea2edit v2.0.0 (Apache-2.0; the notice is in `THIRD_PARTY_NOTICES`), with the original's input names, defaults and choices.
+
 The control nodes (Krea 2 Control LoRA Loader, Krea 2 Control Image Encode, Krea 2 Control Apply) are the pack's own, written from Patil/Krea-2-depth-controlnet's model card and its checkpoint's keys and shapes.
 
 ## `BC_KreaDualResolutionSelector` — Krea Dual Resolution Selector
@@ -88,6 +90,60 @@ For a LoRA trained with `kv_cache`, add Krea 2 Ostris Edit Model Patch with `kv_
 The model's other patches stay: a Krea 2 Shift, a LoRA or an attention patch before or after it.
 
 thedeoxen's in-context pose LoRAs for Krea 2 run with these two nodes, not with the control nodes below.
+
+## Krea 2 Edit
+
+Reference images for the Krea 2 Identity Edit LoRAs (conradlocke/krea2-identity-edit on Hugging Face). Separate from the Krea 2 Ostris Edit nodes above, which are for ai-toolkit edit LoRAs: the two take references differently and are not mixed on one model.
+
+The LoRA is trained with two conditionings: the source image's VAE latent as clean tokens beside the noisy target (Krea 2 Edit Model Patch), and the edit instruction encoded together with the source image by Qwen3-VL (Krea 2 Edit Grounded Encode). One LoRA does restaging, instruction edits, face and head swaps, inpainting, outpainting and try-on.
+
+**Weights.** These settings are for `krea2_identity_edit_v1_2.safetensors`, under the Krea 2 Community License Agreement. The V2 files (`krea2_identity_edit_v2`, `krea2_general_edit_v2`) carry their author's V2 license on top of Krea's: free for personal and non-commercial use, commercial use needs a license from the author, agreed case by case (the model card's License section, read 2026-12-02); the model card has their own settings tables.
+
+**Settings (v1.2).** Turbo, 8 steps, CFG 1 (Krea 2 Shift `turbo` or `auto`); the LoRA at 1.0 through a model-only LoRA loader (LoraLoaderModelOnly, Power Lora Loader); `grounding_px` 768 (v1.2 is trained at 384–768; 1024 often works for people); the output's sides rounded to 16 px. With CFG above 1, ground the negative too: a second Krea 2 Edit Grounded Encode with an empty prompt and the same image(s).
+
+A workflow: the source image → Krea 2 Edit Grounded Encode (Krea 2's CLIP, the prompt) → the sampler's positive; UNETLoader → the LoRA loader → Krea 2 Edit Model Patch (`vae`, `source_image` = the same image, `target_latent` = the sampler's empty latent) → the sampler.
+
+**Two images.** The scene is the first reference (`image`, `source_image`, `source_latent`; its dials `ref_position_a`, `ref_boost_a`), the person the last (`image_b`, `source_image_b`, `source_latent_b`; `ref_position`, `ref_boost`): the order the LoRA is trained on. To put a person into a scene: scene `aligned (trained)`, person `beside (right of target)`.
+
+Checked against the original's forward on a tiny random Krea 2 (`tests/test_runtime.py`); not run on the real weights.
+
+### `BC_Krea2EditModelPatch` — Krea 2 Edit Model Patch
+
+`model` (`MODEL`) + the optional inputs below → `MODEL`: a clone of a Krea 2 model whose every model call sees the references as clean tokens beside the noisy target, as the LoRA is trained: reference i on RoPE frame i, the target on frame 0, the text at 0; every token modulated by the call's timestep; only the target's tokens out. A model that is not Krea 2 stops with an error; so does a patch without a reference.
+
+| Input | Default | |
+| --- | --- | --- |
+| `source_latent` | — | `LATENT`: the source image through VAE Encode, the first reference. Not needed with `vae` + `source_image` |
+| `source_latent_b` | — | `LATENT`: a second reference |
+| `ref_boost` | 1.0 (0 to 1000) | the target's attention to the last reference multiplied (the only one, or the person): above 1 pulls harder toward its appearance, below 1 loosens it, 1 is off. The best value depends on the LoRA |
+| `ref_boost_a` | 1.0 (0 to 1000) | the same for the first of two references (the scene) |
+| `fit_mode` | `fit` | how a source image fits an output of another aspect (pixel path only): `fit` as the LoRA is trained; `crop (legacy)`, v1 / v1.1's geometry |
+| `ref_boost_mask` | — | `MASK` in the last reference's source pixels: its boost on that region only (the face, say) |
+| `vae` | — | `VAE`: with `source_image`, the pixel path |
+| `source_image` | — | `IMAGE`: the first reference on the pixel path, in place of `source_latent` |
+| `source_image_b` | — | `IMAGE`: the second reference on the pixel path |
+| `target_latent` | — | `LATENT`: the latent the sampler samples; the pixel path then encodes before sampling |
+| `ref_position` | `aligned (trained)` | where the last reference sits in position space |
+| `ref_position_a` | `aligned (trained)` | the same for the first of two references |
+
+- **Pixel path** (`vae` and `source_image` linked): `source_image`, then `source_image_b`, fitted in pixels to the latent being sampled (8 px a latent cell) and VAE-encoded, once per size; the latents are not used. `fit`: an image within 8% of the target's aspect is centre-cropped to fill it; another aspect is fitted inside, each side floored to a multiple of 16 px (at most the target's), the image centre-cropped so the fitted side lands on that grid exactly. The reference keeps that size and sits at the centre of the target's grid, stride 1 (half a token off where the gap is odd). `crop (legacy)`: centre-cropped to the target's aspect and resized to its pixels. Bicubic with antialias, RGB, clipped to 0..1; a half-precision image is read frame by frame. With `target_latent` the encode runs in this node; without it, at the first model call, inside the sampler run, where loading the VAE can push part of the diffusion model out of VRAM for the run. A `target_latent` of another size than the one sampled is encoded again at the first call, with a console warning.
+- **Latent path**: a reference of another size than the target is centre-cropped to the target's aspect and resized bilinearly (`fit_mode` `fit` has no effect here: a console warning says so); its positions start at 0 on the target's grid.
+- A batch of latents of another size than a reference's gets that reference's first latent.
+- **Placement**: `aligned (trained)` pins the reference onto the output's layout, as trained; `beside (right of target)` puts it right of the canvas (and of the references put beside before it), its own layout kept, so the person can be restaged more freely while identity still flows; `bag of features` gives every token the target's centre: content without layout (experimental).
+- **Boost**: log(boost) added to the target's attention logits on the reference's tokens (0 counts as 1e-4). With `ref_boost_mask` the last reference's boost covers the tokens whose area-averaged mask is above 1/2, the mask cropped as the reference was.
+- The patch runs core's own Krea 2 forward, with the references after the target (core's `index` reference method), their positions written by a `post_input` patch and the boost by an `attn1_patch` on each call's own options. LoRAs, offloading and partial loading, quantized models (INT8 ConvRot), Krea 2 Shift and the Krea 2 control LoRA (its control reaches the target's tokens only) work with it as with the plain model. A second Krea 2 Edit Model Patch on the same model replaces the first.
+- A conditioning with reference latents (ReferenceLatent, Text Encode Krea 2 Ostris Edit) stops the sampler with an error, and so does Krea 2 Ostris Edit Model Patch's `kv_cache` on the same model: encode the prompt with Krea 2 Edit Grounded Encode or a plain text encode.
+
+Departures from the original: `source_latent` is optional; the model call goes through core's forward (the original rebuilt it in its wrapper), which gives the same target output up to the order of floating-point sums (about 3e-7 relative in float32 on the tiny test model); `ref_boost_mask` is cropped with its reference (the original stretched the whole mask over a cropped reference); reference latents in the conditioning are an error (the original dropped them). One difference remains: at an odd latent side (an output side that is not a multiple of 16 px) core pads the target by wrapping around, the original by repeating the edge, and the padded row or column is attended to by every token; sides that are multiples of 16 px have no padding. As in the original, core's memory estimate before sampling does not count the reference tokens.
+
+### `BC_Krea2EditGroundedEncode` — Krea 2 Edit Grounded Encode
+
+`clip` (`CLIP`) + `prompt` (`STRING`, multiline) + optional `image`, `image_b` (`IMAGE`), `grounding_px` (`INT`, default 768, 0 to 4096, step 64), `system_prompt` (`STRING`, multiline, empty) → `CONDITIONING`: the edit instruction encoded with the source image(s), as the LoRA is trained.
+
+- The text encoder is Krea 2's (CLIPLoader type `krea2`), a checkpoint with the Qwen3-VL vision weights.
+- With `image`: Krea 2's template, the image(s) (`image`, then `image_b`) as vision blocks before the prompt in the user turn. Each image's longer side is brought down to `grounding_px` (core's area resize; 0 keeps the size); an alpha channel is dropped.
+- `system_prompt`: replaces the template's system turn (trimmed; empty = the one the LoRA is trained with). It goes through core's `system_prompt` argument, so braces in it are text (the original's template formatting failed on them).
+- Without `image`: a plain encode with Krea 2's template; `image_b` and `system_prompt` are not used, as in the original.
 
 ## Krea 2 control LoRAs
 

@@ -55,6 +55,8 @@ Nodes:
     BC_KreaThreeStageSampler     stage 1 -> stage 2 (resized) -> stage 1's model finishes its schedule
     BC_TextEncodeKrea2OstrisEdit prompt + up to 3 images -> Krea 2 edit conditioning (Qwen3-VL pictures, reference latents)
     BC_Krea2OstrisEditModelPatch MODEL -> Krea 2 taking reference latents at timestep 0; kv_cache: one cached reference pass per run
+    BC_Krea2EditModelPatch       MODEL + source image(s) -> Krea 2 seeing them as clean reference tokens (Identity Edit LoRAs)
+    BC_Krea2EditGroundedEncode   prompt + source image(s) -> Krea 2 conditioning with the images in the Qwen3-VL prompt
     BC_Krea2ControlLoRALoader    MODEL + a Krea 2 control LoRA (block LoRA, expanded input projection) -> MODEL
     BC_Krea2ControlImageEncode   control image (depth map, ...) -> control latent for a latent's size, each image its own
     BC_Krea2ControlApply         MODEL + control latent -> MODEL whose every model call sees the control
@@ -103,7 +105,7 @@ from .nodes import (
     image_comparer, image_quality_gate, image_scale, kandinsky, latent_upscale, lists, lm, logic, lora_key_fix, mask, math_expression, postfx,
     power_lora_loader, preflight, prompt_list, qwen_image_shift, sage_attention, save_image, save_image_with_caption, seed, seedvr2,
     select_switch, show_text, skin_texture, social_media_export, vae_loader, dual_sampler, dual_sampling_shift, krea2_shift,
-    krea2_stages, krea2_edit, krea2_control, vae_degrid,
+    krea2_stages, krea2_edit, krea2_identity_edit, krea2_control, vae_degrid,
 )
 from .nodes.common import register_link_stamp
 from .nodes import process_monitor  # noqa: F401  (no nodes: the monitor's routes and, when on, its sampler)
@@ -112,7 +114,7 @@ NODE_CLASS_MAPPINGS = {}
 NODE_DISPLAY_NAME_MAPPINGS = {}
 for _module in (logic, mask, image_scale, vae_degrid, lists, birefnet, depth_anything, kandinsky, downloader, math_expression, prompt_list, any_switch, select_switch, seed, show_text,
                 lm, claude, image_comparer, power_lora_loader, lora_key_fix, vae_loader, latent_upscale, sage_attention, detail_boost, qwen_image_shift,
-                krea2_shift, dual_sampling_shift, dype, dual_sampler, krea2_stages, krea2_edit, krea2_control, everywhere,
+                krea2_shift, dual_sampling_shift, dype, dual_sampler, krea2_stages, krea2_edit, krea2_identity_edit, krea2_control, everywhere,
                 cond_pipe, seedvr2, postfx, caption_audit, social_media_export, image_quality_gate, save_image, save_image_with_caption, skin_texture,
                 frequency_merge, detailer, preflight):
     NODE_CLASS_MAPPINGS.update(_module.NODE_CLASS_MAPPINGS)

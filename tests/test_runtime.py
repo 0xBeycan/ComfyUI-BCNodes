@@ -796,6 +796,7 @@ async def main():
     await krea2_stages()
     await krea2_edit()
     await krea2_control()
+    await krea2_identity_edit()
     await dype_models()
     detailer_zimage_patch()
     detailer_qwen_fun_controlnet()
@@ -2315,6 +2316,55 @@ def tiny_krea2(name):
     return 2 * 40
 
 
+KREA2_TINY_LINEARS = {"attn.wq": (256, 256), "attn.wk": (128, 256), "attn.wv": (128, 256), "attn.wo": (256, 256),
+                      "attn.gate": (256, 256), "mlp.up": (768, 256), "mlp.gate": (768, 256),
+                      "mlp.down": (256, 768)}  # each block's linears in tiny_krea2: (out, in)
+
+
+def tiny_krea2_control_lora(path):
+    """A tiny Krea 2 control LoRA for tiny_krea2's model saved at `path`: rank 4 on the eight linears of both blocks, a
+    trained 2 x 64-wide first. -> its state dict."""
+    import torch
+    from safetensors.torch import save_file
+
+    generator = torch.Generator().manual_seed(3)
+    control_sd = {"first.weight": torch.randn(256, 128, generator=generator) * 0.05,
+                  "first.bias": torch.randn(256, generator=generator) * 0.05}
+    for block in range(2):
+        for target, (out, inp) in KREA2_TINY_LINEARS.items():
+            control_sd[f"blocks.{block}.{target}.A"] = torch.randn(4, inp, generator=generator) * 0.05
+            control_sd[f"blocks.{block}.{target}.B"] = torch.randn(out, 4, generator=generator) * 0.05
+    save_file(control_sd, path)
+    return control_sd
+
+
+def krea2_control_reference(name, control_sd, lora_strength, strength):
+    """The control LoRA's mechanism by hand on core's SingleStreamDiT with the weights of diffusion_models/<name>: the
+    block weights merged with lora_strength x B . A, first a 128-wide linear with the trained weight (its control half
+    x strength) and bias, for [noisy, control] on the channels; float32, eval."""
+    import comfy.ops
+    import comfy.utils
+    import folder_paths
+    import torch
+    from comfy.ldm.krea2.model import SingleStreamDiT
+
+    reference = SingleStreamDiT(features=256, heads=2, kvheads=1, layers=2, txtlayers=2, txtdim=40,
+                                operations=comfy.ops.disable_weight_init)
+    state = comfy.utils.load_torch_file(folder_paths.get_full_path("diffusion_models", name))
+    for block in range(2):
+        for target in KREA2_TINY_LINEARS:
+            key = f"blocks.{block}.{target}"
+            state[f"{key}.weight"] = state[f"{key}.weight"] + lora_strength * control_sd[f"{key}.B"] @ control_sd[f"{key}.A"]
+    reference.load_state_dict(state)
+    first = torch.nn.Linear(128, 256)
+    with torch.no_grad():
+        first.weight.copy_(torch.cat([control_sd["first.weight"][:, :64],
+                                      strength * control_sd["first.weight"][:, 64:]], 1))
+        first.bias.copy_(control_sd["first.bias"])
+    reference.first = first
+    return reference.float().eval()
+
+
 async def krea2_edit():
     """Krea 2 Ostris Edit Model Patch inside ComfyUI, through validate_prompt + PromptExecutor, on a tiny Krea 2 with a
     reference latent from core's ReferenceLatent (cfg 1, 4 steps):
@@ -2481,11 +2531,9 @@ async def krea2_control():
         image of another size comes out at the latent's size."""
     import comfy.latent_formats
     import comfy.ldm.wan.vae
-    import comfy.ops
     import comfy.utils
     import folder_paths
     import torch
-    from comfy.ldm.krea2.model import SingleStreamDiT
     from safetensors.torch import save_file
 
     width = tiny_krea2("tiny_krea2_control.safetensors")
@@ -2493,16 +2541,8 @@ async def krea2_control():
     for folder in ("loras", "vae"):
         os.makedirs(os.path.join(root, folder))
         folder_paths.add_model_folder_path(folder, os.path.join(root, folder))
+    control_sd = tiny_krea2_control_lora(os.path.join(root, "loras", "tiny_krea2_control_lora.safetensors"))
     generator = torch.Generator().manual_seed(3)
-    dims = {"attn.wq": (256, 256), "attn.wk": (128, 256), "attn.wv": (128, 256), "attn.wo": (256, 256),
-            "attn.gate": (256, 256), "mlp.up": (768, 256), "mlp.gate": (768, 256), "mlp.down": (256, 768)}
-    control_sd = {"first.weight": torch.randn(256, 128, generator=generator) * 0.05,
-                  "first.bias": torch.randn(256, generator=generator) * 0.05}
-    for block in range(2):
-        for target, (out, inp) in dims.items():
-            control_sd[f"blocks.{block}.{target}.A"] = torch.randn(4, inp, generator=generator) * 0.05
-            control_sd[f"blocks.{block}.{target}.B"] = torch.randn(out, 4, generator=generator) * 0.05
-    save_file(control_sd, os.path.join(root, "loras", "tiny_krea2_control_lora.safetensors"))
     vae_net = comfy.ldm.wan.vae.WanVAE(dim=16, z_dim=16, temperal_downsample=[False, True, True])
     save_file({key: torch.ones(t.shape) if key.endswith("gamma") else torch.randn(t.shape, generator=generator) * 0.05
                for key, t in vae_net.state_dict().items()}, os.path.join(root, "vae", "tiny_krea2_vae.safetensors"))
@@ -2645,20 +2685,7 @@ async def krea2_control():
             del nodes.NODE_CLASS_MAPPINGS[key]
 
     # the documented mechanism by hand on core's model
-    reference = SingleStreamDiT(features=256, heads=2, kvheads=1, layers=2, txtlayers=2, txtdim=40,
-                                operations=comfy.ops.disable_weight_init)
-    state = comfy.utils.load_torch_file(folder_paths.get_full_path("diffusion_models", "tiny_krea2_control.safetensors"))
-    for block in range(2):
-        for target in dims:
-            key = f"blocks.{block}.{target}"
-            state[f"{key}.weight"] = state[f"{key}.weight"] + 0.7 * control_sd[f"{key}.B"] @ control_sd[f"{key}.A"]
-    reference.load_state_dict(state)
-    first = torch.nn.Linear(128, 256)
-    with torch.no_grad():
-        first.weight.copy_(torch.cat([control_sd["first.weight"][:, :64], 0.8 * control_sd["first.weight"][:, 64:]], 1))
-        first.bias.copy_(control_sd["first.bias"])
-    reference.first = first
-    reference.float().eval()
+    reference = krea2_control_reference("tiny_krea2_control.safetensors", control_sd, 0.7, 0.8)
     ctrl = comfy.latent_formats.Wan21().process_in(kept["control_latent"].float()).reshape(1, 16, 12, 16)
     worst, without, scale = 0.0, 0.0, 0.0
     with torch.no_grad():
@@ -2702,6 +2729,345 @@ async def krea2_control():
           f"{float((kept['control_latent'] - by_hand).abs().max()) if 'control_latent' in kept else None}")
     check("Krea 2 Control Image Encode: a 150 x 200 image comes out at the 12 x 16 latent's size",
           "other_size" in kept and tuple(kept["other_size"].shape[-2:]) == (12, 16), f"{kept.get('other_size', torch.zeros(0)).shape}")
+
+
+async def krea2_identity_edit():
+    """Krea 2 Edit Model Patch on core's Krea 2 against the original's forward (krea2_edit_forward of
+    tests/_krea2edit_original.py, lbouaraba/comfyui-krea2edit v2.0.0) on a tiny Krea 2, each output within 1e-4 of its
+    scale in float32 (the model loaded in float32), 2e-2 in half precision (the INT8 model and the graph run in the
+    device's dtype): core's token order is [text | target | refs], the original's [text | refs | target], so the sums
+    run in another order:
+      - core's forward with the patch's wrapper equals the original's forward: one latent reference of the target's
+        size; a 5-D latent reference of another size (the crop path, bilinear); two images on the pixel path (a
+        stand-in VAE), fit (stride 1 at the centre offset, half a token on one side) scene aligned + person beside, and
+        crop (legacy) scene bag of features + person aligned; ref_boost 3 with a mask on the last reference and
+        ref_boost_a 0.5; a batch of two latents with one reference; a 5-D latent; the reference counts (the output
+        without the patch differs);
+      - a LoRA through core's loader (model only), merged: the original's forward on the merged model; the same model
+        partially loaded (every LoRA'd linear cast per call, its LoRA applied per call): the original's forward in
+        that state, and the merged result within 1e-3 (core's per-call LoRA sums in another order);
+      - INT8 ConvRot block linears (comfy-kitchen, group 16): core QuantizedTensors, the original's forward on the same
+        model, two references beside with a boost;
+      - through validate_prompt + PromptExecutor: UNETLoader -> Krea 2 Shift (turbo) -> Krea 2 Control LoRA Loader
+        (0.7) -> Krea 2 Control Apply (0.8) -> Krea 2 Edit Model Patch (beside, ref_boost 2) -> KSampler (3 steps):
+        every model call equals the original's forward on the control LoRA built by hand (the block LoRA merged, the
+        control half x 0.8 on the target's tokens only);
+      - a reference latent in the conditioning (ReferenceLatent) stops naming it;
+      - Krea 2 Edit Grounded Encode through core's Krea 2 tokenizer: the original's token ids, its images within 1e-6
+        (one image resized to grounding_px, two images, a custom system prompt, grounding_px 0, no image); a system
+        prompt with braces, where the original fails, tokenized as text."""
+    import importlib.util
+
+    import comfy.latent_formats
+    import comfy.model_management as mm
+    import comfy.sd
+    import comfy.utils
+    import folder_paths
+    import torch
+    import torch.nn.functional as F
+    from comfy.quant_ops import QuantizedTensor
+    from comfy_kitchen.tensor import TensorWiseINT8Layout
+    from safetensors.torch import save_file
+
+    spec = importlib.util.spec_from_file_location("krea2edit_original", os.path.join(PACK, "tests", "_krea2edit_original.py"))
+    orig = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(orig)
+    aligned, beside, bag = orig.REF_POSITIONS
+
+    width = tiny_krea2("tiny_krea2_identity_edit.safetensors")
+    path = folder_paths.get_full_path("diffusion_models", "tiny_krea2_identity_edit.safetensors")
+    base = comfy.sd.load_diffusion_model(path, model_options={"dtype": torch.float32})
+    patch = nodes.NODE_CLASS_MAPPINGS["BC_Krea2EditModelPatch"]().patch
+    process = comfy.latent_formats.Wan21().process_in
+    g = torch.Generator().manual_seed(7)
+    context, t = torch.randn(1, 8, width, generator=g), torch.tensor([0.6])
+    noisy, scene, person = (torch.randn(1, 16, 12, 16, generator=g) for _ in range(3))
+    small = torch.randn(1, 16, 1, 10, 9, generator=g)
+    images = (torch.rand(1, 80, 150, 3, generator=g), torch.rand(1, 120, 60, 3, generator=g))
+    mask = (torch.rand(1, 96, 128, generator=g) > 0.6).float()
+
+    class Vae:
+        """A stand-in VAE: each 8 x 8 block's mean, its three channels repeated to 16, 5-D as core's Wan 2.1 VAE."""
+
+        def encode(self, pixels):
+            return F.avg_pool2d(pixels.movedim(-1, 1), 8).repeat(1, 6, 1, 1)[:, :16, None]
+
+    vae = Vae()
+
+    def options(patcher):
+        """The transformer options a sampler hands the model: the patcher's, its wrappers merged in (sampler_helpers)."""
+        return {**patcher.model_options["transformer_options"], "wrappers": patcher.wrappers}
+
+    def call(patcher, x, ts, ctx, src=None, **kw):
+        """The patcher's diffusion model at (x, ts, ctx), on its device in its inference dtype as core's _apply_model
+        hands them: core's forward with the patcher's wrappers, or with `src` the original's forward with those
+        references and settings. -> float32 on the CPU."""
+        mm.load_models_gpu([patcher])
+        dit, device, dtype = patcher.model.diffusion_model, patcher.load_device, patcher.model.get_dtype_inference()
+        x, ts, ctx = x.to(device, dtype), ts.to(device), ctx.to(device, dtype)
+        with torch.no_grad():
+            if src is None:
+                out = dit(x, ts, ctx, transformer_options=options(patcher))
+            else:
+                out = orig.krea2_edit_forward(dit, x, ts, ctx, src, {}, **kw)
+        return out.float().cpu()
+
+    def tolerance(dtype):
+        return 1e-4 if dtype == torch.float32 else 2e-2
+
+    def close(got, want, patcher=base):
+        dtype = patcher.model.get_dtype_inference()
+        scale = float(want.abs().max())
+        err = float((got - want).abs().max()) if got.shape == want.shape else float("inf")
+        return err <= tolerance(dtype) * scale, f"{err} {scale} {dtype}"
+
+    def pixel(image, mode):
+        return process(orig._fit_encode_image(image, vae, 12, 16, {}, ("k",), mode))
+
+    two = dict(vae=vae, source_image=images[0], source_image_b=images[1])
+    cases = [
+        ("one latent reference of the target's size", dict(source_latent={"samples": scene}), (noisy, t, context),
+         [process(scene)], dict(pos_mode="stride1")),
+        ("a 5-D latent reference of another size (crop path)", dict(source_latent={"samples": small}),
+         (noisy, t, context), [process(small)], dict(pos_mode="stride1")),
+        ("two images, fit: scene aligned + person beside", dict(two, target_latent={"samples": noisy},
+                                                                 ref_position=beside),
+         (noisy, t, context), [pixel(images[0], "fit"), pixel(images[1], "fit")],
+         dict(ref_native=True, pos_mode="stride1", ref_position=beside)),
+        ("two images, crop (legacy): scene bag of features + person aligned",
+         dict(two, fit_mode="crop (legacy)", ref_position_a=bag), (noisy, t, context),
+         [pixel(images[0], "crop (legacy)"), pixel(images[1], "crop (legacy)")], dict(ref_position_a=bag)),
+        ("ref_boost 3 with a mask on the last reference, ref_boost_a 0.5",
+         dict(source_latent={"samples": scene}, source_latent_b={"samples": person}, ref_boost=3.0, ref_boost_a=0.5,
+              ref_boost_mask=mask), (noisy, t, context), [process(scene), process(person)],
+         dict(ref_boost=3.0, ref_boost_a=0.5, ref_boost_mask=mask, pos_mode="stride1")),
+        ("a batch of two latents, one reference", dict(source_latent={"samples": scene}),
+         (torch.cat([noisy, -noisy]), t.repeat(2), context.repeat(2, 1, 1)), [process(scene)], dict(pos_mode="stride1")),
+        ("a 5-D latent", dict(source_latent={"samples": scene}), (noisy[:, :, None], t, context), [process(scene)],
+         dict(pos_mode="stride1")),
+    ]
+    one = None
+    for label, inputs, args, src, kw in cases:
+        got = call(patch(base, **inputs)[0], *args)
+        one = got if one is None else one
+        ok, detail = close(got, call(base, *args, src, **kw))
+        check(f"Krea 2 Edit Model Patch, {label}: core's forward with the patch equals the original's forward", ok, detail)
+    plain = call(base, noisy, t, context)
+    check("Krea 2 Edit Model Patch: the reference counts (the output without the patch differs)",
+          float((one - plain).abs().max()) > 1e-2 * float(plain.abs().max()))
+
+    lora = {}
+    for block in range(2):
+        for name, (out, inp) in KREA2_TINY_LINEARS.items():
+            lora[f"diffusion_model.blocks.{block}.{name}.lora_down.weight"] = torch.randn(4, inp, generator=g) * 0.1
+            lora[f"diffusion_model.blocks.{block}.{name}.lora_up.weight"] = torch.randn(out, 4, generator=g) * 0.1
+    with_lora = comfy.sd.load_lora_for_models(base, None, lora, 1.0, 0)[0]
+    patched = patch(with_lora, source_latent={"samples": scene})[0]
+    merged = call(patched, noisy, t, context)
+    ok, detail = close(merged, call(with_lora, noisy, t, context, [process(scene)], pos_mode="stride1"))
+    check("Krea 2 Edit Model Patch with a LoRA (core's loader, model only), merged: the original's forward on the merged "
+          "model, unlike the model without it", ok and float((merged - one).abs().max()) > 1e-2 * float(one.abs().max()),
+          detail)
+    mm.unload_all_models()
+    patched.patch_model(device_to=patched.load_device, lowvram_model_memory=1)
+    try:
+        dit, device, dtype = patched.model.diffusion_model, patched.load_device, patched.model.get_dtype_inference()
+        cast = [m for m in dit.modules() if getattr(m, "comfy_cast_weights", False) and getattr(m, "weight_function", [])]
+        x, ctx = noisy.to(device, dtype), context.to(device, dtype)
+        with torch.no_grad():
+            partial = dit(x, t.to(device), ctx, transformer_options=options(patched)).float().cpu()
+            want = orig.krea2_edit_forward(dit, x, t.to(device), ctx, [process(scene)], {}, pos_mode="stride1")
+    finally:
+        patched.unpatch_model(patched.offload_device)
+    ok, detail = close(partial, want.float().cpu())
+    check("Krea 2 Edit Model Patch with the LoRA partially loaded (each LoRA'd linear cast per call, its LoRA applied "
+          "per call): the original's forward in the same state, the LoRA in effect (the merged result within 1e-3)",
+          ok and len(cast) == 16 and float((partial - merged).abs().max()) <= 1e-3 * float(merged.abs().max()),
+          f"{detail} {len(cast)} {float((partial - merged).abs().max())}")
+
+    marker = torch.tensor(list(json.dumps({"format": "int8_tensorwise", "convrot": True, "convrot_groupsize": 16}).encode()),
+                          dtype=torch.uint8)
+    sd = comfy.utils.load_torch_file(path)
+    for block in range(2):
+        for name in KREA2_TINY_LINEARS:
+            key = f"blocks.{block}.{name}"
+            qdata, params = TensorWiseINT8Layout.quantize(sd[f"{key}.weight"], is_weight=True, per_channel=True,
+                                                          convrot=True, convrot_groupsize=16)
+            sd.update({f"{key}.weight": qdata, f"{key}.weight_scale": params.scale.reshape(-1, 1).float(),
+                       f"{key}.comfy_quant": marker.clone()})
+    int8_path = os.path.join(os.path.dirname(path), "tiny_krea2_identity_edit_int8.safetensors")
+    save_file(sd, int8_path)
+    quantized = comfy.sd.load_diffusion_model(int8_path)
+    mm.load_models_gpu([quantized])
+    weights = [quantized.model.diffusion_model.get_submodule(f"blocks.{b}.{n}").weight
+               for b in range(2) for n in KREA2_TINY_LINEARS]
+    got = call(patch(quantized, source_latent={"samples": scene}, source_latent_b={"samples": person}, ref_boost=2.0,
+                     ref_position=beside)[0], noisy, t, context)
+    ok, detail = close(got, call(quantized, noisy, t, context, [process(scene), process(person)], ref_boost=2.0,
+                                 ref_position=beside, pos_mode="stride1"), quantized)
+    check("Krea 2 Edit Model Patch on INT8 ConvRot block linears (core QuantizedTensors): the original's forward on the "
+          "same model", ok and all(isinstance(w, QuantizedTensor) and w._params.convrot for w in weights), detail)
+
+    root = tempfile.mkdtemp(prefix="bcnodes_krea2_identity_edit_")
+    os.makedirs(os.path.join(root, "loras"))
+    folder_paths.add_model_folder_path("loras", os.path.join(root, "loras"))
+    control_sd = tiny_krea2_control_lora(os.path.join(root, "loras", "tiny_krea2_identity_edit_control.safetensors"))
+    latents = {"source": torch.randn(1, 16, 1, 12, 16, generator=g), "control": torch.randn(1, 16, 1, 12, 16, generator=g)}
+    kept, calls = {}, []
+
+    class Cond:
+        """A test-only node: a fixed random Krea 2 text conditioning (8 tokens)."""
+        RETURN_TYPES = ("CONDITIONING",)
+        FUNCTION = "make"
+        CATEGORY = "testing"
+
+        @classmethod
+        def INPUT_TYPES(cls):
+            return {"required": {}}
+
+        def make(self):
+            return ([[context.clone(), {}]],)
+
+    class Latent:
+        """A test-only node: the fixed random source or control latent."""
+        RETURN_TYPES = ("LATENT",)
+        FUNCTION = "make"
+        CATEGORY = "testing"
+
+        @classmethod
+        def INPUT_TYPES(cls):
+            return {"required": {"which": ("STRING", {"default": "source"})}}
+
+        def make(self, which):
+            return ({"samples": latents[which].clone()},)
+
+    class Record:
+        """A test-only node: a DIFFUSION_MODEL wrapper (outermost, put before the others) recording each call's x,
+        timesteps, context and output."""
+        RETURN_TYPES = ("MODEL",)
+        FUNCTION = "patch"
+        CATEGORY = "testing"
+
+        @classmethod
+        def INPUT_TYPES(cls):
+            return {"required": {"model": ("MODEL",)}}
+
+        def patch(self, model):
+            from comfy.patcher_extension import WrappersMP
+
+            def record(executor, x, timesteps, ctx, *args, **kwargs):
+                out = executor(x, timesteps, ctx, *args, **kwargs)
+                calls.append(tuple(v.detach().cpu() for v in (x, timesteps, ctx, out)))
+                return out
+
+            patched = model.clone()
+            patched.add_wrapper_with_key(WrappersMP.DIFFUSION_MODEL, "bctest_record", record)
+            return (patched,)
+
+    class Keep:
+        """A test-only output node: keeps the latent by key."""
+        RETURN_TYPES = ()
+        FUNCTION = "keep"
+        OUTPUT_NODE = True
+        CATEGORY = "testing"
+
+        @classmethod
+        def INPUT_TYPES(cls):
+            return {"required": {"samples": ("LATENT",), "key": ("STRING", {"default": ""})}}
+
+        def keep(self, samples, key):
+            kept[key] = samples["samples"].clone()
+            return {}
+
+    test_nodes = {"BCTest_K2ECond": Cond, "BCTest_K2ELatent": Latent, "BCTest_K2ERecord": Record, "BCTest_K2EKeep": Keep}
+    nodes.NODE_CLASS_MAPPINGS.update(test_nodes)
+
+    def sampler(positive):
+        return N("KSampler", model=["10", 0], seed=0, steps=3, cfg=1.0, sampler_name="euler", scheduler="simple",
+                 positive=positive, negative=["2", 0], latent_image=["3", 0], denoise=1.0)
+
+    graph = {
+        "1": N("UNETLoader", unet_name="tiny_krea2_identity_edit.safetensors", weight_dtype="default"),
+        "2": N("BCTest_K2ECond"),
+        "3": N("EmptyHunyuanLatentVideo", width=128, height=96, length=1, batch_size=1),
+        "4": N("BCTest_K2ELatent", which="source"),
+        "5": N("BCTest_K2ELatent", which="control"),
+        "6": N("BCTest_K2ERecord", model=["1", 0]),
+        "7": N("BC_Krea2Shift", model=["6", 0], mode="turbo", mu=1.15),
+        "8": N("BC_Krea2ControlLoRALoader", model=["7", 0], lora_name="tiny_krea2_identity_edit_control.safetensors",
+               strength=0.7),
+        "9": N("BC_Krea2ControlApply", model=["8", 0], control_latent=["5", 0], strength=0.8),
+        "10": N("BC_Krea2EditModelPatch", model=["9", 0], source_latent=["4", 0], ref_boost=2.0, ref_position=beside),
+        "11": sampler(["2", 0]),
+        "12": N("BCTest_K2EKeep", samples=["11", 0], key="graph"),
+    }
+    conflict = dict(graph, **{"13": N("ReferenceLatent", conditioning=["2", 0], latent=["4", 0]), "11": sampler(["13", 0])})
+    try:
+        out_graph, _ = await run(graph, "krea2-identity-edit")
+        server = Server()
+        out_conflict, _ = await run(conflict, "krea2-identity-edit-conflict", {"client_id": "test"}, server)
+        errors = [data.get("exception_message", "") for event, data in server.events if event == "execution_error"]
+    finally:
+        for key in test_nodes:
+            del nodes.NODE_CLASS_MAPPINGS[key]
+
+    reference = krea2_control_reference("tiny_krea2_identity_edit.safetensors", control_sd, 0.7, 0.8)
+    wide = reference.first
+
+    class First(torch.nn.Module):
+        """first for both widths: the target's [noisy, control] tokens through the 128-wide linear, the references'
+        through its image half and bias (the control half reaches the target's tokens only)."""
+
+        def forward(self, tokens):
+            if tokens.shape[-1] == 128:
+                return wide(tokens)
+            return F.linear(tokens, wide.weight[:, :64], wide.bias)
+
+    reference.first = First()
+    src = [process(latents["source"])]
+    ctrl = process(latents["control"]).reshape(1, 16, 12, 16)
+    worst, scale = 0.0, 0.0
+    with torch.no_grad():
+        for x, ts, ctx, out in calls:
+            want = orig.krea2_edit_forward(reference, torch.cat([x.float().reshape(1, 16, 12, 16), ctrl], 1), ts.float(),
+                                           ctx.float(), src, {}, ref_boost=2.0, ref_position=beside, pos_mode="stride1")
+            worst = max(worst, float((out.float().reshape(want.shape) - want).abs().max()))
+            scale = max(scale, float(want.abs().max()))
+    check("Krea 2 Edit Model Patch after Krea 2 Shift and the Krea 2 control LoRA, through the executor: every model call "
+          "equals the original's forward with the control LoRA built by hand (the control half on the target only)",
+          out_graph is not None and "graph" in kept and len(calls) == 3
+          and worst <= tolerance(calls[0][0].dtype) * scale,
+          f"{len(calls)} {worst} {scale}")
+    check("Krea 2 Edit Model Patch: a reference latent in the conditioning (ReferenceLatent) stops naming it",
+          out_conflict is None and any("the conditioning carries reference latents" in e for e in errors), f"{errors}")
+
+    from comfy.text_encoders.krea2 import Krea2Tokenizer
+
+    tokenizer = Krea2Tokenizer()
+    clip = types.SimpleNamespace(tokenize=lambda text, **kw: tokenizer.tokenize_with_weights(text, **kw),
+                                 encode_from_tokens_scheduled=lambda tokens: tokens)
+    encode = nodes.NODE_CLASS_MAPPINGS["BC_Krea2EditGroundedEncode"]().encode
+    original = orig.Krea2EditGroundedEncode().encode
+    big, small = torch.rand(1, 1000, 501, 4, generator=g), torch.rand(1, 300, 200, 3, generator=g)
+
+    def flat(tokens):
+        return [t[0]["data"] if isinstance(t[0], dict) else t[0] for chunk in tokens["qwen3vl_4b"] for t in chunk]
+
+    def same(a, b):
+        """The same ids; the same images within 1e-6 (core's area resize sums by the tensor's memory layout: a frame
+        and a batch of one differ in the last bit)."""
+        a, b = flat(a), flat(b)
+        return len(a) == len(b) and all(torch.allclose(x, y, atol=1e-6, rtol=0) if torch.is_tensor(x) else x == y
+                                        for x, y in zip(a, b))
+
+    prompts = [("make it night", big, None, 768, ""), ("put her into the scene", big, small, 768, "  Keep the face.  "),
+               ("x", small, None, 0, ""), ("a cat", None, None, 768, "")]
+    matched = [same(encode(clip, *p)[0], original(clip, *p)[0]) for p in prompts]
+    braces = flat(encode(clip, "x", small, None, 768, "describe {the face}")[0])
+    turn = flat(tokenizer.tokenize_with_weights("<|im_start|>system\ndescribe {the face}<|im_end|>"))
+    check("Krea 2 Edit Grounded Encode through core's Krea 2 tokenizer: the original's tokens and images (one image "
+          "resized, two images, a custom system prompt, grounding_px 0, no image); braces in the system prompt are "
+          "text", all(matched) and braces[:len(turn)] == turn, f"{matched} {braces[:len(turn)]} {turn}")
 
 
 def tiny_zimage(kind="ZImage"):

@@ -11,12 +11,17 @@
     data gives the float32 truncation of its own values; bfloat16 values are truncated after
     BF16_U8_MARGIN (floor(255 * x + 1/2), written out here); a float32 frame gives what the expression it
     replaced gives (`np.clip(255.0 * x, 0, 255).astype(np.uint8)`, written out here);
-  - output_dtype: a half input's own dtype, float32 for anything else.
+  - output_dtype: a half input's own dtype, float32 for anything else;
+  - fitted (core's area resize stood in): one area resize per frame and size, a copy at the image's own size,
+    float32 out; a float16 image is read frame by frame and gives the float32 image's result.
 """
+
+import sys
 
 import numpy as np
 import pytest
 import torch
+import torch.nn.functional as F
 
 LEVELS = torch.arange(256, dtype=torch.float32) / 255  # what a float32 load holds
 
@@ -96,3 +101,35 @@ def test_output_dtype(image):
     assert image.output_dtype(torch.zeros(1, dtype=torch.bfloat16)) == torch.bfloat16
     for dtype in (torch.float32, torch.float64, torch.uint8, torch.bool):
         assert image.output_dtype(torch.zeros(1, dtype=dtype)) == torch.float32
+
+
+@pytest.fixture
+def fit(bcnodes, monkeypatch):
+    calls = []
+
+    def common_upscale(samples, width, height, method, crop):
+        calls.append((tuple(samples.shape), width, height, method, crop, samples.dtype))
+        return F.interpolate(samples, size=(height, width), mode="area")
+
+    monkeypatch.setattr(sys.modules["comfy.utils"], "common_upscale", common_upscale, raising=False)
+    module = bcnodes["libs.image"]
+    monkeypatch.setattr(module, "upscales", calls, raising=False)
+    return module
+
+
+def test_fitted_resizes_each_frame(fit):
+    image = torch.rand(2, 40, 30, 4)
+    small, same = fit.fitted(image, [(20, 15), (40, 30)])
+    assert small.dtype == same.dtype == torch.float32 and small.shape == (2, 20, 15, 4) and torch.equal(same, image)
+    assert fit.upscales == [((1, 4, 40, 30), 15, 20, "area", "disabled", torch.float32)] * 2
+    want = F.interpolate(image.movedim(-1, 1), size=(20, 15), mode="area").movedim(1, -1)
+    assert torch.allclose(small, want, atol=1e-6)
+
+
+def test_fitted_reads_a_half_image_frame_by_frame(fit):
+    source = (torch.rand(3, 16, 12, 3) * 255).round() / 255
+    want = fit.fitted(source, [(8, 6), (16, 12)])
+    fit.upscales.clear()
+    got = fit.fitted(source.half(), [(8, 6), (16, 12)])
+    assert all(g.dtype == torch.float32 and torch.equal(g, w) for g, w in zip(got, want))
+    assert [c[0] for c in fit.upscales] == [(1, 3, 16, 12)] * 3 and {c[5] for c in fit.upscales} == {torch.float32}
