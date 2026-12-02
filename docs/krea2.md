@@ -1,6 +1,6 @@
 # Krea 2
 
-Nodes for Krea 2 (Raw and Turbo) beside ComfyUI's own Krea 2 support. Krea 2's sampling shift is [Krea 2 Shift](model.md#bc_krea2shift--krea-2-shift), on the Model page.
+Nodes for Krea 2 (Raw and Turbo) beside ComfyUI's own Krea 2 support. Krea 2's sampling shift is [Krea 2 Shift](model.md#bc_krea2shift--krea-2-shift), on the Model page. The prompt-adherence scale of its text fusion is [Krea 2 Projector Scale](model.md#bc_krea2projectorscale--krea-2-projector-scale), on the same page.
 
 The stage samplers and the resolution selector are derived from Auryg/Krea-2-Two-Stage-Sampler (MIT; the notice is in `THIRD_PARTY_NOTICES`). Their inputs keep the original's names and defaults. The samplers' optional `vae` and their image outputs are the pack's own. The original's Krea 2 Model Sampling node is not here: use Krea 2 Shift, which takes Raw's shift from each run's latent instead of fixed width and height widgets.
 

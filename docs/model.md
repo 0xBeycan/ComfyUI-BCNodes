@@ -369,6 +369,40 @@ ComfyUI chains wrappers, so the model's other wrappers stay; a second Krea 2 Shi
 
 The [Krea stage samplers](krea2.md#with-krea-2-shift) plan each stage at the shift its run takes, so their handoffs hold when the stages take different shifts.
 
+## `BC_Krea2ProjectorScale` — Krea 2 Projector Scale
+
+`model` (`MODEL`) + `strength` → `MODEL`: a clone whose text-fusion projector output is multiplied by `strength` in every model call. Higher follows the prompt more closely. The input model is never changed; at 1.0 it comes back as it is. A model without Krea 2's projector stops with an error, at 1.0 too.
+
+| Widget | Default | Range |
+| --- | --- | --- |
+| `strength` | 1.0 | 0 to 5, step 0.05 |
+
+Do not use it with Beinsezii's Projector-Scale LoRA: both do the same thing, so the effect is applied twice.
+
+### How it works
+
+Krea 2 (the official `mmdit.py` of krea-ai/krea-2; core's port is the same) takes 12 hidden-state layers of Qwen3-VL-4B for each text token. `txtfusion.projector`, a `Linear(12 → 1)` without bias, mixes them into one vector per token. Two refiner blocks (pre-norm, residual) follow, then `txtmlp`, which starts with an RMSNorm.
+
+The node multiplies the projector's output by `strength`. A DIFFUSION_MODEL wrapper hangs a forward hook on the projector for each model call and takes it off after it. With no bias this equals the projector's weight times `strength`, together with every LoRA delta on it: (W + deltas) · x × strength. That holds wherever the LoRAs were loaded (before or after this node, merged or in bypass mode, inside a sampler node), and no weight is rounded to its storage type (a float8 projector included). Two Projector Scale nodes multiply.
+
+The refiners' inputs are normalised and `txtmlp`'s RMSNorm sets the magnitude again, so `strength` does not make the text louder. The refiners' corrections keep their size while the projected mix grows by `strength`, so their share of each text token shrinks and the effect levels off as `strength` grows. At 0 every text token is the same and the prompt is gone.
+
+Cost: one multiplication of the projector's output per model call; no weight is patched, so changing `strength` does not re-apply the LoRAs.
+
+### Beinsezii's Projector-Scale LoRA
+
+[Beinsezii/Krea-2-Turbo-Projector-Scale-LoRA-Diffusers](https://huggingface.co/Beinsezii/Krea-2-Turbo-Projector-Scale-LoRA-Diffusers) (and its Raw twin) holds two float32 tensors: `transformer.text_fusion.projector.lora_A.weight` [1, 12], the checkpoint's own projector weight (byte-identical to the one in Comfy-Org's `krea2_turbo_bf16` / `krea2_raw_bf16`), and `lora_B.weight` [1, 1] = 100, no alpha (its `reproduce.py` builds it that way). Its delta at weight w is 100 w · W, so on its own checkpoint LoRA weight w is exactly `strength` 1 + 100 w:
+
+| LoRA weight | −0.005 | 0.005 | 0.01 | 0.02 | 0.03 | 0.04 |
+| --- | --- | --- | --- | --- | --- | --- |
+| `strength` | 0.5 | 1.5 | 2.0 | 3.0 | 4.0 | 5.0 |
+
+The Turbo LoRA on Raw is off by up to 1.3 % per value (the two projectors differ in six of the twelve values). The idea of the multiplier comes from Extraltodeus' ComfyUI-Krea2-attention-tweak, which settles on 3.0.
+
+### Checkpoint formats
+
+The projector is never quantized in the files read (their headers): Comfy-Org's `bf16` (float32), `fp8_scaled`, `int8_convrot`, `mxfp8`, `nvfp4` (bfloat16) and a Q2_K GGUF (float32). The plain `krea2_turbo_fp8` stores it as float8, and so does UNETLoader's `weight_dtype` fp8; the node scales the output, so that changes nothing.
+
 ## `BC_DyPEPatcher` — DyPE Patcher
 
 `model` (`MODEL`) + `mode` + `dype_start_sigma` + optional `dype_config` (`BC_DYPE_CONFIG`) → `MODEL`: a clone with DyPE (Dynamic Position Extrapolation) on the model's rotary position embedding. The input model is never changed. Z-Image and Qwen-Image (2512).

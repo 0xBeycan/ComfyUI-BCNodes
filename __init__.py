@@ -49,6 +49,7 @@ Nodes:
     BC_QwenImageShift            MODEL -> MODEL with the official Qwen-Image-2512 shift (per latent size), replaces ModelSamplingAuraFlow
     BC_DualSamplingShift         MODEL -> MODEL with two flow shifts: shift_1 from full noise, shift_2 for refine passes (denoise < 1)
     BC_Krea2Shift                MODEL -> MODEL with Krea 2's official shift (turbo mu 1.15, raw from the latent size), replaces ModelSamplingAuraFlow
+    BC_Krea2ProjectorScale       MODEL -> MODEL whose text-fusion projector output is scaled: more prompt adherence
     BC_DyPEPatcher               MODEL -> MODEL with DyPE on its rotary positions (Z-Image, Qwen-Image), image size from the latent, shift kept
     BC_DyPEConfig                DyPE Patcher's / Dual Sampler's automatic DyPE values for one model, only the edited fields
     BC_DualSampler               two-pass hires fix, any model: pass 1, latent / pixel upscale blend, pass 2 with DyPE
@@ -109,7 +110,7 @@ from .nodes import (
     any_switch, birefnet, caption_audit, claude, cond_pipe, depth_anything, detail_boost, detailer, downloader, dype, everywhere, frequency_merge,
     image_comparer, image_quality_gate, image_scale, kandinsky, latent_upscale, lists, lm, logic, lora_key_fix, mask, math_expression, postfx,
     power_lora_loader, preflight, prompt_list, qwen_image_shift, sage_attention, save_image, save_image_with_caption, scheduled_lora, seed, seedvr2,
-    select_switch, show_text, skin_texture, social_media_export, vae_loader, dual_sampler, dual_sampling_shift, krea2_shift,
+    select_switch, show_text, skin_texture, social_media_export, vae_loader, dual_sampler, dual_sampling_shift, krea2_shift, krea2_projector,
     krea2_stages, krea2_edit, krea2_identity_edit, krea2_control, krea2_sampler, vae_degrid, pose,
 )
 from .nodes.common import register_link_stamp
@@ -119,7 +120,7 @@ NODE_CLASS_MAPPINGS = {}
 NODE_DISPLAY_NAME_MAPPINGS = {}
 for _module in (logic, mask, image_scale, vae_degrid, lists, birefnet, depth_anything, pose, kandinsky, downloader, math_expression, prompt_list, any_switch, select_switch, seed, show_text,
                 lm, claude, image_comparer, power_lora_loader, lora_key_fix, scheduled_lora, vae_loader, latent_upscale, sage_attention, detail_boost, qwen_image_shift,
-                krea2_shift, dual_sampling_shift, dype, dual_sampler, krea2_stages, krea2_edit, krea2_identity_edit, krea2_control, krea2_sampler, everywhere,
+                krea2_shift, krea2_projector, dual_sampling_shift, dype, dual_sampler, krea2_stages, krea2_edit, krea2_identity_edit, krea2_control, krea2_sampler, everywhere,
                 cond_pipe, seedvr2, postfx, caption_audit, social_media_export, image_quality_gate, save_image, save_image_with_caption, skin_texture,
                 frequency_merge, detailer, preflight):
     NODE_CLASS_MAPPINGS.update(_module.NODE_CLASS_MAPPINGS)

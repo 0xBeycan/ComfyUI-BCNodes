@@ -3356,6 +3356,142 @@ async def krea2_sampler():
           counts["alone"] == (True, 1) and counts["linked"] == (True, 2), f"{counts}")
 
 
+async def krea2_projector():
+    """Krea 2 Projector Scale inside ComfyUI, through validate_prompt + PromptExecutor, on a tiny Krea 2 in float32 with
+    rank-1 LoRAs on its projector (cfg 1, 3 steps): the latent within float32 rounding (1e-5 of its largest value) of KSampler
+    on a checkpoint whose projector weight is set by hand, with no node and no LoRA:
+      - a LoRA merged before the node (LoraLoaderModelOnly), the node at 3.0, a LoRA merged after it: 3 x (W + both
+        deltas);
+      - the LoRA after the node in bypass mode (Quantized Lora Loader) instead: the same;
+      - a Beinsezii-style projector LoRA (diffusers keys, lora_A the model's own projector weight, lora_B 100) at 0.02,
+        no node: 3 x W, the node's 3.0;
+      - the loaded model's projector holds no forward hook after the runs."""
+    import comfy.sd
+    import comfy.utils
+    import folder_paths
+    import torch
+    from safetensors.torch import save_file
+
+    width = tiny_krea2("tiny_krea2_projector.safetensors")
+    path = folder_paths.get_full_path("diffusion_models", "tiny_krea2_projector.safetensors")
+    state = comfy.utils.load_torch_file(path)
+    own = state["txtfusion.projector.weight"]
+    root = tempfile.mkdtemp(prefix="bcnodes_krea2_projector_")
+    os.makedirs(os.path.join(root, "loras"))
+    folder_paths.add_model_folder_path("loras", os.path.join(root, "loras"))
+    generator = torch.Generator().manual_seed(11)
+    deltas = {}
+    for name in ("pj_before", "pj_after"):
+        down, up = torch.randn(1, own.shape[1], generator=generator) * 0.3, torch.randn(1, 1, generator=generator)
+        save_file({"diffusion_model.txtfusion.projector.lora_A.weight": down,
+                   "diffusion_model.txtfusion.projector.lora_B.weight": up},
+                  os.path.join(root, "loras", f"{name}.safetensors"))
+        deltas[name] = up @ down
+    save_file({"transformer.text_fusion.projector.lora_A.weight": own.clone(),
+               "transformer.text_fusion.projector.lora_B.weight": torch.tensor([[100.0]])},
+              os.path.join(root, "loras", "pj_beinsezii.safetensors"))
+    for name, weight in (("pj_ref_lora", 3.0 * (own + deltas["pj_before"] + deltas["pj_after"])), ("pj_ref_3", 3.0 * own)):
+        save_file({**state, "txtfusion.projector.weight": weight},
+                  os.path.join(os.path.dirname(path), f"tiny_krea2_{name}.safetensors"))
+
+    kept, loaded = {}, []  # loaded: each loaded model's projector module (not the model: ComfyUI frees it)
+
+    class Unet:
+        RETURN_TYPES = ("MODEL",)
+        FUNCTION = "load"
+        CATEGORY = "testing"
+
+        @classmethod
+        def INPUT_TYPES(cls):
+            return {"required": {"name": ("STRING", {"default": ""})}}
+
+        def load(self, name):
+            model = comfy.sd.load_diffusion_model(folder_paths.get_full_path("diffusion_models", name),
+                                                  model_options={"dtype": torch.float32})
+            loaded.append(model.model.diffusion_model.txtfusion.projector)
+            return (model,)
+
+    class Cond:
+        RETURN_TYPES = ("CONDITIONING",)
+        FUNCTION = "make"
+        CATEGORY = "testing"
+
+        @classmethod
+        def INPUT_TYPES(cls):
+            return {"required": {}}
+
+        def make(self):
+            return ([[torch.randn(1, 8, width, generator=torch.Generator().manual_seed(4)), {}]],)
+
+    class Keep:
+        RETURN_TYPES = ()
+        FUNCTION = "keep"
+        OUTPUT_NODE = True
+        CATEGORY = "testing"
+
+        @classmethod
+        def INPUT_TYPES(cls):
+            return {"required": {"key": ("STRING", {"default": ""}), "samples": ("LATENT",)}}
+
+        def keep(self, key, samples):
+            kept[key] = samples["samples"].clone()
+            return {}
+
+    nodes.NODE_CLASS_MAPPINGS.update({"BCTest_PJUnet": Unet, "BCTest_PJCond": Cond, "BCTest_PJKeep": Keep})
+
+    def sampled(key, unet, chain):
+        """Unet -> `chain` (node id -> node, each taking the model of the one before it; the first: ["1", 0]) ->
+        KSampler -> kept[key]."""
+        prompt = {"1": N("BCTest_PJUnet", name=unet), "2": N("BCTest_PJCond"),
+                  "3": N("EmptyHunyuanLatentVideo", width=64, height=64, length=1, batch_size=1)}
+        model = ["1", 0]
+        for i, (class_type, inputs) in enumerate(chain, 10):
+            prompt[str(i)] = N(class_type, model=model, **inputs)
+            model = [str(i), 0]
+        prompt["8"] = N("KSampler", model=model, seed=5, steps=3, cfg=1.0, sampler_name="euler", scheduler="simple",
+                        positive=["2", 0], negative=["2", 0], latent_image=["3", 0], denoise=1.0)
+        prompt["9"] = N("BCTest_PJKeep", key=key, samples=["8", 0])
+        return prompt
+
+    tiny = "tiny_krea2_projector.safetensors"
+    scale = ("BC_Krea2ProjectorScale", {"strength": 3.0})
+    runs = {
+        "merged": sampled("merged", tiny, [("LoraLoaderModelOnly", {"lora_name": "pj_before.safetensors", "strength_model": 1.0}),
+                                           scale,
+                                           ("LoraLoaderModelOnly", {"lora_name": "pj_after.safetensors", "strength_model": 1.0})]),
+        "bypass": sampled("bypass", tiny, [("LoraLoaderModelOnly", {"lora_name": "pj_before.safetensors", "strength_model": 1.0}),
+                                           scale,
+                                           ("BC_QuantizedLoraLoader", {"lora_name": "pj_after.safetensors", "strength": 1.0})]),
+        "ref_lora": sampled("ref_lora", "tiny_krea2_pj_ref_lora.safetensors", []),
+        "beinsezii": sampled("beinsezii", tiny, [("LoraLoaderModelOnly", {"lora_name": "pj_beinsezii.safetensors",
+                                                                          "strength_model": 0.02})]),
+        "ref_3": sampled("ref_3", "tiny_krea2_pj_ref_3.safetensors", []),
+    }
+    failed = []
+    for label, prompt in runs.items():
+        out, valid = await run(prompt, f"krea2_projector {label}")
+        if out is None or label not in kept:
+            failed.append((label, valid[1] if out is None else "no latent"))
+
+    def close(a, b):
+        return a in kept and b in kept and gap(a, b) <= 1e-5 * float(kept[b].abs().max())
+
+    def gap(a, b):
+        return float((kept[a] - kept[b]).abs().max()) if a in kept and b in kept else None
+
+    check("Krea 2 Projector Scale: every run went through", not failed, f"{failed}")
+    check("Krea 2 Projector Scale: LoRA merged before (1.0), the node at 3.0, LoRA merged after (1.0) = the projector "
+          "weight 3 x (W + both deltas)", close("merged", "ref_lora"), f"{gap('merged', 'ref_lora')}")
+    check("Krea 2 Projector Scale: the LoRA after it in bypass mode (Quantized Lora Loader) is scaled too",
+          close("bypass", "ref_lora"), f"{gap('bypass', 'ref_lora')}")
+    check("Krea 2 Projector Scale: the reference differs from the plain model's projector (the check means something)",
+          gap("ref_lora", "ref_3") is not None and gap("ref_lora", "ref_3") > 1e-3, f"{gap('ref_lora', 'ref_3')}")
+    check("Krea 2 Projector Scale: Beinsezii's LoRA layout at 0.02 = the projector weight 3 x W (strength 3.0)",
+          close("beinsezii", "ref_3"), f"{gap('beinsezii', 'ref_3')}")
+    check("Krea 2 Projector Scale: no forward hook left on any loaded model's projector",
+          bool(loaded) and not any(projector._forward_hooks for projector in loaded))
+
+
 async def krea2_identity_edit():
     """Krea 2 Edit Model Patch on core's Krea 2 against the original's forward (krea2_edit_forward of
     tests/_krea2edit_original.py, lbouaraba/comfyui-krea2edit v2.0.0) on a tiny Krea 2, each output within 1e-4 of its
@@ -6052,7 +6188,7 @@ async def process_monitor_clear():
 # the sections main() runs, in this order; tests/test_runtime.py <name> ... runs the ones named
 SECTIONS = (basic_nodes, cond_pipe, lora_key_fix, quantized_lora, scheduled_lora, vae_loader, latent_upscale,
             pack_models_managed, kandinsky_imagesr, sage_attention, detail_boost, qwen_image_shift, krea2_stages,
-            krea2_edit, krea2_control, krea2_sampler, krea2_identity_edit, dype_models, detailer_zimage_patch,
+            krea2_edit, krea2_control, krea2_sampler, krea2_projector, krea2_identity_edit, dype_models, detailer_zimage_patch,
             detailer_qwen_fun_controlnet, detailer_qwen21_patch, detailer_controlnet_kinds,
             detailer_model_patch_kinds, detailer_model_record, lm_core, lm_nodes, claude_nodes, claude_chat_routes,
             preflight_nodes, unused_outputs, process_monitor_hook, process_monitor_clear)
