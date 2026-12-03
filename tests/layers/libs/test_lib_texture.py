@@ -25,12 +25,13 @@ def test_pore_noise_is_the_whole_draw_frame_by_frame(texture, b, h, w):
     assert torch.equal(torch.cat(frames), whole)
 
 
-@pytest.mark.parametrize("h, w, exact", [(32, 24, True), (33, 48, True), (37, 51, False)])
-def test_apply_texture_frame_by_frame_is_the_batch(texture, h, w, exact):
+@pytest.mark.parametrize("h, w", [(32, 24), (33, 48), (37, 51)])
+def test_apply_texture_frame_by_frame_is_the_batch(texture, h, w):
     g = torch.Generator().manual_seed(4)
     image, mask = torch.rand(3, h, w, 3, generator=g), torch.rand(3, h, w, generator=g)
     noise = torch.randn(3, 1, h, w, generator=g)
     args = dict(texture=0.8, detail=0.6, pore_scale=1.3, gate=0.9)
     whole = texture.apply_texture(image, mask, noise=noise, **args)
     frames = [texture.apply_texture(image[i:i + 1], mask[i:i + 1], noise=noise[i:i + 1], **args) for i in range(3)]
-    assert torch.equal(torch.cat(frames), whole) if exact else float((torch.cat(frames) - whole).abs().max()) < 1e-7
+    err = float((torch.cat(frames) - whole).abs().max())
+    assert err <= 1e-6, err  # bit-exact on some CPUs only: the kernels a batch gets depend on the CPU

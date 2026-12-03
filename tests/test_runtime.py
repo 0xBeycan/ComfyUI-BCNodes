@@ -3617,11 +3617,11 @@ async def krea2_identity_edit():
     def tolerance(dtype):
         return 1e-4 if dtype == torch.float32 else 2e-2
 
-    def close(got, want, patcher=base):
+    def close(got, want, patcher=base, tol=None):
         dtype = patcher.model.get_dtype_inference()
         scale = float(want.abs().max())
         err = float((got - want).abs().max()) if got.shape == want.shape else float("inf")
-        return err <= tolerance(dtype) * scale, f"{err} {scale} {dtype}"
+        return err <= (tolerance(dtype) if tol is None else tol) * scale, f"{err} {scale} {dtype}"
 
     def pixel(image, mode):
         return process(orig._fit_encode_image(image, vae, 12, 16, {}, ("k",), mode))
@@ -3736,7 +3736,8 @@ async def krea2_identity_edit():
     got = call(patch(quantized, **crop, source_latent={"samples": scene}, source_latent_b={"samples": person}, ref_boost=2.0,
                      ref_position=beside)[0], noisy, t, context)
     ok, detail = close(got, call(quantized, noisy, t, context, [process(scene), process(person)], ref_boost=2.0,
-                                 ref_position=beside, pos_mode="stride1"), quantized)
+                                 ref_position=beside, pos_mode="stride1"), quantized,
+                       tol=tolerance(torch.bfloat16))  # an int8 matmul quantizes its activations too (a step of 1/127)
     check("Krea 2 Edit Model Patch on INT8 ConvRot block linears (core QuantizedTensors): the original's forward on the "
           "same model", ok and all(isinstance(w, QuantizedTensor) and w._params.convrot for w in weights), detail)
 
