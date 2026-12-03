@@ -212,7 +212,7 @@ def test_every_combination(sampler, control, style, cfg):
     expected_paths = [m for m, on in (("style", style), ("pose", control == "pose"), ("depth", control == "depth")) if on]
     assert calls["lora_path"] == [(m, "Krea 2 Sampler") for m in expected_paths]
     if style:
-        assert [c[3] for c in calls["lora_patches"]] == ["krea2/krea2_style_reference.safetensors"]
+        assert [c[3] for c in calls["lora_patches"]] == ["krea_2/krea2_style_reference.safetensors"]
         assert [(c[0], c[2]) for c in calls["put_patches"]] == [(out_model, 0.6), (sampled, 0.6)]
     else:
         assert calls["lora_patches"] == calls["put_patches"] == []
@@ -227,7 +227,7 @@ def test_every_combination(sampler, control, style, cfg):
         # the kv_cache for the pose map (the last reference) only, in the control's steps
         assert calls["pose_models"] == [True] and calls["kv_cache"] == [(sampled, True, -1, window)]
         ((patched, _, strength, node, name, kw),) = calls["add_bypass_lora"]
-        assert (patched, strength, node, name) == (sampled, 0.8, "Krea 2 Sampler", "krea2/krea2_pose_controlnet.safetensors")
+        assert (patched, strength, node, name) == (sampled, 0.8, "Krea 2 Sampler", "krea_2/krea2_pose_controlnet.safetensors")
         assert [kw["schedule"](RUN[step], RUN) for step in range(8)] == [0.8] * 4 + [0.0] * 4
     else:
         assert calls["pose_detection"] == calls["pose_models"] == calls["add_bypass_lora"] == calls["kv_cache"] == []
@@ -236,8 +236,8 @@ def test_every_combination(sampler, control, style, cfg):
         assert rgb is control_image and (name, resolution, size) == ("v2-small", 518, (96, 80))
         ((patcher, path, lora_name, strength, _, depth_map, depth_latent, node, depth_window),) = calls["apply_depth"]
         assert patcher is sampled and strength == 0.8 and depth_map.shape == (1, 96, 80, 3) and depth_latent is LATENT
-        assert (path, lora_name, node) == ("/loras/krea2/krea2_depth_controlnet.safetensors",
-                                           "krea2/krea2_depth_controlnet.safetensors", "Krea 2 Sampler")
+        assert (path, lora_name, node) == ("/loras/krea_2/krea2_depth_controlnet.safetensors",
+                                           "krea_2/krea2_depth_controlnet.safetensors", "Krea 2 Sampler")
         assert depth_window == window and sampled.control == ("depth", 0.8)
     else:
         assert calls["estimate"] == calls["apply_depth"] == [] and sampled.control is None
@@ -332,7 +332,7 @@ def test_a_style_window(sampler, caplog):
     assert [(c[0], c[2]) for c in calls["put_patches"]] == [(out_model, 0.6)]
     ((patched, patches, row, weights),) = calls["add_bypass"]
     assert patched is sampled and patches == {"style": "patches"} and weights is None
-    assert (row.node, row.name, row.strength) == ("Krea 2 Sampler", "krea2/krea2_style_reference.safetensors", 0.6)
+    assert (row.node, row.name, row.strength) == ("Krea 2 Sampler", "krea_2/krea2_style_reference.safetensors", 0.6)
     assert [row.schedule(RUN[step], RUN) for step in range(8)] == [0.0, 0.0, 0.6, 0.6, 0.6, 0.6, 0.0, 0.0]
     # two encodes in step order: the plain prompt, then with the style image; the call's own picked by its step
     assert [c[3] for c in calls["encode"] if c[1] == POSITIVE] == [(), (style_image,)]
@@ -393,8 +393,8 @@ def test_the_console_line(sampler, caplog):
         run(sampler, "pose", True, 4.5, control_image=control_image, style_image=style_image)
     (line,) = [r.getMessage() for r in caplog.records if "preset" in r.getMessage()]
     assert line.startswith("[BCNodes] Krea 2 Sampler: preset turbo, steps 8, cfg 4.5; shift auto -> raw, mu ")
-    assert ("; style at 0.6 (LoRA /loras/krea2/krea2_style_reference.safetensors), pose at 0.8 (LoRA "
-            "/loras/krea2/krea2_pose_controlnet.safetensors, kv_cache); control for steps 1-4 of 8; references: "
+    assert ("; style at 0.6 (LoRA /loras/krea_2/krea2_style_reference.safetensors), pose at 0.8 (LoRA "
+            "/loras/krea_2/krea2_pose_controlnet.safetensors, kv_cache); control for steps 1-4 of 8; references: "
             "Picture 1 style image, Picture 2 pose map | Picture 1 style image; degrid on") in line
     caplog.clear()
     with caplog.at_level("INFO"):

@@ -19,6 +19,10 @@ from _harness import PKG_NAME
 class Names:
     """{name: (pack module, attribute)} read at access time; setattr / delattr go to the module."""
 
+    # No instance __dict__: pytest 9's monkeypatch takes the value to restore from the target's __dict__ when it has
+    # one, found nothing there and deleted the module's own attribute on undo.
+    __slots__ = ("_table",)
+
     def __init__(self, table):
         object.__setattr__(self, "_table", table)
 

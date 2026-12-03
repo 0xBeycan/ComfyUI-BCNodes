@@ -34,6 +34,10 @@ sys.argv = ["comfy", "--cpu", "--disable-metadata"]
 os.chdir(COMFY)
 sys.path.insert(0, COMFY)
 
+import comfy.options  # noqa: E402
+
+comfy.options.enable_args_parsing()  # as main.py does: without it ComfyUI ignores sys.argv and --cpu never applies
+
 import execution  # noqa: E402
 import nodes  # noqa: E402
 
@@ -2004,7 +2008,8 @@ async def sage_attention():
     def prompt(mode):
         return {
             "1": N("UNETLoader", unet_name="tiny_sage_wan.safetensors", weight_dtype="default"),
-            "2": N("BC_PatchSageAttention", model=["1", 0], mode=mode, qk_quant="auto", nan_guard=True, log_level="once"),
+            "7": N("ModelComputeDtype", model=["1", 0], dtype="bf16"),  # the kernels take half only; --cpu loads fp32
+            "2": N("BC_PatchSageAttention", model=["7", 0], mode=mode, qk_quant="auto", nan_guard=True, log_level="once"),
             "3": N("BCTest_WanCond"),
             "4": N("EmptyHunyuanLatentVideo", width=32, height=32, length=1, batch_size=1),
             "5": N("KSampler", model=["2", 0], seed=0, steps=2, cfg=1.0, sampler_name="euler", scheduler="simple",
@@ -2579,7 +2584,8 @@ async def krea2_stages():
     vae = comfy.sd.VAE(sd=comfy.utils.load_torch_file(vae_path))
 
     def decoded(latent):
-        pixels = vae.decode(latent)
+        with torch.no_grad():  # the executor's outputs are inference tensors; under --cpu the weights track grad
+            pixels = vae.decode(latent)
         return pixels.reshape(-1, *pixels.shape[-3:])
 
     stage1, final = images.get("stage1"), images.get("final")
@@ -3086,13 +3092,13 @@ async def krea2_sampler():
     width = tiny_krea2("tiny_krea2_sampler.safetensors")
     root = tempfile.mkdtemp(prefix="bcnodes_krea2_sampler_")
     loras = os.path.join(root, "loras")
-    os.makedirs(os.path.join(loras, "krea2"))
+    os.makedirs(os.path.join(loras, "krea_2"))
     os.makedirs(os.path.join(root, "vae"))
     folder_paths.add_model_folder_path("loras", loras, is_default=True)  # before any real krea2 file
     folder_paths.add_model_folder_path("vae", os.path.join(root, "vae"))
-    tiny_krea2_control_lora(os.path.join(loras, "krea2", "krea2_depth_controlnet.safetensors"))
-    tiny_krea2_plain_lora(os.path.join(loras, "krea2", "krea2_pose_controlnet.safetensors"), 5)
-    tiny_krea2_plain_lora(os.path.join(loras, "krea2", "krea2_style_reference.safetensors"), 6)
+    tiny_krea2_control_lora(os.path.join(loras, "krea_2", "krea2_depth_controlnet.safetensors"))
+    tiny_krea2_plain_lora(os.path.join(loras, "krea_2", "krea2_pose_controlnet.safetensors"), 5)
+    tiny_krea2_plain_lora(os.path.join(loras, "krea_2", "krea2_style_reference.safetensors"), 6)
     generator = torch.Generator().manual_seed(3)
     vae_net = comfy.ldm.wan.vae.WanVAE(dim=16, z_dim=16, temperal_downsample=[False, True, True])
     save_file({key: torch.ones(t.shape) if key.endswith("gamma") else torch.randn(t.shape, generator=generator) * 0.05
@@ -3218,7 +3224,7 @@ async def krea2_sampler():
         "7": N("BC_Krea2Shift", model=["1", 0], mode="auto", mu=1.15),
         "8": N("PrimitiveInt", value=128), "9": N("PrimitiveInt", value=96),
     }
-    style_lora = N("LoraLoaderModelOnly", model=["7", 0], lora_name="krea2/krea2_style_reference.safetensors",
+    style_lora = N("LoraLoaderModelOnly", model=["7", 0], lora_name="krea_2/krea2_style_reference.safetensors",
                    strength_model=0.6)
     plain = dict(base, **{
         "10": node("none", False, 1.0),
@@ -3247,7 +3253,7 @@ async def krea2_sampler():
         "13": ksampler(["10", 2], ["10", 3], ["10", 4], 1.0, seed=6),
         "14": N("BCTest_KSKeep", key="node_detail", samples=["13", 0]),
         "40": N("BC_Krea2OstrisEditModelPatch", model=["7", 0], kv_cache=True),
-        "21": N("LoraLoaderModelOnly", model=["40", 0], lora_name="krea2/krea2_pose_controlnet.safetensors",
+        "21": N("LoraLoaderModelOnly", model=["40", 0], lora_name="krea_2/krea2_pose_controlnet.safetensors",
                 strength_model=0.7),
         "41": N("BC_ImageResize", image=["5", 0], width=["8", 0], height=["9", 0], upscale_method="bicubic",
                 keep_proportion="crop", pad_color="0, 0, 0", crop_position="center", divisible_by=1, device="cpu"),
@@ -3611,11 +3617,11 @@ async def krea2_identity_edit():
     def tolerance(dtype):
         return 1e-4 if dtype == torch.float32 else 2e-2
 
-    def close(got, want, patcher=base):
+    def close(got, want, patcher=base, tol=None):
         dtype = patcher.model.get_dtype_inference()
         scale = float(want.abs().max())
         err = float((got - want).abs().max()) if got.shape == want.shape else float("inf")
-        return err <= tolerance(dtype) * scale, f"{err} {scale} {dtype}"
+        return err <= (tolerance(dtype) if tol is None else tol) * scale, f"{err} {scale} {dtype}"
 
     def pixel(image, mode):
         return process(orig._fit_encode_image(image, vae, 12, 16, {}, ("k",), mode))
@@ -3730,7 +3736,8 @@ async def krea2_identity_edit():
     got = call(patch(quantized, **crop, source_latent={"samples": scene}, source_latent_b={"samples": person}, ref_boost=2.0,
                      ref_position=beside)[0], noisy, t, context)
     ok, detail = close(got, call(quantized, noisy, t, context, [process(scene), process(person)], ref_boost=2.0,
-                                 ref_position=beside, pos_mode="stride1"), quantized)
+                                 ref_position=beside, pos_mode="stride1"), quantized,
+                       tol=tolerance(torch.bfloat16))  # an int8 matmul quantizes its activations too (a step of 1/127)
     check("Krea 2 Edit Model Patch on INT8 ConvRot block linears (core QuantizedTensors): the original's forward on the "
           "same model", ok and all(isinstance(w, QuantizedTensor) and w._params.convrot for w in weights), detail)
 

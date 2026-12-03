@@ -16,8 +16,8 @@ are imported inside the functions.
 import logging
 
 FOLDER = "loras"
-FILES = {"depth": "krea2/krea2_depth_controlnet.safetensors", "pose": "krea2/krea2_pose_controlnet.safetensors",
-         "style": "krea2/krea2_style_reference.safetensors"}
+FILES = {"depth": "krea_2/krea2_depth_controlnet.safetensors", "pose": "krea_2/krea2_pose_controlnet.safetensors",
+         "style": "krea_2/krea2_style_reference.safetensors"}
 PLAIN = {"pose": "the pose LoRA", "style": "the style reference LoRA"}  # the plain LoRA kinds, as messages name them
 REPO = "https://huggingface.co/beycanai/image-models/resolve/main/loras"
 CONTROL_FEATURES = 128  # first's input: 64 noisy + 64 control features per patch token
