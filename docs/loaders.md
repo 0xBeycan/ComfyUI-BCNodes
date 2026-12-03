@@ -81,7 +81,7 @@ Cost: [Quantized Lora Loader](#bc_quantizedloraloader--quantized-lora-loader)'s 
 
 | `model` | Files | What it adds |
 | --- | --- | --- |
-| Wan 2.1 | VAEs of the Wan 2.1 latent space: Wan 2.1, Wan 2.2 T2V / I2V A14B (they ship the Wan 2.1 VAE), Qwen-Image | A decoder that packs a larger image into its channels decodes at that size: the Wan 2.1 upscale 2x VAE ([spacepxl/Wan2.1-VAE-upscale2x](https://huggingface.co/spacepxl/Wan2.1-VAE-upscale2x)) gives 12 channels, unpacked into a 2x image (4 channels per 2 × 2 block of pixels, as its model card does) |
+| Wan 2.1 | VAEs of the Wan 2.1 latent space: Wan 2.1, Wan 2.2 T2V / I2V A14B (they ship the Wan 2.1 VAE), Qwen-Image | A decoder that packs a larger image into its channels decodes at that size: the Wan 2.1 upscale 2x VAE ([spacepxl/Wan2.1-VAE-upscale2x](https://huggingface.co/spacepxl/Wan2.1-VAE-upscale2x), or [`qwen_image_vae_wan2.1_2x.safetensors`](https://huggingface.co/beycanai/image-models/blob/main/vae/qwen_image_vae_wan2.1_2x.safetensors) from beycanai/image-models) gives 12 channels, unpacked into a 2x image (4 channels per 2 × 2 block of pixels, as its model card does) |
 
 A plain VAE of the model comes out exactly as *Load VAE* gives it. A packed decoder works with every decode path: *VAE Decode*, *VAE Decode (Tiled)* and the tiled decode ComfyUI falls back to when memory runs out; encoding is unchanged (the encoder is the plain one). *Load VAE* itself hands the 12 channels on as they are, which no image node can use.
 
