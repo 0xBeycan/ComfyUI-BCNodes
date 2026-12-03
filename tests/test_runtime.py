@@ -34,6 +34,10 @@ sys.argv = ["comfy", "--cpu", "--disable-metadata"]
 os.chdir(COMFY)
 sys.path.insert(0, COMFY)
 
+import comfy.options  # noqa: E402
+
+comfy.options.enable_args_parsing()  # as main.py does: without it ComfyUI ignores sys.argv and --cpu never applies
+
 import execution  # noqa: E402
 import nodes  # noqa: E402
 
@@ -2004,7 +2008,8 @@ async def sage_attention():
     def prompt(mode):
         return {
             "1": N("UNETLoader", unet_name="tiny_sage_wan.safetensors", weight_dtype="default"),
-            "2": N("BC_PatchSageAttention", model=["1", 0], mode=mode, qk_quant="auto", nan_guard=True, log_level="once"),
+            "7": N("ModelComputeDtype", model=["1", 0], dtype="bf16"),  # the kernels take half only; --cpu loads fp32
+            "2": N("BC_PatchSageAttention", model=["7", 0], mode=mode, qk_quant="auto", nan_guard=True, log_level="once"),
             "3": N("BCTest_WanCond"),
             "4": N("EmptyHunyuanLatentVideo", width=32, height=32, length=1, batch_size=1),
             "5": N("KSampler", model=["2", 0], seed=0, steps=2, cfg=1.0, sampler_name="euler", scheduler="simple",
@@ -2579,7 +2584,8 @@ async def krea2_stages():
     vae = comfy.sd.VAE(sd=comfy.utils.load_torch_file(vae_path))
 
     def decoded(latent):
-        pixels = vae.decode(latent)
+        with torch.no_grad():  # the executor's outputs are inference tensors; under --cpu the weights track grad
+            pixels = vae.decode(latent)
         return pixels.reshape(-1, *pixels.shape[-3:])
 
     stage1, final = images.get("stage1"), images.get("final")
