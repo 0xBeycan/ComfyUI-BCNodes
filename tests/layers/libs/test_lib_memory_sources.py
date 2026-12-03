@@ -5,8 +5,8 @@ the CUDA counters and the NVML path run here against fixtures only (files writte
 torch.cuda and pynvml replaced by fakes). The process reader (psutil) runs for real.
 """
 
+import errno
 import os
-import stat
 import sys
 import types
 
@@ -121,9 +121,17 @@ def test_peak_window_reads_through_its_descriptor(ms, tmp_path):
     assert window.close() == 1234567
 
 
-def test_peak_window_reset_is_refused_on_a_read_only_file(ms, tmp_path):
+def test_peak_window_reset_is_refused_on_a_read_only_file(ms, tmp_path, monkeypatch):
     root, proc = tree(tmp_path, "0::/", V2_FILES)
-    os.chmod(os.path.join(root, "memory.peak"), stat.S_IRUSR)
+    peak = os.path.join(root, "memory.peak")
+    real_open = os.open
+
+    def read_only_mount(path, flags, *args):  # what the kernel answers; a chmod does not stop root
+        if path == peak and flags & (os.O_WRONLY | os.O_RDWR):
+            raise OSError(errno.EROFS, os.strerror(errno.EROFS), path)
+        return real_open(path, flags, *args)
+
+    monkeypatch.setattr(os, "open", read_only_mount)
     cg = ms.find_cgroup(16 * GIB, root, proc)
     assert cg.open_peak_window() is None  # docker mounts cgroupfs read-only: the sampler max stands in
 
