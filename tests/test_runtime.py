@@ -3086,13 +3086,13 @@ async def krea2_sampler():
     width = tiny_krea2("tiny_krea2_sampler.safetensors")
     root = tempfile.mkdtemp(prefix="bcnodes_krea2_sampler_")
     loras = os.path.join(root, "loras")
-    os.makedirs(os.path.join(loras, "krea2"))
+    os.makedirs(os.path.join(loras, "krea_2"))
     os.makedirs(os.path.join(root, "vae"))
     folder_paths.add_model_folder_path("loras", loras, is_default=True)  # before any real krea2 file
     folder_paths.add_model_folder_path("vae", os.path.join(root, "vae"))
-    tiny_krea2_control_lora(os.path.join(loras, "krea2", "krea2_depth_controlnet.safetensors"))
-    tiny_krea2_plain_lora(os.path.join(loras, "krea2", "krea2_pose_controlnet.safetensors"), 5)
-    tiny_krea2_plain_lora(os.path.join(loras, "krea2", "krea2_style_reference.safetensors"), 6)
+    tiny_krea2_control_lora(os.path.join(loras, "krea_2", "krea2_depth_controlnet.safetensors"))
+    tiny_krea2_plain_lora(os.path.join(loras, "krea_2", "krea2_pose_controlnet.safetensors"), 5)
+    tiny_krea2_plain_lora(os.path.join(loras, "krea_2", "krea2_style_reference.safetensors"), 6)
     generator = torch.Generator().manual_seed(3)
     vae_net = comfy.ldm.wan.vae.WanVAE(dim=16, z_dim=16, temperal_downsample=[False, True, True])
     save_file({key: torch.ones(t.shape) if key.endswith("gamma") else torch.randn(t.shape, generator=generator) * 0.05
@@ -3218,7 +3218,7 @@ async def krea2_sampler():
         "7": N("BC_Krea2Shift", model=["1", 0], mode="auto", mu=1.15),
         "8": N("PrimitiveInt", value=128), "9": N("PrimitiveInt", value=96),
     }
-    style_lora = N("LoraLoaderModelOnly", model=["7", 0], lora_name="krea2/krea2_style_reference.safetensors",
+    style_lora = N("LoraLoaderModelOnly", model=["7", 0], lora_name="krea_2/krea2_style_reference.safetensors",
                    strength_model=0.6)
     plain = dict(base, **{
         "10": node("none", False, 1.0),
@@ -3247,7 +3247,7 @@ async def krea2_sampler():
         "13": ksampler(["10", 2], ["10", 3], ["10", 4], 1.0, seed=6),
         "14": N("BCTest_KSKeep", key="node_detail", samples=["13", 0]),
         "40": N("BC_Krea2OstrisEditModelPatch", model=["7", 0], kv_cache=True),
-        "21": N("LoraLoaderModelOnly", model=["40", 0], lora_name="krea2/krea2_pose_controlnet.safetensors",
+        "21": N("LoraLoaderModelOnly", model=["40", 0], lora_name="krea_2/krea2_pose_controlnet.safetensors",
                 strength_model=0.7),
         "41": N("BC_ImageResize", image=["5", 0], width=["8", 0], height=["9", 0], upscale_method="bicubic",
                 keep_proportion="crop", pad_color="0, 0, 0", crop_position="center", divisible_by=1, device="cpu"),

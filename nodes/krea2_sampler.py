@@ -78,7 +78,7 @@ class Krea2Sampler:
                             "samples beside it. pose: Pose Detection's pose map (ViTPose-H, its defaults) of "
                             "control_image fitted to the latent's size (cover, centre crop), as a reference image of "
                             "the pose LoRA at that size, with the Ostris edit kv_cache. The LoRA files are downloaded "
-                            "into models/loras/krea2 when missing."}),
+                            "into models/loras/krea_2 when missing."}),
                 "control_strength": ("FLOAT", {"default": 1.0, "min": -10.0, "max": 10.0, "step": 0.01, "tooltip":
                                      "The depth or pose LoRA's strength."}),
                 "control_end": ("FLOAT", {"default": CONTROL_END, "min": 0.05, "max": 1.0, "step": 0.05, "tooltip":

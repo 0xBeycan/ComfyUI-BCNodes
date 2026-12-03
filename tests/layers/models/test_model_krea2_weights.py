@@ -2,7 +2,7 @@
 
   - a file present at the pack's name is used (no download) and checked;
   - a missing file is downloaded by the pack's downloader (models/common/download.model_file, its
-    fetch_with_progress mocked) from beycanai/image-models' loras/krea2/<name> into <loras>/krea2/<name>, then
+    fetch_with_progress mocked) from beycanai/image-models' loras/krea_2/<name> into <loras>/krea_2/<name>, then
     checked;
   - the kind check from the header, keyed as the official files are: depth needs first.weight (features, 128);
     pose and style take lora_A / lora_B keys only. A file of the other kind, a first of another width, a stray key or
@@ -15,7 +15,7 @@ import sys
 import pytest
 import torch
 
-REPO = "https://huggingface.co/beycanai/image-models/resolve/main/loras/krea2"
+REPO = "https://huggingface.co/beycanai/image-models/resolve/main/loras/krea_2"
 
 
 def depth_file(path, width=128):
@@ -63,7 +63,7 @@ NAMES = {"depth": "krea2_depth_controlnet.safetensors", "pose": "krea2_pose_cont
 @pytest.mark.parametrize("mode, make", [("depth", depth_file), ("pose", pose_file), ("style", pose_file)])
 def test_a_present_file_is_used(loras, mode, make):
     root, fetched, weights = loras
-    path = root / "krea2" / NAMES[mode]
+    path = root / "krea_2" / NAMES[mode]
     make(str(path))
     assert weights.lora_path(mode) == str(path) and fetched == []
 
@@ -72,9 +72,9 @@ def test_a_present_file_is_used(loras, mode, make):
 def test_a_missing_file_is_downloaded_to_the_packs_name(loras, mode):
     root, fetched, weights = loras
     name = NAMES[mode]
-    path = str(root / "krea2" / name)
+    path = str(root / "krea_2" / name)
     assert weights.lora_path(mode) == path
-    assert fetched == [(f"{REPO}/{name}", path, f"krea2/{name}")]
+    assert fetched == [(f"{REPO}/{name}", path, f"krea_2/{name}")]
     assert weights.lora_path(mode) == path and len(fetched) == 1
 
 
@@ -89,7 +89,7 @@ def test_a_missing_file_is_downloaded_to_the_packs_name(loras, mode):
 ])
 def test_a_file_of_the_wrong_kind_stops(loras, mode, make, message):
     root, fetched, weights = loras
-    path = root / "krea2" / NAMES[mode]
+    path = root / "krea_2" / NAMES[mode]
     make(str(path))
     with pytest.raises(ValueError, match=f"Krea 2 Control: {path} {message}.* Delete it"):
         weights.lora_path(mode)
@@ -98,7 +98,7 @@ def test_a_file_of_the_wrong_kind_stops(loras, mode, make, message):
 
 def test_an_unreadable_file_stops(loras):
     root, _, weights = loras
-    path = root / "krea2" / "krea2_pose_controlnet.safetensors"
+    path = root / "krea_2" / "krea2_pose_controlnet.safetensors"
     path.parent.mkdir(parents=True)
     path.write_bytes(b"not a safetensors file")
     with pytest.raises(ValueError, match=f"Krea 2 Control: {path} is not a readable safetensors file"):
@@ -107,7 +107,7 @@ def test_an_unreadable_file_stops(loras):
 
 def test_the_node_that_asks_is_named(loras, caplog):
     root, _, weights = loras
-    path = root / "krea2" / NAMES["style"]
+    path = root / "krea_2" / NAMES["style"]
     depth_file(str(path))
     with pytest.raises(ValueError, match=f"Krea 2 Sampler: {path} is not the style reference LoRA"):
         weights.lora_path("style", "Krea 2 Sampler")

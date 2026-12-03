@@ -162,7 +162,7 @@ class Krea2Control:
                                  "(thedeoxen's) with the Ostris edit kv_cache and the pose map as a reference image "
                                  "at the latent's size. none: no control (the model "
                                  "unchanged, a plain text encode, control_image ignored). The LoRA is the pack's own "
-                                 "file in models/loras/krea2, downloaded when missing."}),
+                                 "file in models/loras/krea_2, downloaded when missing."}),
                 "strength": ("FLOAT", {"default": 1.0, "min": -100.0, "max": 100.0, "step": 0.01, "tooltip":
                              "depth and pose: the LoRA's strength (depth: the official lora_scale, below 1 the "
                              "structure is followed more loosely, above 1 more tightly at some cost in quality). "
@@ -184,7 +184,7 @@ class Krea2Control:
                    "depth: the depth control LoRA, the depth map encoded at the latent's size and added at every "
                    "model call, a plain text encode. pose: the in-context pose LoRA on the model, the prompt encoded "
                    "with the pose map as a reference image. none: the model unchanged and a plain text encode. Each "
-                   "mode's LoRA is found in models/loras/krea2 or downloaded there; only the selected mode loads or "
+                   "mode's LoRA is found in models/loras/krea_2 or downloaded there; only the selected mode loads or "
                    "encodes anything.")
 
     def apply(self, model, clip, vae, latent, prompt, control_type, strength, control_image=None):

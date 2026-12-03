@@ -129,7 +129,7 @@ def test_apply_needs_the_loader_and_passes_none(mod):
 
 
 PROMPT = "a dancer"
-DEPTH_NAME = "krea2/krea2_depth_controlnet.safetensors"
+DEPTH_NAME = "krea_2/krea2_depth_controlnet.safetensors"
 
 
 @pytest.fixture
@@ -138,7 +138,7 @@ def auto(mod, bcnodes, monkeypatch):
     calls[name] lists each call's arguments."""
     calls = {"lora_path": [], "prompt": [], "control": [], "add_lora": [], "kv_cache": []}
     weights, edit = bcnodes["models.krea2.weights"], bcnodes["pipelines.krea2_edit"]
-    monkeypatch.setattr(weights, "lora_path", lambda m: calls["lora_path"].append(m) or f"/loras/krea2/krea2_{m}.st")
+    monkeypatch.setattr(weights, "lora_path", lambda m: calls["lora_path"].append(m) or f"/loras/krea_2/krea2_{m}.st")
     monkeypatch.setattr(edit, "encode", lambda *a, **kw: calls["prompt"].append(a + ((kw,) if kw else ()))
                         or "conditioning")
     monkeypatch.setattr(bcnodes["models.krea2.edit"], "put_on",
@@ -174,7 +174,7 @@ def test_auto_depth(auto):
     out, positive = auto.Krea2Control().apply(model, "clip", "vae", latent, PROMPT, "depth", 0.7, control_image=image)
     calls = auto.calls
     assert calls["lora_path"] == ["depth"] and calls["add_lora"] == []
-    assert auto.read_calls == [({"path": "/loras/krea2/krea2_depth.st"}, model.model, DEPTH_NAME, "Krea 2 Control")]
+    assert auto.read_calls == [({"path": "/loras/krea_2/krea2_depth.st"}, model.model, DEPTH_NAME, "Krea 2 Control")]
     assert calls["control"] == [("vae", image, latent, "grayscale", "per_image_minmax", False)]
     assert positive == "conditioning" and calls["prompt"] == [("clip", PROMPT, None, ())]
     assert out.parent is model
@@ -199,8 +199,8 @@ def test_auto_pose(auto):
     calls = auto.calls
     assert calls["lora_path"] == ["pose"] and auto.read_calls == [] and calls["control"] == []
     assert out.parent is model and out.patches == [] and out.wrappers == {} and calls["kv_cache"] == [(out, True, 0)]
-    assert calls["add_lora"] == [((out, "/loras/krea2/krea2_pose.st", 0.8, "Krea 2 Control",
-                                   "krea2/krea2_pose_controlnet.safetensors"),
+    assert calls["add_lora"] == [((out, "/loras/krea_2/krea2_pose.st", 0.8, "Krea 2 Control",
+                                   "krea_2/krea2_pose_controlnet.safetensors"),
                                   {"log_clean": True, "with_metadata": False})]
     ((clip, prompt, given_vae, (pose_map,), kw),) = calls["prompt"]
     assert positive == "conditioning" and (clip, prompt, given_vae, kw) == ("clip", PROMPT, vae, {"keep_size": (True,)})

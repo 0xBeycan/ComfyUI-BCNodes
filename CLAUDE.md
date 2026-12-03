@@ -200,7 +200,7 @@ models/krea2/                 Krea 2 over core's port (no registry): shift (the 
                               made; in a step window (Krea 2 Sampler's control_end) the block LoRA and first's
                               differences from the model's own as one scheduled libs/bypass_lora row, Project on in the
                               window only); weights (the depth, pose and style LoRA files of Krea 2 Control and Krea 2 Sampler:
-                              one per kind at the pack's name in loras/krea2, downloaded from beycanai/image-models when
+                              one per kind at the pack's name in loras/krea_2, downloaded from beycanai/image-models when
                               missing, each checked for its kind from its header, the asking node named); identity_edit (Krea 2 Edit Model Patch's Edit, a DIFFUSION_MODEL wrapper
                               derived from lbouaraba/comfyui-krea2edit, Apache-2.0: the references handed to core's
                               forward by its "index" method, after the target; their RoPE positions (stride 1 at the

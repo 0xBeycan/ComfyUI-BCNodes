@@ -199,10 +199,10 @@ For the usual cases [Krea 2 Control](#bc_krea2control--krea-2-control) does the 
 
 | Mode | File | Source |
 | --- | --- | --- |
-| `depth` | `loras/krea2/krea2_depth_controlnet.safetensors` | Patil/Krea-2-depth-controlnet, `depth-control-lora.safetensors` (Krea 2 Community License) |
-| `pose` | `loras/krea2/krea2_pose_controlnet.safetensors` | thedeoxen/Krea-2-pose-controlnet, `krea2_turbo_openpose_controlnet.safetensors` (Apache-2.0) |
+| `depth` | `loras/krea_2/krea2_depth_controlnet.safetensors` | Patil/Krea-2-depth-controlnet, `depth-control-lora.safetensors` (Krea 2 Community License) |
+| `pose` | `loras/krea_2/krea2_pose_controlnet.safetensors` | thedeoxen/Krea-2-pose-controlnet, `krea2_turbo_openpose_controlnet.safetensors` (Apache-2.0) |
 
-A file present there is used; a missing one is downloaded there on the node's first run in that mode, from `https://huggingface.co/beycanai/image-models/resolve/main/loras/krea2/<name>`, which mirrors the source unchanged, through the pack's downloader (the same progress lines as the other downloaded models). The console names the file used. Before use, each file is checked from its header: the depth file must have the expanded input projection `first.weight` (features × 128); the pose file must be a plain LoRA (ai-toolkit's `lora_A` / `lora_B` keys only, no projection of its own). A file of the wrong kind stops the node with an error naming it: delete it and the node downloads the official file again.
+A file present there is used; a missing one is downloaded there on the node's first run in that mode, from `https://huggingface.co/beycanai/image-models/resolve/main/loras/krea_2/<name>`, which mirrors the source unchanged, through the pack's downloader (the same progress lines as the other downloaded models). The console names the file used. Before use, each file is checked from its header: the depth file must have the expanded input projection `first.weight` (features × 128); the pose file must be a plain LoRA (ai-toolkit's `lora_A` / `lora_B` keys only, no projection of its own). A file of the wrong kind stops the node with an error naming it: delete it and the node downloads the official file again.
 
 ### `BC_Krea2ControlLoRALoader` — Krea 2 Control LoRA Loader
 
@@ -291,10 +291,10 @@ Why: both control LoRAs were trained at about 1 megapixel. Run to the last step 
 
 **The outputs for a detailer** (Face Detailer, say) carry the style only, since a control does not fit a detailer's crop: `model` is a second clone of the input with Krea 2 Shift and the style LoRA (no depth, no pose LoRA); `positive` is the positive with the style reference only (no pose map), and `negative` its negative (below cfg 2 that positive zeroed out). That positive is the sampling one of the steps without the pose map when the run has such steps; otherwise (pose on in every step, or the style off where the pose is) it is an encode of its own, run only when `positive` is linked, or `negative` below cfg 2. `model` carries the style LoRA at `style_strength` merged, without `style_start` / `style_end`. `image` is not decoded, and `positive` and `negative` come out empty, when nothing is connected to them ([Unused outputs](unused-outputs.md)).
 
-**The LoRA files**, the pack's own names in ComfyUI's `loras` folder: a file present there is used as it is; a missing one is downloaded there from `https://huggingface.co/beycanai/image-models/resolve/main/loras/krea2/<name>`, which mirrors the source unchanged, and every file is checked from its header for its kind (as [Krea 2 Control](#bc_krea2control--krea-2-control)'s files; the style file must be a plain LoRA, `lora_A` / `lora_B` keys only).
+**The LoRA files**, the pack's own names in ComfyUI's `loras` folder: a file present there is used as it is; a missing one is downloaded there from `https://huggingface.co/beycanai/image-models/resolve/main/loras/krea_2/<name>`, which mirrors the source unchanged, and every file is checked from its header for its kind (as [Krea 2 Control](#bc_krea2control--krea-2-control)'s files; the style file must be a plain LoRA, `lora_A` / `lora_B` keys only).
 
 | Feature | File | Source |
 | --- | --- | --- |
-| `depth` | `loras/krea2/krea2_depth_controlnet.safetensors` | Patil/Krea-2-depth-controlnet, `depth-control-lora.safetensors` (Krea 2 Community License) |
-| `pose` | `loras/krea2/krea2_pose_controlnet.safetensors` | thedeoxen/Krea-2-pose-controlnet, `krea2_turbo_openpose_controlnet.safetensors` (Apache-2.0) |
-| `style` | `loras/krea2/krea2_style_reference.safetensors` | Comfy-Org/Krea-2, `loras/krea2_style_reference.safetensors` (Krea 2 Community License) |
+| `depth` | `loras/krea_2/krea2_depth_controlnet.safetensors` | Patil/Krea-2-depth-controlnet, `depth-control-lora.safetensors` (Krea 2 Community License) |
+| `pose` | `loras/krea_2/krea2_pose_controlnet.safetensors` | thedeoxen/Krea-2-pose-controlnet, `krea2_turbo_openpose_controlnet.safetensors` (Apache-2.0) |
+| `style` | `loras/krea_2/krea2_style_reference.safetensors` | Comfy-Org/Krea-2, `loras/krea2_style_reference.safetensors` (Krea 2 Community License) |
