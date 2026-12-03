@@ -244,8 +244,8 @@ libs/pose/                    pose helpers ported from ComfyUI-BCVideoNodes: bbo
                               POSEDATA contract), draw_rules (what the pose images leave out), wan/ (Wan2.2's pose drawing
                               and heatmap decoding, Apache-2.0, LICENSE there; cv2 imported inside the functions)
 libs/lora_keys.py             LoRA keys core's loader leaves out (.diff_m, PEFT keys without the diffusion_model.
-                              prefix), renamed to the names its key map holds; strings only; first_names (the
-                              "first five, then ..." list of names in messages)
+                              prefix or with base_model.model. in its place), renamed to the names its key map
+                              holds; strings only; first_names (the "first five, then ..." list of names in messages)
 libs/lm_lora.py               LM LoRA files (PEFT, core's names) -> the tensors core applies: the alpha resolved, the
                               base-model and tied-head check; the LoRA folder listing
 libs/bypass_lora.py           LoRA adapters beside their weights (bypass mode, for quantized models) over core's bypass

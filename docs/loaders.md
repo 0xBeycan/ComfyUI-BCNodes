@@ -18,12 +18,13 @@ Each row goes through the key fix too. A row gets console lines (named `Quantize
 
 `model` (`MODEL`) + `lora_name` (a file in `models/loras`) + `strength` → `MODEL`. No `CLIP`: the LoRA is applied to the model only, as ComfyUI's own loader applies it with no CLIP (`load_lora_for_models(model, None, …)`: its key map, `load_lora` and `add_patches` on a copy of the model), so the node chains like *LoraLoaderModelOnly*. Strength 0 returns the model untouched.
 
-ComfyUI's loader applies a LoRA tensor only when its key names a module it maps for the model; any other key is left out, with a `lora key not loaded` line in the console and nothing else. Two kinds of LoRA lose tensors that way, and this node renames their keys before it hands the LoRA to ComfyUI:
+ComfyUI's loader applies a LoRA tensor only when its key names a module it maps for the model; any other key is left out, with a `lora key not loaded` line in the console and nothing else. Three kinds of LoRA lose tensors that way, and this node renames their keys before it hands the LoRA to ComfyUI:
 
 | Key in the file | Renamed to | Where it comes from |
 | --- | --- | --- |
 | `<block>.diff_m` | `<block>.modulation.diff` | lightx2v's Wan 2.2 distill LoRAs keep each block's (and the head's) modulation difference under this name; ComfyUI reads one only as `.modulation.diff` |
 | `blocks.N.<module>.lora_A.default.weight`, no prefix | `diffusion_model.blocks.N.<module>.…` | PEFT files saved outside ComfyUI (DiffSynth's, e.g. the official SVI 2.0 files): ComfyUI maps no key of a Wan model without the `diffusion_model.` prefix, so none of their tensors loads |
+| `base_model.model.<module>.lora_A.weight` | `diffusion_model.<module>.…` (or `<module>.…` when ComfyUI maps that name as it is) | PEFT files that keep PEFT's own `base_model.model.` prefix on the model's module names (fal's Krea 2 trainer): ComfyUI maps that prefix for a few models only, not for Krea 2, so none of their tensors loads |
 
 A key ComfyUI already maps is never touched, and a key is renamed only when ComfyUI maps the new name and no other tensor of the file holds it. The LoRA goes through ComfyUI's own format conversion first, so the renames see the keys its loader sees.
 
