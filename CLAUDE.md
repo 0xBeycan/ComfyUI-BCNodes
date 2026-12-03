@@ -557,6 +557,11 @@ the executor path: test_runtime; web/js: the node tests in tests/web). The whole
 (`libs/`, `models/common/`, `nodes/common.py`) or one that spans many modules. A docs-only
 change runs nothing.
 
+Every test is light and runs on the CPU: tiny configs, synthetic inputs, no real model file, no GPU,
+no download. The same suite runs on the owner's machine and in CI (`.github/workflows/tests.yml`, a
+runner without a GPU), so a test that needs a GPU, a real checkpoint or a download does not belong
+in it. Real-model and GPU checks run on a pod during development, outside the suite.
+
 test_runtime runs in sections (`SECTIONS` at the end of the file, each a function): a change runs the
 sections that run the code it touches (grep the section functions for its node keys and modules), by
 name; all of them (no name) for a change to shared code or to the file's setup and helpers.
