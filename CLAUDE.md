@@ -452,6 +452,13 @@ where it is.
 
 ## How to add a model
 
+- Which models download themselves: a model that only the pack's nodes load or apply (their own
+  loader, no core loader node in between, and the files it needs; a LoRA a node applies itself) is
+  downloaded automatically when its file is missing, from the owner's `beycanai/*` Hugging Face
+  repositories (never from the upstream repository: a file that is not there is uploaded to beycanai
+  first), into its ComfyUI model folder, and the node's model widget lists its default file before
+  the first download. A model the user loads with core's loader nodes (diffusion models, VAEs, text
+  encoders, CLIP vision, LoRAs through Load LoRA) is never downloaded: the docs name where to get it.
 - A family exists only when there is a real choice between models. Its key lives in
   `models/common/registry.py`.
 - A `models/<name>/` package: architecture, weights (a file in a ComfyUI model folder through
