@@ -631,3 +631,12 @@ reopen them:
 The owner's global `CLAUDE.md` (user-level Claude Code instructions) governs git: work and commit
 on the checked-out branch, no new branches or worktrees unless the owner asks, push only when the
 owner says so.
+
+Work happens on `alpha`. `main` takes `alpha` only through a pull request, only when the owner says
+so, and only once the PR's `Tests` check has passed. A release is cut from `main`.
+
+`.github/workflows/tests.yml` runs every gate of "Tests and gates" in full (every test_runtime
+section) on each pull request to `main` and on demand, on CPU against ComfyUI `v0.44.0`, the
+minimum the README names. A release does not run them again: its commit was tested when it was
+merged. Raising that ComfyUI version is its own change: `COMFYUI_REF` in the workflow and the
+README's minimum together.
