@@ -371,11 +371,15 @@ The [Krea stage samplers](krea2.md#with-krea-2-shift) plan each stage at the shi
 
 ## `BC_Krea2ProjectorScale` — Krea 2 Projector Scale
 
-`model` (`MODEL`) + `strength` → `MODEL`: a clone whose text-fusion projector output is multiplied by `strength` in every model call. Higher follows the prompt more closely. The input model is never changed; at 1.0 it comes back as it is. A model without Krea 2's projector stops with an error, at 1.0 too.
+`model` (`MODEL`) + `strength` + `start` + `end` → `MODEL`: a clone whose text-fusion projector output is multiplied by `strength` in the model calls of steps `start` to `end` of each sampler run. Higher follows the prompt more closely. The input model is never changed; at 1.0 it comes back as it is. A model without Krea 2's projector stops with an error, at 1.0 too, and so does a `start` not below `end`.
 
 | Widget | Default | Range |
 | --- | --- | --- |
 | `strength` | 1.0 | 0 to 5, step 0.05 |
+| `start` | 0.0 | 0 to 1, step 0.05 |
+| `end` | 1.0 | 0 to 1, step 0.05 |
+
+`start` and `end` are shares of each sampler run's steps, as Krea 2 Sampler's `style_start` and `style_end`: the scale runs in steps [steps × `start`, steps × `end`), each rounded, and the model runs at 1.0 in the others. On 8 steps, `end` 0.25 scales the first 2 steps and 0.5 the first 4. A window that rounds to no step stops with an error when the run starts. The steps are each run's own: a run split over two KSamplerAdvanced nodes counts the steps of each. 0 and 1, the defaults, scale every call, as before.
 
 Do not use it with Beinsezii's Projector-Scale LoRA: both do the same thing, so the effect is applied twice.
 
@@ -387,7 +391,9 @@ The node multiplies the projector's output by `strength`. A DIFFUSION_MODEL wrap
 
 The refiners' inputs are normalised and `txtmlp`'s RMSNorm sets the magnitude again, so `strength` does not make the text louder. The refiners' corrections keep their size while the projected mix grows by `strength`, so their share of each text token shrinks and the effect levels off as `strength` grows. At 0 every text token is the same and the prompt is gone.
 
-Cost: one multiplication of the projector's output per model call; no weight is patched, so changing `strength` does not re-apply the LoRAs.
+With a window that is not the whole run, each model call finds its step against the run's own schedule (a call belongs to the step whose sigma interval holds its sigma, split at the midpoints between the schedule's sigmas, so a second-order sampler's in-between calls follow their step) and hangs the hook only in the window's steps.
+
+Cost: one multiplication of the projector's output per model call; no weight is patched, so changing `strength`, `start` or `end` does not re-apply the LoRAs.
 
 ### Beinsezii's Projector-Scale LoRA
 

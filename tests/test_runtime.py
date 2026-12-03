@@ -3365,6 +3365,8 @@ async def krea2_projector():
       - the LoRA after the node in bypass mode (Quantized Lora Loader) instead: the same;
       - a Beinsezii-style projector LoRA (diffusers keys, lora_A the model's own projector weight, lora_B 100) at 0.02,
         no node: 3 x W, the node's 3.0;
+      - the node at 3.0 with start 0.35 and end 0.65 (step 2 of 3 only) in one KSampler: three KSamplerAdvanced runs,
+        step 2 on the 3 x W checkpoint and steps 1 and 3 on the plain one;
       - the loaded model's projector holds no forward hook after the runs."""
     import comfy.sd
     import comfy.utils
@@ -3453,8 +3455,22 @@ async def krea2_projector():
         prompt["9"] = N("BCTest_PJKeep", key=key, samples=["8", 0])
         return prompt
 
+    def split(key):
+        """Steps 1 and 3 of the KSampler run on the plain model, step 2 on the 3 x W checkpoint, in three
+        KSamplerAdvanced runs -> kept[key]."""
+        def advanced(model, latent, start, end, first, last):
+            return N("KSamplerAdvanced", model=model, add_noise="enable" if first else "disable", noise_seed=5, steps=3,
+                     cfg=1.0, sampler_name="euler", scheduler="simple", positive=["2", 0], negative=["2", 0],
+                     latent_image=latent, start_at_step=start, end_at_step=end,
+                     return_with_leftover_noise="disable" if last else "enable")
+
+        return {"1": N("BCTest_PJUnet", name=tiny), "4": N("BCTest_PJUnet", name="tiny_krea2_pj_ref_3.safetensors"),
+                "2": N("BCTest_PJCond"), "3": N("EmptyHunyuanLatentVideo", width=64, height=64, length=1, batch_size=1),
+                "a": advanced(["1", 0], ["3", 0], 0, 1, True, False), "b": advanced(["4", 0], ["a", 0], 1, 2, False, False),
+                "c": advanced(["1", 0], ["b", 0], 2, 10000, False, True), "9": N("BCTest_PJKeep", key=key, samples=["c", 0])}
+
     tiny = "tiny_krea2_projector.safetensors"
-    scale = ("BC_Krea2ProjectorScale", {"strength": 3.0})
+    scale = ("BC_Krea2ProjectorScale", {"strength": 3.0, "start": 0.0, "end": 1.0})
     runs = {
         "merged": sampled("merged", tiny, [("LoraLoaderModelOnly", {"lora_name": "pj_before.safetensors", "strength_model": 1.0}),
                                            scale,
@@ -3466,6 +3482,9 @@ async def krea2_projector():
         "beinsezii": sampled("beinsezii", tiny, [("LoraLoaderModelOnly", {"lora_name": "pj_beinsezii.safetensors",
                                                                           "strength_model": 0.02})]),
         "ref_3": sampled("ref_3", "tiny_krea2_pj_ref_3.safetensors", []),
+        "window": sampled("window", tiny, [("BC_Krea2ProjectorScale", {"strength": 3.0, "start": 0.35, "end": 0.65})]),
+        "split": split("split"),
+        "plain": sampled("plain", tiny, []),
     }
     failed = []
     for label, prompt in runs.items():
@@ -3488,6 +3507,12 @@ async def krea2_projector():
           gap("ref_lora", "ref_3") is not None and gap("ref_lora", "ref_3") > 1e-3, f"{gap('ref_lora', 'ref_3')}")
     check("Krea 2 Projector Scale: Beinsezii's LoRA layout at 0.02 = the projector weight 3 x W (strength 3.0)",
           close("beinsezii", "ref_3"), f"{gap('beinsezii', 'ref_3')}")
+    check("Krea 2 Projector Scale: start 0.35 / end 0.65 of 3 steps at 3.0 in one KSampler = three KSamplerAdvanced runs "
+          "(step 2 on the 3 x W checkpoint, steps 1 and 3 on the plain one)", close("window", "split"),
+          f"{gap('window', 'split')}")
+    check("Krea 2 Projector Scale: the window's run differs from the whole run at 3.0 and from the plain model's (the "
+          "check means something)", all(gap("window", b) is not None and gap("window", b) > 1e-3 for b in ("ref_3", "plain")),
+          f"{gap('window', 'ref_3')}, {gap('window', 'plain')}")
     check("Krea 2 Projector Scale: no forward hook left on any loaded model's projector",
           bool(loaded) and not any(projector._forward_hooks for projector in loaded))
 
