@@ -14,7 +14,7 @@ import urllib.parse
 import urllib.request
 
 CHUNK = 1 << 20
-USER_AGENT = "ComfyUI-BCNodes/2.0"
+USER_AGENT = "ComfyUI-BCNodes"
 # The only hosts a line may download from, and the service whose token they get.
 # A shared workflow carries its URLs, so anything else - a lookalike domain, a
 # machine on the local network - is refused.
