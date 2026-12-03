@@ -377,9 +377,11 @@ The [Krea stage samplers](krea2.md#with-krea-2-shift) plan each stage at the shi
 | --- | --- | --- |
 | `strength` | 1.0 | 0 to 5, step 0.05 |
 | `start` | 0.0 | 0 to 1, step 0.05 |
-| `end` | 1.0 | 0 to 1, step 0.05 |
+| `end` | 0.25 | 0 to 1, step 0.05 |
 
-`start` and `end` are shares of each sampler run's steps, as Krea 2 Sampler's `style_start` and `style_end`: the scale runs in steps [steps × `start`, steps × `end`), each rounded, and the model runs at 1.0 in the others. On 8 steps, `end` 0.25 scales the first 2 steps and 0.5 the first 4. A window that rounds to no step stops with an error when the run starts. The steps are each run's own: a run split over two KSamplerAdvanced nodes counts the steps of each. 0 and 1, the defaults, scale every call, as before.
+`start` and `end` are shares of each sampler run's steps, as Krea 2 Sampler's `style_start` and `style_end`: the scale runs in steps [steps × `start`, steps × `end`), each rounded, and the model runs at 1.0 in the others. On 8 steps, `end` 0.25 scales the first 2 steps and 0.5 the first 4. A window that rounds to no step stops with an error when the run starts (the default 0.25 on a run of 1 or 2 steps: set `end` higher). The steps are each run's own: a run split over two KSamplerAdvanced nodes counts the steps of each. 0 and 1 scale every call.
+
+The default window, the first quarter of the steps (Turbo's 8: the first 2), comes from a test on Turbo int8 at 1664 × 2496, strength 2.5, one prompt: the composition the whole run gives, with colorfulness 32.7 against the whole run's 40.2 (31.9 for the same prompt at 832 × 1248, whole run). Each step added to the window adds colour burn.
 
 Do not use it with Beinsezii's Projector-Scale LoRA: both do the same thing, so the effect is applied twice.
 

@@ -51,7 +51,7 @@ def test_widgets_and_defaults(node):
     assert req["strength"][0] == req["start"][0] == req["end"][0] == "FLOAT"
     assert [req["strength"][1][k] for k in ("default", "min", "max", "step")] == [1.0, 0.0, 5.0, 0.05]
     assert [req["start"][1][k] for k in ("default", "min", "max", "step")] == [0.0, 0.0, 1.0, 0.05]
-    assert [req["end"][1][k] for k in ("default", "min", "max", "step")] == [1.0, 0.0, 1.0, 0.05]
+    assert [req["end"][1][k] for k in ("default", "min", "max", "step")] == [0.25, 0.0, 1.0, 0.05]
     assert "Beinsezii" in req["strength"][1]["tooltip"]
     cls = type(node)
     assert (cls.RETURN_TYPES, cls.CATEGORY, cls.FUNCTION) == (("MODEL",), "BCNodes/model", "patch")

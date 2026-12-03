@@ -25,9 +25,10 @@ class Krea2ProjectorScale:
                           "The share of each sampler run's steps before the scale starts: steps x start, rounded "
                           "(8 steps: 0.25 is 2). 0: from the first step. Outside start to end the model runs at "
                           "1.0."}),
-                "end": ("FLOAT", {"default": 1.0, "min": 0.0, "max": 1.0, "step": 0.05, "tooltip":
+                "end": ("FLOAT", {"default": 0.25, "min": 0.0, "max": 1.0, "step": 0.05, "tooltip":
                         "The share of each sampler run's steps after which the scale stops: steps x end, rounded "
-                        "(8 steps: 0.5 is 4). 1: to the last step. Must leave at least one step after start."}),
+                        "(8 steps: 0.25 is 2, 0.5 is 4). 1: to the last step. Must leave at least one step after "
+                        "start."}),
             },
         }
 
