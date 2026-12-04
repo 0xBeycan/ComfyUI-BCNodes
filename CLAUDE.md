@@ -452,6 +452,13 @@ where it is.
 
 ## How to add a model
 
+- Which models download themselves: a model that only the pack's nodes load or apply (their own
+  loader, no core loader node in between, and the files it needs; a LoRA a node applies itself) is
+  downloaded automatically when its file is missing, from the owner's `beycanai/*` Hugging Face
+  repositories, into its ComfyUI model folder, and the node's model widget lists its default file
+  before the first download. A model published upstream is copied into a beycanai repository and
+  the code's download URL points there, never upstream. A model the user loads with core's loader nodes (diffusion models, VAEs, text
+  encoders, CLIP vision, LoRAs through Load LoRA) is never downloaded: the docs name where to get it.
 - A family exists only when there is a real choice between models. Its key lives in
   `models/common/registry.py`.
 - A `models/<name>/` package: architecture, weights (a file in a ComfyUI model folder through
@@ -556,6 +563,11 @@ the change reaches what that gate checks (imports: test_import_time; node surfac
 the executor path: test_runtime; web/js: the node tests in tests/web). The whole suite runs only for a change to shared code
 (`libs/`, `models/common/`, `nodes/common.py`) or one that spans many modules. A docs-only
 change runs nothing.
+
+Every test is light and runs on the CPU: tiny configs, synthetic inputs, no real model file, no GPU,
+no download. The same suite runs on the owner's machine and in CI (`.github/workflows/tests.yml`, a
+runner without a GPU), so a test that needs a GPU, a real checkpoint or a download does not belong
+in it. Real-model and GPU checks run on a pod during development, outside the suite.
 
 test_runtime runs in sections (`SECTIONS` at the end of the file, each a function): a change runs the
 sections that run the code it touches (grep the section functions for its node keys and modules), by

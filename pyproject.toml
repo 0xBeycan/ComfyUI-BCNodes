@@ -1,6 +1,6 @@
 [project]
 name = "comfyui-bcnodes"
-version = "2.1.0"
+version = "2.1.1"
 description = "Utility nodes for ComfyUI, mostly for image work: prepare, generate, refine, check and save images, and keep workflows simple. Every node is built to be fast and light on RAM and VRAM."
 authors = [{ name = "0xBeycan" }]
 license = { text = "MIT" }
@@ -21,4 +21,4 @@ Repository = "https://github.com/0xBeycan/ComfyUI-BCNodes"
 [tool.comfy]
 PublisherId = "beycanai"
 DisplayName = "ComfyUI-BCNodes"
-Icon = ""
+Icon = "https://raw.githubusercontent.com/0xBeycan/ComfyUI-BCNodes/main/icon.png"
