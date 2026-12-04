@@ -21,4 +21,4 @@ Repository = "https://github.com/0xBeycan/ComfyUI-BCNodes"
 [tool.comfy]
 PublisherId = "beycanai"
 DisplayName = "ComfyUI-BCNodes"
-Icon = ""
+Icon = "https://raw.githubusercontent.com/0xBeycan/ComfyUI-BCNodes/main/icon.png"
