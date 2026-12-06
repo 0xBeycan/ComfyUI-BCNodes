@@ -3,7 +3,11 @@ back up the tree or a second link to a folder ends there), subfolders in sorted 
 
 latest_counter: a counter that has grown past its width (img-1000 at 3 digits) is read whole, for each
 layout; the delimiter is the one Save Image writes, an empty one included; a name that only starts with
-the file name (another series) is not counted."""
+the file name (another series) is not counted.
+
+inside: a path is inside a folder as the file system resolves both (links followed, `..` resolved): an
+absolute path elsewhere, `..` steps and a link that lead out are outside; a folder that is itself a link
+holds what lies under its target."""
 
 import os
 
@@ -70,3 +74,22 @@ def test_an_empty_delimiter_is_read(files, tmp_path):
 def test_another_series_is_not_counted(files, tmp_path):
     touch(tmp_path, "img-0002.webp", "img-2024-0009.webp", "img-0007.png")
     assert files.latest_counter(tmp_path, "img", 4, "last", ".webp", "-") == 3
+
+
+def test_inside_reads_both_paths_as_the_file_system_resolves_them(files, tmp_path):
+    base = tmp_path / "output"
+    (base / "set").mkdir(parents=True)
+    (tmp_path / "elsewhere").mkdir()
+    os.symlink(tmp_path / "elsewhere", base / "out_link")  # leads out
+    os.symlink(base / "set", base / "in_link")  # stays inside
+    os.symlink(tmp_path / "elsewhere" / "x.png", base / "dangling.png")  # a file link to a file not there yet
+    os.symlink(base, tmp_path / "output_link")  # the folder itself reached through a link
+    j = os.path.join
+    for path in (str(base), j(base, "set"), j(base, "new", "deeper", "x.png"), j(base, "in_link", "x.png"),
+                 j(base, "a", "..", "b")):
+        assert files.inside(path, str(base)), path
+    for path in (str(tmp_path), j(tmp_path, "elsewhere"), j(base, "..", "elsewhere"), j(base, "out_link"),
+                 j(base, "out_link", "x.png"), j(base, "dangling.png"), "/", j(base, "set", "..", "..", "x")):
+        assert not files.inside(path, str(base)), path
+    assert files.inside(j(tmp_path, "output_link", "set", "x.png"), str(base))
+    assert files.inside(j(base, "set", "x.png"), str(tmp_path / "output_link"))

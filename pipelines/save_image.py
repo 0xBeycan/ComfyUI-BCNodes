@@ -1,13 +1,14 @@
 """Save Image flow: folder and file names built from the prompt's widget values (custom_name
 and its key grammar; a linked widget's value followed through the prompt, libs/prompt_links), the job JSON
 (save_job, prompt_texts, find_parameter_values) and the save loop (save_batch: target folder, kept
-inside the output directory, counter, image names, one write_image per frame, job data, gallery
-entries). Takes PIL frames and plain values; the node keeps folder_paths, the clock and the ui
+inside the output directory with links followed, counter, image names, one write_image per frame, job
+data, gallery entries). Takes PIL frames and plain values; the node keeps folder_paths, the clock and the ui
 payload.
 
-Save Image With Caption's flow is at the end: its target folder (caption_folder), its caption
-extension check (caption_extension) and its save loop (save_with_captions: one PNG per frame and
-the caption next to it under the same name, never over an existing file).
+Save Image With Caption's flow is at the end: its target folder (caption_folder, inside the output
+directory), its caption extension check (caption_extension) and its save loop (save_with_captions: one
+PNG per frame and the caption next to it under the same name, never over an existing file, each file
+inside the output directory).
 """
 
 import json
@@ -16,7 +17,7 @@ import os
 import re
 from pathlib import Path
 
-from ..libs.files import latest_counter
+from ..libs.files import check_in_output, inside, latest_counter
 from ..libs.image_write import write_image
 from ..libs.prompt_links import widget_value
 
@@ -272,10 +273,14 @@ def save_job(save_job_data, prompt, filename_prefix, positive_text_opt, negative
             entry.update(prompt_texts(prompt))
 
     path = os.path.join(folder, filename)
-    existing = job_entries(path, timestamp)
-    existing[timestamp.strftime("%c")] = entry
     # written beside it and moved over it in one step: an interrupted write leaves the old file
     temp = f"{path}.tmp"
+    for target in (path, temp):  # a link there that leads out of the folder (save_batch: inside the output directory)
+        if not inside(target, folder):
+            raise ValueError(f"Save Image: the job file {target} is a link to {os.path.realpath(target)}, outside its "
+                             f"folder {folder}; a node writes only inside ComfyUI's output directory. Remove the link.")
+    existing = job_entries(path, timestamp)
+    existing[timestamp.strftime("%c")] = entry
     try:
         with open(temp, "w", encoding="utf-8") as fh:
             json.dump(existing, fh, indent=4)
@@ -329,7 +334,7 @@ def save_batch(frames, output_dir, resolution, timestamp, filename_prefix, filen
     if not inside(folder, output_dir):
         raise ValueError(f"Save Image: the folder {folder} is outside ComfyUI's output directory ({output_dir}); a node "
                          "writes only inside it. A `..` step or a value with `..` in the folder or file keys or "
-                         "prefixes leads out.")
+                         "prefixes leads out, and so does a link in the output directory to a folder outside it.")
     os.makedirs(folder, exist_ok=True)
     counter = latest_counter(folder, filename, counter_digits, counter_position, output_ext, delimiter)
     if save_job_data != "disabled" and not job_data_per_image:
@@ -351,9 +356,10 @@ def save_batch(frames, output_dir, resolution, timestamp, filename_prefix, filen
         else:
             image_name = f"{filename or filename_prefix}{output_ext}"
         image_path = os.path.join(folder, image_name)
-        if not inside(image_path, output_dir):  # the fixed name of an empty file name is the raw prefix
+        if not inside(image_path, output_dir):  # the fixed name of an empty file name is the raw prefix; a link
             raise ValueError(f"Save Image: the image {os.path.abspath(image_path)} is outside ComfyUI's output directory "
-                             f"({output_dir}); a node writes only inside it. Change filename_prefix.")
+                             f"({output_dir}); a node writes only inside it. Change filename_prefix, or remove the "
+                             "link of that name.")
         write_image(image_path, img, prompt, save_metadata, extra_pnginfo, quality)
         if save_job_data != "disabled" and job_data_per_image:
             save_job(save_job_data, prompt, filename_prefix, positive_text_opt, negative_text_opt, job_custom_text,
@@ -368,18 +374,11 @@ def save_batch(frames, output_dir, resolution, timestamp, filename_prefix, filen
     return results
 
 
-def inside(path, base):
-    """True when `path` is the absolute folder `base` or lies under it (".." steps resolved)."""
-    try:
-        return os.path.commonpath((base, os.path.abspath(path))) == base
-    except ValueError:  # another drive (Windows)
-        return False
-
-
 # --- Save Image With Caption -------------------------------------------------------------------
 
 # the plain-text / data formats a caption file may take
 CAPTION_EXTENSIONS = (".txt", ".caption", ".json", ".yaml", ".yml", ".md", ".csv", ".tsv", ".xml", ".log", ".ini", ".toml")
+CAPTION_NODE = "Save Image With Caption"
 OUTPUT_FOLDER = "output"  # an output_folder starting with it starts at ComfyUI's output directory
 BATCH_NUM = "%batch_num%"  # in the file name: the frame's index in the batch
 # write_image's PNG compression is quality / 10: level 4, ComfyUI's own Save Image level
@@ -387,20 +386,23 @@ PNG_QUALITY = 40
 
 
 def caption_folder(output_folder, output_dir):
-    """The folder Save Image With Caption writes into: an absolute `output_folder` as it is; a
-    relative one inside `output_dir` (ComfyUI's output directory), a leading `output` naming
-    output_dir itself ("output", "output/set" and "set" -> output_dir, output_dir/set,
-    output_dir/set). A relative path that climbs out of output_dir raises."""
-    if os.path.isabs(output_folder):
-        return output_folder
-    parts = os.path.normpath(output_folder).split(os.sep)
-    if parts[0] in (OUTPUT_FOLDER, "."):
-        parts = parts[1:]
+    """The folder Save Image With Caption writes into, inside `output_dir` (ComfyUI's output
+    directory): a relative `output_folder` inside it, a leading `output` naming output_dir itself
+    ("output", "output/set" and "set" -> output_dir, output_dir/set, output_dir/set); an absolute
+    one as it is. A folder outside output_dir (an absolute path elsewhere, `..` steps or a link that
+    lead out) raises, naming it."""
     base = os.path.abspath(output_dir)
-    folder = os.path.abspath(os.path.join(base, *parts))
+    if os.path.isabs(output_folder):
+        folder = os.path.abspath(output_folder)
+    else:
+        parts = os.path.normpath(output_folder).split(os.sep)
+        if parts[0] in (OUTPUT_FOLDER, "."):
+            parts = parts[1:]
+        folder = os.path.abspath(os.path.join(base, *parts))
     if not inside(folder, base):
-        raise ValueError(f"output_folder {output_folder!r} leads out of ComfyUI's output directory ({base}); "
-                         "give an absolute path to save outside it")
+        raise ValueError(f"{CAPTION_NODE}: output_folder {output_folder!r} is {folder}, outside ComfyUI's output "
+                         f"directory ({base}); a node writes only inside it. Give a folder inside it: `output`, "
+                         "`output/my_dataset` or `my_dataset`.")
     return folder
 
 
@@ -413,12 +415,14 @@ def caption_extension(value):
     return extension
 
 
-def save_with_captions(frames, folder, filename, counter, caption, extension, prompt, save_metadata, extra_pnginfo):
+def save_with_captions(frames, folder, filename, counter, caption, extension, prompt, save_metadata, extra_pnginfo,
+                       output_dir):
     """Writes each PIL frame of `frames` into `folder` as <filename>_<counter, 5 digits>_.png
     (BATCH_NUM in `filename` is the frame's index) and, when `caption` is not None, `caption` next
     to it as <the same name><extension>. A name whose image or caption file exists already is
-    passed over, the counter moving on, so no file is overwritten. Returns the last image's file
-    name ("" for no frames)."""
+    passed over, the counter moving on, so no file is overwritten; each file is checked to lie
+    inside `output_dir` (ComfyUI's output directory) before it is written. Returns the last image's
+    file name ("" for no frames)."""
     file = ""
     for index, img in enumerate(frames):
         name = filename.replace(BATCH_NUM, str(index))
@@ -427,6 +431,9 @@ def save_with_captions(frames, folder, filename, counter, caption, extension, pr
             if not os.path.exists(base + ".png") and (caption is None or not os.path.exists(base + extension)):
                 break
             counter += 1
+        check_in_output(base + ".png", output_dir, CAPTION_NODE)
+        if caption is not None:
+            check_in_output(base + extension, output_dir, CAPTION_NODE)
         write_image(base + ".png", img, prompt, save_metadata, extra_pnginfo, PNG_QUALITY)
         if caption is not None:
             with open(base + extension, "w", encoding="utf-8", newline="") as f:

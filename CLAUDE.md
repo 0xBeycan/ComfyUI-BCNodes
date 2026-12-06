@@ -240,8 +240,10 @@ libs/prompt_links.py          widget_value: a widget's value in an executed prom
 libs/download.py              HTTP download with resume (one writer per file across threads: the downloader's job and
                               every node's own download), host list, token store (the downloader's tokens and the
                               Claude node's Anthropic key, which no download gets)
-libs/files.py image_write.py  output counters, walk_once (os.walk with links followed, each folder once); image
-                              formats, metadata, write_image
+libs/files.py image_write.py  output counters, walk_once (os.walk with links followed, each folder once), inside and
+                              check_in_output (a path inside a folder, ComfyUI's output directory, as the file system
+                              resolves it: Save Image, Save Image With Caption, Social Media Export); image formats,
+                              metadata, write_image
 libs/memory_sources.py        RAM (cgroup v2 / v1, process RSS) and VRAM (CUDA, MPS, NVML) readers; what the RAM is made
                               of (cgroup anon / file, RssAnon / RssFile), glibc's free blocks and malloc_trim
 libs/tensor_census.py         tensor bytes, each byte counted once by address range, file-backed memory told apart; the live tensor census

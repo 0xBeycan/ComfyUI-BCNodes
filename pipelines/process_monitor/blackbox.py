@@ -12,6 +12,7 @@ cgroup is still the one the run started in (its identity in the start record).
 
 import json
 import os
+import re
 import threading
 import time
 from typing import TypedDict
@@ -155,8 +156,10 @@ class RunLog:
 
 
 def run_path(runs_dir, t, prompt_id):
+    """The run file of a prompt in `runs_dir`: the time, then the prompt id's first 8 characters with any but a
+    letter, digit, `-` or `_` as `_` (ComfyUI takes the id from the client's request, and it names a file)."""
     stamp = time.strftime("%Y%m%d-%H%M%S", time.localtime(t)) + f"-{int(t * 1000) % 1000:03d}"
-    return os.path.join(runs_dir, f"{stamp}-{prompt_id[:8]}.jsonl")
+    return os.path.join(runs_dir, f"{stamp}-{re.sub(r'[^A-Za-z0-9_-]', '_', prompt_id[:8])}.jsonl")
 
 
 def run_files(runs_dir):

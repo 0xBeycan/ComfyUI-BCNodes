@@ -11,7 +11,9 @@
   node, the job JSON leaves it out with a console line, and another node's real value still wins; each key
   is looked up on its own, so `3.seed` never takes the value an earlier `seed` key found elsewhere;
 - a key with several path steps keeps every step; `..` is no step of the grammar: a folder or image that
-  ends up outside the output directory stops the save, naming it, before anything is written;
+  ends up outside the output directory stops the save, naming it, before anything is written; read as the
+  file system resolves it, so a link in the output directory that leads out (a folder, an image name, a
+  job file) stops it too;
 - jobs.json that is not valid JSON is kept under another name (a console line names it), one that holds
   other JSON (null too) stops the save naming the file, before any image is written; the file is replaced
   in one step;
@@ -269,3 +271,54 @@ def test_a_counter_that_collides_moves_on(si, tmp_path, monkeypatch):
                             False, 4, "last", ".png", 90, False, None, None, {}, None)
     assert [r["filename"] for r in results] == ["img-0002.png", "img-0003.png"]
     assert (folder / "img-0001.png").read_bytes() == b"old"
+
+
+# --- links that lead out of the output directory ------------------------------------------------
+
+
+def save(si, output, foldername_keys="", filename_prefix="img", save_job_data="disabled", per_image=False, digits=4):
+    return si.save_batch((Image.new("RGB", (4, 4)) for _ in range(1)), str(output), "4x4", TS, filename_prefix, "", "",
+                         foldername_keys, "-", save_job_data, per_image, "", False, digits, "last", ".png", 90, False, None,
+                         None, {}, None)
+
+
+def test_a_folder_link_that_leads_out_stops_before_anything_is_written(si, tmp_path):
+    output, elsewhere = tmp_path / "output", tmp_path / "elsewhere"
+    output.mkdir()
+    elsewhere.mkdir()
+    os.symlink(elsewhere, output / "link")
+    for keys in ("link", "link/deeper"):
+        with pytest.raises(ValueError, match="outside ComfyUI's output directory"):
+            save(si, output, foldername_keys=keys)
+    assert list(elsewhere.iterdir()) == []
+
+
+def test_an_image_name_that_is_a_link_out_is_passed_over_or_stops(si, tmp_path):
+    output, elsewhere = tmp_path / "output", tmp_path / "elsewhere"
+    output.mkdir()
+    elsewhere.mkdir()
+    os.symlink(elsewhere / "planted.png", output / "img-0001.png")  # a link to a file not there yet
+    assert save(si, output)[0]["filename"] == "img-0002.png"  # the counter passes the name over
+    os.symlink(elsewhere / "planted.png", output / "img.png")
+    with pytest.raises(ValueError, match="outside ComfyUI's output directory"):  # the fixed name of counter_digits 0
+        save(si, output, digits=0)
+    assert list(elsewhere.iterdir()) == []
+
+
+@pytest.mark.parametrize("per_image, name", [(False, "jobs.json.tmp"), (True, "img-0001.json.tmp")])
+def test_a_job_file_that_is_a_link_out_stops(si, tmp_path, per_image, name):
+    output, elsewhere = tmp_path / "output", tmp_path / "elsewhere"
+    output.mkdir()
+    elsewhere.mkdir()
+    os.symlink(elsewhere / "planted.json", output / name)
+    with pytest.raises(ValueError, match=f"^Save Image: the job file .*{name} is a link to .*planted.json, outside its folder"):
+        save(si, output, save_job_data="basic, prompt", per_image=per_image)
+    assert list(elsewhere.iterdir()) == []
+
+
+def test_a_link_that_stays_inside_is_written_through(si, tmp_path):
+    output = tmp_path / "output"
+    (output / "real").mkdir(parents=True)
+    os.symlink(output / "real", output / "link")
+    assert save(si, output, foldername_keys="link") == [{"filename": "img-0001.png", "subfolder": "link", "type": "output"}]
+    assert os.listdir(output / "real") == ["img-0001.png"]

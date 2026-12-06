@@ -8,8 +8,10 @@ pipelines/save_image.py), through the node method under the stub folder_paths:
 - no caption connected: images only (the extension is then not read);
 - no file is ever overwritten: an existing name is passed over (the stub's counter always starts
   at 1, as ComfyUI's does when %batch_num% is in the prefix);
-- output_folder: `output`, a folder inside it, an absolute path, a path out of it refused before
-  anything is written; a prefix `sub/` folder stays inside the target;
+- output_folder: `output`, a folder inside it, an absolute path inside it; a folder outside ComfyUI's
+  output directory (an absolute path elsewhere, `..` steps, a link that leads out) is an error naming it,
+  before anything is written; a prefix `sub/` folder stays inside the target, and a prefix folder or a
+  file name that is a link out of the output directory stops the save too;
 - the caption extension: the dot added, plain-text formats only, checked before anything is written;
 - an empty batch writes nothing.
 
@@ -19,6 +21,7 @@ tests/test_runtime.py.
 
 import json
 import os
+import re
 import sys
 
 import numpy as np
@@ -143,18 +146,42 @@ def test_a_relative_output_folder_is_inside_the_output_directory(node, output, v
     assert files(os.path.join(output, sub)) == ["shot_00001_.png"]
 
 
-def test_an_absolute_output_folder_is_used_as_it_is_with_the_prefix_folder_inside(node, output, tmp_path):
-    target = tmp_path / "datasets" / "set_a"  # does not exist yet
+def test_an_absolute_output_folder_inside_the_output_directory_is_used_with_the_prefix_folder_inside(node, output):
+    target = output / "datasets" / "set_a"  # does not exist yet
     assert node.save_images(torch.rand(1, 4, 4, 3), "sub/shot", str(target), caption="c") == ("shot_00001_.png",)
     assert files(target / "sub") == ["shot_00001_.png", "shot_00001_.txt"]
-    assert files(output) == []
 
 
-@pytest.mark.parametrize("value", ["..", "../elsewhere", "output/../../elsewhere"])
-def test_a_relative_output_folder_out_of_the_output_directory_is_refused(node, output, value):
-    with pytest.raises(ValueError, match="leads out of ComfyUI's output directory .*give an absolute path"):
-        node.save_images(torch.rand(1, 4, 4, 3), "shot", value)
-    assert not os.path.exists(output.parent / "elsewhere") and files(output) == []
+@pytest.mark.parametrize("value", ["..", "../elsewhere", "output/../../elsewhere", "ABSOLUTE"])
+def test_an_output_folder_outside_the_output_directory_is_an_error_naming_it(node, output, tmp_path, value):
+    value = str(tmp_path / "elsewhere") if value == "ABSOLUTE" else value
+    folder = os.path.abspath(os.path.join(output, os.path.normpath(value)))  # outside: none starts with `output`
+    with pytest.raises(ValueError, match="^" + re.escape(f"Save Image With Caption: output_folder {value!r} is {folder}, "
+                                                         f"outside ComfyUI's output directory ({output})")):
+        node.save_images(torch.rand(1, 4, 4, 3), "shot", value, caption="c")
+    assert not os.path.exists(tmp_path / "elsewhere") and files(output) == []
+
+
+def test_an_output_folder_that_is_a_link_out_is_an_error(node, output, tmp_path):
+    output.mkdir()
+    (tmp_path / "elsewhere").mkdir()
+    os.symlink(tmp_path / "elsewhere", output / "link")
+    for value in ("link", "output/link/set", str(output / "link")):
+        with pytest.raises(ValueError, match="outside ComfyUI's output directory"):
+            node.save_images(torch.rand(1, 4, 4, 3), "shot", value, caption="c")
+    assert files(tmp_path / "elsewhere") == []
+
+
+def test_a_prefix_folder_or_a_file_that_is_a_link_out_stops_before_it_is_written(node, output, tmp_path):
+    output.mkdir()
+    (tmp_path / "elsewhere").mkdir()
+    os.symlink(tmp_path / "elsewhere", output / "link")
+    with pytest.raises(ValueError, match="outside ComfyUI's output directory"):
+        node.save_images(torch.rand(1, 4, 4, 3), "link/deeper/shot", "output", caption="c")
+    os.symlink(tmp_path / "elsewhere" / "planted.txt", output / "shot_00001_.txt")  # a caption name linked out
+    with pytest.raises(ValueError, match="outside ComfyUI's output directory"):
+        node.save_images(torch.rand(1, 4, 4, 3), "shot", "output", caption="c")
+    assert files(tmp_path / "elsewhere") == []
 
 
 @pytest.mark.parametrize("value, written", [("caption", ".caption"), (".txt", ".txt"), (".TXT", ".TXT"), ("json", ".json")])

@@ -24,6 +24,7 @@ if TYPE_CHECKING:  # the annotation only: at run time the pipeline is imported i
     from ..pipelines.social_export import PlatformSpec
 
 _SPECS_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "social_specs.json")
+NODE = "Social Media Export"  # the node in its errors
 
 # Platforms whose checkbox starts ON when the node is first dropped in.
 _DEFAULT_ON = {"instagram_feed", "instagram_story"}
@@ -178,6 +179,7 @@ class SocialMediaExport:
                **platform_flags):
         import folder_paths
 
+        from ..libs.files import check_in_output
         from ..pipelines import social_export as core
 
         # Fresh spec load every execution so edits to social_specs.json apply
@@ -204,6 +206,8 @@ class SocialMediaExport:
             overflow_strategy, max_crop_ratio = "crop", 1.0
 
         output_dir = folder_paths.get_output_directory()
+        # the prefix's folder, before any file is written (a `..` step, an absolute path, a link that leads out)
+        check_in_output(os.path.join(output_dir, os.path.dirname(os.path.normpath(filename_prefix))), output_dir, NODE)
         lines = [core.REPORT_HEADER]
 
         for idx, image in enumerate(images):
@@ -240,8 +244,11 @@ class SocialMediaExport:
     @staticmethod
     def _write(data, ext, output_dir, filename_prefix, platform, width, height):
         """Write bytes under the output directory, letting ComfyUI resolve the
-        subfolder + auto-incrementing counter (creating directories as needed)."""
+        subfolder + auto-incrementing counter (creating directories as needed);
+        the file is checked to lie inside the output directory first."""
         import folder_paths
+
+        from ..libs.files import check_in_output
 
         prefix = f"{filename_prefix}_{platform}"
         full_output_folder, filename, counter, subfolder, _ = folder_paths.get_save_image_path(
@@ -249,7 +256,7 @@ class SocialMediaExport:
         )
         os.makedirs(full_output_folder, exist_ok=True)
         fname = f"{filename}_{counter:05}_.{ext}"
-        with open(os.path.join(full_output_folder, fname), "wb") as fh:
+        with open(check_in_output(os.path.join(full_output_folder, fname), output_dir, NODE), "wb") as fh:
             fh.write(data)
         return subfolder, fname
 

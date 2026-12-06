@@ -1,5 +1,6 @@
 """File helpers: the next image counter, continued from the files already in a folder; a folder walk
-that follows links and ends on link loops."""
+that follows links and ends on link loops; whether a path lies inside a folder as the file system
+resolves both (and the error of a node's file outside ComfyUI's output directory)."""
 
 import os
 import re
@@ -41,3 +42,24 @@ def walk_once(root):
         seen.add(real)
         dirnames.sort()
         yield dirpath, dirnames, filenames
+
+
+def inside(path, base):
+    """True when `path` is the folder `base` or lies under it, both read as the file system resolves them
+    (os.path.realpath: links followed, ".." steps resolved), so a path through a link that leads out of
+    `base`, or a link to a file outside it, is outside. A part that does not exist yet is read as written."""
+    base = os.path.realpath(base)
+    try:
+        return os.path.commonpath((base, os.path.realpath(path))) == base
+    except ValueError:  # another drive (Windows)
+        return False
+
+
+def check_in_output(path, output_dir, node):
+    """`path`, a file or folder the node named `node` writes, when it lies inside ComfyUI's output directory
+    `output_dir` as the file system resolves it (inside); else a ValueError naming it: a `..` step, an absolute path
+    or a link that leads out."""
+    if not inside(path, output_dir):
+        raise ValueError(f"{node}: {os.path.realpath(path)} is outside ComfyUI's output directory ({output_dir}); a "
+                         "node writes only inside it. Change the name, or remove the link that leads out.")
+    return path

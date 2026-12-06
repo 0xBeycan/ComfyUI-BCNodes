@@ -261,3 +261,11 @@ def test_settings_validate_load_and_save(bcnodes, tmp_path):
                        ({"enabled": "yes"}, "true or false"), ({"colour": 1}, "unknown monitor setting")):
         with pytest.raises(ValueError, match=match):
             st.apply(s, bad)
+
+
+@pytest.mark.parametrize("prompt_id", ["../../x", "/../../.", "..\\..\\x", "a/b"])
+def test_a_client_prompt_id_names_a_file_inside_the_runs_folder(bb, tmp_path, prompt_id):
+    """ComfyUI takes a prompt_id from the client's request: only its letters, digits, `-` and `_` reach the name."""
+    path = bb.run_path(str(tmp_path), 0.0, prompt_id)
+    assert os.path.dirname(path) == str(tmp_path) and os.path.basename(path).endswith(".jsonl")
+    assert "/" not in os.path.basename(path) and "\\" not in os.path.basename(path) and ".." not in os.path.basename(path)

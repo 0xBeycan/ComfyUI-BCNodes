@@ -791,11 +791,20 @@ async def basic_nodes():
     out, _ = await run(captioned(1), "save-image-with-caption-again")
     check("SaveImageWithCaption: the next prompt continues the counter to 00003",
           out is not None and out["4"]["text"] == ["shot-40x24_00003_.png"] and len(listing(folder)) == 6, f"{listing(folder)}")
-    dataset = os.path.join(tempfile.mkdtemp(prefix="bcnodes_dataset_"), "set_a")
-    out, _ = await run(captioned(1, dataset), "save-image-with-caption-absolute")
-    check("SaveImageWithCaption: an absolute output_folder is used as it is, the prefix folder inside it",
-          out is not None and listing(os.path.join(dataset, "captioned")) == ["shot-40x24_00001_.caption", "shot-40x24_00001_.png"],
-          f"{listing(dataset)}")
+    dataset = os.path.join(tempfile.gettempdir(), f"bcnodes_dataset_{uuid.uuid4().hex}", "set_a")
+    server = Server()
+    out, _ = await run(captioned(1, dataset), "save-image-with-caption-outside", {"client_id": "test"}, server)
+    errors = [data.get("exception_message", "") for event, data in server.events if event == "execution_error"]
+    check("SaveImageWithCaption: an absolute output_folder outside the output directory stops the run naming it, "
+          "nothing written",
+          out is None and not os.path.exists(os.path.dirname(dataset))
+          and any(f"output_folder {dataset!r} is {dataset}, outside ComfyUI's output directory" in e for e in errors),
+          f"{errors}")
+    absolute = os.path.join(folder_paths.get_output_directory(), "captioned_set")
+    out, _ = await run(captioned(1, absolute), "save-image-with-caption-absolute")
+    check("SaveImageWithCaption: an absolute output_folder inside the output directory is used, the prefix folder inside it",
+          out is not None and listing(os.path.join(absolute, "captioned")) == ["shot-40x24_00001_.caption", "shot-40x24_00001_.png"],
+          f"{listing(absolute)}")
 
     # Image Quality Gate: a flat image has zero entropy and fails; the verdict
     # int drives a Math Expression the way it would drive a switch.

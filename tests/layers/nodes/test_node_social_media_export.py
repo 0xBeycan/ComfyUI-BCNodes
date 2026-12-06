@@ -4,7 +4,9 @@
   - a specs file that cannot be read still lets the node load (no checkbox), with an error line naming the file
     and the reason; a run then stops with that reason;
   - a platform that fails its checks keeps its checkbox, with an error line naming it; only a run that ticks it
-    stops, before any file is written.
+    stops, before any file is written;
+  - every file is written inside ComfyUI's output directory: a filename_prefix that leads out (an absolute path,
+    `..` steps, a folder link) and a file name that is a link out stop the run, naming it.
 The engine itself is tests/layers/pipelines/test_pipe_social_export.py.
 """
 
@@ -68,3 +70,31 @@ def test_a_broken_platform_stops_only_the_runs_that_tick_it(sme, monkeypatch, tm
     with pytest.raises(ValueError, match="broken.max_h is missing"):
         node.export(image, "crop", 92, False, "social/one_bad", feed=True, broken=True)
     assert sorted(os.listdir(out)) == before   # stopped before any file was written
+
+
+@pytest.fixture
+def output(tmp_path, monkeypatch, comfy_stubs):
+    import sys
+
+    out = tmp_path / "output"
+    out.mkdir()
+    monkeypatch.setattr(sys.modules["folder_paths"], "get_output_directory", lambda: str(out))
+    return out
+
+
+@pytest.mark.parametrize("prefix", ["../escaped/x", "ABSOLUTE", "link/x", "link/deeper/x"])
+def test_a_prefix_that_leads_out_of_the_output_directory_stops_before_any_write(sme, output, tmp_path, prefix):
+    (tmp_path / "elsewhere").mkdir()
+    os.symlink(tmp_path / "elsewhere", output / "link")
+    prefix = str(tmp_path / "elsewhere" / "x") if prefix == "ABSOLUTE" else prefix
+    with pytest.raises(ValueError, match="^Social Media Export: .* is outside ComfyUI's output directory"):
+        sme.SocialMediaExport().export(torch.rand(1, 8, 8, 3), "crop", 92, False, prefix, instagram_feed=True)
+    assert sorted(p.name for p in tmp_path.rglob("*") if p.is_file()) == []
+
+
+def test_a_file_name_that_is_a_link_out_stops(sme, output, tmp_path):
+    (tmp_path / "elsewhere").mkdir()
+    os.symlink(tmp_path / "elsewhere" / "planted.jpg", output / "x_instagram_feed_00001_.jpg")
+    with pytest.raises(ValueError, match="^Social Media Export: .* is outside ComfyUI's output directory"):
+        sme.SocialMediaExport().export(torch.rand(1, 8, 8, 3), "crop", 92, False, "x", instagram_feed=True)
+    assert os.listdir(tmp_path / "elsewhere") == []
