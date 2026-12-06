@@ -1,0 +1,284 @@
+# AGENTS.md
+
+## 0. Language policy (mandatory)
+
+The repository is written in **English**. All code, comments, docs, commit messages, logs, errors
+and UI copy use this single language. Conversation with the user may be in any language.
+
+## 1. Project in one sentence
+
+ComfyUI utility nodes, mostly for image work (prepare, generate, refine, check and save images) and
+for keeping workflows simple, each measured for correctness, speed and RAM / VRAM, the bugs found
+fixed and reported upstream.
+
+## 2. Session protocol
+
+**At the start of every session**, read in this order:
+
+1. This file (`AGENTS.md`)
+2. `docs/memory/context.md` — current working state
+3. `docs/memory/progress.md` — done / in progress / next
+
+Everything else is read when a task needs it, starting from the map in `docs/README.md`; the ADRs
+when a task touches a past decision.
+
+**At the end of every session**, update `docs/memory/progress.md` (and `context.md` /
+`docs/product/roadmap.md` when relevant). Full ritual in `docs/process/ai-session-protocol.md`.
+
+## 3. Golden rules
+
+- **One home per fact:** a fact is written once, where it belongs, and every other place links to
+  it: what code does in the code, a node in its section of its topic page, the system's shape in
+  `docs/architecture/overview.md`, a rejected alternative in an ADR. This file holds only what
+  does not grow with the project (rules, the top-level map, commands); other agent entry files are
+  thin wrappers that point here.
+- **Plan first, both lanes:** before changing anything, state how you read the request, each step
+  with its check, and the files it touches; then wait for the user's go. Follow the agreed steps; a
+  step outside them needs the user's go first.
+- **Git:** work and commit on the checked-out branch; no new branch or worktree unless the user
+  asks. After each verified commit, push when the branch already tracks a remote; a branch with no
+  remote is pushed only when the user says so. Never force-push; open a PR only when asked. Work
+  happens on `alpha`, which goes into `main` only when the user says so, once its tests have
+  passed. Contributors' pull requests go to `alpha`. A release is cut from `main` and comes last:
+  everything that names or describes the version is updated and committed before it.
+- **Spec in the spec lane:** spec-lane work starts from `docs/features/<name>.md`; a new node or a
+  change to a node's interface starts from its section on its topic page (The node surface,
+  below). Vibe-lane work records intent and outcome in `docs/memory/progress.md`.
+- **ADR when an alternative was rejected** (or the decision will tempt a future undo):
+  `docs/architecture/adr/`; the descriptive file names are the index.
+- **Vendor isolation:** each external vendor's SDK is imported in exactly one module.
+  Interface/adapter + contract test arrive with the second implementation, not before.
+- **Test-first, both lanes:** the suite stays green. Behaviour-changing code starts from a failing
+  test, in every lane (Tests, below; `docs/process/conventions.md` §Testing).
+- **Definition of Done is a gate:** `docs/process/definition-of-done.md`.
+- **Two lanes, shared invariants:** work runs in a **vibe** or a **spec** lane
+  (`docs/process/workflow.md`). Every rule and NEVER item here holds in **both**; the lanes differ
+  only in upfront ceremony (spec, ADR-before-code, PR review), never in the rules.
+- **Comments explain "why", not "what"**, in the repo language only.
+
+### The node surface
+
+- Saved workflows must load and run unchanged. A node's surface is locked once the maintainer
+  declares it done (a release, or "the node is finished"); until then it changes freely. For a
+  node declared done never change: the node key, display name, category, `INPUT_TYPES` names,
+  types, order, defaults and ranges, the existing outputs' `RETURN_TYPES` / `RETURN_NAMES` (a new
+  output goes after the last one, which keeps every saved link's slot), `OUTPUT_NODE`, the
+  `web/js` paths, the `/bcnodes/downloader/*` routes and the `bcnodes.downloader` event, the
+  location of `nodes/social_specs.json` and of `luts/`. `tests/test_import_time.py` pins the
+  registered keys.
+- Also locked, because code outside the repo reads them: the contracts listed in
+  `docs/architecture/overview.md` §Contracts.
+- Keys start with `BC_` and every category sits under `BCNodes/`, so the pack installs next to
+  other packs without a clash.
+- Each pack works alone. Installed together, this pack and ComfyUI-BCVideoNodes share
+  `bc_full_clear_hooks` (the full clear calls every pack's model release) and the link stamp
+  (`bc_link_stamp`, `stamps_last`); both packs document them, and a change here that touches
+  either names, in its report to the maintainer, the change ComfyUI-BCVideoNodes needs.
+- A new node or a change to a node's interface starts on its topic page: its section (what it
+  does, inputs, widgets, defaults, outputs) is written first, the maintainer approves it, then the
+  tests, then the code.
+- The job stays, the inside is free: the same inputs (the interface, saved workflows) give the
+  same result, and a simpler, faster, less bug-prone design that does the same job rebuilds the
+  code. No node and no decision is untouchable; one is revisited when there is a reason, and
+  changing what a node does is the maintainer's call.
+- A question these rules answer is not asked: it is fixed. Only product decisions and spending
+  go to the maintainer, few, each with a recommendation.
+
+### Layers and imports
+
+- Four layers, imports one way: `nodes -> pipelines -> models -> libs`. The root `__init__.py`
+  imports only `nodes`; `nodes/common.py` imports nothing from the pack; a pipeline never imports
+  another pipeline; a model package imports only itself, `models/common/` and `libs/`, and only
+  `models/__init__.py` imports the model packages (the registration hub); `libs/` imports only
+  `libs/`. The edges are `_allowed` in `tests/test_layers.py`, which enforces them; its
+  `TRANSITIONAL` list stays empty (a violation is fixed, never allowlisted).
+- Every import inside the pack is relative. An absolute import of `nodes`, `pipelines`, `models`,
+  `libs`, `birefnet` or `tests` is an error: under ComfyUI those names reach ComfyUI's own modules
+  or nothing. The one exception is ComfyUI's `PreviewImage`, imported lazily by
+  `nodes/image_comparer.py`.
+- Module level imports only the standard library, `torch`, `numpy` and relative pack modules;
+  everything else is imported inside the function that uses it. The one exception is the
+  downloader's `server` / `aiohttp`, inside a guarded `try`. A node module imports only
+  `nodes/common.py` at module level; its pipeline, model and lib modules inside the methods that
+  use them. Only the Process Monitor's modules load at import (`EAGER` in
+  `tests/test_import_time.py`, which checks all of this; nothing else is added there).
+- A lazy import that looks unused can be an order lock (`nodes/save_image.py`'s PIL): keep it
+  where it is.
+
+### Code
+
+- Before writing new code, search the pack for code that already does the same work (grep for the
+  operation, not only the name) and call it. If the same code would end up in two places, move it
+  into one function and call that from both. Never write a second copy.
+- A new function only when identical code already lives in 2+ places, or future nodes of this pack
+  are likely (~70-80%) to reuse it; otherwise the code stays inline. "Identical code" is code with
+  work of its own, written the same at sites that are not alternative arms of one branch (bare
+  calls of an existing function, equal literals and conditions whose action is the caller's
+  `return` / `continue` do not count). One-caller helpers live next to their caller; SeedVR2-only
+  code stays in the SeedVR2 packages.
+- Two near-copies are merged only after they are proven identical; a difference is a question for
+  the maintainer. Converters (float <-> uint8, PIL <-> tensor) that differ in any detail are never
+  unified without the maintainer's word.
+- Small functions with one job; explicit data contracts (a dataclass inside, a TypedDict for a
+  dict that goes over the wire or into tests).
+- Nothing silent: no silent fallback, skipped input or file, precision drop or swallowed error.
+  An input the node processes is needed: without it, an output that is used stops with an error
+  naming the input, and an output that is not used does nothing. An input is optional only when
+  the node does its job without it (a mask that only narrows where an effect goes) or when it is
+  one of a growing set of slots (a switch's inputs).
+  Errors say what to do.
+- ComfyUI's own way first: a linked widget's value is found by following the link, as ComfyUI
+  resolves it; a batch whose every frame needs its own result goes through ComfyUI's list
+  mechanism (`OUTPUT_IS_LIST`); a node writes only into ComfyUI's output folder; a node's widgets
+  work together (sizes, rounding, divisibility).
+- Frontend: only the public API of the targeted ComfyUI's frontend version. Every extension works
+  in both renderers (classic canvas and Vue nodes). Accepted when a headless probe with
+  `alwaysRepeatWarnings`, running from the document's opening to its end, shows no warning or
+  error from the pack's frames.
+- A MODEL the pack samples with is one clone below a model ComfyUI keeps alive (the node's input,
+  a cached output): clone once and patch that clone in place, never a clone of a clone the pack
+  made itself (why: `pipelines/detailer/core.py`). Test it with core's own ModelPatcher and
+  LoadedModel.
+- A model the pack keeps between runs sits in a ModelPatcher that `load_models_gpu` loads before
+  every use, never a module moved to the GPU by hand, and its loader's `unload()` is called by the
+  full clear (`release_pack_models`, `pipelines/process_monitor/clear.py`).
+
+### Output, speed and memory
+
+- Speed and RAM are equal priorities: no RAM saving that makes generation slower.
+- An optimization may change the output; the measure is the accepted previous output (the
+  maintainer looks, measurements compare), and the new output does not drift from it.
+  Bit-identical where the change allows it. A departure from the original behaviour is a widget
+  setting, never hidden. Mathematical errors are fixed everywhere, copied code included; working
+  code is not touched just to touch it.
+- No source is the reference by its name: the model team's official code, ComfyUI core and
+  community nodes can each be wrong or right; a bug is found by analysis. A port does the same job
+  in our style (preallocated outputs, no list -> stack/cat, no clones of read-only inputs, no
+  leaks), takes the logic only (no import of, dependency on or reference to the original) and
+  never reproduces its bugs.
+- A bug found in ComfyUI or its frontend is fixed in the pack first, then sent upstream as a pull
+  request from a fork; none is opened when one for the same bug is already open. Comfy-Org's CI
+  (`check-ai-co-authors.yml`) rejects a pull request whose commits carry an AI co-author trailer.
+- Precision is decided per tensor, by measurement, never globally. A half-precision input is read
+  a frame (or a few) at a time through `libs/image.float_frame`, the work runs in float32 and the
+  output keeps the input's dtype, written into a preallocated output; no float16 arithmetic on the
+  CPU, and the input is never widened whole (`libs/image.py`).
+- A whole-batch IMAGE or MASK output nothing is connected to is not kept (`nodes/common.py`,
+  [Unused outputs](docs/unused-outputs.md)).
+- A node never resizes itself to its content; previews and widgets scale to the node. Values that
+  can differ between uses are widgets, not constants.
+
+### Tests
+
+- A bug: find its root cause and every place it shows before the first fix. Before behaviour
+  users rely on changes, a table of every input shape against the released version's result
+  (`git show vX.Y.Z:<file>`) becomes tests, and all of it is fixed in one pass. A fix that brings a
+  new finding means the design is the cause: stop patching, rebuild it. What a released version
+  does is said only after reading its code.
+- Every test is light and runs on the CPU: tiny configs, synthetic inputs, no real model file, no
+  GPU, no download. The same suite runs locally and in CI; real-model and GPU checks run outside
+  it, before a release (Definition of Done, Release).
+
+### Docs and licences
+
+- The docs are one source for users and agents (the node pages). The contributor rules are
+  public; the maintainer's environment (containers, directories, pods) and real data never enter
+  the repository.
+- The pack is MIT. Vendored code keeps its LICENSE in its own subdirectory; the folders and their
+  licences are listed in `README.md` §Third-party code and license and in `THIRD_PARTY_NOTICES`.
+
+### NEVER
+
+- Write a language other than English into the repo.
+- Commit secrets (`.env`, keys, tokens) or large binaries / build artifacts.
+- Import a vendor SDK from more than one module.
+- Build a contract-dependent part before its contract exists.
+- Break the layers.
+- Write behaviour-changing code before its failing test.
+
+## 4. Tech stack
+
+| Layer | Choice | Notes |
+|---|---|---|
+| Host | ComfyUI 0.47.0 or later | `requires-comfyui` in `pyproject.toml`; the version CI's image runs |
+| Python | development on 3.14 | `requires-python` stays at ComfyUI's floor (`>=3.10`); ty checks 3.10 and 3.14 |
+| Dependencies | the four packages in `requirements.txt`; the rest from ComfyUI | `README.md` §Installation; optional packages there too |
+| Frontend | plain ES modules in `web/js/`, served by ComfyUI | no build; the frontend's public API |
+| Gate | ruff, ty, pytest with pytest-testmon, Node's test runner | `docs/architecture/stack.md` |
+| Other versions | a contribution that adds support for them within these rules is accepted | |
+
+Detailed companion: `docs/architecture/stack.md`.
+
+## 5. Repo map
+
+Top-level folders only, one line each; what a folder holds lives in its own doc. This map changes
+only when a top-level folder is added or removed.
+
+| Folder | Holds |
+|---|---|
+| `nodes/` | the ComfyUI surface: inputs, widgets, outputs, the HTTP routes; one file per domain |
+| `pipelines/` | flows that combine models and libs |
+| `models/` | a package per model; `models/common/` (registry, download, the LM runtime, DyPE) |
+| `libs/` | model-independent code |
+| `web/` | the frontend (`web/js/`), served by ComfyUI |
+| `locales/` | the frontend's strings |
+| `luts/` | the folder users drop `.cube` LUTs into |
+| `tools/` | scripts run by hand, never by the pack |
+| `tests/` | the tests, by layer, and the script gates |
+| `docs/` | the node pages (listed in `README.md`), architecture, process, product, memory |
+| `skills/` | portable agent skills (`skills/README.md`) |
+
+## 6. Commands
+
+Run with the Python ComfyUI runs on, from the repo root (what each part needs:
+`docs/development.md`). `.github/workflows/tests.yml` runs all of them on each pull request to
+`main` and on demand; when a command changes, change both together.
+
+| Command | What it does |
+|---|---|
+| `pip install -r requirements.txt pytest pytest-testmon` | install |
+| `ruff check` | lint (the version `pyproject.toml` pins) |
+| `ty check --extra-search-path "$COMFYUI_DIR" --python-version 3.10` (and `3.14`) | typecheck, from a checkout named `bcnodes` (`pyproject.toml`, `[tool.ty.environment]`) |
+| `python -m pytest -q` | the layer rule and the unit tests; 0 skipped |
+| `python tests/test_import_time.py` | the import-time gate |
+| `python tests/test_nodes.py` | every node with None / empty inputs, plus spot checks |
+| `COMFYUI_DIR=/path/to/ComfyUI python tests/test_runtime.py [section ...]` | nodes through ComfyUI's validate_prompt + PromptExecutor; a SKIP is red |
+| `node --test "tests/web/*.test.mjs"` | the web/js modules (Node 22+) |
+
+A change runs the tests it can affect: `python -m pytest --testmon` picks the pytest tests, plus
+each script gate the change reaches (an import: test_import_time; a node's surface: test_nodes;
+the executor path: the test_runtime sections that run the code, by name; `web/js`: the web tests).
+A docs-only change runs nothing. The full gate runs in CI and before a release.
+
+## 7. Tool-specific entry files & commands
+
+- `CLAUDE.md` → points here (Claude Code; ships by default). Any other tool gets its entry file
+  once it is in use.
+
+**Slash commands** are optional, **tool-specific** wrappers (Claude Code: `.claude/commands/`,
+other tools: their own format) that user-trigger a ritual — e.g. `/wrap`, `/adr`, `/feature` —
+usually mapping to a skill in `skills/`. They are **not** pre-generated. The agent **asks the
+user**, based on the tool currently in use, whether to create them, and generates only what the
+user wants. This stays the user's standing decision — they can ask for (or drop) commands for any
+tool at any time later.
+
+## 8. Skills
+
+Portable, tool-agnostic capabilities live in `skills/` (see `skills/README.md`).
+Built-in general skills: `wrap-session`, `write-adr`, `review-own-diff`, `clean-code`,
+`write-tests`, `ideate` (option space before big decisions), `ponytail` (minimal code — always
+on). Project-specific skills are researched and added based on the stack/project type.
+
+Skills are also **wired natively per tool in use** so descriptions load lazily instead of
+depending on this section being read — pre-wired for Claude Code (§7), added on demand for any
+other tool. Per-tool mechanism: `skills/README.md` §Wiring.
+
+## 9. Agent orchestration
+
+- **When to fan out:** broad read-only search / independent parallel subtasks. Independent work
+  runs in parallel from the start, with one review, one pack-wide scan for the same cause and the
+  tests the whole change affects at the end; small work is done directly. Every agent loads this
+  file, so the cost grows with the number of agents.
+- **Boundaries:** sub-agents obey the same rules (§3); results are merged by the lead agent, which
+  owns the memory-bank update. Sub-agent definition files are tool-specific and generated on
+  demand like slash commands (§7), never pre-generated.

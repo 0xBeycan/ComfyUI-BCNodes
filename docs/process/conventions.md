@@ -1,0 +1,100 @@
+# Conventions
+
+## Naming & structure
+
+- Small, single-responsibility files. No god classes.
+- A node's key is `BC_<Name>`, its category a group under `BCNodes/`; a new group is added when a
+  new kind of node needs one, and gets its own topic page.
+
+| What | Where |
+|---|---|
+| a node's surface: `INPUT_TYPES`, tooltips, `DESCRIPTION`, category, type conversion, its HTTP routes | `nodes/<domain>.py` |
+| a flow that combines models and libs; config and contract types | `pipelines/` |
+| a model: architecture, weights, cache, its pre/post-processing, adapters over core models | `models/<name>/` |
+| model-independent code | `libs/` |
+| a node's frontend | `web/js/`, loaded by path |
+| a node's documentation | its section on its topic page `docs/<group>.md`, under `` `BC_<Name>` — Display Name ``: what it does, its inputs and widgets with their defaults, its outputs; a new page gets one line in `README.md`'s Documentation list, which lists no nodes |
+
+### Adding a node
+
+1. Its section on its topic page, approved first (`AGENTS.md` §3, The node surface).
+2. Its class in `nodes/<domain>.py`: key, display name, category, a literal `INPUT_TYPES`. The
+   file holds the surface only; the work goes to a pipeline (or straight to `libs/` or `models/`
+   when there is no flow).
+3. Registered: the module imported in the root `__init__.py` and added to its registration loop
+   (the order is the menu order), with its line in the root docstring's node list; the module in
+   `NODE_MODULES` and its keys in `expected` (`tests/test_import_time.py`, which fails on a
+   missing one); the module in the eager tuple of `tests/_harness.py` `load_package`.
+4. A whole-batch IMAGE or MASK output among two or more outputs (or on an output node) is heavy,
+   and so is a CONDITIONING output that needs an encode of its own: `HEAVY_OUTPUTS`,
+   `"hidden": dict(LINK_INPUTS)`, `heavy_wanted` and `drop_unwanted` (`nodes/common.py`); a row in
+   the `HEAVY` table of `tests/layers/nodes/test_node_unused_outputs.py`.
+5. Its tests under `tests/layers/<layer>/` (Testing, below); its frontend under `web/js/`.
+
+### Adding a model
+
+1. Its download: a model only the pack's nodes load or apply (their own loader; a LoRA a node
+   applies itself) is downloaded when its file is missing, from the maintainer's `beycanai/*`
+   Hugging Face repositories (an upstream model is copied there first, never fetched upstream),
+   into its ComfyUI model folder, and the node's model widget lists its default file before the
+   first download. A model the user loads with core's loader nodes is never downloaded: its
+   topic page names where to get it.
+2. A registry family only when there is a real choice between models: its key in
+   `models/common/registry.py`, each member registered in its package with
+   `register(FAMILY, name, entry)`, and one import line in `models/__init__.py`.
+3. Its package, `models/<name>/`: the architecture, the weights (a file in a ComfyUI model folder
+   through `models/common/download.model_file`), a single-slot cache as `models/birefnet/loader.py`
+   (the module in core's ModelPatcher; `unload()` returns {name: bytes of its weights}, {} when
+   empty, and is added to `release_pack_models` in `pipelines/process_monitor/clear.py`), its
+   pre/post-processing.
+4. An LM family: a package with its own `models.yaml`, registered under `LM_FAMILY` (as
+   `models/qwen_lm/`), served by one LM node (`FAMILY_NODES` in `nodes/lm.py`) and offered by LM
+   Loader; a wrapper node takes a required `BC_LM` input and reaches the family only through
+   `pipelines/lm`. A backend registers under `LM_BACKEND`.
+5. Matting has one implementation; a second one needs the maintainer's decision on how a node
+   picks it.
+6. Tiny-config CPU tests under `tests/layers/models/`.
+
+## Node interface
+
+- A node's inputs carry tooltips and the node a `DESCRIPTION`.
+- An HTTP route's path starts with `/bcnodes/`, an event's name with `bcnodes.`.
+
+## Logging & observability
+
+How anyone (agent or human) understands what the running node did and why it failed.
+
+- The pack's console lines go through `logging` with the `[BCNodes]` prefix and the node's name.
+- **Use levels deliberately:** `debug` (dev detail) · `info` (notable events) · `warning`
+  (recoverable) · `error` (needs attention). No `info`-spam in per-frame loops.
+- **Never log secrets:** no token or API key, ever (the token store: `libs/download.py`).
+
+## Testing
+
+The rules are in `AGENTS.md` §3 (Tests); this is how the suite is built.
+
+- **The runner** — pytest with pytest-testmon, beside the script gates and Node's test runner.
+  Their commands live in `AGENTS.md` §6 and `.github/workflows/tests.yml`; what they need:
+  [Development](../development.md).
+- **Where a case lives:** in `tests/layers/<layer>/` of the code it calls directly; a case entered
+  through a node method in `tests/layers/nodes/`. Basenames carry the layer prefix (`test_node_`,
+  `test_pipe_`, `test_model_`, `test_lib_`). Never a `tests/nodes/` or `tests/models/`: pytest
+  would make it an importable top-level `nodes` / `models`.
+- **Levels:**
+  - **Unit** — a module's logic on small CPU tensors, ComfyUI stubbed where it is not needed. The
+    bulk of the suite.
+  - **Integration** — nodes through ComfyUI's real validate_prompt and PromptExecutor
+    (`tests/test_runtime.py`, in sections); core's own ModelPatcher and LoadedModel; the `web/js`
+    modules under stand-ins for ComfyUI's app (`tests/web/`).
+  - **Contract** — the layers (`tests/test_layers.py`), the import time and the registered keys
+    (`tests/test_import_time.py`), every node with None / empty inputs (`tests/test_nodes.py`), the
+    unused heavy outputs (`tests/layers/nodes/test_node_unused_outputs.py`).
+- **Coverage is not measured:** the behaviour users rely on is covered, not a percentage.
+
+## Commits & branches
+
+- Convention: `<Area>: <what changed>`, a plain sentence; the area is a node, a part or a file
+  (`Sage Attention: ...`, `CI: ...`, `Docs: ...`).
+- Branches: `main` (released), `alpha` (work); another branch only when the user asks, named for
+  its job.
+- Commit, push, branch and PR flow: `AGENTS.md` §3 (Git).

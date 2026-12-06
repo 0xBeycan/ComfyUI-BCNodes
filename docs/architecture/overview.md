@@ -1,0 +1,105 @@
+# Architecture overview
+
+> The system's shape: its parts, how they connect, its flows and principles.
+> No inventory of modules, routes or pages — the code and each part's own doc
+> hold those. This page changes only when the shape does.
+
+## Diagram
+
+```
+ComfyUI (the host: executor, PromptServer, model management, frontend)
+  │  imports the package: the root __init__.py registers the nodes (in menu order),
+  │  the link stamp, the HTTP routes and the Process Monitor
+  ▼
+nodes/       the ComfyUI surface: INPUT_TYPES, ComfyUI types <-> library types, one pipeline call;
+  │          the HTTP routes and their events
+  ▼
+pipelines/   flows that combine models and libs; config and contract types
+  ▼
+models/      one package per model: architecture, weights, a single-slot cache over core's
+  │          ModelPatcher; models/common/: the registry, the download, the LM runtime, DyPE
+  ▼
+libs/        model-independent code
+
+web/js/      frontend extensions on the frontend's public API; they reach nodes/ through the
+             node definitions, the /bcnodes/* routes and the bcnodes.* events
+```
+
+## Boundaries & worlds
+
+- Two worlds: the Python package runs inside ComfyUI's process; `web/js/` runs inside ComfyUI's
+  frontend. They meet only through the node definitions, the `/bcnodes/*` HTTP routes and the
+  `bcnodes.*` events.
+- The four layers import one way (`AGENTS.md` §3, Layers and imports). A node file converts
+  ComfyUI's types and makes one pipeline call; three nodes pick a flow and call each branch's
+  pipelines themselves: `nodes/preflight.py`, Krea 2 Control (`nodes/krea2_control.py`) and Krea 2
+  Sampler (`nodes/krea2_sampler.py`).
+- ComfyUI core is the host, not a vendor: `comfy.*`, `comfy_extras.*` and `folder_paths` are
+  imported inside the functions that use them, so the package adds nothing to ComfyUI's startup.
+
+## Sync vs async
+
+- A node runs synchronously on ComfyUI's execution thread.
+- The HTTP routes run on ComfyUI's aiohttp server: the downloader (its job downloads in a thread
+  and reports through the `bcnodes.downloader` event), the LM catalog, Claude Chat (a turn
+  streamed as NDJSON), the PreFlight records and the Process Monitor (the `bcnodes.monitor` live
+  event).
+- The Process Monitor's sampler thread reads counters only; whatever touches ComfyUI's objects or
+  CUDA runs on the execution thread between nodes, or with the prompt queue held and empty
+  (`pipelines/process_monitor/monitor.py`).
+
+## Flows
+
+### A prompt
+
+At submission, the link stamp writes into each heavy node's inputs which of its heavy outputs some
+node links; ComfyUI validates and executes; a heavy node computes only those, and returns any
+other as an empty tensor (`nodes/common.py`, [Unused outputs](../unused-outputs.md)).
+
+### A model
+
+A loader's single slot holds the model in core's ModelPatcher, which `load_models_gpu` loads before
+every use, so ComfyUI's free and its memory pressure can offload it. The full clear calls every
+entry of `bc_full_clear_hooks`, this pack's `release_pack_models` among them, and the next node call
+loads the model again (`pipelines/process_monitor/clear.py`).
+
+## Single sources of truth
+
+- The model families and their members: `models/common/registry.py`; a node's model list is the
+  registry's.
+- The models the pack keeps between runs: `release_pack_models`
+  (`pipelines/process_monitor/clear.py`).
+- The tokens: the token store in `libs/download.py` (the downloader's tokens and the Claude
+  node's Anthropic key).
+- The LM catalog: `models/common/lm/catalog.py` (the built-in `models.yaml` merged with the
+  user's).
+- The menu order: the registration order in the root `__init__.py`.
+- What a released version does: its code (`git show vX.Y.Z:<file>`).
+
+## Contracts
+
+What a part reads from another part exists before the reader: a dict that crosses a boundary has
+its TypedDict (the pose data, `libs/pose/data.py`), a value passed between nodes its dataclass (the
+LM spec, `pipelines/lm.py`).
+
+Locked, because code outside this repository reads them; the detail is in the code named:
+
+- The stamp key `bc_linked_heavy`, part of every heavy node's cache key (`nodes/common.py`).
+- Shared with ComfyUI-BCVideoNodes, when both are installed: the `bc_link_stamp` marker and
+  `stamps_last` (`nodes/common.py`), and `bc_full_clear_hooks` (`nodes/process_monitor.py`).
+  ComfyUI-BCVideoNodes documents the same in its own repository.
+- The pose data and boxes Pose Detection gives, which ComfyUI-BCVideoNodes' nodes read as their
+  own (`pipelines/pose.py`, `libs/pose/data.py`).
+
+## Vendor isolation
+
+Each SDK or optional package is imported in one module:
+
+- `anthropic`: `pipelines/claude/messages.py`. `pipelines/claude/chat.py` imports it too, only to
+  catch `anthropic.APIError`: the one breach (`docs/product/roadmap.md`).
+- `postfx`: `pipelines/postfx.py`; `caption_audit`: `pipelines/caption_audit/audit.py`.
+- SageAttention: `libs/sage_attention.py`; its prebuilt wheels: `libs/sage_wheels.py`, run by
+  `install.py`.
+- `nvvfx` (NVIDIA RTX VSR): `libs/resize.py`; `pynvml`: `libs/memory_sources.py`.
+- SesquiLSR (another custom node): `models/sesqui_lsr/loader.py`.
+- Hugging Face and every other download: plain HTTP in `libs/download.py`, no SDK.

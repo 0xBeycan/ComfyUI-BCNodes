@@ -10,7 +10,7 @@ git clone https://github.com/0xBeycan/ComfyUI-BCNodes
 pip install -r ComfyUI-BCNodes/requirements.txt
 ```
 
-Run `pip` with the Python ComfyUI runs on, then restart ComfyUI. Needs ComfyUI 0.44.0 or later.
+Run `pip` with the Python ComfyUI runs on, then restart ComfyUI. Needs ComfyUI 0.47.0 or later.
 
 `requirements.txt` holds the four packages the pack uses that ComfyUI does not ship. Each one is imported only when a node uses it, so the pack loads without any of them:
 
@@ -54,7 +54,20 @@ Each node has a section in the page of its menu category, under a heading with i
 - [Workflow](docs/workflow.md) — image comparer, Anything Everywhere, group bypass, the conditioning pipe, Auto Bypass, and the Align buttons in the selection toolbox (not a node)
 - [Unused outputs](docs/unused-outputs.md) — a whole-batch image or mask output that nothing is connected to comes out empty, and its step does not run where it is a step of its own
 - [Process Monitor](docs/process-monitor.md) — not a node: RAM / VRAM live in the top bar, an estimate before a run, per-node measurement, the report of a killed run, the full clear back to the startup memory, and the drop stale outputs setting
-- [Development](docs/development.md) — installing for development, the tests and gates, the import rule
+- [Development](docs/development.md) — what the tests need
+
+## Contributing
+
+**Humans & agents start here**, in this order:
+
+1. **[`AGENTS.md`](./AGENTS.md)** — the rules, the stack, the repo map and the commands
+2. [`docs/memory/context.md`](./docs/memory/context.md) — current working state
+3. [`docs/memory/progress.md`](./docs/memory/progress.md) — what's done / what's next
+
+Everything else is read when a task needs it: [`docs/README.md`](./docs/README.md) maps it.
+
+Project structure: `nodes/` (the ComfyUI surface) → `pipelines/` → `models/` → `libs/`, imports
+one way; `web/js/` the frontend; `tests/`. The full map: `AGENTS.md` §5.
 
 ## Third-party code and license
 
