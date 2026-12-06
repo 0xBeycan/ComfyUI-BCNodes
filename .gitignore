@@ -6,5 +6,7 @@ venv/
 .DS_Store
 .claude/
 node_modules/
+# pytest-testmon's data when TESTMON_DATAFILE does not send it elsewhere
+.testmondata*
 # keep the luts/ folder but ignore user-dropped cube files
 luts/*.cube

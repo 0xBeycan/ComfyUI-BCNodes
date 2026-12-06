@@ -7,6 +7,22 @@ import _harness
 collect_ignore = ["test_import_time.py", "test_nodes.py", "test_runtime.py"]
 
 
+class _RepoRootAsDirectory:
+    """The repo root is pytest's rootdir (pyproject.toml), so pytest-testmon, which traces only files under the
+    rootdir, sees the pack's modules. The root is also the ComfyUI package entry (its __init__.py does relative
+    imports), which pytest would import as a Package before the first test; this collects it as a plain directory.
+    Registered as a plugin: pytest asks only the conftest files above a directory how to collect it."""
+
+    @pytest.hookimpl(tryfirst=True)
+    def pytest_collect_directory(self, path, parent):
+        if str(path) == _harness.PKG_DIR:
+            return pytest.Dir.from_parent(parent, path=path)
+
+
+def pytest_configure(config):
+    config.pluginmanager.register(_RepoRootAsDirectory())
+
+
 @pytest.fixture(scope="session")
 def comfy_stubs(tmp_path_factory):
     """The stub_comfy set (folder_paths, comfy, comfy.model_management, comfy.utils,
@@ -65,6 +81,8 @@ def krea2edit_original(bcnodes, monkeypatch):
         monkeypatch.setattr(sys.modules[parent], child, module, raising=False)
     path = os.path.join(os.path.dirname(__file__), "_krea2edit_original.py")
     spec = importlib.util.spec_from_file_location("krea2edit_original", path)
+    if spec is None or spec.loader is None:  # a .py path always gets a source loader; None means a broken checkout
+        raise ImportError(f"cannot load {path}")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
