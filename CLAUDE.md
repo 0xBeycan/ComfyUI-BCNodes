@@ -650,8 +650,11 @@ owner says so.
 Work happens on `alpha`. `main` takes `alpha` only through a pull request, only when the owner says
 so, and only once the PR's `Tests` check has passed. A release is cut from `main`.
 
-`.github/workflows/tests.yml` runs every gate of "Tests and gates" in full (every test_runtime
-section) on each pull request to `main` and on demand, on CPU against ComfyUI `v0.44.0`, the
-minimum the README names. A release does not run them again: its commit was tested when it was
-merged. Raising that ComfyUI version is its own change: `COMFYUI_REF` in the workflow and the
-README's minimum together.
+`.github/workflows/tests.yml` runs the full gate on each pull request to `main` and on demand: ruff,
+ty at Python 3.10 and 3.14, the whole pytest suite (a skipped test is red there), test_nodes, every
+test_runtime section, test_import_time and the web/js tests. Its job container is the published
+ComfyUI Mac image (`beycanai/comfyui:mac-*`, linux/arm64, torch on the CPU) on an ARM runner; the
+pack is checked out as `bcnodes` and linked into the image's ComfyUI in place of its baked copy, as
+ComfyUI-Docker's `dev/` environment does. A release does not run the gate again: its commit was
+tested when it was merged. The image tag names the ComfyUI the pack is tested on, the version
+`requires-comfyui` in pyproject.toml names: a tag with another ComfyUI changes both together.
