@@ -17,10 +17,13 @@ Legend: `[ ]` todo · `[~]` in progress · `[x]` done
       workflows on `alpha`.
 - [x] `pipelines/claude/chat.py` stops importing `anthropic` (vendor isolation,
       `docs/architecture/overview.md`).
-- [ ] `install.py` installs the SageAttention wheel through a subprocess, which the Comfy
-      registry's standards forbid: settled before the release.
-- [ ] The pull request where ComfyUI-Manager's maintainer asked for changes is read and the changes
-      made; then the release from `main`, its notes covering what changes for users: the plain
+- [ ] `install.py` and the registry's "no runtime package installation through subprocess" rule:
+      asked of ComfyUI-Manager's maintainer in the re-review ping on Comfy-Org/ComfyUI-Manager#3277.
+      `install.py` stays: ComfyUI-Manager runs it at install time, it installs one sha256-checked
+      SageAttention wheel that matches the environment, with `--no-deps`, and never fails the install.
+- [ ] The re-review ping on #3277, once ComfyUI-BCVideoNodes' fix for the review's third item is
+      pushed (the first two, Save Image's and Save Image With Caption's paths, are fixed here).
+- [ ] The release from `main`, its notes covering what changes for users: the plain
       LoRA loaders' and Krea 2's merges with the #17690 fix, `.diff_m` keys reported, not applied
       ([ADR-0001](../architecture/adr/0001-no-non-leaf-lora-patch.md)), Patch Sage Attention's
       `triton_cache` in `TRITON_CACHE_DIR` when it is set, `requires-comfyui >=0.47.0`, a DoRA file
