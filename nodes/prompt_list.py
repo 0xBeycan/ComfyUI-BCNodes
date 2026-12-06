@@ -1,8 +1,8 @@
 """BC_PromptList (Prompt List), BC_AspectPromptList (Aspect Prompt List)
 
 BC_PromptList: one prompt per line of `multiline_text` (blank lines skipped, a
-CRLF's carriage return dropped), optionally wrapped in `prepend_text` and `append_text`,
-windowed by `start_index` / `max_rows`. The two list outputs (OUTPUT_IS_LIST)
+CRLF's carriage return dropped; a text with no prompt line is an error), optionally
+wrapped in `prepend_text` and `append_text`, windowed by `start_index` / `max_rows`. The two list outputs (OUTPUT_IS_LIST)
 drive one execution per line downstream; the third output is a plain string.
 
 BC_AspectPromptList: the same prompt lines grouped under `[WxH]` header lines;
@@ -37,8 +37,10 @@ class PromptList:
     SEARCH_ALIASES = ['BCNodes', 'prompt list', 'prompts', 'multiline list']
 
     def make_list(self, multiline_text="", prepend_text="", append_text="", start_index=0, max_rows=1000):
-        # an empty text is one empty line: the prepend / append texts alone
-        lines = [line for line in (multiline_text or "").replace("\r", "").split("\n") if line.strip()] or [""]
+        lines = [line for line in (multiline_text or "").replace("\r", "").split("\n") if line.strip()]
+        if not lines:
+            raise ValueError("Prompt List: no prompt lines; write one prompt per line in multiline_text (blank lines "
+                             "are skipped).")
         start = max(0, int(start_index))
         if start >= len(lines):
             count = f"{len(lines)} prompt line" + ("s" if len(lines) > 1 else "")

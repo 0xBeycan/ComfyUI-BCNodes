@@ -244,6 +244,7 @@ class Run:
         self.models_known = False  # ComfyUI's loaded models at the start are in the log
         self.cached_listed = False
         self.pending = {}  # node id -> seconds of its PENDING execute calls
+        self.prompt = None  # an armed run's workflow ({node id: {"class_type", "inputs"}}), copied at its first node
 
 
 class NodeToken(TypedDict):
@@ -548,7 +549,7 @@ class Monitor:
             return
         os.makedirs(self.measure_dir, exist_ok=True)
         with open(path + ".tmp", "w", encoding="utf-8") as f:
-            json.dump({"prompt_id": run.prompt_id, "t": run.t0, "nodes": {r["node"]: r for r in nodes}}, f)
+            json.dump({"prompt_id": run.prompt_id, "t": run.t0, "prompt": run.prompt, "nodes": {r["node"]: r for r in nodes}}, f)
         os.replace(path + ".tmp", path)
 
     # -- the hook's recorder ---------------------------------------------------------------------
@@ -562,6 +563,9 @@ class Monitor:
             return None
         if run.census_due is not None:
             self._census(run, f"before node {call.current_item} started")
+        if run.armed and run.prompt is None:  # the workflow the measurement stands for (Emulate tells a change by it)
+            run.prompt = json.loads(json.dumps({nid: {"class_type": n.get("class_type"), "inputs": n.get("inputs", {})}
+                                                for nid, n in call.dynprompt.get_original_prompt().items()}))
         if run.armed and not run.cached_listed:
             run.cached_listed = True
             run.log.write({"type": "cached", "t": time.time(), "nodes": cached_nodes(call.dynprompt, call.caches.outputs)})

@@ -103,9 +103,9 @@ class DrawMaskOnImage:
                 "image": ("IMAGE",),
                 "mask": ("MASK",),
                 "color": ("STRING", {"default": "0, 0, 0",
-                                     "tooltip": "RGB or RGBA, comma-separated, each value 0-255 or 0-1 (a value above 1 is read "
-                                                "as 0-255), or #rgb / #rgba / #rrggbb / #rrggbbaa. Alpha is the opacity, "
-                                                "1 when absent. Ex: 255, 0, 0, 128"}),
+                                     "tooltip": "RGB or RGBA, comma-separated, all values 0-1 or all 0-255 (any value above 1 "
+                                                "puts the whole colour, alpha included, on 0-255), or #rgb / #rgba / #rrggbb / "
+                                                "#rrggbbaa. Alpha is the opacity, 1 when absent. Ex: 255, 0, 0, 128"}),
             },
             "optional": {
                 "device": (DEVICES, {"default": "cpu", "tooltip": "Device the frames are blended on."}),

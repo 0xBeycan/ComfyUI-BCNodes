@@ -30,7 +30,7 @@ PostFx Theme (signature/01_portra_400) → PostFx LUT (my_look.cube) → PostFx 
 | `seed` | `0` | `0..0xffffffff` | Grain seed: the same seed gives the same grain. |
 | `batch_seed` | `fixed` | `fixed`, `increment` | `increment` adds the frame index to `seed`, so each frame of a batch gets its own grain. |
 
-A connected `look` overrides `theme`. A `mask` limits the effect to its white area: each frame is blended with the original through the mask, resized to the image. One mask serves every frame; a shorter mask batch repeats its last mask. An all-black mask is ignored and the effect applies everywhere: LoadImage's for an image without alpha (a black 64 × 64 mask on an image of another size) silently, any other (a detection that found nothing, say) with a console warning. The output is clipped to `0..1`.
+A connected `look` overrides `theme`. A `mask` limits the effect to its white area: each frame is blended with the original through the mask, resized to the image. One mask serves every frame; a shorter mask batch repeats its last mask. With no mask connected, or LoadImage's mask for an image without alpha (a black 64 × 64 mask on an image of another size, its stand-in for "no mask"), the effect applies to the whole image. Any other all-black mask (a detection that found nothing, say) selects nothing, as core reads a mask: the effect applies nowhere and the image comes back unchanged, with a console line; inside a batch, a frame whose mask is black stays unchanged. The output is clipped to `0..1`.
 
 ## `BC_PostFxTheme` — PostFx Theme
 

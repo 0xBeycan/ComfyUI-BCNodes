@@ -20,7 +20,7 @@ Optional inversion, then `|grow|` iterations of grey dilation (positive) or eros
 
 `image` (`IMAGE`, RGB or RGBA), `mask` (`MASK`), `color` (`STRING`, default `0, 0, 0`), `device` (`cpu` / `gpu`, optional) → `images`.
 
-Each frame is blended towards `color` by `m = mask × alpha`: `rgb × (1 − m) + color × m`; an RGBA frame keeps the larger of its own alpha and `m`. `color` is 1 (grey), 3 (RGB) or 4 (RGBA) comma-separated values — each value above 1 is read as 0–255, any other as 0–1; a value below 0 or above 255 is an error — or `#rgb` / `#rgba` / `#rrggbb` / `#rrggbbaa`; the alpha is the opacity, `1` when absent. A mask of another size is scaled to the image (nearest), fewer masks than frames repeat in order, extra masks are ignored.
+Each frame is blended towards `color` by `m = mask × alpha`: `rgb × (1 − m) + color × m`; an RGBA frame keeps the larger of its own alpha and `m`. `color` is 1 (grey), 3 (RGB) or 4 (RGBA) comma-separated values on one scale for the whole colour, as Image Resize's `pad_color` reads it — 0–1 when every value, the alpha included, is at most 1, otherwise all 0–255 (`255, 1, 0` is red, `255, 0, 0, 0.5` an almost transparent red); a value below 0 or above 255 is an error — or `#rgb` / `#rgba` / `#rrggbb` / `#rrggbbaa`; the alpha is the opacity, `1` when absent. A mask of another size is scaled to the image (nearest), fewer masks than frames repeat in order, extra masks are ignored.
 
 Frames are blended one at a time on `device` into one preallocated output; the inputs are never copied. A missing or empty mask returns the image unchanged, an empty image batch passes through. A colour in another form, and an image that is neither RGB nor RGBA, raise with what to fix.
 

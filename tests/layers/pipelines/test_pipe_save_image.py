@@ -3,11 +3,15 @@
 - the job JSON's `loras`: every LoRA loader's name, shared across the prompt walk; only name widgets
   (lora_name, lora_N), never a strength; a Power Lora Loader row's LoRA only when the row applies (on,
   at a strength other than 0);
-- a widget fed by a link ([node id, slot] in the prompt) is never a value: a name key falls back to
-  its literal with a console line naming the link, `lora_path` does not crash, the job JSON leaves it
-  (a LoRA name too) out with a console line, and another node's real value still wins; each key is looked
-  up on its own, so `3.seed` never takes the value an earlier `seed` key found elsewhere;
-- a key with several path steps keeps every step;
+- a widget fed by a link ([node id, slot] in the prompt) takes the value the link brings when the prompt
+  holds it: through core's primitive nodes and the pack's Seed, a chain of them, and a subgraph's flattened
+  ids; the name, `lora_path` / `lora_name`, the job JSON (its LoRAs and prompt texts too) all read it. A
+  value that exists only at run time (another node's output, Seed at -1, a cycle, a node not in the
+  prompt) is never a value: a name key falls back to its literal with a console line naming the source
+  node, the job JSON leaves it out with a console line, and another node's real value still wins; each key
+  is looked up on its own, so `3.seed` never takes the value an earlier `seed` key found elsewhere;
+- a key with several path steps keeps every step; `..` is no step of the grammar: a folder or image that
+  ends up outside the output directory stops the save, naming it, before anything is written;
 - jobs.json that is not valid JSON is kept under another name (a console line names it), one that holds
   other JSON (null too) stops the save naming the file, before any image is written; the file is replaced
   in one step;
@@ -65,7 +69,7 @@ def linked_prompt():
             "7": {"class_type": "LoraLoader", "inputs": {"lora_name": ["8", 0]}}}
 
 
-def test_a_linked_widget_is_not_a_name(si, caplog):
+def test_a_link_to_a_node_not_in_the_prompt_is_not_a_name(si, caplog):
     with caplog.at_level(logging.WARNING):
         assert name(si, "seed, steps", linked_prompt()) == "seed-20"
     assert "`seed`" in caplog.text and "#9" in caplog.text
@@ -92,7 +96,7 @@ def test_the_job_json_leaves_a_link_out(si, caplog):
 def test_the_job_json_names_a_linked_lora_it_leaves_out(si, caplog):
     with caplog.at_level(logging.WARNING):
         assert si.find_parameter_values(["ckpt_name", "loras"], linked_prompt()) == {}
-    assert "`lora_name` is fed by a link (from node #8)" in caplog.text
+    assert "`lora_name` is fed by a link from node #8" in caplog.text
 
 
 def test_a_node_key_never_takes_what_an_earlier_key_found_elsewhere(si, caplog):
@@ -103,6 +107,61 @@ def test_a_node_key_never_takes_what_an_earlier_key_found_elsewhere(si, caplog):
     assert "#9" in caplog.text
 
 
+@pytest.mark.parametrize("source", [
+    {"class_type": "PrimitiveInt", "inputs": {"value": 77}},
+    {"class_type": "BC_Seed", "inputs": {"seed": 77}},
+    {"class_type": "PrimitiveInt", "inputs": {"value": ["10", 0]}},  # a chain: node 10 holds the value
+])
+def test_a_link_from_a_value_node_gives_its_value(si, caplog, source):
+    prompt = linked_prompt()
+    prompt["9"] = source
+    prompt["10"] = {"class_type": "PrimitiveInt", "inputs": {"value": 77}}
+    with caplog.at_level(logging.WARNING):
+        assert name(si, "seed, 3.seed, steps", prompt) == "77-77-20"
+        assert si.find_parameter_values(["seed", "steps"], prompt) == {"seed": 77, "steps": 20}
+    assert caplog.text == ""
+
+
+def test_a_subgraph_link_is_followed_by_its_flattened_id(si):
+    prompt = {"5:3": {"class_type": "KSampler", "inputs": {"cfg": ["5:12", 0]}},
+              "5:12": {"class_type": "PrimitiveFloat", "inputs": {"value": 4.5}}}
+    assert name(si, "cfg", prompt) == "4.5"
+
+
+@pytest.mark.parametrize("source, said", [
+    ({"class_type": "BC_MathExpression", "inputs": {"expression": "a + 1", "a": 3}},
+     "from node #9 (BC_MathExpression), whose value exists only at run time"),
+    ({"class_type": "BC_Seed", "inputs": {"seed": -1}}, "from node #9 (BC_Seed at -1: a new seed each run), whose value"),
+    ({"class_type": "PrimitiveInt", "inputs": {"value": ["9", 0]}}, "from node #9 (PrimitiveInt), a loop of links"),
+])
+def test_a_value_that_exists_only_at_run_time_stays_the_key(si, caplog, source, said):
+    prompt = linked_prompt()
+    prompt["9"] = source
+    with caplog.at_level(logging.WARNING):
+        assert name(si, "3.seed", prompt) == "seed"  # node 3's: BC_Seed has a `seed` widget of its own
+        assert si.find_parameter_values(["steps"], prompt) == 20
+        assert si.find_parameter_values(["sampler_seed"], {"3": {"inputs": {"sampler_seed": ["9", 0]}}, "9": source}) is None
+    assert caplog.text.count(said) == 2
+
+
+def test_a_linked_lora_name_from_a_primitive_gives_its_path_and_its_name(si):
+    prompt = linked_prompt()
+    prompt["8"] = {"class_type": "PrimitiveString", "inputs": {"value": "styles/ink.safetensors"}}
+    assert name(si, "lora_path, lora_name", prompt) == "styles-ink"
+    assert si.find_parameter_values(["ckpt_name", "loras"], prompt) == {"loras": "styles/ink"}  # as an unlinked name
+
+
+def test_prompt_texts_follow_a_link(si, caplog):
+    prompt = {"3": {"class_type": "KSampler", "inputs": {"positive": ["4", 0], "negative": ["5", 0]}},
+              "4": {"class_type": "CLIPTextEncode", "inputs": {"text": ["6", 0]}},
+              "5": {"class_type": "CLIPTextEncode", "inputs": {"text": ["7", 0]}},
+              "6": {"class_type": "PrimitiveStringMultiline", "inputs": {"value": "a cat"}},
+              "7": {"class_type": "BC_PromptList", "inputs": {"multiline_text": "x"}}}
+    with caplog.at_level(logging.WARNING):
+        assert si.prompt_texts(prompt) == {"positive_prompt": "a cat"}
+    assert "negative" in caplog.text and "node #7 (BC_PromptList)" in caplog.text
+
+
 # --- path steps -------------------------------------------------------------------------------
 
 
@@ -110,12 +169,38 @@ def test_a_node_key_never_takes_what_an_earlier_key_found_elsewhere(si, caplog):
     ("/a/b", ["a", "b"]),
     ("sub/deeper", ["sub", "deeper"]),
     ("steps/x/seed", ["20", "x", "5"]),
-    ("../up/steps", ["..", "up", "20"]),
+    ("./up/steps", [".", "up", "20"]),
     ("a/, steps", ["a-20"]),  # a trailing / is dropped, as before
 ])
 def test_every_step_of_a_key_is_kept(si, keys, expected):
     prompt = {"3": {"class_type": "KSampler", "inputs": {"seed": 5, "steps": 20}}}
     assert name(si, keys, prompt) == os.sep.join(expected)
+
+
+@pytest.mark.parametrize("changes", [
+    dict(foldername_keys="../up"),  # `..` is no step of the grammar: it leads out
+    dict(foldername_keys="text"),  # a widget value that leads out
+    dict(filename_prefix="../../img"),
+    dict(filename_prefix="/", filename_keys="", counter_digits=0),  # the fixed name of an empty file name
+])
+def test_a_folder_outside_the_output_directory_stops_before_anything_is_written(si, tmp_path, changes):
+    output = tmp_path / "a" / "b" / "output"
+    output.mkdir(parents=True)
+    kw = dict(filename_prefix="img", filename_keys="", foldername_keys="", counter_digits=4)
+    kw.update(changes)
+    prompt = {"3": {"class_type": "StringConstant", "inputs": {"text": "../../escape"}}}
+    with pytest.raises(ValueError, match="outside ComfyUI's output directory"):
+        si.save_batch((Image.new("RGB", (4, 4)) for _ in range(1)), str(output), "4x4", TS, kw["filename_prefix"],
+                      kw["filename_keys"], "", kw["foldername_keys"], "-", "disabled", False, "", False,
+                      kw["counter_digits"], "last", ".png", 90, False, None, None, prompt, None)
+    assert sorted(tmp_path.rglob("*")) == [tmp_path / "a", tmp_path / "a" / "b", output]
+
+
+def test_a_folder_that_steps_back_inside_the_output_directory_is_written(si, tmp_path):
+    results = si.save_batch((Image.new("RGB", (4, 4)) for _ in range(1)), str(tmp_path), "4x4", TS, "img", "", "",
+                            "a/../b", "-", "disabled", False, "", False, 4, "last", ".png", 90, False, None, None, {}, None)
+    assert results == [{"filename": "img-0001.png", "subfolder": "b", "type": "output"}]
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["b"]
 
 
 # --- jobs.json --------------------------------------------------------------------------------

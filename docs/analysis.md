@@ -45,7 +45,7 @@ Single-node quality control for AI-generated images, built for filtering LoRA tr
 | SO-SO | `1` | no hard failure, but a metric sits in the margin zone (within 1.4× of its threshold) |
 | FAIL | `0` | a metric is past the margin zone |
 
-Only the first image of a batch is analysed: the verdict, the badge and the scores are that image's (an image list runs the node once per image). A batch of more than one image gets a console line naming the frames not checked.
+Every image of a batch is checked on its own and gets its own verdict, badge, report and scores. Every output is a list (`OUTPUT_IS_LIST`), one entry per image in batch order, so the nodes below run once per image, as with an image list; an image list in runs the node once per list item and joins the results into one list. The report of a batch's image names it (`Frame 2 of a 4-image batch`, counted from 0). A batch of one image gives lists of one, which the nodes below take as before. An empty batch stops with an error.
 
 The node needs OpenCV: `opencv-python` from the pack's `requirements.txt`, or the `opencv-python-headless` that `postfx` installs. Without it the node stops with Python's import error when run.
 

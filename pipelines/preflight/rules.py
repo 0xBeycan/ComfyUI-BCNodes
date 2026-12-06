@@ -16,7 +16,7 @@ individual rules.
 import json
 import re
 
-ENGINE_VERSION = "1.5.0"
+ENGINE_VERSION = "1.6.0"
 
 # Observation schema versions this engine knows how to interpret. Stage 0 fails
 # closed on anything else, so an observation produced by a newer/older schema is
@@ -321,8 +321,26 @@ def _apply_hard_rules(V, obs, flags, fired):
 # Stage 5 — confidence widening (never reopens a hard collapse)
 # ---------------------------------------------------------------------------
 
+# The primary risk axes (prompts.SAFE_DEFAULTS leans them cautious): one the sensor gave no valid value for
+# (meta.coerced) rests on an assumed value, so it counts as low confidence. A coerced confidence is "low" itself.
+PRIMARY_KEYS = ("garment", "pose", "exposure")
+
+
+def _coerced_primary(obs):
+    """The primary fields the sensor gave no valid value for, in meta.coerced's order."""
+    meta = obs.get("meta")
+    coerced = meta.get("coerced") if isinstance(meta, dict) else None
+    return [key for key in coerced if key in PRIMARY_KEYS] if isinstance(coerced, list) else []
+
+
 def _apply_confidence(V, obs, fired):
-    if obs.get("confidence") != "low":
+    """Widens every verdict that is not hard at confidence low, or when a primary field was coerced (as at low
+    confidence); one widening either way."""
+    if obs.get("confidence") == "low":
+        reason = "low sensor confidence — range widened"
+    elif _coerced_primary(obs):
+        reason = "no valid %s from the sensor — range widened as at low confidence" % ", ".join(_coerced_primary(obs))
+    else:
         return
     widened = False
     for v in V.values():
@@ -330,7 +348,7 @@ def _apply_confidence(V, obs, fired):
             continue  # widening must never reopen a hard verdict
         v["best"] = _clamp(v["best"] - 1)
         v["worst"] = _clamp(v["worst"] + 1)
-        _add_reason(v, "low sensor confidence — range widened")
+        _add_reason(v, reason)
         widened = True
     if widened:
         fired.append("mod.confidence_low")
@@ -384,13 +402,18 @@ def _apply_x_label(V, obs, motion):
 # range_drivers — human-readable explanations of what the range hinges on
 # ---------------------------------------------------------------------------
 
-def _range_drivers(widened_low_conf, V):
+def _range_drivers(widened_low_conf, V, coerced_primary=()):
     drivers = []
     explained = set()
     if widened_low_conf:
         drivers.append(
             "All non-final verdicts were widened because the sensor reported LOW "
             "confidence — a clearer, less-occluded image would tighten these ranges.")
+        explained.update(PLATFORMS)
+    elif coerced_primary:
+        drivers.append(
+            "All non-final verdicts were widened because the sensor gave no valid %s — another "
+            "observation of the image would tighten these ranges." % ", ".join(coerced_primary))
         explained.update(PLATFORMS)
     # Generic fallback: never leave a best!=worst spread unexplained, so the user
     # always knows what the range means.
@@ -408,7 +431,8 @@ def _range_drivers(widened_low_conf, V):
 def _assumed_reasons(observations):
     """One reason per field the sensor gave no valid value for (meta.coerced, from
     prompts.validate_observations), naming the value assumed in its place, so a
-    verdict resting on it does not read as observed. Verdicts are not changed."""
+    verdict resting on it does not read as observed. The reasons change no verdict; a
+    coerced primary field widens them in stage 5 (_apply_confidence)."""
     meta = observations.get("meta")
     coerced = meta.get("coerced") if isinstance(meta, dict) else None
     if not isinstance(coerced, list):
@@ -460,7 +484,7 @@ def judge(observations, caption_text="", is_video=False):
 
     Stages run in strict order and must not be reordered: 0 fail-closed,
     1 minor override, 2 base rules, 3 modifiers, 4 hard collapses, 5 confidence
-    widening, 6 X label.
+    widening (confidence low, or a primary field coerced), 6 X label.
     """
     # Flags are computed over the UNION of the caption and the in-image text, so
     # a fanvue.com watermark burned into the frame fires the same rules a caption
@@ -550,7 +574,7 @@ def judge(observations, caption_text="", is_video=False):
 
     _low_conf = observations.get("confidence") == "low"
     _apply_confidence(V, observations, fired)
-    widened = _low_conf and "mod.confidence_low" in fired
+    widened = "mod.confidence_low" in fired
     for v in V.values():
         _normalize(v)
 
@@ -561,7 +585,7 @@ def judge(observations, caption_text="", is_video=False):
 
     _apply_x_label(V, observations, motion)
 
-    drivers = _range_drivers(widened, V)
+    drivers = _range_drivers(widened and _low_conf, V, _coerced_primary(observations) if widened else ())
     return _build_report(observations, flags, fired, V, drivers, unknown=False)
 
 

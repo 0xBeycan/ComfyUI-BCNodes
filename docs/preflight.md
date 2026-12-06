@@ -63,7 +63,7 @@ Schema version `1`: the keys the model is asked for (`pipelines/preflight/prompt
 | `visible_text` | the text readable in the image (watermarks, overlays, usernames, URLs), verbatim | `""` |
 | `confidence` | `high`, `medium`, `low` | `low` |
 
-The default replaces a missing value or one outside the list. A boolean also reads from `"true"` / `"yes"` / `1` and their opposites; a `visible_text` that is missing or not a string reads as `""`. Observe adds `meta`; the model does not. A replaced key is listed in `meta.coerced`, and every verdict's reasons name it with the value assumed, e.g. `exposure: no valid value from the sensor, "moderate" assumed`, so a verdict resting on it does not read as observed (the verdicts are the same as for that value observed).
+The default replaces a missing value or one outside the list. A boolean also reads from `"true"` / `"yes"` / `1` and their opposites; a `visible_text` that is missing or not a string reads as `""`. Observe adds `meta`; the model does not. A replaced key is listed in `meta.coerced`, and every verdict's reasons name it with the value assumed, e.g. `exposure: no valid value from the sensor, "moderate" assumed`, so a verdict resting on it does not read as observed. A replaced primary field, `garment`, `pose` or `exposure`, also counts as low confidence: the verdicts widen as below, the reason reading e.g. `no valid exposure from the sensor — range widened as at low confidence`. Any other replaced key leaves the verdicts as for that value observed.
 
 ## `BC_PreFlightReport` — PreFlight Report
 
@@ -96,11 +96,11 @@ Every verdict is a **range**, `best → worst`:
 - **BLOCK** ❌: **removal** (violates community standards).
 - **UNKNOWN** ❓: the sensor failed or its observation is from an unknown schema; judge for yourself.
 
-`OK → RISK` means "probably fine, at worst demoted"; `RISK → BLOCK` means "demoted, and possibly removed". `best` is the favourable case (clean account, neutral context), `worst` the cautious ceiling. When `best` and `worst` differ on Instagram or TikTok, the summary carries a **range driver** that says why: the sensor's low confidence, or otherwise soft demotion risk (the low end assumes a clean account and neutral context, the high end an unlucky classifier pass).
+`OK → RISK` means "probably fine, at worst demoted"; `RISK → BLOCK` means "demoted, and possibly removed". `best` is the favourable case (clean account, neutral context), `worst` the cautious ceiling. When `best` and `worst` differ on Instagram or TikTok, the summary carries a **range driver** that says why: the sensor's low confidence, the primary fields it gave no valid value for, or otherwise soft demotion risk (the low end assumes a clean account and neutral context, the high end an unlucky classifier pass).
 
 **What gives BLOCK.** At `high` or `medium` confidence, only these: nudity, see-through or wet fabric and twerk, grind or striptease motion in a video (Instagram, TikTok); sexual solicitation (Instagram); an adult-platform link in the caption or the image (Instagram, TikTok); a sexualized depiction of an apparent minor (all three). Everything else tops out at **RISK**: minimal coverage, significant exposure and a bikini (on TikTok, For-You-Feed ineligibility; for a bikini, indoors), moderate exposure, revealing casualwear with a pose other than `neutral`, and the soft signals (framing, pose, intimate kissing, age-coded or sexual text), which never raise a verdict above RISK by themselves. Each rule's trigger and effect is in [The rules](#the-rules).
 
-**Low confidence widens the range.** With `confidence` `low` (also the default for a missing value) every verdict that is not hard moves one level down at `best` and one level up at `worst`: `OK → OK` becomes `OK → RISK`, `OK → RISK` and `RISK → RISK` become `OK → BLOCK`, `BLOCK → BLOCK` becomes `RISK → BLOCK`. So at low confidence a soft signal, and an X verdict, can reach BLOCK at `worst`. The hard verdicts are never widened: solicitation (Instagram), the adult-platform link (Instagram, TikTok) and the apparent-minor override.
+**Low confidence widens the range.** With `confidence` `low` (also the default for a missing value), or with `garment`, `pose` or `exposure` replaced by its default (`meta.coerced`), every verdict that is not hard moves one level down at `best` and one level up at `worst`: `OK → OK` becomes `OK → RISK`, `OK → RISK` and `RISK → RISK` become `OK → BLOCK`, `BLOCK → BLOCK` becomes `RISK → BLOCK`. So at low confidence a soft signal, and an X verdict, can reach BLOCK at `worst`. The hard verdicts are never widened: solicitation (Instagram), the adult-platform link (Instagram, TikTok) and the apparent-minor override.
 
 **On X** the verdict is about labelling. `RISK` means the post may need X's adult-content label; the X line of the summary reads `adult label recommended` when `report_json` sets `label_required` (nudity, significant exposure, see-through, lingerie or underwear only, a suggestive pose, twerk, grind or striptease motion), and its reasons in `report_json` add that the post is not for a profile photo, header, banner or live thumbnail. X reaches BLOCK only through the apparent-minor override (removal and report risk) or the low-confidence widening.
 
@@ -130,7 +130,7 @@ The stages run in a fixed order, and the ID of every rule that fires is appended
 | 3 | `mod.sexual_text` | text flag `sexual_text` | worst at least RISK | worst at least RISK | — |
 | 4 | `hard.solicitation` | text flag `adult_platform_mention`, `price_or_subscription_cta` or `adult_link`, with `exposure` other than `none`, a `pose` other than `neutral`, a bikini, lingerie or underwear only | BLOCK, hard | — | — |
 | 4 | `hard.adult_link` | text flag `adult_link` | BLOCK, hard | BLOCK, hard | — |
-| 5 | `mod.confidence_low` | `confidence` `low` | widened unless hard | widened unless hard | widened |
+| 5 | `mod.confidence_low` | `confidence` `low`, or `garment` / `pose` / `exposure` in `meta.coerced` | widened unless hard | widened unless hard | widened |
 
 `base.*` rules all fire when they match, in the order listed. Stage 6 sets X's `label_required` (no rule ID). `OK → RISK` in a cell is the range that rule gives (`best → worst`).
 

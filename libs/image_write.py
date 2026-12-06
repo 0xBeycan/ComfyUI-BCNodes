@@ -65,6 +65,8 @@ def write_image(path, img, prompt, save_metadata, extra_pnginfo, quality):
             kwargs["lossless"] = True
         else:  # the AVIF writers (pillow_avif's, Pillow's own) have no lossless option: 100 is quality 100
             kwargs["quality"] = quality
+            if ext == ".avif" and quality == 100:
+                kwargs["subsampling"] = "4:4:4"  # full-resolution chroma, the closest to lossless either writer has
         kwargs["optimize"] = OPTIMIZE
     elif ext in (".j2k", ".jp2", ".jpc", ".jpf", ".jpx", ".j2c"):
         # Pillow's JPEG 2000 writer reads neither `exif` nor `quality`: below 100 the irreversible (lossy)

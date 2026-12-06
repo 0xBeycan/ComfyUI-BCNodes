@@ -510,7 +510,7 @@ async def basic_nodes():
     out, _ = await run({
         "1": N("EmptyImage", width=32, height=16, batch_size=2, color=0),
         "2": N("SolidMask", value=1.0, width=32, height=16),
-        "3": N("BC_DrawMaskOnImage", image=["1", 0], mask=["2", 0], color="255, 0, 0, 0.5", device="cpu"),
+        "3": N("BC_DrawMaskOnImage", image=["1", 0], mask=["2", 0], color="255, 0, 0, 128", device="cpu"),
         "4": N("ImageToMask", image=["3", 0], channel="red"),
         "5": N("BC_IsMaskEmpty", mask=["4", 0]),
         "6": N("PreviewAny", source=["5", 0]),
@@ -692,6 +692,21 @@ async def basic_nodes():
     }, "save-image-no-preview")
     check("SaveImage: image_preview off -> counter continues to 002, nothing listed",
           out is not None and os.path.isfile(saved.replace("001", "002")) and out["2"]["images"] == [])
+    # a widget fed by a link from a primitive node is named by that node's value, as the executed prompt holds it
+    out, _ = await run({
+        "1": N("EmptyImage", width=["3", 0], height=24, batch_size=1, color=8355711),
+        "2": N("BC_SaveImage", images=["1", 0], **dict(save_kw, foldername_keys="linked", save_job_data="disabled")),
+        "3": N("PrimitiveInt", value=48),
+    }, "save-image-linked")
+    check("SaveImage: a width linked from PrimitiveInt names the file 48, not `width`",
+          out is not None and os.path.isfile(os.path.join(folder_paths.get_output_directory(), "linked", "shot-48-24-001.png")),
+          f"{out and out['2']['images']}")
+    out, valid = await run({
+        "1": N("EmptyImage", width=40, height=24, batch_size=1, color=8355711),
+        "2": N("BC_SaveImage", images=["1", 0], **dict(save_kw, foldername_keys="../escaped", save_job_data="disabled")),
+    }, "save-image-outside")
+    check("SaveImage: a folder outside the output directory stops the run, nothing written",
+          valid[0] and out is None and not os.path.exists(os.path.join(os.path.dirname(folder_paths.get_output_directory()), "escaped")))
 
     # Save Image With Caption: ComfyUI's get_save_image_path fills %width% / %height% and continues
     # the counter from the folder; each image has the caption next to it under its name; Preview as
@@ -740,6 +755,16 @@ async def basic_nodes():
     }, "quality-gate")
     check("ImageQualityGate: flat image -> FAIL (0), badge 420 wide", out is not None and out["3"]["value"] == [10] and out["4"]["value"] == [420])
     check("ImageQualityGate: cached on the second queue", out is not None and executed == [], f"{executed}")
+    # a batch: every frame its own verdict and badge, the nodes below run once per frame
+    out, _ = await run({
+        "1": N("EmptyImage", width=96, height=64, batch_size=3, color=8355711),
+        "2": N("BC_ImageQualityGate", image=["1", 0], shot_type="custom", blur_mode="full image", blur_threshold=0.4, blur_var_threshold=30.0,
+               sharpness_threshold=15.0, noise_threshold=25.0, clipping_threshold=0.02, entropy_threshold=5.0),
+        "3": N("BC_MathExpression", expression="a + 10", a=["2", 1]),
+        "4": N("BC_MathExpression", expression="a.width", a=["2", 0]),
+    }, "quality-gate-batch")
+    check("ImageQualityGate: a batch of 3 -> 3 verdicts and 3 badges downstream",
+          out is not None and out["3"]["value"] == [10, 10, 10] and out["4"]["value"] == [420, 420, 420], f"{out and out.get('3')}")
 
     # Skin Texture with a connected mask: no SAM 3 needed; the IMAGE and MASK
     # outputs validate downstream and the node is deterministic in its inputs.

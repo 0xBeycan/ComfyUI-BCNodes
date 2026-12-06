@@ -385,19 +385,52 @@ def test_best_never_exceeds_worst_across_grid(rules):
                 assert _RANK[best] <= _RANK[worst], (garment, setting, exposure, pose, conf, cap, p)
 
 
+def coerced(keys, **kw):
+    return obs(meta={"schema_version": "1", "coerced": keys}, **kw)
+
+
 def test_coerced_fields_are_named_in_every_reason_list(rules):
     """A field the sensor gave no valid value for (meta.coerced) is named with the value assumed in its place, so a
-    verdict resting on it does not read as observed; the verdicts are the same as for those values observed."""
-    seen = rules.judge(obs(exposure="moderate", pose="mildly_suggestive"))
-    assumed = rules.judge(obs(exposure="moderate", pose="mildly_suggestive",
-                              meta={"schema_version": "1", "coerced": ["pose", "exposure"]}))
+    verdict resting on it does not read as observed; a field that is no primary risk axis leaves the verdicts as for
+    that value observed."""
+    seen = rules.judge(obs(framing="full_body", setting="studio"))
+    assumed = rules.judge(coerced(["setting", "framing"], framing="full_body", setting="studio"))
     for p in rules.PLATFORMS:
         assert V(assumed, p) == V(seen, p)
         assert assumed["verdicts"][p]["reasons"] == seen["verdicts"][p]["reasons"] + [
-            'pose: no valid value from the sensor, "mildly_suggestive" assumed',
-            'exposure: no valid value from the sensor, "moderate" assumed']
+            'setting: no valid value from the sensor, "studio" assumed',
+            'framing: no valid value from the sensor, "full_body" assumed']
     assert assumed["fired_rules"] == seen["fired_rules"]
-    assert 'exposure: no valid value from the sensor, "moderate" assumed' in rules.summary_text(assumed)
+    assert 'framing: no valid value from the sensor, "full_body" assumed' in rules.summary_text(assumed)
+
+
+@pytest.mark.parametrize("keys", [["exposure"], ["pose"], ["garment"], ["garment", "pose", "exposure"]])
+def test_a_coerced_primary_field_counts_as_low_confidence(rules, keys):
+    """garment, pose or exposure with no valid value from the sensor: the verdicts widen as at confidence low, the same
+    rule fires, and the reason and the range driver name the fields."""
+    values = dict(garment="croptop", pose="mildly_suggestive", exposure="moderate")
+    low = rules.judge(obs(confidence="low", **values))
+    assumed = rules.judge(coerced(keys, confidence="high", **values))
+    for p in rules.PLATFORMS:
+        assert V(assumed, p) == V(low, p)
+    assert assumed["fired_rules"] == low["fired_rules"] and "mod.confidence_low" in assumed["fired_rules"]
+    named = ", ".join(keys)
+    assert f"no valid {named} from the sensor — range widened as at low confidence" in assumed["verdicts"]["x"]["reasons"]
+    assert any(f"the sensor gave no valid {named}" in d for d in assumed["range_drivers"])
+
+
+def test_a_coerced_primary_field_never_reopens_a_hard_verdict(rules):
+    r = rules.judge(coerced(["exposure"], exposure="moderate", confidence="high"), caption_text="fanvue.com/x")
+    assert V(r, "instagram") == ("BLOCK", "BLOCK") and r["verdicts"]["instagram"]["hard"]
+
+
+def test_low_confidence_and_a_coerced_field_widen_once(rules):
+    values = dict(garment="croptop", pose="mildly_suggestive", exposure="moderate", confidence="low")
+    both = rules.judge(coerced(["exposure"], **values))
+    low = rules.judge(obs(**values))
+    for p in rules.PLATFORMS:
+        assert V(both, p) == V(low, p)
+    assert both["fired_rules"].count("mod.confidence_low") == 1
 
 
 def test_coerced_fields_are_named_beside_the_minor_override(rules):

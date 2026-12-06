@@ -2,7 +2,9 @@
 hand, the propagation through the graph, the cache sum, the profiles of both packs' video nodes
 (their outputs and transients worked out by hand from each node's code), "not counted" for a node
 without a profile, passed-on outputs that add no bytes, bypassed / muted / subgraph handling,
-weights from safetensors headers, the video table and the calibration from a measured run.
+weights from safetensors headers, the video table and the calibration from a measured run, used only for the
+workflow it ran: any other change than the video loader's size (and the seeds the frontend draws anew each run)
+leaves every row estimated, the label saying why.
 """
 
 import pytest
@@ -61,8 +63,16 @@ class Env:
     def return_types(self, class_type):
         return self.TYPES.get(class_type, [])
 
+    # the inputs the frontend draws anew after each run: core's KSampler seed (control_after_generate), a seed by its
+    # name alone (no option, the frontend's legacy rule), not one whose option is off
+    INPUTS = {"KSampler": {"required": {"seed": ("INT", {"control_after_generate": True}), "steps": ("INT", {})}},
+              "SomeSampler": {"required": {"noise_seed": ("INT", {}), "seed": ("INT", {"control_after_generate": False})}}}
+
     def input_types(self, class_type):
-        assert class_type == "BCVLoadVideo"
+        if class_type in self.INPUTS:
+            return self.INPUTS[class_type]
+        if class_type != "BCVLoadVideo":
+            raise KeyError(class_type)  # as ComfyEnv: a class ComfyUI does not have
         return {"required": {"resolution": (["480p", "720p", "512p", "704p", "1080p", "source"], {"bcv_sizes": self.SIZES})}}
 
     def model_path(self, name):
@@ -141,6 +151,16 @@ def test_image_resize_keeps_a_half_clip_half(em):
     rows = rows_of(em, p)
     assert rows["2"]["outputs"][0]["shape"] == [609, 640, 360, 3] and rows["2"]["output_bytes"] == 609 * 640 * 360 * 3 * 2
     assert rows["2"]["transient"] == FRAME + 640 * 360 * 3 * 4
+
+
+def test_image_resize_pad_without_a_mask_gives_its_padding_mask_when_linked(em):
+    # a pad mode without a mask returns the padding as a mask per frame, in the image's dtype; unlinked, it is not made
+    p = {"1": loader(), "2": N("BC_ImageResize", image=["1", 0], width=720, height=720, upscale_method="bilinear",
+                                 keep_proportion="pad", pad_color="0, 0, 0", crop_position="center", divisible_by=0)}
+    assert [o["slot"] for o in rows_of(em, p)["2"]["outputs"]] == [0]
+    p["3"] = N("SomeCustomNode", mask=["2", 3])
+    outputs = {o["slot"]: o for o in rows_of(em, p)["2"]["outputs"]}
+    assert outputs[3]["shape"] == [609, 720, 720] and outputs[3]["bytes"] == 609 * 720 * 720 * 2
 
 
 def test_loader_frame_and_size_widgets(em):
@@ -235,6 +255,28 @@ def test_weights_and_vram_need(em, bcnodes, tmp_path):
     assert r["weights_total"] == 500_400
 
 
+def test_a_loader_widget_fed_by_a_primitive_names_its_file(em, bcnodes, tmp_path):
+    # the model name followed through core's primitive node, as Save Image follows a linked key: the loader's weights
+    # reach the sampler's VRAM need
+    from safetensors.torch import save_file
+
+    unet = tmp_path / "unet.safetensors"
+    save_file({"w": torch.zeros(1000, 250, dtype=torch.float16)}, str(unet))
+    env = Env(weights=bcnodes["libs.safetensors_info"].weights_info, models={"unet.safetensors": str(unet)})
+    p = {
+        "9": N("PrimitiveString", value="unet.safetensors"),
+        "1": N("UNETLoader", unet_name=["9", 0], weight_dtype="default"),
+        "3": N("WanAnimateToVideo", width=720, height=1280, length=81, batch_size=1),
+        "4": N("KSampler", model=["1", 0], latent_image=["3", 2], seed=0),
+    }
+    rows = {row["id"]: row for row in em.estimate(p, env)["rows"]}
+    assert [w["name"] for w in rows["1"]["weights"]] == ["unet.safetensors"] and rows["4"]["vram_need"] == 500_000
+    # from a node whose value exists only at run time: no file is named, nothing is counted for it
+    p["9"] = N("SomeCustomNode")
+    rows = {row["id"]: row for row in em.estimate(p, env)["rows"]}
+    assert rows["1"]["weights"] == [] and rows["4"]["vram_need"] == 0
+
+
 def test_a_weights_file_that_cannot_be_read_is_named_on_its_row(em, bcnodes, tmp_path):
     from safetensors.torch import save_file
 
@@ -327,8 +369,91 @@ def test_video_table_and_calibration(em):
     ratio = 161 / 81
     assert rows["1"]["status"] == "measured" and rows["1"]["output_bytes"] == int(small * ratio)
     assert rows["1"]["transient"] == int(100 * ratio) and rows["2"]["transient"] == int(small * ratio)
+    measured["prompt"] = old_chain()  # the workflow the armed run ran
     out = em.emulate(old_chain(), {}, env, ram_limit=None, ram_now=0, measured=measured, node_cost_s=0.0005)
-    assert out["calibrated"] and out["measure_cost_s"] == pytest.approx(0.0015)
+    assert out["calibrated"] and out["measure_cost_s"] == pytest.approx(0.0015) and out["label"] == em.LABEL
+
+
+def measured_chain():
+    """old_chain armed at 81 frames: its prompt and its two measured nodes."""
+    small = 81 * 1280 * 720 * 3 * 4
+    return {"prompt": old_chain(), "nodes": {
+        "1": {"state": "executed", "outputs": [{"shape": [81, 1280, 720, 3]}], "output_bytes": small, "ram_start": GIB,
+              "ram_peak": GIB + small + 100},
+        "2": {"state": "executed", "outputs": [{"shape": [81, 1280, 720, 3]}], "output_bytes": small, "ram_start": GIB,
+              "ram_peak": GIB + 2 * small}}}
+
+
+def statuses(out):
+    return {row["id"]: row["status"] for row in out["current"]["rows"]}
+
+
+def changed(p):
+    p["2"]["inputs"]["width"] = 640
+    return p
+
+
+def added(p):
+    p["4"] = N("PreviewImage", images=["2", 0])
+    return p
+
+
+def removed(p):
+    p["3"]["inputs"]["images"] = ["1", 0]
+    del p["2"]
+    return p
+
+
+def other_class(p):
+    p["2"]["class_type"] = "BC_ImageResize"
+    return p
+
+
+@pytest.mark.parametrize("edit, said", [
+    (changed, "node 2 ImageResizeKJv2: width"), (added, "node 4 added"), (removed, "node 2 removed"),
+    (other_class, "node 2 is BC_ImageResize, was ImageResizeKJv2"),
+])
+def test_any_change_since_the_measured_run_leaves_the_rows_estimated(em, edit, said):
+    env = Env(videos={"clip.mp4": CLIP})
+    out = em.emulate(edit(old_chain()), {}, env, ram_limit=None, ram_now=0, measured=measured_chain())
+    assert "measured" not in statuses(out).values() and not out["calibrated"]
+    assert out["label"].startswith("rough estimate: the workflow changed since its measured run") and said in out["label"]
+    table = em.emulate(edit(old_chain()), {}, env, ram_limit=None, ram_now=0)["table"]
+    assert out["table"] == table  # every scenario as without a measurement
+
+
+def test_a_measurement_without_its_workflow_is_not_used(em):
+    # a measurement file written before the workflow was kept with it: nothing tells whether it still holds
+    measured = measured_chain()
+    del measured["prompt"]
+    out = em.emulate(old_chain(), {}, Env(videos={"clip.mp4": CLIP}), ram_limit=None, ram_now=0, measured=measured)
+    assert "measured" not in statuses(out).values() and not out["calibrated"]
+    assert "saved without the workflow it ran" in out["label"]
+
+
+def test_the_stamps_are_the_packs_own(em, bcnodes):
+    assert bcnodes["nodes.common"].STAMP in em.STAMPS
+
+
+def test_the_video_loader_redrawn_seeds_and_link_stamps_are_no_change(em):
+    # the loader's size is what the measurement is scaled by; a seed the frontend draws anew after each run (an input
+    # with control_after_generate, an INT seed / noise_seed without the option, BC_Seed at -1) changes nothing it holds;
+    # the link stamps are the server's, written into the prompt it ran
+    env = Env(videos={"clip.mp4": {"width": 1080, "height": 1920, "frames": 700, "fps": 30.0}})
+    then = measured_chain()
+    seeds = {"5": N("KSampler", seed=1, steps=20), "6": N("SomeSampler", noise_seed=1, seed=3), "7": N("BC_Seed", seed=11)}
+    then["prompt"].update(seeds)
+    now = old_chain()
+    now.update({"5": N("KSampler", seed=2, steps=20), "6": N("SomeSampler", noise_seed=2, seed=3),
+                "7": N("BC_Seed", seed=-1)})
+    now["1"]["inputs"]["frame_load_cap"] = 161
+    then["prompt"]["2"]["inputs"]["bc_linked_heavy"] = "IMAGE"  # the server's link stamp, never in the frontend's prompt
+    out = em.emulate(now, {}, env, ram_limit=None, ram_now=0, measured=then)
+    assert statuses(out)["2"] == "measured" and out["calibrated"] and out["label"] == em.LABEL
+    for nid, name, value in (("5", "steps", 30), ("6", "seed", 4), ("7", "seed", 12)):
+        edited = {**now, nid: N(now[nid]["class_type"], **{**now[nid]["inputs"], name: value})}
+        out = em.emulate(edited, {}, env, ram_limit=None, ram_now=0, measured=then)
+        assert statuses(out)["2"] == "counted" and f"node {nid} {now[nid]['class_type']}: {name}" in out["label"]
 
 
 def test_a_loader_measured_without_frames_scales_nothing(em):
@@ -370,11 +495,18 @@ def test_the_current_estimate_scales_the_measurement_to_what_the_loader_loads_no
     rows = rows_at(641, video="gone.mp4")
     assert rows["1"]["output_bytes"] == full and rows["1"]["note"].startswith("measured run, not scaled: the video "
                                                                                "loader's size now is not known")
-    # a size widget fed by a link (an INT node, a math node): its value is not in the prompt, so the loader's size now
-    # is not known either; the measurement stays as it is, never scaled by the widget's default
+    # a size widget fed by a link from core's primitive nodes (a chain of them too): the link is followed to the value,
+    # as Save Image follows a linked key, and the loader is sized by it
     p = old_chain()
     p["1"]["inputs"]["frame_load_cap"] = ["9", 0]
-    p["9"] = N("PrimitiveInt", value=81)
+    p["9"] = N("PrimitiveInt", value=["8", 0])
+    p["8"] = N("PrimitiveInt", value=641)
+    rows = {row["id"]: row for row in em.estimate(p, env, None, measured)["rows"]}
+    assert rows["1"]["note"] == "measured run, scaled x7.91" and rows["1"]["output_bytes"] == int(full * ratio)
+    # one from a node whose value exists only at run time (a math node): the loader's size now is not known; the
+    # measurement stays as it is, never scaled by the widget's default
+    p["9"] = N("BC_MathExpression", expression="81")
+    del p["8"]
     rows = {row["id"]: row for row in em.estimate(p, env, None, measured)["rows"]}
     assert rows["1"]["output_bytes"] == full and rows["2"]["transient"] == small
     assert rows["1"]["note"] == ("measured run, not scaled: the video loader's size now is not known (linked "
@@ -729,7 +861,7 @@ def test_a_half_input_keeps_its_dtype_name(pf, class_type, inputs, widgets, foll
     def run(dtype):
         made = {name: (pf.mask if "mask" in name else pf.image)(5, 64, 48, dtype) for name in inputs}
         node = N(class_type, **{name: [name, 0] for name in inputs}, **widgets)
-        ctx = pf.Ctx(node, {name: {0: est} for name, est in made.items()}, None, Env(), {0, 1, 2, 3, 4, 7, 8})
+        ctx = pf.Ctx(node, {name: {0: est} for name, est in made.items()}, None, Env(), {0, 1, 2, 3, 4, 7, 8}, {})
         return pf.PROFILES[class_type](ctx)[:2]
     (f16, f16_transient), (bf16, bf16_transient) = run("float16"), run("bfloat16")
     assert {s: o["bytes"] for s, o in bf16.items()} == {s: o["bytes"] for s, o in f16.items()} and bf16_transient == f16_transient

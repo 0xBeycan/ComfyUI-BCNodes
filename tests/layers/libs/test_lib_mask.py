@@ -112,7 +112,7 @@ def test_grow_by_one_is_the_cross(mk):
 def test_draw_blends_by_mask_times_alpha(mk):
     image = torch.rand(2, 4, 4, 3)
     mask = torch.rand(2, 4, 4)
-    out = mk.draw_mask_on_image(image, mask, "255, 0, 0, 0.5", CPU)
+    out = mk.draw_mask_on_image(image, mask, "1, 0, 0, 0.5", CPU)
     blend = mask.unsqueeze(-1) * 0.5
     assert torch.equal(out, image * (1 - blend) + torch.tensor([1.0, 0.0, 0.0]) * blend)
 
@@ -135,10 +135,20 @@ def test_draw_repeats_fewer_masks_and_scales_them_nearest(mk):
 
 
 @pytest.mark.parametrize("text, rgb, alpha", [("255, 0, 0", [1.0, 0.0, 0.0], 1.0), ("1, 0.5, 0", [1.0, 0.5, 0.0], 1.0),
-                                              ("255, 0, 0, 0.25", [1.0, 0.0, 0.0], 0.25), ("0, 255, 0, 51", [0.0, 1.0, 0.0], 0.2),
+                                              ("1, 0, 0, 0.25", [1.0, 0.0, 0.0], 0.25), ("0, 255, 0, 51", [0.0, 1.0, 0.0], 0.2),
                                               ("#ff000080", [1.0, 0.0, 0.0], 128 / 255), ("#f008", [1.0, 0.0, 0.0], 136 / 255),
-                                              ("#0f0", [0.0, 1.0, 0.0], 1.0), ("0.5", [0.5], 1.0)])
+                                              ("#0f0", [0.0, 1.0, 0.0], 1.0), ("0.5", [0.5], 1.0), ("128", [128 / 255], 1.0),
+                                              ("1, 1, 1", [1.0, 1.0, 1.0], 1.0)])
 def test_draw_color_forms(mk, text, rgb, alpha):
+    assert mk.parse_draw_color(text) == (rgb, alpha)
+
+
+@pytest.mark.parametrize("text, rgb, alpha", [("255, 1, 0", [1.0, 1 / 255, 0.0], 1.0),  # red, never yellow
+                                              ("255, 0, 0, 0.5", [1.0, 0.0, 0.0], 0.5 / 255),
+                                              ("1, 0, 0, 128", [1 / 255, 0.0, 0.0], 128 / 255)])
+def test_one_scale_per_colour(mk, text, rgb, alpha):
+    # 0-1 only when every value (the alpha too) is at most 1, otherwise every value is 0-255, as Image Resize's
+    # pad_color reads it
     assert mk.parse_draw_color(text) == (rgb, alpha)
 
 

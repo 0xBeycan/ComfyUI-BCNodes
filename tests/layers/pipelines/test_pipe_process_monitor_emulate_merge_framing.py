@@ -83,7 +83,7 @@ def test_frequency_merge_dtypes(em):
 def test_frequency_merge_output_in_the_promoted_dtype(pf, base, detail, out, size):
     assert torch.promote_types(getattr(torch, base), getattr(torch, detail)) == getattr(torch, out)
     upstream = {"1": {0: pf.image(2, 64, 48, base)}, "2": {0: pf.image(2, 64, 48, detail)}}
-    outputs, transient, _ = pf.PROFILES["BC_FrequencyMerge"](pf.Ctx(merge(["1", 0], ["2", 0]), upstream, None, Env(), {0}))
+    outputs, transient, _ = pf.PROFILES["BC_FrequencyMerge"](pf.Ctx(merge(["1", 0], ["2", 0]), upstream, None, Env(), {0}, {}))
     assert outputs[0]["dtype"] == out and outputs[0]["bytes"] == 2 * 64 * 48 * 3 * size
     one = 64 * 48 * 3 * 4
     # sigma 3: a 9 px reflect pad; each input that is not float32 copied to float32 per image

@@ -121,20 +121,20 @@ def mask_frames(mask, count, hw):
 
 def apply_look(image, theme, condition, strength, seed, batch_seed, look, mask):
     """IMAGE batch -> (IMAGE,) with the look (or the built-in theme) applied per frame,
-    blended through the mask when one is set."""
+    blended through the mask when one is set (core's mask semantics: a mask that selects
+    nothing applies the look nowhere)."""
     postfx = postfx_package()
     look_cfg = look if look is not None else postfx.resolve_theme(theme_stem(theme))
     cond_cfg = postfx.get_condition(condition)
 
     count, h, w = image.shape[:3]
-    # An all-zero mask counts as no mask: the look applies everywhere. LoadImage
-    # emits one, a zero 64x64 placeholder, for an image without an alpha channel,
-    # and blending against it would be a silent no-op. Any other all-zero mask (a
-    # detection that found nothing) is treated the same, and said so.
+    # LoadImage's stand-in for "no mask" (a zero 64x64 mask on an image of another size, for an image without
+    # alpha) is no mask: the whole image. Any other all-zero mask (a detection that found nothing) selects nothing.
     if mask is not None and not bool(mask.any()):
         if not is_placeholder(mask, h, w):
-            logging.warning("[BCNodes] PostFx Apply: the mask is all zero (%s), so the look is applied to the whole "
-                            "image, as with no mask", "x".join(str(n) for n in mask.shape))
+            logging.info("[BCNodes] PostFx Apply: the mask selects nothing (all zero, %s), so the look is applied "
+                         "nowhere; the image comes back unchanged", "x".join(str(n) for n in mask.shape))
+            return (image,)
         mask = None
     masks = mask_frames(mask, count, (h, w)) if mask is not None else None
 

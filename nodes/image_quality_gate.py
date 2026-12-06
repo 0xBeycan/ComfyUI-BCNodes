@@ -5,7 +5,8 @@
 Single-node quality control for AI-generated images, built for LoRA dataset
 filtering: five metrics, each scored against a threshold scaled by a shot-type
 preset, folded into a three-tier verdict (PASS / SO-SO / FAIL) with a badge
-image and a text report. The metrics are in libs/image_metrics.py, the verdict,
+image and a text report, for every frame of the batch on its own (each output
+a list, OUTPUT_IS_LIST). The metrics are in libs/image_metrics.py, the verdict,
 report and badge in pipelines/quality_gate.py; cv2 and PIL are imported there,
 inside the functions that use them.
 """
@@ -87,20 +88,27 @@ class ImageQualityGate:
 
     RETURN_TYPES = ("IMAGE", "INT", "STRING", "FLOAT", "FLOAT", "FLOAT", "FLOAT", "FLOAT")
     RETURN_NAMES = ("badge", "verdict", "report", "blur_score", "sharpness_score", "noise_score", "clipping_score", "entropy_score")
+    # one entry per frame of the batch: the nodes below run once per frame, as with an image list
+    OUTPUT_IS_LIST = (True,) * 8
     FUNCTION = "analyze"
     CATEGORY = "BCNodes/analysis"
     SEARCH_ALIASES = ["BCNodes", "image quality", "blur", "sharpness", "dataset filter"]
+    DESCRIPTION = ("Checks every frame of the batch on its own: each gets its own verdict, badge, report and scores, "
+                   "as lists, so the nodes below run once per frame.")
 
     def analyze(self, image, shot_type, blur_mode, blur_threshold, blur_var_threshold,
                 sharpness_threshold, noise_threshold, clipping_threshold, entropy_threshold):
         from ..libs.image import pil_to_tensor_hwc
         from ..pipelines import quality_gate
 
-        img, verdict_int, report, blur_score, sharpness_score, noise_score, clipping_score, entropy_score = quality_gate.analyze(
-            image, shot_type, blur_mode, blur_threshold, blur_var_threshold,
-            sharpness_threshold, noise_threshold, clipping_threshold, entropy_threshold)
-        return (pil_to_tensor_hwc(img).unsqueeze(0), verdict_int, report, blur_score, sharpness_score,
-                noise_score, clipping_score, entropy_score)
+        frames = quality_gate.analyze(image, shot_type, blur_mode, blur_threshold, blur_var_threshold,
+                                      sharpness_threshold, noise_threshold, clipping_threshold, entropy_threshold)
+        outputs = tuple([] for _ in self.RETURN_TYPES)
+        for badge, *values in frames:
+            outputs[0].append(pil_to_tensor_hwc(badge).unsqueeze(0))
+            for column, value in zip(outputs[1:], values):
+                column.append(value)
+        return outputs
 
 
 NODE_CLASS_MAPPINGS = {

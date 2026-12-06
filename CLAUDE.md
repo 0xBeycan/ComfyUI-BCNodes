@@ -234,6 +234,8 @@ libs/geometry.py              integer size arithmetic; short_side_size (a Contro
 libs/resize.py                Image Resize: size plan, crop / resample / pad per frame; is_placeholder (ComfyUI's
                               all-zero 64x64 "no mask": Image Resize, PostFx Apply)
 libs/math_expression.py       whitelisted AST evaluator with injected resolvers
+libs/prompt_links.py          widget_value: a widget's value in an executed prompt, a link followed through core's
+                              primitive nodes and Seed (Save Image's linked keys and job data, Emulate's linked widgets)
 libs/download.py              HTTP download with resume (one writer per file across threads: the downloader's job and
                               every node's own download), host list, token store (the downloader's tokens and the
                               Claude node's Anthropic key, which no download gets)

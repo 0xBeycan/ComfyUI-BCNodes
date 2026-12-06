@@ -4,7 +4,8 @@
 
 Saves an image batch under ComfyUI/output with folder and file names built
 from prompt widget values (`sampler_name`, `13.cfg`, `ckpt_path`, `%F`,
-`'fixed'`, `/subfolder`), a per-folder counter, an optional job JSON and the
+`'fixed'`, `/subfolder`; a linked widget's value followed through primitive
+and Seed nodes), kept inside the output directory, a per-folder counter, an optional job JSON and the
 prompt + workflow embedded per format (PNG text chunks; EXIF `Make` /
 `ImageDescription` for WebP, AVIF, JXL, JPEG, TIFF; none for JPEG 2000,
 GIF, BMP). With
@@ -35,9 +36,10 @@ class SaveImage:
                 "filename_keys": ("STRING", {"default": "sampler_name, cfg, steps, %F %H-%M-%S", "multiline": True, "tooltip": (
                     "Comma separated keys appended to the file name, in this order. Any widget name of any node works "
                     "(`sampler_name, scheduler, cfg, denoise`, `ckpt_name`, `vae_name`, `model_name`); `13.cfg` picks node 13; "
-                    "`resolution` is WxH; `%F %H-%M-%S` is a strftime format; `'text'` is a fixed string; `/sub` starts a subfolder.")}),
+                    "`resolution` is WxH; `%F %H-%M-%S` is a strftime format; `'text'` is a fixed string; `/sub` starts a subfolder. "
+                    "A widget fed by a link from a primitive or Seed node takes that node's value.")}),
                 "foldername_prefix": ("STRING", {"default": "", "multiline": False, "tooltip": "Fixed string the subfolder name starts with"}),
-                "foldername_keys": ("STRING", {"default": "ckpt_name", "multiline": True, "tooltip": "Same rules as filename_keys; `/` or `../` make nested subfolders"}),
+                "foldername_keys": ("STRING", {"default": "ckpt_name", "multiline": True, "tooltip": "Same rules as filename_keys; `/` makes nested subfolders. A folder outside ComfyUI's output directory is refused"}),
                 "delimiter": ("STRING", {"default": "-", "multiline": False, "tooltip": "One character placed between the parts; `/` makes subfolders"}),
                 "save_job_data": (JOB_DATA_OPTIONS, {"default": "disabled", "tooltip": "Append an entry per job to jobs.json in the subfolder: prompt texts, basic data, sampler settings, loaded models"}),
                 "job_data_per_image": ("BOOLEAN", {"default": False, "tooltip": "One <image>.json per image instead of jobs.json"}),
@@ -52,7 +54,7 @@ class SaveImage:
                 "output_ext": (output_extensions(), {"default": ".webp", "tooltip": "File format; AVIF and JXL appear when their Pillow plugins are installed"}),
                 "quality": ("INT", {"default": DEFAULT_QUALITY, "min": 0, "max": 100, "step": 1, "display": "slider", "tooltip": (
                     "Encoder quality for JPEG / JXL / WebP / AVIF (100 = lossless for WebP / JXL; AVIF has no lossless mode, 100 is its "
-                    "highest quality). JPEG 2000: below 100 lossy at "
+                    "highest quality, with 4:4:4 chroma). JPEG 2000: below 100 lossy at "
                     "Pillow's default rate (every value below 100 gives the same file), 100 lossless. PNG maps it to compression level 0-6 "
                     "(60 and above: 6; PNG is lossless at every level). TIFF, GIF and BMP do not use it. 0 = the default 90")}),
                 "named_keys": ("BOOLEAN", {"default": False, "tooltip": "Prefix each value with its key: prefix-seed=123456-cfg=5.0-0001.webp"}),
@@ -74,8 +76,8 @@ class SaveImage:
         "\n"
         "Keys: any widget name (`sampler_name`, `cfg`, `ckpt_name`; the highest-numbered node wins), "
         "`13.cfg` for node 13, `ckpt_path` / `lora_path` / `control_net_path` for the model's folder, "
-        "`resolution`, strftime formats (`%F` = 2024-05-22, `%H-%M-%S`), `'fixed text'`, and `/sub`, "
-        "`./sub` or `../sub` to step into a folder.\n"
+        "`resolution`, strftime formats (`%F` = 2024-05-22, `%H-%M-%S`), `'fixed text'`, and `/sub` or "
+        "`./sub` to step into a subfolder. A folder outside ComfyUI's output directory is refused.\n"
         "\n"
         "Prompt and workflow are embedded as PNG text chunks, and as EXIF `Make` (prompt) and "
         "`ImageDescription` (workflow) in WebP, AVIF, JXL, JPEG and TIFF; JPEG 2000, GIF and BMP get none. "

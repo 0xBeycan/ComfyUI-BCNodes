@@ -22,7 +22,9 @@ def test_a_partial_observation_is_judged_on_the_cautious_defaults(report, bcnode
     assert observations["meta"] == {"schema_version": "1", "coerced": [
         "subject_appears_under_18", "setting", "framing", "pose", "see_through_or_wet", "exposure",
         "nudity_or_sexual_act", "motion_flags", "visible_text"]}
-    assert result["verdicts"]["instagram"]["worst"] == "RISK"  # moderate exposure, not the permissive "none"
+    # moderate exposure, not the permissive "none" (RISK), widened as at low confidence: pose and exposure were assumed
+    assert (result["verdicts"]["instagram"]["best"], result["verdicts"]["instagram"]["worst"]) == ("OK", "BLOCK")
+    assert "mod.confidence_low" in result["fired_rules"]
     assert 'exposure: no valid value from the sensor, "moderate" assumed' in summary
 
 

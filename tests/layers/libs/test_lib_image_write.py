@@ -3,7 +3,8 @@ anything above gives 6; quality 0 is DEFAULT_QUALITY (90), so 6; Save Image With
 PNG_QUALITY (40) stays level 4. A TIFF written with save_metadata reads back with the prompt in EXIF
 `Make` and the workflow in `ImageDescription`, a workflow larger than JPEG's 64 KB too. JPEG 2000 does
 not use the value: every quality below 100 writes the same lossy file, 100 a lossless one. AVIF at 100
-asks its writer for quality 100 (it has no lossless option)."""
+asks its writer for quality 100 (it has no lossless option) and full-resolution chroma (4:4:4); below 100 the
+writer's own chroma subsampling."""
 
 import json
 
@@ -72,3 +73,29 @@ def test_avif_at_100_asks_quality_100(image_write, monkeypatch):
     img = RecordingImage()
     image_write.write_image("out.avif", img, None, False, None, 100)
     assert img.kwargs["quality"] == 100 and "lossless" not in img.kwargs
+    assert img.kwargs["subsampling"] == "4:4:4"
+    image_write.write_image("out.avif", img, None, False, None, 90)
+    assert img.kwargs["quality"] == 90 and "subsampling" not in img.kwargs
+
+
+def test_avif_at_100_keeps_full_chroma(image_write, monkeypatch, tmp_path):
+    # Pillow's own AVIF writer (pillow_avif stood in by nothing: Pillow's codec writes) takes the 4:4:4 at 100: a
+    # one-pixel red / blue stripe pattern, which 4:2:0 halves, comes back closer than Pillow's default chroma gives
+    import sys
+    import types
+
+    import numpy as np
+    from PIL import Image, features
+
+    if not features.check("avif"):
+        pytest.skip("Pillow built without AVIF")
+    monkeypatch.setitem(sys.modules, "pillow_avif", types.ModuleType("pillow_avif"))
+    pixels = np.zeros((32, 32, 3), dtype=np.uint8)
+    pixels[:, 0::2, 0] = 255
+    pixels[:, 1::2, 2] = 255
+    image_write.write_image(str(tmp_path / "ours.avif"), Image.fromarray(pixels), None, False, None, 100)
+    Image.fromarray(pixels).save(tmp_path / "default.avif", quality=100)
+
+    def error(name):
+        return np.abs(np.asarray(Image.open(tmp_path / name).convert("RGB"), dtype=np.int16) - pixels).mean()
+    assert error("ours.avif") < error("default.avif")

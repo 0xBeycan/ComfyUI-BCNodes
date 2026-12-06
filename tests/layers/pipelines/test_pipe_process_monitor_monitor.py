@@ -274,6 +274,8 @@ def test_armed_run_records_nodes(mon, hk, bcnodes, tmp_path):
     assert end2["peak_source"].startswith("sampler maximum") and end2["ram_peak"] == 300
     assert recs[-1]["monitor"]["hook_s"] > 0
     assert m.measurement("wf-1")["nodes"]["2"]["output_bytes"] == 768  # kept for Emulate's calibration
+    # with the workflow it ran (class and inputs of each node, as the run started), so Emulate can tell a change
+    assert m.measurement("wf-1")["prompt"] == {nid: {"class_type": n["class_type"], "inputs": n["inputs"]} for nid, n in PROMPT.items()}
     assert m.measurement("../settings") is None and m.measurement(None) is None  # an id is a plain token, never a path
     assert not m.armed_next  # one run only
 

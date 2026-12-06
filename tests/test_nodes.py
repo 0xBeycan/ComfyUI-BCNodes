@@ -74,8 +74,10 @@ def main():
     check("ImageResize None image -> ValueError", lambda: _raises(ValueError, lambda: irs.resize(None, **resize_kw)))
     check("ImageResize empty batch", lambda: irs.resize(torch.zeros((0, 16, 8, 3)), **resize_kw)[0].shape == (0, 32, 32, 3) or _fail())
     at_size = torch.rand(1, 32, 32, 3)
-    check("ImageResize at the output size -> the same tensor, (1, 64, 64) zero mask",
-          lambda: (lambda r: r[0] is at_size and r[1:3] == (32, 32) and torch.equal(r[3], blank))(irs.resize(at_size, **resize_kw)) or _fail())
+    check("ImageResize pad at the output size -> the same tensor, a zero mask of its size (no padding)",
+          lambda: (lambda r: r[0] is at_size and r[1:3] == (32, 32) and torch.equal(r[3], torch.zeros(1, 32, 32)))(irs.resize(at_size, **resize_kw)) or _fail())
+    check("ImageResize stretch at the output size -> the same tensor, (1, 64, 64) zero mask",
+          lambda: (lambda r: r[0] is at_size and torch.equal(r[3], blank))(irs.resize(at_size, **dict(resize_kw, keep_proportion="stretch"))) or _fail())
     check("ImageResize pad without a mask -> padding mask, 1 = padding",
           lambda: (lambda r: r[0].shape == (1, 32, 32, 3) and r[3].shape == (1, 32, 32) and r[3][0, 0, 0] == 1 and r[3][0, 16, 16] == 0)(irs.resize(torch.rand(1, 16, 8, 3), **resize_kw)) or _fail())
 
@@ -107,8 +109,8 @@ def main():
     check("MathExpression unconnected input -> ValueError", lambda: _raises(ValueError, lambda: me.run("a + 1")))
 
     pl = m["prompt_list"].PromptList()
-    check("PromptList empty text", lambda: pl.make_list("") == ([""], [""], m["prompt_list"].HELP) or _fail())
-    check("PromptList None text", lambda: pl.make_list(None)[0] == [""] or _fail())
+    check("PromptList empty text -> ValueError", lambda: _raises(ValueError, lambda: pl.make_list("")))
+    check("PromptList None text -> ValueError", lambda: _raises(ValueError, lambda: pl.make_list(None)))
     check("PromptList start beyond end -> ValueError", lambda: _raises(ValueError, lambda: pl.make_list("a\nb", start_index=99, max_rows=5)))
 
     apl = m["prompt_list"].AspectPromptList()
@@ -479,8 +481,10 @@ def main():
           lambda: (lambda r: r.shape == img.shape and r.dtype == torch.float32 and r.min() >= 0 and r.max() <= 1 and not torch.equal(r, img))(
               pfa.apply(img, default_theme, "neutral", 1.0, 0, "fixed")[0]) or _fail())
     check("PostFxApply strength 0 = the input", lambda: torch.allclose(pfa.apply(img, default_theme, "neutral", 0.0, 0, "fixed")[0], img, atol=1e-5) or _fail())
-    check("PostFxApply all-black mask is ignored",
-          lambda: torch.equal(pfa.apply(img, default_theme, "neutral", 1.0, 0, "fixed", mask=torch.zeros(1, 32, 40))[0],
+    check("PostFxApply all-black mask selects nothing -> the input unchanged",
+          lambda: pfa.apply(img, default_theme, "neutral", 1.0, 0, "fixed", mask=torch.zeros(1, 32, 40))[0] is img or _fail())
+    check("PostFxApply LoadImage's 64x64 placeholder -> the whole image, as no mask",
+          lambda: torch.equal(pfa.apply(img, default_theme, "neutral", 1.0, 0, "fixed", mask=torch.zeros(1, 64, 64))[0],
                               pfa.apply(img, default_theme, "neutral", 1.0, 0, "fixed")[0]) or _fail())
     half = torch.zeros(1, 32, 40)
     half[:, :, 20:] = 1.0
@@ -589,7 +593,7 @@ def main():
     check("SaveImage name: strftime, quoted literal, resolution, unknown key literal", lambda: name("%F %H-%M-%S, 'fixed', resolution, nope") == "2024-05-22 09-13-58-'fixed'-512x768-nope" or _fail())
     check("SaveImage name: ckpt_name strips the extension, ckpt_path is its folder, lora_name", lambda: name("ckpt_name, ckpt_path, lora_name") == "base_v1-sdxl-style" or _fail())
     check("SaveImage name: /sub steps into a folder, named_keys", lambda: name("seed, /steps", named=True) == os.sep.join(["seed=5", "steps=20"]) or _fail())
-    check("SaveImage name: ../ climbs, illegal characters dropped", lambda: name("../seed, 'a:b?'") == os.sep.join(["..", "5-'ab'"]) or _fail())
+    check("SaveImage name: ./ steps into a folder, illegal characters dropped", lambda: name("./seed, 'a:b?'") == os.sep.join([".", "5-'ab'"]) or _fail())
     check("SaveImage name: no prompt -> prefix only", lambda: m["pipelines.save_image"].custom_name(["cfg"], "x", "-", None, "1x1", ts, False) == "x" or _fail())
     cdir = os.path.join(tmp, "counter")
     os.makedirs(cdir)
@@ -641,6 +645,9 @@ def main():
     check("SaveImage counter 0 -> plain name, overwrite", lambda: os.path.isfile(os.path.join(tmp, "output", "base_v1", "shot-euler-7.0.png")) or _fail())
     check("SaveImage None / empty batch -> no files, no raise",
           lambda: (node.save_images(None, **save_kw) == {"ui": {"images": []}} and node.save_images(torch.zeros(0, 8, 8, 3), **save_kw) == {"ui": {"images": []}}) or _fail())
+    check("SaveImage a folder outside output (../) -> ValueError naming it, nothing written",
+          lambda: _raises(ValueError, lambda: node.save_images(pixels[:1], **dict(save_kw, foldername_keys="../escaped")))
+          and not os.path.exists(os.path.join(tmp, "escaped")))
     check("SaveImage output_ext combo has the base formats, .webp default",
           lambda: (lambda spec: set(m["libs.image_write"].BASE_EXTENSIONS) <= set(spec[0]) and spec[1]["default"] == ".webp")(si.SaveImage.INPUT_TYPES()["required"]["output_ext"]) or _fail())
 
@@ -654,15 +661,17 @@ def main():
     iqg = m["image_quality_gate"].ImageQualityGate()
     args = dict(blur_threshold=0.4, blur_var_threshold=30.0, sharpness_threshold=15.0, noise_threshold=25.0, clipping_threshold=0.02, entropy_threshold=5.0)
     noise = torch.rand(1, 96, 128, 3)
-    r = iqg.analyze(noise, "custom", "full image", **args)
+    gate = [column[0] for column in iqg.analyze(noise, "custom", "full image", **args)]  # one image: lists of one
     check("ImageQualityGate -> badge (1, 310, 420, 3), int verdict, report, 5 floats",
-          lambda: (r[0].shape == (1, 310, 420, 3) and r[1] in (0, 1, 2) and r[2].split(" ")[0] in ("PASS", "SO-SO", "FAIL") and len(r) == 8
-                   and all(isinstance(float(x), float) for x in r[3:])) or _fail())
-    check("ImageQualityGate flat grey -> entropy 0 -> FAIL (0)", lambda: (lambda r: r[1] == 0 and r[7] == 0.0)(iqg.analyze(torch.full((1, 96, 128, 3), 0.5), "custom", "full image", **args)) or _fail())
+          lambda: (gate[0].shape == (1, 310, 420, 3) and gate[1] in (0, 1, 2) and gate[2].split(" ")[0] in ("PASS", "SO-SO", "FAIL") and len(gate) == 8
+                   and all(isinstance(float(x), float) for x in gate[3:])) or _fail())
+    check("ImageQualityGate flat grey -> entropy 0 -> FAIL (0)", lambda: (lambda r: r[1] == [0] and r[7] == [0.0])(iqg.analyze(torch.full((1, 96, 128, 3), 0.5), "custom", "full image", **args)) or _fail())
     check("ImageQualityGate every preset + center-weighted runs",
-          lambda: all(iqg.analyze(noise, st, "center-weighted", **args)[1] in (0, 1, 2) for st in ("close-up", "medium", "wide / full-body")) or _fail())
+          lambda: all(iqg.analyze(noise, st, "center-weighted", **args)[1][0] in (0, 1, 2) for st in ("close-up", "medium", "wide / full-body")) or _fail())
     check("ImageQualityGate badge colour follows the verdict",
-          lambda: (lambda b: torch.allclose(b[0, 5, 5], torch.tensor([170, 30, 30]) / 255.0))(iqg.analyze(torch.full((1, 96, 128, 3), 0.5), "custom", "full image", **args)[0]) or _fail())
+          lambda: (lambda b: torch.allclose(b[0, 5, 5], torch.tensor([170, 30, 30]) / 255.0))(iqg.analyze(torch.full((1, 96, 128, 3), 0.5), "custom", "full image", **args)[0][0]) or _fail())
+    check("ImageQualityGate a batch of 3 -> 3 verdicts, each frame's own",
+          lambda: (lambda out: [len(c) for c in out] == [3] * 8 and out[1][0] == 0)(iqg.analyze(torch.cat([torch.full((1, 96, 128, 3), 0.5), noise, noise]), "custom", "full image", **args)) or _fail())
 
     # --- Skin Texture -------------------------------------------------------
     st = m["skin_texture"]

@@ -7,24 +7,26 @@ Size (`plan`), from the source size and the widgets:
   total_pixels   width * height pixels at the source aspect.
   crop           width x height; the source is first cropped to that aspect at `crop_position`.
   pad, pad_edge, pad_edge_pixel, pillarbox_blur
-                 as resize, then padded out to width x height with the frame placed at
-                 `crop_position`; the padding is `pad_color`, the mean of the frame's edge row /
-                 column, the edge pixels repeated, or a blurred, desaturated and dimmed cover of
-                 the frame itself.
-Both sides are then floored to a multiple of `divisible_by`; a padded frame instead keeps its
-size (and so its aspect) and grows its right / bottom padding up to the next multiple, so the
-output is at least width x height. A pad mode whose frame needs no padding (the source already
-at the target aspect) is floored like resize.
+                 exactly width x height (a 0 side: the frame's), each side rounded up to a
+                 multiple of `divisible_by`; the frame is the largest size inside it at the source
+                 aspect, placed at `crop_position`; the padding is `pad_color`, the mean of the
+                 frame's edge row / column, the edge pixels repeated, or a blurred, desaturated and
+                 dimmed cover of the frame itself.
+One rounding per family: the other modes floor both sides to a multiple of `divisible_by`; a pad
+mode's output rounds up, so it depends on the widgets alone, never on the source (1000x500 and
+1000x501 into 1000x500 at 64 are both 1024x512).
 
 Resampling: nearest-exact, bilinear, area and bicubic through torch; lanczos through PIL on
 8-bit frames, as ComfyUI's lanczos does; nvidia_rtx_vsr through NVIDIA RTX Video Super
-Resolution (the nvidia-vfx package, CUDA only), whose output is the size rounded to a multiple
-of 8. A half-precision frame (float16 / bfloat16) is read through libs/image.float_frame, resampled and
+Resolution (the nvidia-vfx package, CUDA only), whose frame is a multiple of 8: floored with
+divisible_by (a multiple of both) in the other modes, rounded to the nearest multiple that fits
+inside the output in a pad mode, before the padding. A half-precision frame (float16 / bfloat16) is read through libs/image.float_frame, resampled and
 padded in float32 and stored in its own dtype.
 
 Mask: resized with the image (bilinear to the image's size first when it differs), padded with
-its own edge values, or with 1 around the frame for pillarbox_blur. Without a mask, a padded
-run returns the padding as the mask (1 = padding) and any other run a (1, 64, 64) zero mask.
+its own edge values, or with 1 around the frame for pillarbox_blur. Without a mask, a pad mode
+returns the padding as the mask (1 = padding; all 0 when the frame fills the output) and any other
+mode a (1, 64, 64) zero mask.
 
 An image that already has the output size is returned as is. PIL and nvidia-vfx are imported
 inside the functions that use them.
@@ -83,23 +85,17 @@ def _proportional_size(src_width, src_height, width, height, keep_proportion):
 
 def plan(src_height, src_width, width, height, keep_proportion, crop_position, divisible_by, upscale_method):
     """The resample size, the source crop and the padding for one run (see the module doc)."""
-    padded = keep_proportion in PADDED
-    top = bottom = left = right = 0
-    if padded or keep_proportion in ("resize", "total_pixels"):
-        new_width, new_height = _proportional_size(src_width, src_height, width, height, keep_proportion)
-        if padded:
-            left, top = _offset(width - new_width, height - new_height, crop_position)
-            right, bottom = width - new_width - left, height - new_height - top
-        width, height = new_width, new_height
+    if keep_proportion in PADDED:
+        return _padded_plan(src_height, src_width, width, height, crop_position, divisible_by, upscale_method)
+    if keep_proportion in ("resize", "total_pixels"):
+        width, height = _proportional_size(src_width, src_height, width, height, keep_proportion)
     else:
         width, height = width or src_width, height or src_height
-    pads = padded and max(top, bottom, left, right) > 0
-    if divisible_by > 1 and not pads:  # a padded frame keeps its size: its padding grows below instead
-        width -= width % divisible_by
-        height -= height % divisible_by
+    step = math.lcm(max(divisible_by, 1), 8 if upscale_method == VSR else 1)
+    width, height = width - width % step, height - height % step
     if width < 1 or height < 1:
         raise ValueError(f"Image Resize: these settings give a {width}x{height} image; raise width / height "
-                         f"or lower divisible_by")
+                         f"or lower divisible_by" + (" (nvidia_rtx_vsr: a multiple of 8)" if upscale_method == VSR else ""))
 
     crop = None
     if keep_proportion == "crop":
@@ -111,17 +107,30 @@ def plan(src_height, src_width, width, height, keep_proportion, crop_position, d
         x, y = _offset(src_width - crop_width, src_height - crop_height, crop_position)
         if (crop_width, crop_height) != (src_width, src_height):
             crop = (y, x, crop_height, crop_width)
+    return ResizePlan((height, width), crop, None)
 
-    if upscale_method == VSR:
-        width, height = max(8, round(width / 8) * 8), max(8, round(height / 8) * 8)
 
-    pad = None
-    if pads:
-        if divisible_by > 1:
-            right += -(width + left + right) % divisible_by
-            bottom += -(height + top + bottom) % divisible_by
-        pad = (top, bottom, left, right)
-    return ResizePlan((height, width), crop, pad)
+def _padded_plan(src_height, src_width, width, height, crop_position, divisible_by, upscale_method):
+    """A pad mode: the output exactly width x height (a 0 side the frame's at the source aspect), each side rounded
+    up to divisible_by; the frame the largest size inside it at the source aspect (RTX VSR's rounded to the nearest
+    multiple of 8 that fits), placed at crop_position; the rest padding (None when there is none)."""
+    if not width or not height:
+        free_width, free_height = _proportional_size(src_width, src_height, width, height, "resize")
+        width, height = width or free_width, height or free_height
+    if divisible_by > 1:
+        width, height = -(-width // divisible_by) * divisible_by, -(-height // divisible_by) * divisible_by
+    frame_width, frame_height = _proportional_size(src_width, src_height, width, height, "resize")
+    if upscale_method == VSR:  # the nearest multiple of 8 inside the output
+        frame_width = min(max(8, round(frame_width / 8) * 8), width - width % 8)
+        frame_height = min(max(8, round(frame_height / 8) * 8), height - height % 8)
+    if frame_width < 1 or frame_height < 1:
+        raise ValueError(f"Image Resize: these settings give a {frame_width}x{frame_height} image inside the "
+                         f"{width}x{height} output; raise width / height" +
+                         (" (nvidia_rtx_vsr: a multiple of 8)" if upscale_method == VSR else ""))
+    left, top = _offset(width - frame_width, height - frame_height, crop_position)
+    right, bottom = width - frame_width - left, height - frame_height - top
+    pad = (top, bottom, left, right) if max(top, bottom, left, right) > 0 else None
+    return ResizePlan((frame_height, frame_width), None, pad)
 
 
 def _crop(frames, crop, channels_last):
@@ -238,7 +247,8 @@ def _pad_mask_into(dst, frame, pad, keep_proportion):
 
 def parse_pad_color(text):
     """`pad_color` -> 0-255 channel values: "r, g, b[, a]" (all values in 0-1 are scaled by 255),
-    "#rrggbb[aa]" or "rrggbb[aa]", a colour name, or one grey value (0-1 or 0-255)."""
+    "#rrggbb[aa]" or "rrggbb[aa]", a colour name, or one grey value (0-1 or 0-255); a value outside
+    0-255 is an error."""
     from PIL import ImageColor
 
     text = str(text).strip()
@@ -256,9 +266,11 @@ def parse_pad_color(text):
         else:
             value = float(text)
             channels = [int(value * 255) if 0 <= value <= 1 else int(value)] * 3
-    except ValueError as e:
+    except (ValueError, OverflowError) as e:  # OverflowError: an infinite value
         raise ValueError(f"Image Resize: pad_color {text!r} is not a colour; {hint}") from e
-    return [min(max(c, 0), 255) for c in channels]
+    if not all(0 <= c <= 255 for c in channels):
+        raise ValueError(f"Image Resize: pad_color {text!r} has a value outside 0-255; {hint}")
+    return channels
 
 
 def _pad_fill(pad_color, channels, dtype, device):
@@ -313,14 +325,15 @@ def resize_image(image, mask, width, height, upscale_method, keep_proportion, pa
     out_height, out_width = p.output
     on_cpu = device.type == "cpu"
     unchanged = p.crop is None and p.pad is None and p.size == (src_height, src_width) and upscale_method != VSR
+    work = torch.float32 if is_half(image) else image.dtype  # what a frame is resampled and padded in
+    # read in pad mode whether this source needs padding or not: a bad colour never depends on the source's size
+    fill = _pad_fill(pad_color, channels, work, device) if keep_proportion == "pad" else None
 
     if unchanged:
         out_image = image.cpu()
     else:
-        work = torch.float32 if is_half(image) else image.dtype  # what a frame is resampled and padded in
         out_image = torch.empty((batch if want_image else 0, out_height, out_width, channels), dtype=image.dtype)
         direct = on_cpu and out_image.dtype == work  # each frame padded straight into the output
-        fill = _pad_fill(pad_color, channels, work, device) if p.pad and keep_proportion == "pad" else None
         with _super_resolution(p.size) if upscale_method == VSR and want_image else nullcontext() as sr:
             for i in range(out_image.shape[0]):
                 frame = float_frame(_crop(image[i:i + 1].to(device), p.crop, True))
@@ -336,9 +349,9 @@ def resize_image(image, mask, width, height, upscale_method, keep_proportion, pa
                     out_image[i].copy_(dst)
 
     if mask is None:
-        if p.pad is None:
+        if keep_proportion not in PADDED:
             return out_image, out_width, out_height, torch.zeros((1, 64, 64), dtype=torch.float32)
-        top, _, left, _ = p.pad
+        top, _, left, _ = p.pad or (0, 0, 0, 0)
         out_mask = torch.ones((batch if want_mask else 0, out_height, out_width), dtype=image.dtype)
         out_mask[:, top:top + p.size[0], left:left + p.size[1]] = 0.0
         return out_image, out_width, out_height, out_mask

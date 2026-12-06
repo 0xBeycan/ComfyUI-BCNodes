@@ -63,9 +63,9 @@ def grow_and_blur(frames, invert_mask, grow, blur):
 
 def parse_draw_color(text):
     """`color` -> (channels, alpha) in 0..1. "#rgb", "#rgba", "#rrggbb", "#rrggbbaa", or 1, 3 or 4
-    comma-separated values in 0..255, each one above 1 read as 0-255 and any other as 0-1 (a value
-    outside 0..255 is an error); one value is a grey, a 4th value the alpha (the opacity), 1 when
-    absent."""
+    comma-separated values in 0..255 on one scale for the whole colour, as Image Resize's pad_color:
+    0-1 when every value (the alpha too) is at most 1, otherwise 0-255 (a value outside 0..255 is an
+    error); one value is a grey, a 4th value the alpha (the opacity), 1 when absent."""
     text = str(text).strip()
     hint = "use 'r, g, b' or 'r, g, b, a' (0-255 or 0-1), or '#rrggbb' / '#rrggbbaa'"
     if text.startswith("#"):
@@ -82,7 +82,8 @@ def parse_draw_color(text):
             raise ValueError(f"Draw Mask On Image: color {text!r} is not a colour; {hint}") from e
         if not all(0.0 <= v <= 255.0 for v in values):  # NaN fails too
             raise ValueError(f"Draw Mask On Image: color {text!r} has a value outside 0-255; {hint}")
-        values = [v / 255.0 if v > 1.0 else v for v in values]
+        scale = 1.0 if all(v <= 1.0 for v in values) else 255.0  # "255, 1, 0" is red, never yellow
+        values = [v / scale for v in values]
     if len(values) not in (1, 3, 4):
         raise ValueError(f"Draw Mask On Image: color {text!r} has {len(values)} values; {hint}")
     return values[:3] if len(values) == 4 else values, values[3] if len(values) == 4 else 1.0

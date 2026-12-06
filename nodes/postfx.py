@@ -62,8 +62,9 @@ class PostFxApply:
                 "look": (POSTFX_LOOK, {"tooltip": "A look from a PostFx Theme / Custom Look / LUT node. "
                                                   "Overrides 'theme'."}),
                 "mask": ("MASK", {"tooltip": "Apply the effect only where the mask is white; blend with "
-                                             "original. An all-black mask (e.g. LoadImage on an image "
-                                             "without alpha) is ignored and the effect applies everywhere."}),
+                                             "original. Not connected, or LoadImage's black 64x64 mask of an "
+                                             "image without alpha: the whole image. Any other all-black "
+                                             "mask selects nothing: the image comes back unchanged."}),
             },
         }
 

@@ -174,25 +174,27 @@ class ImageResize:
                 "height": ("INT", {"default": 512, "min": 0, "max": MAX_RESOLUTION, "step": 1,
                                    "tooltip": "0 = the source height (or free, when the proportion is kept)."}),
                 "upscale_method": (UPSCALE_METHODS, {"tooltip": "lanczos runs on the CPU (PIL, 8-bit); nvidia_rtx_vsr "
-                                                                "needs the nvidia-vfx package and an NVIDIA RTX GPU and "
-                                                                "rounds the size to a multiple of 8."}),
+                                                                "needs the nvidia-vfx package and an NVIDIA RTX GPU; its "
+                                                                "frame is a multiple of 8 (floored with divisible_by; in a "
+                                                                "pad mode rounded inside the output)."}),
                 "keep_proportion": (KEEP_PROPORTIONS, {"default": "stretch",
                                                        "tooltip": "stretch: exactly width x height. resize: the largest size "
                                                                   "inside width x height at the source aspect. pad / pad_edge / "
-                                                                  "pad_edge_pixel / pillarbox_blur: resize, then pad out to "
-                                                                  "width x height with pad_color / the edge mean / the edge "
+                                                                  "pad_edge_pixel / pillarbox_blur: exactly width x height "
+                                                                  "(rounded up to divisible_by), the image resized inside it "
+                                                                  "and padded with pad_color / the edge mean / the edge "
                                                                   "pixels / a blurred cover of the frame. crop: crop to the "
                                                                   "target aspect, then resize. total_pixels: width x height "
                                                                   "pixels at the source aspect."}),
                 "pad_color": ("STRING", {"default": "0, 0, 0",
-                                         "tooltip": "Padding colour for pad: 'r, g, b' in 0-255 or 0-1, #rrggbb, a colour name "
-                                                    "or one grey value."}),
+                                         "tooltip": "Padding colour for pad: 'r, g, b' in 0-255 or 0-1 (all values in 0-1: "
+                                                    "scaled by 255), #rrggbb, a colour name or one grey value."}),
                 "crop_position": (CROP_POSITIONS, {"default": "center",
                                                    "tooltip": "Where the crop window sits (crop), or where the image sits "
                                                               "inside the padding (pad modes)."}),
                 "divisible_by": ("INT", {"default": 2, "min": 0, "max": 512, "step": 1,
-                                         "tooltip": "Floor both sides to a multiple of this; padding grows to the next "
-                                                    "multiple instead. 0 or 1 = off."}),
+                                         "tooltip": "Floor both sides to a multiple of this; a pad mode rounds its "
+                                                    "output up to it instead. 0 or 1 = off."}),
             },
             "optional": {
                 "mask": ("MASK",),

@@ -1,8 +1,9 @@
 """Save Image flow: folder and file names built from the prompt's widget values (custom_name
-and its key grammar), the job JSON (save_job, prompt_texts, find_parameter_values) and the save
-loop (save_batch: target folder, counter, image names, one write_image per frame, job data,
-gallery entries). Takes PIL frames and plain values; the node keeps folder_paths, the clock and
-the ui payload.
+and its key grammar; a linked widget's value followed through the prompt, libs/prompt_links), the job JSON
+(save_job, prompt_texts, find_parameter_values) and the save loop (save_batch: target folder, kept
+inside the output directory, counter, image names, one write_image per frame, job data, gallery
+entries). Takes PIL frames and plain values; the node keeps folder_paths, the clock and the ui
+payload.
 
 Save Image With Caption's flow is at the end: its target folder (caption_folder), its caption
 extension check (caption_extension) and its save loop (save_with_captions: one PNG per frame and
@@ -17,6 +18,7 @@ from pathlib import Path
 
 from ..libs.files import latest_counter
 from ..libs.image_write import write_image
+from ..libs.prompt_links import widget_value
 
 MODEL_EXTENSIONS = (".safetensors", ".ckpt", ".pt", ".bin", ".pth")
 
@@ -32,26 +34,22 @@ def strip_model_extension(value):
     return value
 
 
-def is_link(value):
-    """A link ([source node id, output slot]) in the prompt: a widget converted to an input and wired;
-    comfy_execution.graph_utils.is_link, restated (pipelines import nothing from ComfyUI here)."""
-    return isinstance(value, list) and len(value) == 2 and isinstance(value[0], str) and isinstance(value[1], (int, float))
-
-
-def find_keys(prompt, wanted, found, linked):
-    """Walks `prompt` (a node, or the whole prompt) and records the value of
+def find_keys(prompt, wanted, found, linked, root):
+    """Walks `prompt` (a node, or the whole prompt `root`) and records the value of
     every widget named in `wanted` into `found`. Later matches overwrite
     earlier ones, so with the whole prompt the highest node id wins. `x_path`
     and `x_name` come from the same widget; `x_path` takes precedence. A
-    widget fed by a link has no value in the prompt: its key goes into
-    `linked` (key -> the link's source node id) instead."""
+    widget fed by a link takes the value the link brings (widget_value); one
+    that exists only at run time goes into `linked` (key -> where the link
+    stops) instead."""
     for key, value in prompt.items():
         if key in wanted:
             if isinstance(value, dict):
                 value = value.get("content", "")  # checkpoint-with-thumbnail widget form
             out_key = NAME_KEYS[key] if key in NAME_KEYS and NAME_KEYS[key] in wanted else key
-            if is_link(value):
-                linked[out_key] = value[0]
+            value, where = widget_value(value, root)
+            if where is not None:
+                linked[out_key] = where
             elif out_key != key:
                 found[out_key] = strip_model_extension(str(Path(value).parent))
             elif key in NAME_KEYS:
@@ -59,7 +57,7 @@ def find_keys(prompt, wanted, found, linked):
             else:
                 found[key] = strip_model_extension(value)
         elif isinstance(value, dict):
-            find_keys(value, wanted, found, linked)
+            find_keys(value, wanted, found, linked, root)
 
 
 LORA_NAME_KEY = re.compile(r"lora(_name)?(_\d+)?")
@@ -70,37 +68,39 @@ def find_parameter_values(target_keys, prompt):
     """The job JSON's flat lookup: last occurrence of each target key anywhere
     in the prompt, plus the LoRA of every LoRA name widget (lora_name, lora_N;
     a Power Lora Loader row's when the row applies: on, at a strength other
-    than 0) joined as `loras`. A widget fed by a link is left out, with a
+    than 0) joined as `loras`. A widget fed by a link takes the value the link
+    brings (widget_value); one that exists only at run time is left out, with a
     console line (a LoRA name's too)."""
     found, loras, linked = {}, [], {}
-    _parameter_values(target_keys, prompt, found, loras, linked)
+    _parameter_values(target_keys, prompt, found, loras, linked, prompt)
     if loras:
         found["loras"] = ", ".join(loras)
-    for key, source in linked.items():
+    for key, where in linked.items():
         if key not in found:
-            logging.warning("[BCNodes] Save Image: job data: `%s` is fed by a link (from node #%s), not a widget; "
-                            "it is left out", key, source)
+            logging.warning("[BCNodes] Save Image: job data: `%s` is fed by a link from %s; it is left out", key, where)
     if len(target_keys) == 1:
         return found.get(target_keys[0])
     return found
 
 
-def _parameter_values(target_keys, prompt, found, loras, linked):
+def _parameter_values(target_keys, prompt, found, loras, linked, root):
     for key, value in prompt.items():
         if "loras" in target_keys and LORA_NAME_KEY.fullmatch(key):
             if isinstance(value, dict) and "lora" in value:  # a Power Lora Loader row, as the loader applies it
                 if value.get("on") and value["lora"] not in NO_LORA and float(value.get("strength", 1.0)) != 0:
                     loras.append(str(strip_model_extension(value["lora"])))
                 continue
-            if is_link(value):
-                linked[key] = value[0]
-            elif isinstance(value, str) and value not in NO_LORA:
-                loras.append(strip_model_extension(value))
+            name, where = widget_value(value, root)
+            if where is not None:
+                linked[key] = where
+            elif isinstance(name, str) and name not in NO_LORA:
+                loras.append(strip_model_extension(name))
         if isinstance(value, dict):
-            _parameter_values(target_keys, value, found, loras, linked)
+            _parameter_values(target_keys, value, found, loras, linked, root)
         if key in target_keys:
-            if is_link(value):
-                linked[key] = value[0]
+            value, where = widget_value(value, root)
+            if where is not None:
+                linked[key] = where
             else:
                 found[key] = strip_model_extension(value)
 
@@ -110,11 +110,12 @@ def custom_name(keys, prefix, delimiter, prompt, resolution, timestamp, named_ke
 
         %F %H-%M-%S     strftime format
         'fixed'         quoted fixed string
-        /sub or ../sub  a subfolder step before the key (trailing / dropped)
+        /sub or ./sub   a subfolder step before the key (trailing / dropped)
         sub/deeper      one subfolder per step, each step a key of its own
         13.cfg          widget `cfg` of node 13 (falls back to any node)
         cfg             widget `cfg` of the highest-numbered node that has it (a widget fed
-                        by a link has no value: the key literal, with a console line)
+                        by a link: the value it brings, widget_value; one that exists only
+                        at run time: the key literal, with a console line)
         resolution      WxH of the first image
         ckpt_path       parent folder of the checkpoint widget
         anything else   kept as a literal
@@ -136,7 +137,7 @@ def custom_name(keys, prefix, delimiter, prompt, resolution, timestamp, named_ke
 
             if "/" in key:
                 pieces = re.split("/+", key)
-                if pieces[0] in ("", ".", ".."):
+                if pieces[0] in ("", "."):
                     parts.append(pieces[0] + "/")
                     key = pieces[1]
                     if not key:
@@ -157,7 +158,7 @@ def custom_name(keys, prefix, delimiter, prompt, resolution, timestamp, named_ke
                             if node not in prompt:
                                 logging.warning("[BCNodes] Save Image: node #%s not in the prompt, looking for `%s` in "
                                                 "every node", node, node_key)
-                            find_keys(scope, wanted_keys(node_key), found, linked)
+                            find_keys(scope, wanted_keys(node_key), found, linked, prompt)
                         else:
                             value = strip_model_extension(key)  # string.string: a literal
                     else:
@@ -167,17 +168,15 @@ def custom_name(keys, prefix, delimiter, prompt, resolution, timestamp, named_ke
                     if node_key == "resolution":
                         value = resolution
                     else:
-                        find_keys(prompt, wanted_keys(node_key), found, linked)
+                        find_keys(prompt, wanted_keys(node_key), found, linked, prompt)
 
             if value is None and node_key is not None:
                 if node_key in found:
                     value = f"{node_key}={found[node_key]}" if named_keys else found[node_key]
                 else:
                     if node_key in linked:
-                        logging.warning("[BCNodes] Save Image: `%s` is fed by a link (from node #%s), not a widget, so "
-                                        "the prompt holds no value for it; the name takes `%s` as it is. Name the source "
-                                        "node's widget instead (%s.<widget>).", node_key, linked[node_key], node_key,
-                                        linked[node_key])
+                        logging.warning("[BCNodes] Save Image: `%s` is fed by a link from %s, so the name takes `%s` "
+                                        "as it is", node_key, linked[node_key], node_key)
                     value = node_key
 
             if isinstance(value, str):
@@ -195,13 +194,13 @@ def custom_name(keys, prefix, delimiter, prompt, resolution, timestamp, named_ke
 
 def key_steps(key):
     """A key with several path steps as one key per step, each but the first starting with "/":
-    "sub/deeper" -> ["sub", "/deeper"], "/a/b" -> ["/a", "/b"], "../x/y" -> ["../x", "/y"]. A leading
-    "/", "./" or "../" stays on the first step, a trailing "/" is dropped; a strftime key (with "%")
-    is one step, its "/" its own."""
+    "sub/deeper" -> ["sub", "/deeper"], "/a/b" -> ["/a", "/b"], "./x/y" -> ["./x", "/y"]. A leading
+    "/" or "./" stays on the first step, a trailing "/" is dropped; a strftime key (with "%") is one
+    step, its "/" its own. ".." is no step of its own: a literal, which leads out of the folder."""
     if "%" in key or "/" not in key:
         return [key]
     pieces = re.split("/+", key)
-    lead = pieces[0] + "/" if pieces[0] in ("", ".", "..") else None
+    lead = pieces[0] + "/" if pieces[0] in ("", ".") else None
     steps = [piece for piece in (pieces[1:] if lead is not None else pieces) if piece]
     if lead is not None:
         steps[:1] = [lead + (steps[0] if steps else "")]
@@ -221,20 +220,31 @@ def prompt_texts(prompt):
     texts = {}
     if prompt is None:
         return texts
-    for node in prompt.values():
+    for nid, node in prompt.items():
         class_type = node.get("class_type")
         inputs = node.get("inputs", {})
         if class_type in ("Efficient Loader", "Eff. Loader SDXL"):
             if "positive" in inputs and "negative" in inputs:
-                texts["positive_prompt"] = inputs["positive"]
-                texts["negative_prompt"] = inputs["negative"]
+                for side in ("positive", "negative"):
+                    _prompt_text(texts, side, nid, inputs[side], prompt)
         elif class_type in ("KSampler", "KSamplerAdvanced", "UltimateSDUpscale"):
             for side in ("positive", "negative"):
                 ref = inputs.get(side, [None])[0] if side in inputs else None
                 text = prompt.get(str(ref), {}).get("inputs", {}).get("text")
-                if text is not None and not is_link(text):
-                    texts[f"{side}_prompt"] = text
+                if text is not None:
+                    _prompt_text(texts, side, ref, text, prompt)
     return texts
+
+
+def _prompt_text(texts, side, nid, value, prompt):
+    """texts[<side>_prompt] = the text `value` brings (widget_value); one that exists only at run time is left out,
+    with a console line."""
+    text, where = widget_value(value, prompt)
+    if where is not None:
+        logging.warning("[BCNodes] Save Image: job data: the %s prompt text of node #%s is fed by a link from %s; it is "
+                        "left out", side, nid, where)
+    else:
+        texts[f"{side}_prompt"] = text
 
 
 def save_job(save_job_data, prompt, filename_prefix, positive_text_opt, negative_text_opt, job_custom_text, resolution,
@@ -313,11 +323,13 @@ def save_batch(frames, output_dir, resolution, timestamp, filename_prefix, filen
                               resolution, timestamp, named_keys)
     file_name = custom_name([k.strip() for k in filename_keys.split(",")], filename_prefix, delimiter, prompt,
                             resolution, timestamp, named_keys)
-    if file_name:
-        target = Path(os.path.join(output_dir, folder_name, file_name))
-        folder, filename = target.parent, target.name
-    else:
-        folder, filename = Path(os.path.join(output_dir, folder_name)), ""
+    output_dir = os.path.abspath(output_dir)
+    target = os.path.abspath(os.path.join(output_dir, folder_name, file_name))  # ".." steps resolved: none is created
+    folder, filename = (os.path.dirname(target), os.path.basename(target)) if file_name else (target, "")
+    if not inside(folder, output_dir):
+        raise ValueError(f"Save Image: the folder {folder} is outside ComfyUI's output directory ({output_dir}); a node "
+                         "writes only inside it. A `..` step or a value with `..` in the folder or file keys or "
+                         "prefixes leads out.")
     os.makedirs(folder, exist_ok=True)
     counter = latest_counter(folder, filename, counter_digits, counter_position, output_ext, delimiter)
     if save_job_data != "disabled" and not job_data_per_image:
@@ -339,6 +351,9 @@ def save_batch(frames, output_dir, resolution, timestamp, filename_prefix, filen
         else:
             image_name = f"{filename or filename_prefix}{output_ext}"
         image_path = os.path.join(folder, image_name)
+        if not inside(image_path, output_dir):  # the fixed name of an empty file name is the raw prefix
+            raise ValueError(f"Save Image: the image {os.path.abspath(image_path)} is outside ComfyUI's output directory "
+                             f"({output_dir}); a node writes only inside it. Change filename_prefix.")
         write_image(image_path, img, prompt, save_metadata, extra_pnginfo, quality)
         if save_job_data != "disabled" and job_data_per_image:
             save_job(save_job_data, prompt, filename_prefix, positive_text_opt, negative_text_opt, job_custom_text,
@@ -351,6 +366,14 @@ def save_batch(frames, output_dir, resolution, timestamp, filename_prefix, filen
         save_job(save_job_data, prompt, filename_prefix, positive_text_opt, negative_text_opt, job_custom_text,
                  resolution, folder, "jobs.json", timestamp)
     return results
+
+
+def inside(path, base):
+    """True when `path` is the absolute folder `base` or lies under it (".." steps resolved)."""
+    try:
+        return os.path.commonpath((base, os.path.abspath(path))) == base
+    except ValueError:  # another drive (Windows)
+        return False
 
 
 # --- Save Image With Caption -------------------------------------------------------------------
@@ -375,7 +398,7 @@ def caption_folder(output_folder, output_dir):
         parts = parts[1:]
     base = os.path.abspath(output_dir)
     folder = os.path.abspath(os.path.join(base, *parts))
-    if os.path.commonpath((base, folder)) != base:
+    if not inside(folder, base):
         raise ValueError(f"output_folder {output_folder!r} leads out of ComfyUI's output directory ({base}); "
                          "give an absolute path to save outside it")
     return folder
