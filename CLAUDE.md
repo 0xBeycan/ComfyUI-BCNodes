@@ -18,9 +18,10 @@ The rules this pack shares with ComfyUI-BCVideoNodes.
   new finding means the design is the cause: stop patching, rebuild it. What a released version
   does is said only after reading its code.
 - Nothing silent: no silent fallback, skipped input or file, precision drop or swallowed error.
-  A node whose output is used and that lacks an input its job needs stops with an error naming
-  that input; an input whose absence is part of the node's job (switch slots, inputs that grow as
-  they are linked, documented optional inputs) stays optional and keeps its documented behaviour.
+  An input the node processes is needed: without it, an output that is used stops with an error
+  naming the input, and an output that is not used does nothing. An input is optional only when
+  the node does its job without it (a mask that only narrows where an effect goes) or when it is
+  one of a growing set of slots (a switch's inputs).
   Errors say what to do.
 - ComfyUI's own way first: a linked widget's value is found by following the link, as ComfyUI
   resolves it; a batch whose every frame needs its own result goes through ComfyUI's list
@@ -85,7 +86,9 @@ nodes/common.py               AnyType, FlexibleOptionalInputType, slot_index, co
                               register_link_stamp, stamps_last, heavy_wanted, linked_heavy, wants, drop_unwanted,
                               drop_unlinked_heavy),
                               edited_fields (a config node's edited and linked fields: LM Config, DyPE Config),
-                              require_input (None on an input the node needs: an error naming it)
+                              require_input (None on an input the node needs: an error naming it) and blocked_output
+                              (an output passing on an optional input that is not connected: core's ExecutionBlocker
+                              with a message)
 nodes/<domain>.py             one per domain (49); social_specs.json is the user-editable platform table
 nodes/lm.py                   Qwen LM, LM Config, LM Loader (family, model, precision, LoRA, keep -> a BC_LM value, an
                               LMSpec; loads nothing);

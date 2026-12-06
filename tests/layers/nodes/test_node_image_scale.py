@@ -1,8 +1,8 @@
 """Image Scale By Aspect Ratio (nodes/image_scale.py) resamples in float32 (PIL's float images, one per channel),
 not through 8 bit: settings that change nothing return the input's values, a soft mask keeps its sub-level values,
 the letterbox fill is the background colour exactly, and an overshooting filter is clipped to [0, 1]. The background
-colour is read only where a letterbox fills with it: crop and fill run with any text there. An empty batch gives an
-empty batch of the output size; with a mask alone (the image is optional) the IMAGE output is None, as in v2.1.1."""
+colour is read only where a letterbox fills with it: crop and fill run with any text there. The IMAGE output is never
+None: an empty batch gives an empty batch of the output size, a mask alone a blocked IMAGE output."""
 
 import pytest
 import torch
@@ -13,9 +13,11 @@ def scale(bcnodes):
     return bcnodes["image_scale"].ImageScaleByAspectRatio().scale
 
 
-def test_a_mask_alone_gives_no_image(scale):
+def test_a_mask_alone_blocks_the_image_output(scale, execution_blocker):
     out, mask = scale("original", 1, 1, "fill", "bicubic", "None", "width", 24, "#000000", mask=torch.ones(1, 16, 32))[:2]
-    assert out is None
+    assert isinstance(out, execution_blocker)
+    assert out.message == ("Image Scale By Aspect Ratio: no IMAGE on the image input. Connect image, or unlink Image "
+                           "Scale By Aspect Ratio's image output.")
     assert mask.shape == (1, 12, 24)
 
 

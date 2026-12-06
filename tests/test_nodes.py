@@ -1,7 +1,5 @@
-"""Every node with None / empty input: an empty input gives an empty output; None on an input the node needs an error
-naming the input, never a made-up value; an optional input whose absence is documented (a switch's slots, Mask Fill
-Holes' and MaskGrow's mask, Image Scale By Aspect Ratio's image, PreFlight Report's pass-through image) keeps its
-documented behaviour; plus plain spot checks of node outputs.
+"""Every node with None / empty input: an empty input gives an empty output, None (a missing input) an error naming
+the input or a blocked output, never a made-up value; plus plain spot checks of node outputs.
 
 Runs without ComfyUI: the few ComfyUI modules the nodes touch lazily are
 stubbed. Needs torch and numpy.
@@ -36,6 +34,21 @@ def main():
     blank = torch.zeros((1, 64, 64))
     empty_mask = torch.zeros((0, 8, 8))
 
+    # comfy_execution.graph.ExecutionBlocker as a stand-in: the message it was made with
+    import types
+
+    class ExecutionBlocker:
+        def __init__(self, message):
+            self.message = message
+
+    graph = types.ModuleType("comfy_execution.graph")
+    graph.ExecutionBlocker = ExecutionBlocker
+    sys.modules["comfy_execution"] = types.ModuleType("comfy_execution")
+    sys.modules["comfy_execution.graph"] = graph
+
+    def blocked(value, start):
+        return isinstance(value, ExecutionBlocker) and value.message.startswith(start)
+
     def names_input(fn, message):
         """fn() raises a ValueError whose message is `message`."""
         try:
@@ -53,14 +66,16 @@ def main():
     check("IsMaskEmpty empty tensor", lambda: ime.is_empty(empty_mask) == (True,) or _fail())
 
     mfh = m["mask"].MaskFillHoles()
-    check("MaskFillHoles None", lambda: torch.equal(mfh.fill_region(None)[0], blank) or _fail())
+    check("MaskFillHoles None -> ValueError naming masks",
+          lambda: names_input(lambda: mfh.fill_region(None), "Mask Fill Holes: the masks input got no MASK: it is not connected, or the node feeding it gave none.") or _fail())
     check("MaskFillHoles empty tensor", lambda: torch.equal(mfh.fill_region(empty_mask)[0], blank) or _fail())
-    check("MaskFillHoles nothing wired", lambda: torch.equal(mfh.fill_region()[0], blank) or _fail())
+    check("MaskFillHoles nothing wired -> ValueError", lambda: _raises(ValueError, lambda: mfh.fill_region()))
 
     mg = m["mask"].MaskGrow()
-    check("MaskGrow None", lambda: torch.equal(mg.mask_grow(True, 4, 4, mask=None)[0], blank) or _fail())
+    check("MaskGrow None -> ValueError naming mask",
+          lambda: names_input(lambda: mg.mask_grow(True, 4, 4, mask=None), "MaskGrow: the mask input got no MASK: it is not connected, or the node feeding it gave none.") or _fail())
     check("MaskGrow empty tensor", lambda: torch.equal(mg.mask_grow(False, -2, 0, mask=empty_mask)[0], blank) or _fail())
-    check("MaskGrow nothing wired", lambda: torch.equal(mg.mask_grow(True, 4, 4)[0], blank) or _fail())
+    check("MaskGrow nothing wired -> ValueError", lambda: _raises(ValueError, lambda: mg.mask_grow(True, 4, 4)))
 
     dmi = m["mask"].DrawMaskOnImage()
     img = torch.rand(2, 8, 8, 3)
@@ -106,8 +121,9 @@ def main():
           lambda: (lambda r: r[0].shape == (2, 32, 64, 3) and r[2] == [96, 48] and (r[3], r[4]) == (64, 32))(isr.scale(image=image, **scale_kw)) or _fail())
     check("ImageScale mask size mismatch -> ValueError",
           lambda: _raises(ValueError, lambda: isr.scale(image=image, mask=torch.ones(1, 10, 10), **scale_kw)))
-    check("ImageScale mask only -> IMAGE None, mask (1, 32, 64)",
-          lambda: (lambda r: r[0] is None and r[1].shape == (1, 32, 64))(isr.scale(mask=torch.ones(1, 48, 96), **scale_kw)) or _fail())
+    check("ImageScale mask only -> IMAGE blocked (naming image), mask (1, 32, 64)",
+          lambda: (lambda r: blocked(r[0], "Image Scale By Aspect Ratio: no IMAGE on the image input.") and r[1].shape == (1, 32, 64))(
+              isr.scale(mask=torch.ones(1, 48, 96), **scale_kw)) or _fail())
     check("ImageScale empty image batch + mask -> IMAGE (0, 32, 64, 3), never None",
           lambda: isr.scale(image=torch.zeros(0, 48, 96, 3), mask=torch.ones(1, 48, 96), **scale_kw)[0].shape == (0, 32, 64, 3) or _fail())
 
@@ -117,9 +133,12 @@ def main():
     check("JoinImageLists empty lists", lambda: jil.join_lists(In1=[], In2=[]) == ([], [0, 0]) or _fail())
 
     me = m["math_expression"].MathExpression()
-    check("MathExpression empty expression", lambda: me.run("")["result"] == (0, 0.0) or _fail())
-    check("MathExpression whitespace expression", lambda: me.run(" \n ")["result"] == (0, 0.0) or _fail())
-    check("MathExpression None expression", lambda: me.run(None)["result"] == (0, 0.0) or _fail())
+    check("MathExpression empty expression -> both outputs blocked, no value shown",
+          lambda: (lambda r: r["ui"]["value"] == [] and all(blocked(x, "Math Expression: the expression is empty.") for x in r["result"]))(me.run(""))
+          or _fail())
+    check("MathExpression whitespace expression -> blocked",
+          lambda: all(blocked(x, "Math Expression") for x in me.run(" \n ")["result"]) or _fail())
+    check("MathExpression None expression -> blocked", lambda: all(blocked(x, "Math Expression") for x in me.run(None)["result"]) or _fail())
     check("MathExpression unconnected input -> ValueError", lambda: _raises(ValueError, lambda: me.run("a + 1")))
 
     pl = m["prompt_list"].PromptList()
@@ -232,8 +251,9 @@ def main():
                                                                          1.0, True)[0], 6)[0])["error"].startswith("ValueError")
           or _fail())
     pfr = m["preflight"].PreFlightReport()
-    check("PreFlightReport empty observations -> UNKNOWN, nothing logged, image passed on",
-          lambda: (lambda r: json.loads(r[0])["unknown"] is True and r[2] == "" and r[3] is None)(pfr.report("", "", False)) or _fail())
+    check("PreFlightReport empty observations -> UNKNOWN, nothing logged, no image: the image output blocked",
+          lambda: (lambda r: json.loads(r[0])["unknown"] is True and r[2] == "" and blocked(r[3], "PreFlight Report: no IMAGE on the image input."))(
+              pfr.report("", "", False)) or _fail())
     check("PreFlightReport image passed on as it is", lambda: (lambda x: pfr.report("", "", False, image=x)[3] is x)(torch.zeros(1, 8, 8, 3)) or _fail())
     check("PreFlightOutcome INPUT_TYPES with no store", lambda: m["preflight"].PreFlightOutcome.INPUT_TYPES()["required"]["record"][0] == ["no records yet"] or _fail())
     check("PreFlightOutcome nothing selected", lambda: "no record selected" in m["preflight"].PreFlightOutcome().log("no records yet", "x", "clean", "")[0] or _fail())

@@ -50,7 +50,7 @@ class ExecutionBlocker:
 @pytest.fixture
 def execution_blocker(monkeypatch):
     """comfy_execution.graph holding the ExecutionBlocker stand-in, in sys.modules for the test (the blocked outputs of
-    Cond Pipe Unpack and Math Expression); returns the stand-in class."""
+    Cond Pipe Unpack, PreFlight Report, Image Scale By Aspect Ratio, Math Expression); returns the stand-in class."""
     import sys
     import types
 

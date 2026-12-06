@@ -379,36 +379,42 @@ async def basic_nodes():
               "gave none): it gives none, and a following Any Switch takes its next input"], f"{printed}")
     # an empty switch feeding a node that needs the value: that node stops with its own message
     server = Server()
-    await run({"1": N("BC_AnySwitch"), "2": N("BC_RepeatMaskBatch", mask=["1", 0], amount=1),
+    await run({"1": N("BC_AnySwitch"), "2": N("BC_MaskGrow", mask=["1", 0], invert_mask=False, grow=1, blur=1),
                "3": N("PreviewAny", source=["2", 0])}, "switch-empty-mask", {"client_id": "test"}, server)
     errors = [(data.get("node_id"), data.get("exception_message", "").strip()) for event, data in server.events
               if event == "execution_error"]
-    check("AnySwitch: an empty switch feeding Repeat Mask Batch: it stops saying its input got no value",
-          errors == [("2", "Repeat Mask Batch: the mask input got no MASK: it is not connected, or the node feeding it "
-                           "gave none.")], f"{errors}")
+    check("AnySwitch: an empty switch feeding Mask Grow: Mask Grow stops saying its input got no value",
+          errors == [("2", "MaskGrow: the mask input got no MASK: it is not connected, or the node feeding it gave "
+                           "none.")], f"{errors}")
 
-    # Optional inputs whose absence is documented keep v2.1.1's behaviour: Mask Fill Holes and MaskGrow with nothing
-    # connected give the blank 64x64 mask; Image Scale By Aspect Ratio with a mask alone gives None on its IMAGE
-    # output, so a following Any Switch takes its next input.
-    server = Server()
-    out, _ = await run({
-        "1": N("BC_MaskFillHoles"),
-        "2": N("BC_MathExpression", expression="a.width * 1000 + a.height", a=["1", 0]),
-        "3": N("BC_MaskGrow", invert_mask=False, grow=1, blur=1),
-        "4": N("BC_MathExpression", expression="a.width * 1000 + a.height", a=["3", 0]),
-        "9": N("SolidMask", value=1.0, width=96, height=48),
-        "5": N("BC_ImageScaleByAspectRatio", mask=["9", 0], aspect_ratio="original", proportional_width=1,
-               proportional_height=1, fit="crop", method="lanczos", round_to_multiple="16", scale_to_side="longest",
-               scale_to_length=64, background_color="#000000"),
-        "6": N("EmptyImage", width=8, height=4, batch_size=1, color=0),
-        "7": N("BC_AnySwitch", any_01=["5", 0], any_02=["6", 0]),
-        "8": N("BC_MathExpression", expression="a.width * 1000 + a.height", a=["7", 0]),
-    }, "optional-absent", {"client_id": "test"}, server)
-    errors = [data.get("exception_message", "") for event, data in server.events if event == "execution_error"]
-    check("MaskFillHoles: nothing wired -> 64x64 blank", out and out["2"]["value"] == [64064], f"{errors}")
-    check("MaskGrow: nothing wired -> 64x64 blank", out and out["4"]["value"] == [64064], f"{errors}")
-    check("ImageScale: a mask alone gives None on IMAGE: the Any Switch after it takes its next input",
-          out and out["8"]["value"] == [8004] and not errors, f"{errors}")
+    # The nodes whose output is used while the input it needs is missing (nothing connected): each stops with an error
+    # naming the input instead of handing the node it feeds None or a made-up value.
+    for key, inputs, message in (
+            ("BC_MaskFillHoles", {}, "Mask Fill Holes: the masks input got no MASK: it is not connected, or the node feeding it gave none."),
+            ("BC_MaskGrow", {"invert_mask": False, "grow": 1, "blur": 1}, "MaskGrow: the mask input got no MASK: it is not connected, or the node feeding it gave none.")):
+        server = Server()
+        await run({"1": N(key, **inputs), "2": N("PreviewAny", source=["1", 0])}, f"missing-{key}", {"client_id": "test"}, server)
+        errors = [(data.get("node_id"), data.get("exception_message", "").strip()) for event, data in server.events
+                  if event == "execution_error"]
+        check(f"{key}: nothing connected, output used: the node stops naming the input", errors == [("1", message)], f"{errors}")
+    # An output that passes on an optional input, or a number from an empty expression, with nothing to give: blocked,
+    # so the node it feeds stops with the message (core's ExecutionBlocker) and an unlinked one does nothing.
+    scale = dict(aspect_ratio="original", proportional_width=1, proportional_height=1, fit="crop", method="lanczos",
+                 round_to_multiple="16", scale_to_side="longest", scale_to_length=64, background_color="#000000")
+    for label, maker, slot, message in (
+            ("ImageScale", N("BC_ImageScaleByAspectRatio", mask=["9", 0], **scale), 0,
+             "Image Scale By Aspect Ratio: no IMAGE on the image input. Connect image, or unlink Image Scale By Aspect "
+             "Ratio's image output."),
+            ("MathExpression", N("BC_MathExpression", expression=" "), 1,
+             "Math Expression: the expression is empty. Write one, or unlink Math Expression's INT and FLOAT outputs.")):
+        server = Server()
+        await run({"9": N("SolidMask", value=1.0, width=96, height=48), "1": maker,
+                   "2": N("BC_MathExpression", expression="1", a=["1", slot]), "3": N("PreviewAny", source=["9", 0])},
+                  f"blocked-{label}", {"client_id": "test"}, server)
+        errors = [(data.get("node_id"), data.get("exception_message", "")) for event, data in server.events
+                  if event == "execution_error"]
+        check(f"{label}: nothing to give on a linked output: the node it feeds stops with the message",
+              errors == [("2", "Execution Blocked: " + message)], f"{errors}")
 
     # Select Switch: canvas-only option slots, a selected name no static list holds, and lazy
     # option inputs: only the selected branch (node 3) runs, node 2 never does.
@@ -450,7 +456,7 @@ async def basic_nodes():
     }, "math")
     check("MathExpression: iif / compare / bool / pow / floor / latent size", out and out["4"]["value"] == [25 + 3 + 128 - 64])
     check("MathExpression: round / sqrt / int / min / abs / pow / ceil", out and out["5"]["value"] == [224 + 1 + 1 + 4 + 8 + 1])
-    check("MathExpression: empty expression is 0", out and out["6"]["value"] == [0])
+    check("MathExpression: empty expression, nothing linked: runs, no value shown", out and out["6"]["value"] == [])
 
     # Prompt List: two list outputs fan out, the third is a single string.
     out, _ = await run({
