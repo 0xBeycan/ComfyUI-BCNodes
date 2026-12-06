@@ -2,16 +2,16 @@
 has the same step, with core's model, model patcher, VAE, area resize and text encoder replaced by stand-ins:
 
   - encode_reference: the original's _fit_encode_image pixels (crop and size of fit, near-matched fit, crop (legacy),
-    odd latent sides, a batch, an alpha channel) handed to the VAE, the encode through process_latent_in, the crop's
-    box; a float16 copy of 8-bit data gives its float32 source's pixels;
+    odd latent sides, a batch, an alpha channel) handed to the VAE, each image on its own (a video VAE reads a batch
+    as one video), the encode through process_latent_in, the crop's box; a float16 copy of 8-bit data gives its
+    float32 source's pixels;
   - Sources: the latents as they are; on the pixel path each image encoded once per latent size, the pre-encoded size
     used without a new encode, a warning once when the run samples another size; their sizes without encoding, the
     encode's;
   - patch: a Krea 2 model only; a reference needed (source_latent, or vae + source_image); every input it would not
     use an error naming it (pixel path half linked, latents beside it, its inputs without it, fit_mode fit on latents,
-    a mask without a boost, the first reference's dials with one reference, a source image holding a batch); the
-    latents through process_latent_in in
-    order (a, b), not native; the pixel path native in fit mode only, encoded at target_latent's size before
+    a mask without a boost, the first reference's dials with one reference); the latents through process_latent_in in
+    order (a, b), not native; a batch of source images one reference latent per image; the pixel path native in fit mode only, encoded at target_latent's size before
     sampling; a clone with one Edit and one Prepare wrapper under its key, on the same settings (a second patch
     replaces the first), the input model unchanged;
   - grounding_image: the original's _prep (area resize of the longer side to grounding_px, RGB; 0 or a smaller image
@@ -103,11 +103,35 @@ def test_the_pixel_path_encodes_the_originals_pixels(pipe, orig, shape, latent_h
     want = orig._fit_encode_image(image, Vae(), *latent_hw, {}, ("a",), mode)
     vae = Vae()
     ref = pipe.encode_reference(image, vae, *latent_hw, mode, lambda t: t * 2.0)
-    assert len(vae.encoded) == 1 and vae.encoded[0].shape == want.shape
-    assert torch.allclose(vae.encoded[0], want, atol=1e-6) and torch.allclose(ref.latent, want * 2.0, atol=1e-6)
+    assert len(vae.encoded) == shape[0] and all(p.shape[0] == 1 for p in vae.encoded)  # each image on its own
+    encoded = torch.cat(vae.encoded)
+    assert encoded.shape == want.shape and torch.allclose(encoded, want, atol=1e-6)
+    assert torch.allclose(ref.latent, want * 2.0, atol=1e-6)
     ie = bcnodes["models.krea2.identity_edit"]
     crop, _ = ie.pixel_plan(shape[1], shape[2], *latent_hw, mode)
     assert ref.box == ie.box_of(crop, shape[1], shape[2])
+
+
+class VideoVae:
+    """A video VAE (Krea 2's, Wan 2.1's) as it reads a batch: one video, the images its frames (1, 3, B, H, W)."""
+
+    def __init__(self):
+        self.batches = []
+
+    def encode(self, pixels):
+        self.batches.append(pixels.shape[0])
+        return pixels.movedim(-1, 0)[None]
+
+
+def test_each_image_of_a_batch_is_its_own_latent(pipe):
+    """A video VAE would read a batch as the frames of one video: each image is encoded on its own, so the reference
+    holds one latent per image, which Edit pairs with the latent of the batch at its index."""
+    image, vae = torch.rand(3, 96, 128, 3, generator=torch.Generator().manual_seed(8)), VideoVae()
+    ref = pipe.encode_reference(image, vae, 12, 16, "fit", lambda t: t * 2.0)
+    assert vae.batches == [1, 1, 1] and ref.latent.shape == (3, 3, 1, 96, 128)
+    for i in range(3):
+        alone = pipe.encode_reference(image[i:i + 1], VideoVae(), 12, 16, "fit", lambda t: t * 2.0)
+        assert torch.equal(ref.latent[i:i + 1], alone.latent)
 
 
 def test_a_half_image_of_8_bit_data_encodes_as_its_float32_source(pipe):
@@ -195,8 +219,6 @@ CROP = dict(source_latent=LATENT, fit_mode="crop (legacy)")
     ({**CROP, "ref_position_a": "beside (right of target)", "ref_boost_a": 0.5},
      "ref_boost_a and ref_position_a are for .* \\(source_latent_b\\), or set ref_boost_a back to 1.0 and "
      "ref_position_a to aligned \\(trained\\)"),
-    ({**PIXEL, "source_image": torch.zeros(2, 32, 32, 3)}, "source_image holds 2 images; a reference takes one image"),
-    ({**PIXEL, "source_image_b": torch.zeros(3, 32, 32, 3)}, "source_image_b holds 3 images; a reference takes one"),
 ])
 def test_an_input_the_patch_would_not_use_is_an_error(pipe, inputs, message):
     with pytest.raises(ValueError, match="Krea 2 Edit Model Patch: " + message):
@@ -232,6 +254,15 @@ def test_the_pixel_path_encodes_before_sampling_with_a_target_latent(pipe, bcnod
     refs = s.sources(12, 16)
     assert s.native is native and len(vae.encoded) == 2 and len(refs) == 2
     assert torch.equal(refs[0].latent, vae.encoded[0] * 2.0)
+
+
+def test_a_batch_of_source_images_is_one_reference_latent_per_image(pipe, bcnodes):
+    vae = Vae()
+    patched = pipe.patch(Patcher(Krea2()), **patch_args(
+        vae=vae, source_image=torch.rand(2, 96, 128, 3), source_image_b=torch.rand(3, 64, 64, 3),
+        target_latent={"samples": torch.zeros(2, 16, 1, 12, 16)}))
+    refs = edit_of(patched, bcnodes).sources(12, 16)
+    assert [r.latent.shape[0] for r in refs] == [2, 3] and [p.shape[0] for p in vae.encoded] == [1] * 5
 
 
 def test_grounding_image_is_the_originals_prep(pipe, orig):

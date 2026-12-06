@@ -76,7 +76,7 @@ def test_text_encode_hands_the_slots_in_order(mod, bcnodes, monkeypatch):
     seen = []
     monkeypatch.setattr(bcnodes["pipelines.krea2_edit"], "encode", lambda *a, **kw: seen.append((a, kw)) or "cond")
     assert mod.TextEncodeKrea2OstrisEdit().encode("clip", "p", image2="b") == ("cond",)
-    names = tuple(f"Text Encode Krea 2 Ostris Edit: image{n}" for n in (1, 2, 3))  # for the error of a batch
+    names = tuple(f"Text Encode Krea 2 Ostris Edit: image{n}" for n in (1, 2, 3))  # for the error of two batch sizes
     assert seen == [(("clip", "p", None, (None, "b", None)), {"names": names})]
 
 

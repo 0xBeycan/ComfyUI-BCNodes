@@ -82,7 +82,8 @@ pipelines/krea2_stages.py     the Krea stage samplers and the resolution selecto
                               x0 from one euler run to 0, stage_x0; the final latent), decoded only when wanted
 pipelines/krea2_edit.py       Text Encode Krea 2 Ostris Edit (derived from ostris/ComfyUI-Krea2-Ostris-Edit, MIT,
                               THIRD_PARTY_NOTICES): the ai-toolkit sizes, the images frame by frame, "Picture N" in Krea
-                              2's template, the reference latents with core's index_timestep_zero method; keep_size, a
+                              2's template, the reference latents with core's index_timestep_zero method; a batch
+                              encoded frame by frame (frame i: image i of every input), joined into a batch; keep_size, a
                               reference latent at its own size (the pose map at the latent's size: Krea 2 Control, Krea
                               2 Sampler)
 pipelines/krea2_identity_edit.py   Krea 2 Edit (derived from lbouaraba/comfyui-krea2edit v2.0.0, Apache-2.0,
@@ -282,8 +283,9 @@ libs/sampling.py              ksampler: one sampler run as core's common_ksample
                               samplers, Krea 2 Sampler); a schedule of the caller's through core's own sigmas argument;
                               disable_noise;
                               decode (core's VAE Decode of a LATENT) and undecoded (the 0-frame IMAGE of a decode not
-                              wanted): Dual Sampler, the Krea stage samplers, Krea 2 Sampler; zero_out (core's
-                              ConditioningZeroOut): the Krea stage samplers, Krea 2 Sampler
+                              wanted): Dual Sampler, the Krea stage samplers, Krea 2 Sampler; encode_each (a batch's VAE
+                              encode image by image, as Krea 2's video VAE needs): both Krea 2 edit encodes; zero_out
+                              (core's ConditioningZeroOut): the Krea stage samplers, Krea 2 Sampler
 libs/step_window.py           a part of one sampler run in its steps, resolved at each model call against the run's own
                               schedule (sample_sigmas; a call belongs to the step whose midpoint-split interval holds its
                               sigma): step_of, Window (on / off, a libs/bypass_lora schedule), call_sigmas, CondSwitch (a

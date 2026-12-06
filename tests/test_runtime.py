@@ -3533,9 +3533,10 @@ async def krea2_identity_edit():
         size; a 5-D latent reference of another size (the crop path, bilinear); two images on the pixel path (a
         stand-in VAE), fit (stride 1 at the centre offset, half a token on one side) scene aligned + person beside, and
         crop (legacy) scene bag of features + person aligned; ref_boost 3 with a mask on the last reference and
-        ref_boost_a 0.5; a batch of two latents with one reference; a 5-D latent; the reference counts (the output
-        without the patch differs); a boost mask that covers no token by more than half is an error (the original's
-        boost with it changes nothing);
+        ref_boost_a 0.5; a batch of two latents with one reference; a batch of two images on the pixel path with two
+        latents (each its own: the original pairs a reference's rows with the call's); a 5-D latent; the reference
+        counts (the output without the patch differs); a boost mask that covers no token by more than half is an error
+        (the original's boost with it changes nothing);
       - a LoRA through core's loader (model only), merged: the original's forward on the merged model; the same model
         partially loaded (every LoRA'd linear cast per call, its LoRA applied per call): the original's forward in
         that state, and the merged result within 1e-3 (core's per-call LoRA sums in another order);
@@ -3633,6 +3634,7 @@ async def krea2_identity_edit():
         return process(orig._fit_encode_image(image, vae, 12, 16, {}, ("k",), mode))
 
     two = dict(vae=vae, source_image=images[0], source_image_b=images[1])
+    batch = torch.cat([images[0], images[0].flip(2)])  # two images in one input, mirrored: the pairing shows
     crop = dict(fit_mode="crop (legacy)")  # the latent path's
     cases = [
         ("one latent reference of the target's size", dict(crop, source_latent={"samples": scene}), (noisy, t, context),
@@ -3652,6 +3654,10 @@ async def krea2_identity_edit():
          dict(ref_boost=3.0, ref_boost_a=0.5, ref_boost_mask=mask, pos_mode="stride1")),
         ("a batch of two latents, one reference", dict(crop, source_latent={"samples": scene}),
          (torch.cat([noisy, -noisy]), t.repeat(2), context.repeat(2, 1, 1)), [process(scene)], dict(pos_mode="stride1")),
+        ("a batch of two images on the pixel path, two latents: latent i with image i",
+         dict(vae=vae, source_image=batch, target_latent={"samples": noisy}),
+         (torch.cat([noisy, -noisy]), t.repeat(2), context.repeat(2, 1, 1)), [pixel(batch, "fit")],
+         dict(ref_native=True, pos_mode="stride1")),
         ("a 5-D latent", dict(crop, source_latent={"samples": scene}), (noisy[:, :, None], t, context), [process(scene)],
          dict(pos_mode="stride1")),
     ]
@@ -4875,6 +4881,51 @@ def detailer_qwen21_patch():
     check("Detailer Qwen-Image 2.1 ControlNet: the model connected keeps its wrapper, its block patches and its patch, which "
           "computed nothing", patched.wrappers[kind][None] == wrappers and dit == held and all(b.control_patch is patch for b in dit.values())
           and all(a is b for a, b in zip((patch.image, patch.inpaint_image, patch.mask), images)) and patch.control is None)
+
+
+def detailer_areas():
+    """The detailer's areas (pipelines/detailer/conditioning.place_areas) through core's own area code: core's
+    Conditioning (Set Area), Conditioning (Set Area Percentage) and Conditioning (Set Area Percentage Video) on a
+    1024 x 768 px image, each resolved and narrowed by core (samplers.resolve_areas_and_cond_masks_multidim,
+    get_area_and_mult) on the whole image's latent (8 px a cell; 5-D for the video node) and, placed, on the 4-D and
+    5-D latents of a 320 x 240 px crop sampled at 1024 x 768 px by a 16x VAE (5 image px a cell): in the crop core
+    samples the image pixels it samples in the whole image, cut to the crop, within half a cell of the crop's latent.
+    Core cannot take a 2-D percentage on a 5-D latent itself (its resolve indexes past the area); placed, it can."""
+    import importlib
+
+    import comfy.samplers
+    import torch
+
+    pkg = NODE_CLASS_MAPPINGS["BC_Detailer"].__module__.rsplit(".", 2)[0]
+    cond = importlib.import_module(f"{pkg}.pipelines.detailer.conditioning")
+    crop = importlib.import_module(f"{pkg}.pipelines.detailer.region").Crop(200, 100, 520, 340, 1024, 768)
+    base = [[torch.zeros(1, 2, 4), {}]]
+    made = {  # each: the image's rows 64-256 / 192-576 px, columns 320-576 / 256-512 px
+        "Conditioning (Set Area)": NODE_CLASS_MAPPINGS["ConditioningSetArea"]().append(base, 256, 192, 320, 64, 1.0)[0],
+        "Conditioning (Set Area Percentage)":
+            NODE_CLASS_MAPPINGS["ConditioningSetAreaPercentage"]().append(base, 0.25, 0.5, 0.25, 0.25, 1.0)[0],
+        "Conditioning (Set Area Percentage Video)":
+            NODE_CLASS_MAPPINGS["ConditioningSetAreaPercentageVideo"]().append(base, 0.25, 0.5, 1.0, 0.25, 0.25, 0.0, 1.0)[0],
+    }
+
+    def window(extra, dims):
+        """(top, bottom, left, right): the cells of a latent of `dims` core samples the entry on."""
+        conds = [dict(extra, model_conds={}, uuid=uuid.uuid4())]
+        comfy.samplers.resolve_areas_and_cond_masks_multidim(conds, dims, "cpu")
+        a = comfy.samplers.get_area_and_mult(conds[0], torch.zeros(1, 4, *dims), torch.tensor([0.5])).area
+        n = len(a) // 2
+        return a[2 * n - 2], a[2 * n - 2] + a[n - 2], a[2 * n - 1], a[2 * n - 1] + a[n - 1]
+
+    for name, conditioning in made.items():
+        whole = [side * 8 for side in window(conditioning[0][1], (1, 96, 128) if "Video" in name else (96, 128))]
+        want = (max(whole[0], crop.y0), min(whole[1], crop.y1), max(whole[2], crop.x0), min(whole[3], crop.x1))
+        for dims in ((48, 64), (1, 48, 64)):
+            (placed,) = cond.place_areas(conditioning, crop, 1024, 768, dims, "positive")
+            cells = window(placed[1], dims)
+            got = (crop.y0 + cells[0] * 5, crop.y0 + cells[1] * 5, crop.x0 + cells[2] * 5, crop.x0 + cells[3] * 5)
+            check(f"Detailer areas: {name} placed on a {len(dims) + 2}-D latent of a crop: core samples the image's area cut to "
+                  "the crop, within half a cell", max(abs(a - b) for a, b in zip(got, want)) <= 2.5
+                  and placed[1]["strength"] == 1.0, f"whole {whole} crop {cells} -> {got} want {want}")
 
 
 def detailer_controlnet_kinds():
@@ -6299,7 +6350,7 @@ async def process_monitor_clear():
 SECTIONS = (basic_nodes, cond_pipe, lora_key_fix, quantized_lora, scheduled_lora, vae_loader, latent_upscale,
             pack_models_managed, kandinsky_imagesr, sage_attention, detail_boost, qwen_image_shift, krea2_stages,
             krea2_edit, krea2_control, krea2_sampler, krea2_projector, krea2_identity_edit, dype_models, detailer_zimage_patch,
-            detailer_qwen_fun_controlnet, detailer_qwen21_patch, detailer_controlnet_kinds,
+            detailer_qwen_fun_controlnet, detailer_qwen21_patch, detailer_controlnet_kinds, detailer_areas,
             detailer_model_patch_kinds, detailer_model_record, lm_core, lm_nodes, claude_nodes, claude_chat_routes,
             preflight_nodes, unused_outputs, process_monitor_hook, process_monitor_clear)
 

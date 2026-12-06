@@ -6,8 +6,10 @@ node_helpers replaced by stand-ins:
   - encode: one "Picture N" placeholder per linked image, numbered in order, before the prompt, Krea 2's template;
     the images at the text encoder's size; with a VAE the reference latents (RGB only) appended to any the
     conditioning has and the reference method index_timestep_zero; without a VAE neither; an image marked in
-    keep_size a reference latent at its own size (sides snapped to 16), the others at 1 megapixel; an input holding a
-    batch of images an error naming its picture, before any encode.
+    keep_size a reference latent at its own size (sides snapped to 16), the others at 1 megapixel; a batch encoded
+    frame by frame (frame i: image i of every batch, one image serving every frame; the text encodes and each image's
+    VAE encode on their own) and joined into a batch; batches of two sizes an error naming the inputs, before any
+    encode.
 """
 
 import sys
@@ -124,16 +126,54 @@ def test_encode_without_vae_or_images(pipe):
     assert clip.tokenized[1] == ("a cat", [], TEMPLATE) and cond[1] == {"reference_latents": ["earlier"]}
 
 
-def test_a_batch_in_one_input_is_an_error(pipe):
-    """Krea 2's VAE reads a batch as the frames of one video and core's text encoder takes a batch's first image: a
-    reference takes one image, and a batch stops the encode before anything is encoded."""
+class FrameClip(Clip):
+    """Each encode its own cond, pooled output and mask, filled with its call number (1, 2, ...)."""
+
+    def tokenize(self, text, images=None, llama_template=None):
+        self.tokenized.append((text, images, llama_template))
+        return len(self.tokenized)
+
+    def encode_from_tokens_scheduled(self, tokens):
+        n = float(tokens)
+        return [[torch.full((1, 4, 8), n), {"pooled_output": torch.full((1, 8), n), "attention_mask": torch.ones(1, 4),
+                                            "reference_latents": ["earlier"]}]]
+
+
+def test_a_batch_is_encoded_frame_by_frame(pipe):
+    """A batch is one conditioning per frame, joined into a batch: frame i is the prompt with image i of every batch
+    (an input with one image in every frame), text-encoded on its own, and image i's reference latents, each image
+    VAE-encoded on its own (Krea 2's VAE would read a batch as the frames of one video); sampled latent i takes
+    frame i."""
+    clip, vae = FrameClip(), VAE()
+    a, b = torch.rand(3, 64, 64, 3), torch.rand(1, 32, 32, 3)
+    (cond,) = pipe.encode(clip, "x", vae, (a, None, b))
+    assert [text for text, _, _ in clip.tokenized] == [f"Picture 1: {PLACEHOLDER}Picture 2: {PLACEHOLDER}x"] * 3
+    for f, (_, images, _) in enumerate(clip.tokenized):
+        assert torch.equal(images[0], a[f:f + 1]) and torch.equal(images[1], b)
+    assert torch.equal(cond[0], torch.arange(1.0, 4.0).view(3, 1, 1).expand(3, 4, 8))
+    assert torch.equal(cond[1]["pooled_output"], torch.arange(1.0, 4.0).view(3, 1).expand(3, 8))
+    assert cond[1]["attention_mask"].shape == (3, 4)
+    assert [tuple(p.shape) for p in vae.encoded] == [(1, 64, 64, 3)] * 3 + [(1, 32, 32, 3)]
+    assert all(torch.equal(vae.encoded[f], a[f:f + 1]) for f in range(3))
+    refs = cond[1]["reference_latents"]
+    assert refs[0] == "earlier" and refs[1].shape == (3, 16, 1, 8, 8) and refs[2].shape == (1, 16, 1, 4, 4)
+    assert [float(r) for r in refs[1][:, 0, 0, 0, 0]] == [1.0, 2.0, 3.0] and float(refs[2].max()) == 4.0
+    assert cond[1]["reference_latents_method"] == "index_timestep_zero"
+    # without a VAE: the text encodes only
+    clip = FrameClip()
+    (cond,) = pipe.encode(clip, "x", None, (torch.rand(2, 64, 64, 3),))
+    assert len(clip.tokenized) == 2 and cond[0].shape == (2, 4, 8) and cond[1]["reference_latents"] == ["earlier"]
+
+
+def test_batches_of_two_sizes_are_an_error(pipe):
+    """Frame i takes image i of every batch: batches of two sizes stop the encode before anything is encoded, naming
+    the inputs (the caller's names, else the Picture number, which counts the linked slots only)."""
     clip, vae = Clip(), VAE()
-    with pytest.raises(ValueError, match=r"^Krea 2 edit encode: Picture 2 holds 2 images; a reference takes one image"):
-        pipe.encode(clip, "x", vae, (torch.rand(1, 64, 64, 3), None, torch.rand(2, 64, 64, 3)))
+    with pytest.raises(ValueError, match=r"^Krea 2 edit encode: Picture 1 holds 3 images and Krea 2 edit encode: "
+                                         r"Picture 2 holds 2: frame i takes image i of every batch, so link batches of "
+                                         r"one size \(an input with one image serves every frame\)\.$"):
+        pipe.encode(clip, "x", vae, (torch.rand(3, 64, 64, 3), None, torch.rand(2, 64, 64, 3)))
     assert vae.encoded == [] and clip.tokenized == []
-    with pytest.raises(ValueError, match=r"^Krea 2 edit encode: Picture 1 holds 3 images"):
-        pipe.encode(clip, "x", None, (torch.rand(3, 64, 64, 3),))
-    # the caller's names: its node and input, not the Picture number (which counts the linked slots only)
-    with pytest.raises(ValueError, match=r"^Node X: image3 holds 2 images; a reference takes one image"):
-        pipe.encode(clip, "x", vae, (torch.rand(1, 64, 64, 3), None, torch.rand(2, 64, 64, 3)),
+    with pytest.raises(ValueError, match=r"^Node X: image1 holds 3 images and Node X: image3 holds 2: frame i"):
+        pipe.encode(clip, "x", vae, (torch.rand(3, 64, 64, 3), torch.rand(1, 64, 64, 3), torch.rand(2, 64, 64, 3)),
                     names=("Node X: image1", "Node X: image2", "Node X: image3"))

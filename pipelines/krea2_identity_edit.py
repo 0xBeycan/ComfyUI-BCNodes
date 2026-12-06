@@ -6,15 +6,17 @@ Apache License, Version 2.0 (the license text is in THIRD_PARTY_NOTICES). Change
 optional (no reference at all is an error); an input the node would not use is an error that says what to link (the
 original ignored it: source_latent / source_latent_b beside the pixel path, a pixel path missing vae or source_image,
 source_image_b without it, target_latent without it, fit_mode fit on latents, ref_boost_mask with ref_boost 1, the
-first reference's dials with one reference; image_b without image, system_prompt or grounding_px without an image); an
-image input holding a batch is an error (the original encoded a source batch as one video with Krea 2's VAE, and core's
-text encoder takes a batch's first image only); an
-image is read frame by frame (a half frame through libs/image's float_frame); a custom system prompt goes through core's
+first reference's dials with one reference; image_b without image, system_prompt or grounding_px without an image); each
+image of a source batch is encoded on its own, a reference latent per image that pairs with the latent of the batch at
+its index as source latents do (the original encoded a source batch as one video with Krea 2's VAE); an image input of
+the grounded encode holding a batch is an error (core's text encoder takes a batch's first image only); an image is read
+frame by frame (a half frame through libs/image's float_frame); a custom system prompt goes through core's
 system_prompt argument, so braces in it are text (the original's template formatting failed on them).
 
   - patch: a clone of the model with models/krea2/identity_edit's Edit and Prepare wrappers. The references: the latents
     (process_latent_in) as they are, or on the pixel path (vae + source_image) each image fitted to the call's latent
-    size in pixels (models/krea2/identity_edit.pixel_plan, bicubic with antialias) and VAE-encoded once per size;
+    size in pixels (models/krea2/identity_edit.pixel_plan, bicubic with antialias) and VAE-encoded on its own, once
+    per size;
     with target_latent the encode runs here, before sampling, so the VAE is not loaded inside the sampler run.
   - grounded_encode: the prompt with the images in Qwen3-VL's user turn (Krea 2's template, one vision block per
     image), each image's longer side at most grounding_px (core's area resize).
@@ -31,10 +33,13 @@ GROUNDING_PX = 768  # Krea 2 Edit Grounded Encode's default: the longest side gi
 
 def encode_reference(image, vae, latent_h, latent_w, fit_mode, process_latent_in):
     """An IMAGE (B, H, W, C) as a reference for a target latent of latent_h x latent_w: cropped and resized by
-    pixel_plan (float32, RGB, clamped to [0, 1]), VAE-encoded, process_latent_in. -> Reference with the crop's box."""
+    pixel_plan (float32, RGB, clamped to [0, 1]), each image VAE-encoded on its own (libs/sampling.encode_each: a
+    video VAE such as Krea 2's reads a batch as the frames of one video), process_latent_in. -> Reference with one
+    latent per image and the crop's box."""
     import torch.nn.functional as F
 
     from ..libs.image import float_frame
+    from ..libs.sampling import encode_each
     from ..models.krea2.identity_edit import Reference, box_of, pixel_plan
 
     b, height, width = image.shape[:3]
@@ -44,7 +49,8 @@ def encode_reference(image, vae, latent_h, latent_w, fit_mode, process_latent_in
     for i in range(b):
         frame = float_frame(image[i, y0:y0 + ch, x0:x0 + cw, :3]).float().movedim(-1, 0)[None]
         pixels[i] = F.interpolate(frame, size=(nh, nw), mode="bicubic", antialias=True)[0].movedim(0, -1)
-    return Reference(process_latent_in(vae.encode(pixels.clamp_(0.0, 1.0))), box_of(crop, height, width))
+    pixels.clamp_(0.0, 1.0)
+    return Reference(process_latent_in(encode_each(vae, pixels)), box_of(crop, height, width))
 
 
 class Sources:
@@ -106,12 +112,6 @@ def patch(model, source_latent, source_latent_b, ref_boost, ref_boost_a, ref_boo
              "or unlink vae.")
     pixel = vae is not None
     if pixel:
-        batches = [f"{name} holds {image.shape[0]} images" for name, image in (("source_image", source_image),
-                                                                              ("source_image_b", source_image_b))
-                   if image is not None and image.shape[0] > 1]
-        if batches:
-            fail(f"{' and '.join(batches)}; a reference takes one image (Krea 2's VAE would read the batch as the frames "
-                 "of one video). Link one image per input.")
         unused = [name for name, value in (("source_latent", source_latent), ("source_latent_b", source_latent_b))
                   if value is not None]
         if unused:

@@ -3,7 +3,8 @@ downscale ratios, the noise its seed and batch_index, the sampler the latent's n
 the preview callback and the progress-bar flag, and a schedule of the caller's (none by default); disable_noise gives
 core's all-zero CPU noise in the latent's dtype and asks no seeded noise; the returned LATENT
 keeps the input's other fields, drops the downscale ratios and holds the samples. zero_out is core's
-ConditioningZeroOut. comfy.sample and latent_preview are stand-ins recording their calls."""
+ConditioningZeroOut. encode_each: each image VAE-encoded on its own, the latents joined in order. comfy.sample and
+latent_preview are stand-ins recording their calls."""
 
 import sys
 import types
@@ -96,3 +97,19 @@ def test_zero_out_zeroes_cores_four_keys(bcnodes):
     assert not out["direct_context"].any() and not out["conditioning_scale"].any()
     assert out["reference_latents"] is reference and out["attention_mask"].all()  # core leaves the rest
 
+
+
+def test_encode_each_encodes_each_image_on_its_own(bcnodes):
+    """A video VAE (Krea 2's) reads a batch as the frames of one video: each image goes to the VAE alone, and the
+    latents are joined in the batch's order."""
+    seen = []
+
+    class VAE:
+        def encode(self, pixels):
+            seen.append(pixels)
+            return torch.full((1, 16, 1, 2, 2), float(len(seen)))
+
+    pixels = torch.rand(3, 16, 16, 3)
+    out = bcnodes["libs.sampling"].encode_each(VAE(), pixels)
+    assert len(seen) == 3 and all(torch.equal(seen[i], pixels[i:i + 1]) for i in range(3))
+    assert out.shape == (3, 16, 1, 2, 2) and out[:, 0, 0, 0, 0].tolist() == [1.0, 2.0, 3.0]

@@ -11,7 +11,11 @@ VAE, Differential Diffusion and node_helpers:
     negative, a 1x1 extra concat kept, the input conditioning untouched; a link that is no ControlBase an
     error, before any encode;
   - a conditioning mask (Conditioning (Set Mask)) cut to the crop, scaled as core lays it (no centre cut), its
-    batch kept; an area (Conditioning (Set Area) and its kin) an error naming it;
+    batch kept;
+  - areas laid onto the crop's latent: Conditioning (Set Area) (8 px a cell), Set Area Percentage and its video kin,
+    on 4-D and 5-D latents (time resolved as core does, added or dropped), cut to the crop, at least one cell inside
+    the latent; an entry whose area misses the crop left out, a conditioning with none left an error; GLIGEN's boxes
+    from the image's corner or the entry's area, one outside left out; through the run, on the encoded latent;
   - core's model-patch ControlNets, one stand-in per kind (each with the fields core's class sets): Z-Image's
     Fun ControlNet (hint, inpaint image and mask cut with the centre cut, no encoded hint kept, one copy per
     region on a Differential Diffusion clone of the model connected, never a clone of the run's Differential
@@ -531,11 +535,79 @@ def test_conditioning_mask_cut_to_the_crop(det):
     assert out[1]["mask"].shape == (1, 20, 20) and not bool(out[1]["mask"].any())
 
 
-@pytest.mark.parametrize("area", [(8, 8, 0, 0), ("percentage", 0.5, 0.5, 0.0, 0.0)])
-def test_an_area_conditioning_is_an_error(det, area):
-    crop = det.region.Crop(10, 20, 30, 40, 128, 128)
-    with pytest.raises(ValueError, match=r"^Detailer: the conditioning holds an area"):
-        det.cond.crop_conditioning([[torch.zeros(1), {"area": area, "strength": 1.0}]], crop, 100, 100, {})
+def test_crop_conditioning_leaves_an_area_to_place_areas(det):
+    """An area is laid onto the crop once the crop's latent is encoded (place_areas): the cut keeps it as it is."""
+    meta = {"area": (8, 8, 0, 0), "strength": 1.0}
+    (out,) = det.cond.crop_conditioning([[torch.zeros(1), meta]], det.region.Crop(10, 20, 30, 40, 128, 128), 100, 100, {})
+    assert out[1] is meta
+
+
+# A 128 x 128 image; the crop its middle 64 x 64 px, sampled at 128 x 128 px as a 16 x 16 latent: 4 image px a cell.
+AREA_CROP = (32, 32, 96, 96, 128, 128)
+
+
+def place(det, extras, dims=(16, 16), name="positive"):
+    """place_areas of a conditioning of one entry per dict of `extras` on AREA_CROP of a 128 x 128 image."""
+    return det.cond.place_areas([[torch.zeros(1), e] for e in extras], det.region.Crop(*AREA_CROP), 128, 128, dims, name)
+
+
+@pytest.mark.parametrize("area, dims, placed", [
+    # Conditioning (Set Area): latent cells of 8 px (rows 48-80, columns 16-80 px), cut to the crop
+    ((4, 8, 6, 2), (16, 16), (8, 12, 4, 0)),
+    # Conditioning (Set Area Percentage): fractions of the image's sides (rows 32-96, columns 64-96 px)
+    (("percentage", 0.5, 0.25, 0.25, 0.5), (16, 16), (16, 8, 0, 8)),
+    # Conditioning (Set Area Percentage Video) on a 5-D latent: its time resolved as core does, the rest the same
+    (("percentage", 0.5, 0.5, 0.25, 0.5, 0.25, 0.5), (4, 16, 16), (2, 16, 8, 2, 0, 8)),
+    # a 2-D area on a 5-D latent: every frame (core's add_area_dims); a 3-D area on a 4-D latent: its time dropped
+    ((4, 8, 6, 2), (1, 16, 16), (1, 8, 12, 0, 4, 0)),
+    ((2, 4, 8, 1, 6, 2), (16, 16), (8, 12, 4, 0)),
+    # past the crop on every side: the whole crop; a sliver of a column (95-96 px): one cell, inside the latent
+    ((64, 64, 0, 0), (16, 16), (16, 16, 0, 0)),
+    (("percentage", 0.5, 0.25, 0.25, 95 / 128), (16, 16), (16, 1, 0, 15)),
+])
+def test_an_area_is_laid_onto_the_crop(det, area, dims, placed):
+    meta = {"area": area, "strength": 0.7, "set_area_to_bounds": False}
+    (out,) = place(det, [meta], dims)
+    assert out[1] == {"area": placed, "strength": 0.7, "set_area_to_bounds": False}
+    assert meta["area"] == area  # the input is untouched
+
+
+def test_an_entry_whose_area_misses_the_crop_is_left_out(det):
+    """It conditions nothing there, as core's area conditions nothing outside it; an area ending on the crop's edge
+    misses it."""
+    inside, outside, edge, plain = {"area": (4, 8, 6, 2)}, {"area": (2, 2, 0, 0)}, {"area": (4, 4, 0, 0)}, {"other": 1}
+    out = place(det, [inside, outside, edge, plain])
+    assert [e[1] for e in out] == [{"area": (8, 12, 4, 0)}, plain] and out[1][1] is plain
+
+
+@pytest.mark.parametrize("name", ["positive", "negative"])
+def test_a_conditioning_whose_every_area_misses_the_crop_is_an_error(det, name):
+    with pytest.raises(ValueError, match=rf"^Detailer: every entry of the {name} conditioning has an area outside the crop "
+                                         r"\(32, 32\) to \(96, 96\) px of a region"):
+        place(det, [{"area": (2, 2, 0, 0)}, {"area": ("percentage", 0.1, 0.1, 0.9, 0.9)}], name=name)
+
+
+def test_an_empty_conditioning_is_passed_on(det):
+    """No entry to start with is no entry of an area: the empty list goes on to the sampler as it came."""
+    assert place(det, []) == []
+
+
+def test_gligen_boxes_are_laid_onto_the_crop(det):
+    """GLIGEN Textbox Apply's boxes (pooled, h, w, y, x): latent cells of 8 px from the image's corner, or from the
+    entry's area, which core narrows the latent to before it reads them; a box outside the crop is left out."""
+    pooled, model = torch.zeros(1, 4), object()
+    # rows and columns 48-80 px: cells 4-12 of the crop; 0-16 px: outside
+    (out,) = place(det, [{"gligen": ("position", model, [(pooled, 4, 4, 6, 6), (pooled, 2, 2, 0, 0)])}])
+    assert out[1]["gligen"][:2] == ("position", model) and out[1]["gligen"][2] == [(pooled, 8, 8, 4, 4)]
+    # the area at rows and columns 48-80 px (cells 4-12); the box 56-72 px (cells 6-10): 2 cells from the area's corner
+    (out,) = place(det, [{"area": (4, 4, 6, 6), "gligen": ("position", model, [(pooled, 2, 2, 1, 1)])}])
+    assert out[1]["area"] == (8, 8, 4, 4) and out[1]["gligen"][2] == [(pooled, 4, 4, 2, 2)]
+    # every box outside: GLIGEN with no object; another kind of GLIGEN entry as it is
+    (out,) = place(det, [{"gligen": ("position", model, [(pooled, 2, 2, 0, 0)])}])
+    assert out[1]["gligen"][2] == []
+    empty = ("empty", model, [])
+    (out,) = place(det, [{"gligen": empty}])
+    assert out[1]["gligen"] is empty
 
 
 class OtherControl:
@@ -643,6 +715,25 @@ def test_controlnet_hint_reaches_the_sampler_cut(det, sampled):
     cut = sampled[0]["positive"][0][1]["control"]
     assert torch.equal(cut.cond_hint_original, hint(64, 64)[..., 15:35, 19:39])
     assert control.cond_hint_original.shape[-2:] == (64, 64)
+
+
+def test_areas_reach_the_sampler_laid_onto_the_crop(det, sampled):
+    """Placed on the latent the crop is encoded to (FakeVAE: a cell a sampling px): Crop(19, 15, 39, 35) of the 64 x 64
+    image, sampled at 128 x 128."""
+    left = {"area": ("percentage", 1.0, 0.5, 0.0, 0.0)}  # columns 0-32 px: 19-32 of the crop's 19-39, cells 0-83
+    right = {"area": (8, 2, 0, 6)}                        # columns 48-64 px: outside the crop
+    positive = [[torch.zeros(1), left], [torch.zeros(1), right], [torch.zeros(1), {}]]
+    det.core.run(picture(2), square(), FakeModel(), settings(det, positive=positive), 64)
+    entries = [e[1] for e in sampled[0]["positive"]]
+    assert len(entries) == 2 and entries[0]["area"] == (128, 83, 0, 0) and "area" not in entries[1]
+    assert all(e["concat_mask"] is sampled[0]["noise_mask"] for e in entries)
+
+
+def test_a_crop_outside_every_area_stops_the_run_before_sampling(det, sampled):
+    positive = [[torch.zeros(1), {"area": (8, 2, 0, 6)}]]
+    with pytest.raises(ValueError, match="every entry of the positive conditioning has an area outside the crop"):
+        det.core.run(picture(2), square(), FakeModel(), settings(det, positive=positive), 64)
+    assert sampled == []
 
 
 def zimage_model(patch, other=None):

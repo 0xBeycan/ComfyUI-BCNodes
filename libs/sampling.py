@@ -1,6 +1,7 @@
 """One sampler run as core's KSampler node makes it: common_ksampler (ComfyUI's nodes.py, which this pack may not
-import), restated; core's VAE Decode of a sampler's LATENT, and the 0-frame IMAGE of a decode not wanted; core's
-ConditioningZeroOut. comfy.sample, comfy.utils and latent_preview are imported on first use."""
+import), restated; core's VAE Decode of a sampler's LATENT, and the 0-frame IMAGE of a decode not wanted; a batch's
+VAE encode image by image (encode_each); core's ConditioningZeroOut. comfy.sample, comfy.utils and latent_preview are
+imported on first use."""
 
 
 def ksampler(model, seed, steps, cfg, sampler_name, scheduler, positive, negative, latent, denoise=1.0, sigmas=None,
@@ -43,6 +44,14 @@ def decode(vae, latent):
     if len(images.shape) == 5:
         images = images.reshape(-1, images.shape[-3], images.shape[-2], images.shape[-1])
     return images
+
+
+def encode_each(vae, pixels):
+    """Each image of `pixels` (B, H, W, C) VAE-encoded on its own, the latents joined in the batch's order: a video VAE
+    such as Krea 2's reads a batch as the frames of one video."""
+    import torch
+
+    return torch.cat([vae.encode(pixels[i:i + 1]) for i in range(pixels.shape[0])])
 
 
 def zero_out(conditioning):

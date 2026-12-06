@@ -7,7 +7,8 @@ longer side is `size` px, sampled, shrunk back and pasted through the region's o
 - Sampling: the model with core's Differential Diffusion (a clone), core's inpaint conditioning of the
   crop with the region's mask, softened at its edge, as the noise mask, every ControlNet's hint cut to the
   crop (conditioning.py: those in the conditioning, and core's model-patch ControlNets on a Differential
-  Diffusion clone of the model per region; a ControlNet it cannot cut is an error). One sampling at `denoise`;
+  Diffusion clone of the model per region; a ControlNet it cannot cut is an error), every area and GLIGEN box laid
+  onto the crop's latent once it is encoded (conditioning.place_areas). One sampling at `denoise`;
   at 0 no region is detailed (run): nothing is encoded, sampled, decoded or pasted, and no region is marked.
 - Every model sampled is one clone below the model connected, which ComfyUI keeps alive: ComfyUI's record of
   a loaded model (model_management.LoadedModel) follows a freed clone to its parent only while that parent
@@ -36,7 +37,7 @@ from ...libs.filters import gauss_reflect
 from ...libs.image import float_frame, output_dtype
 from ...libs.mask import fit_mask_frame
 from ...libs.sampling import ksampler
-from .conditioning import crop_conditioning, crop_model, inpaint
+from .conditioning import crop_conditioning, crop_model, inpaint, place_areas
 from .region import bounds, plan
 
 FEATHER = 0.02    # sigma of the mask's soft edge, a fraction of the crop's shorter side (~20 px at 1024)
@@ -107,6 +108,9 @@ def _sample(base, region, crop, model, sampler, s, image_width, image_height):
     # before the encode: a ControlNet it cannot cut raises
     cut = crop_model(model, crop, image_width, image_height, differential)
     positive, negative, latent = inpaint(positive, negative, s.vae, pixels, noise_mask)
+    # in cells of the latent the crop is encoded to
+    positive = place_areas(positive, crop, image_width, image_height, latent.shape[2:], "positive")
+    negative = place_areas(negative, crop, image_width, image_height, latent.shape[2:], "negative")
     latent = ksampler(sampler if cut is model else cut, s.seed, s.steps, s.cfg, s.sampler_name, s.scheduler, positive,
                       negative, {"samples": latent, "noise_mask": noise_mask}, s.denoise)["samples"]
     images = s.vae.decode(latent)
