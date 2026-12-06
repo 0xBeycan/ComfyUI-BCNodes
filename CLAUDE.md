@@ -629,7 +629,8 @@ idempotent; the next node call loads the model again. This pack registers `relea
 ## Closed decisions
 
 The owner's project memory for this pack (the "ComfyUI-BCNodes pack" entry) holds them; do not
-reopen them:
+reopen them. A decision fixes what a node does, not the code that does it: that code is fixed or
+rebuilt freely as long as the node does the same job.
 - `BC_` keys; Logic Boolean takes a FLOAT; mask nodes return zeros on empty input.
 - BiRefNet: vendored architecture; the authors' weights under `models/background_removal/`; an
   unknown name evicts the cached model before the `KeyError`.
