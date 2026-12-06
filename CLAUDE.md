@@ -626,11 +626,12 @@ None). Each entry is a zero-argument callable that drops that pack's cached mode
 idempotent; the next node call loads the model again. This pack registers `release_pack_models`
 (`nodes/process_monitor.py`); the full clear's `pack_models` step calls every entry.
 
-## Closed decisions
+## Decisions
 
-The owner's project memory for this pack (the "ComfyUI-BCNodes pack" entry) holds them; do not
-reopen them. A decision fixes what a node does, not the code that does it: that code is fixed or
-rebuilt freely as long as the node does the same job.
+The owner's decisions for this pack as they stand. No node and no decision is untouchable: any of
+them is revisited when there is a reason, and a change to what a node does is the owner's call. A
+decision fixes what a node does, not the code that does it: that code is fixed or rebuilt freely as
+long as the node does the same job.
 - `BC_` keys; Logic Boolean takes a FLOAT; mask nodes return zeros on empty input.
 - BiRefNet: vendored architecture; the authors' weights under `models/background_removal/`; an
   unknown name evicts the cached model before the `KeyError`.
@@ -638,8 +639,7 @@ rebuilt freely as long as the node does the same job.
   redirect to another host; a stored token is sent over https only; host restriction;
   final-path confinement.
 - Image Quality Gate clips to [0, 1] before the uint8 cast. No SeedVR2 registry.
-- The lazy-import rule, Fast Groups Bypasser behaviour, comparer UX, MathExpression
-  `IS_CHANGED` and ShowText serialisation; the SeedVR2 5090 retest is parked.
+- The SeedVR2 5090 retest is parked.
 
 ## Git
 
