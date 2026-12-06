@@ -4,6 +4,56 @@ A ComfyUI custom-node pack (`BC_*` utility nodes plus a `web/js` frontend). The 
 each node does are in `docs/`, one page per menu category, each node under a heading with its key;
 `README.md` links every page.
 
+## Pack rules
+
+The rules this pack shares with ComfyUI-BCVideoNodes.
+
+- The job stays, the inside is free: the same inputs (the interface, saved workflows) give the
+  same result, and a simpler, faster, less bug-prone design that does the same job rebuilds the
+  code. No node and no decision is untouchable; one is revisited when there is a reason, and
+  changing what a node does is the maintainer's call.
+- A bug: find its root cause and every place it shows before the first fix. Before behaviour
+  users rely on changes, a table of every input shape against the released version's result
+  (`git show vX.Y.Z:<file>`) becomes tests, and all of it is fixed in one pass. A fix that brings a
+  new finding means the design is the cause: stop patching, rebuild it. What a released version
+  does is said only after reading its code.
+- Nothing silent: no silent fallback, skipped input or file, precision drop or swallowed error.
+  A node whose output is used and that lacks an input its job needs stops with an error naming
+  that input; an input whose absence is part of the node's job (switch slots, inputs that grow as
+  they are linked, documented optional inputs) stays optional and keeps its documented behaviour.
+  Errors say what to do.
+- ComfyUI's own way first: a linked widget's value is found by following the link, as ComfyUI
+  resolves it; a batch whose every frame needs its own result goes through ComfyUI's list
+  mechanism (`OUTPUT_IS_LIST`); a node writes only into ComfyUI's output folder; a node's widgets
+  work together (sizes, rounding, divisibility).
+- A question these rules answer is not asked: it is fixed. Only product decisions and spending
+  go to the maintainer, few, each with a recommendation.
+- A new node or a change to a node's interface starts on its topic page: its section (what it
+  does, inputs, widgets, defaults, outputs) is written first, the maintainer approves it, then the
+  tests, then the code.
+- Frontend: only the public API of the targeted ComfyUI's frontend version. Every extension works
+  in both renderers (classic canvas and Vue nodes). Accepted when a headless probe with
+  `alwaysRepeatWarnings`, running from the document's opening to its end, shows no warning or
+  error from the pack's frames.
+- An optimization may change the output; the measure is the accepted previous output (the
+  maintainer looks, measurements compare), and the new output does not drift from it.
+  Bit-identical where the change allows it. A departure from the original behaviour is a widget
+  setting, never hidden. Mathematical errors are fixed everywhere, copied code included; working
+  code is not touched just to touch it.
+- Python: development on 3.14; `requires-python` stays at ComfyUI's floor (>=3.10) and ty checks
+  3.10 and 3.14. Other versions: a contribution that adds support for them within these rules is
+  accepted.
+- A bug found in ComfyUI or its frontend is fixed in the pack first, then sent upstream as a pull
+  request from a fork; none is opened when one for the same bug is already open. Comfy-Org's CI
+  (`check-ai-co-authors.yml`) rejects a pull request whose commits carry an AI co-author trailer.
+- Each pack works alone. Installed together, this pack and ComfyUI-BCVideoNodes share
+  `bc_full_clear_hooks` (the full clear calls every pack's model release) and the link stamp
+  (`bc_link_stamp`, `stamps_last`); both packs document them, and a change here that touches
+  either names, in its report to the maintainer, the change ComfyUI-BCVideoNodes needs.
+- The docs are one source for users and agents (the node pages). The contributor rules are
+  public; the maintainer's environment (containers, directories, pods) and real data never enter
+  the repository.
+
 ## Architecture
 
 Four layers, one-way dependencies:
@@ -518,7 +568,7 @@ where it is.
   the operation, not only the name). If it exists, call it. If the same code would end up in
   two places, move it into one function and call that from both. Never write a second copy.
 - Small functions with one job; explicit data contracts (a dataclass inside, a TypedDict for a
-  dict that goes over the wire or into tests); errors that say what to do; no silent defaults.
+  dict that goes over the wire or into tests).
 - A new function exists only when identical code already lives in 2+ places (reduce it to one)
   or future nodes of this pack are likely (~70-80%) to reuse it. Otherwise the code stays inline.
   SeedVR2-only code stays in the SeedVR2 packages.
@@ -532,8 +582,6 @@ where it is.
 ## Optimization principles
 
 - Speed and RAM are equal priorities. No RAM saving that makes generation slower.
-- Bit-exact output is not required, but the output never drifts from the origin. A departure
-  from the origin is a widget setting, never hidden behaviour.
 - A port of a third-party node does the same job in our style: preallocated outputs, no
   list -> stack/cat, no clones of read-only inputs, no leaks. Read the original first and never
   reproduce its bugs. Take the logic only: no import of, dependency on or reference to the
@@ -646,10 +694,7 @@ idempotent; the next node call loads the model again. This pack registers `relea
 
 ## Decisions
 
-The owner's decisions for this pack as they stand. No node and no decision is untouchable: any of
-them is revisited when there is a reason, and a change to what a node does is the owner's call. A
-decision fixes what a node does, not the code that does it: that code is fixed or rebuilt freely as
-long as the node does the same job.
+The owner's decisions for this pack as they stand.
 - `BC_` keys; Logic Boolean takes a FLOAT; mask nodes return zeros on empty input.
 - BiRefNet: vendored architecture; the authors' weights under `models/background_removal/`; an
   unknown name evicts the cached model before the `KeyError`.
@@ -661,12 +706,8 @@ long as the node does the same job.
 
 ## Git
 
-The owner's global `CLAUDE.md` (user-level Claude Code instructions) governs git: work and commit
-on the checked-out branch, no new branches or worktrees unless the owner asks, push only when the
-owner says so.
-
-Work happens on `alpha`. `main` takes `alpha` only through a pull request, only when the owner says
-so, and only once the PR's `Tests` check has passed. A release is cut from `main`.
+Pull requests go to `alpha`; `main` takes `alpha` once its `Tests` check has passed. A release is
+cut from `main`.
 
 `.github/workflows/tests.yml` runs the full gate on each pull request to `main` and on demand: ruff,
 ty at Python 3.10 and 3.14, the whole pytest suite (a skipped test is red there), test_nodes, every
