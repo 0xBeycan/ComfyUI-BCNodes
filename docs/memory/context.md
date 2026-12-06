@@ -10,8 +10,9 @@
   - The contracts shared with ComfyUI-BCVideoNodes (`AGENTS.md` §3, The node surface).
 - **Open questions:**
   - ComfyUI-Manager shows the pack as "Conflicting", and the registry has its versions Flagged
-    with no reason given (2.0.0, which had no `install.py`, too). Asked in the re-review ping on
-    Comfy-Org/ComfyUI-Manager#3277, with whether `install.py` is acceptable (roadmap, Phase 1).
+    with no reason given (2.0.0, which had no `install.py`, too). To be asked, with whether
+    `install.py` is acceptable, in the re-review ping on Comfy-Org/ComfyUI-Manager#3277 after the
+    release (roadmap, Phase 1).
   - Assumed, to revisit: GitHub's private vulnerability reporting, which `SECURITY.md` names, is
     turned on for the repository.
 - **Hint for the next agent:** the pack used to keep everything in one long `CLAUDE.md`. Every

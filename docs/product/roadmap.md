@@ -21,13 +21,15 @@ Legend: `[ ]` todo · `[~]` in progress · `[x]` done
       asked of ComfyUI-Manager's maintainer in the re-review ping on Comfy-Org/ComfyUI-Manager#3277.
       `install.py` stays: ComfyUI-Manager runs it at install time, it installs one sha256-checked
       SageAttention wheel that matches the environment, with `--no-deps`, and never fails the install.
-- [ ] The re-review ping on #3277, once ComfyUI-BCVideoNodes' fix for the review's third item is
-      pushed (the first two, Save Image's and Save Image With Caption's paths, are fixed here).
 - [ ] The release from `main`, its notes covering what changes for users: the plain
       LoRA loaders' and Krea 2's merges with the #17690 fix, `.diff_m` keys reported, not applied
       ([ADR-0001](../architecture/adr/0001-no-non-leaf-lora-patch.md)), Patch Sage Attention's
       `triton_cache` in `TRITON_CACHE_DIR` when it is set, `requires-comfyui >=0.47.0`, a DoRA file
       an error in bypass mode.
+- [ ] The re-review ping on #3277, once this release and ComfyUI-BCVideoNodes' are out:
+      ComfyUI-Manager installs each repo's `main`, so the fixes have to be there. The first two
+      items, Save Image's and Save Image With Caption's paths, are fixed here; the third ships in
+      ComfyUI-BCVideoNodes' release.
 
 ## Phase 2 — Features
 
