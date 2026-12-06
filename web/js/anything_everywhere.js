@@ -35,7 +35,7 @@ const SHOW_ALL = 4;
 
 function setting(id, fallback) {
 	try {
-		return app.ui?.settings?.getSettingValue?.(id) ?? fallback;
+		return app.extensionManager.setting.get(id) ?? fallback;
 	} catch {
 		return fallback;
 	}
@@ -45,21 +45,9 @@ function setting(id, fallback) {
 // Graph helpers
 // ---------------------------------------------------------------------------
 
-function rootGraph() {
-	return app.rootGraph ?? app.graph?.rootGraph ?? app.graph;
-}
-
 function allGraphs() {
-	const root = rootGraph();
-	if (!root) return [];
-	const graphs = [root];
-	if (root.subgraphs?.values) for (const sg of root.subgraphs.values()) graphs.push(sg);
-	return graphs;
-}
-
-function linkOf(graph, id) {
-	if (id == null) return null;
-	return graph.links?.get?.(id) ?? graph.links?.[id] ?? null;
+	const root = app.rootGraph;
+	return [root, ...root.subgraphs.values()];
 }
 
 function propertyValue(node, name) {
@@ -80,15 +68,15 @@ function compile(pattern) {
 // ---------------------------------------------------------------------------
 
 const isUE = (node) => node?.type === NODE_TYPE;
-const isEmptySlot = (input) => input.link == null && (!input.type || input.type === "*");
+const isEmptySlot = (input) => (!input.type || input.type === "*") && !input.isConnected;
 
 function linkType(graph, link) {
 	if (!link) return "*";
 	let type;
 	if (link.origin_id === SUBGRAPH_INPUT_ID || link.originIsIoNode) {
-		type = graph.inputs?.[link.origin_slot]?.type;
+		type = graph.inputs[link.origin_slot]?.type;
 	} else {
-		type = graph.getNodeById?.(link.origin_id)?.outputs?.[link.origin_slot]?.type;
+		type = graph.getNodeById(link.origin_id)?.outputs?.[link.origin_slot]?.type;
 	}
 	if (!type || type === "*") type = link.type;
 	return type && type !== "*" ? type : "*";
@@ -120,11 +108,11 @@ function nextSlotName(node) {
 function fixInputs(node) {
 	if (!node.graph || app.configuringGraph) return;
 	const graph = node.graph;
-	for (const input of node.inputs) {
-		if (input.link == null) {
+	for (const [slot, input] of node.inputs.entries()) {
+		if (!node.isInputConnected(slot)) {
 			styleSlot(input, "*");
 		} else {
-			const type = input.type && input.type !== "*" ? input.type : linkType(graph, linkOf(graph, input.link));
+			const type = input.type && input.type !== "*" ? input.type : linkType(graph, node.getInputLink(slot));
 			styleSlot(input, type);
 		}
 	}
@@ -134,7 +122,7 @@ function fixInputs(node) {
 		node.removeInput(empties[0]);
 	}
 	if (!node.inputs.some(isEmptySlot)) node.addInput(nextSlotName(node), "*", { label: EMPTY_LABEL });
-	node.setDirtyCanvas?.(true, true);
+	node.setDirtyCanvas(true, true);
 }
 
 // ---------------------------------------------------------------------------
@@ -146,21 +134,28 @@ function typeMatches(inputType, sourceType) {
 	return String(inputType).split(",").map((t) => t.trim()).includes(sourceType);
 }
 
+// Each Anything Everywhere node -> the ids of its links already warned about. collectSources runs at every cache
+// rebuild, up to every CACHE_MS while the canvas draws, so a link it cannot resolve is warned about once.
+const warnedLinks = new WeakMap();
+
 // Sources: [{ueNode, ueSlot, type, promptId, slot, titleRe, inputRe, specific}]
 function collectSources(root) {
 	const out = [];
-	for (const node of root.nodes ?? root._nodes ?? []) {
+	for (const node of root.nodes) {
 		if (!isUE(node) || node.mode !== MODE_ALWAYS) continue;
 		const titleRe = compile(propertyValue(node, "title_regex"));
 		const inputRe = compile(propertyValue(node, "input_regex"));
-		node.inputs?.forEach((input, ueSlot) => {
-			if (input.link == null) return;
-			const link = linkOf(root, input.link);
+		node.inputs?.forEach((_, ueSlot) => {
+			const link = node.getInputLink(ueSlot);
 			if (!link) return;
 			const origin = root.getNodeById(link.origin_id);
 			if (!origin) return;
-			if (origin.isSubgraphNode?.() || origin.isVirtualNode) {
-				console.warn(`[BCNodes] Anything Everywhere #${node.id}: sources from subgraph or virtual nodes are not supported`);
+			if (origin.isSubgraphNode() || origin.isVirtualNode) {
+				const warned = warnedLinks.get(node) ?? warnedLinks.set(node, new Set()).get(node);
+				if (!warned.has(link.id)) {
+					warned.add(link.id);
+					console.warn(`[BCNodes] Anything Everywhere #${node.id}: sources from subgraph or virtual nodes are not supported (${node.inputs[ueSlot].name} from node #${origin.id})`);
+				}
 				return;
 			}
 			const type = link.type && link.type !== "*" ? link.type : origin.outputs?.[link.origin_slot]?.type;
@@ -172,33 +167,32 @@ function collectSources(root) {
 	return out;
 }
 
-const isFreeInput = (input) => input.link == null && !input.widget;
+// Called while drawing: the widget test first, then one link-store lookup.
+const isFreeInput = (input) => !input.widget && !input.isConnected;
 
 // Connections: [{source, node, slot, graph}] — every free input that a source
-// reaches. Recomputed at most every CACHE_MS and whenever a link changes.
-const cache = { at: 0, list: [] };
-const invalidate = () => (cache.at = 0);
+// reaches. Recomputed at most every CACHE_MS and whenever a link changes
+// (invalidate: no list until the next call fills it).
+const cache = { at: 0, list: null };
+const invalidate = () => (cache.list = null);
 
 function connections() {
 	const now = performance.now();
-	if (now - cache.at < CACHE_MS) return cache.list;
+	if (cache.list && now - cache.at < CACHE_MS) return cache.list;
 	const list = [];
-	const root = rootGraph();
-	if (root) {
-		const srcs = collectSources(root);
-		if (srcs.length) {
-			for (const graph of allGraphs()) {
-				for (const node of graph.nodes ?? graph._nodes ?? []) {
-					if (isUE(node) || node.isVirtualNode) continue;
-					node.inputs?.forEach((input, slot) => {
-						if (!isFreeInput(input)) return;
-						const source = srcs.find((s) =>
-							typeMatches(input.type, s.type) &&
-							(!s.titleRe || s.titleRe.test(node.title ?? "")) &&
-							(!s.inputRe || s.inputRe.test(input.name ?? "")));
-						if (source) list.push({ source, node, slot, graph });
-					});
-				}
+	const srcs = collectSources(app.rootGraph);
+	if (srcs.length) {
+		for (const graph of allGraphs()) {
+			for (const node of graph.nodes) {
+				if (isUE(node) || node.isVirtualNode) continue;
+				node.inputs?.forEach((input, slot) => {
+					if (!isFreeInput(input)) return;
+					const source = srcs.find((s) =>
+						typeMatches(input.type, s.type) &&
+						(!s.titleRe || s.titleRe.test(node.title ?? "")) &&
+						(!s.inputRe || s.inputRe.test(input.name ?? "")));
+					if (source) list.push({ source, node, slot, graph });
+				});
 			}
 		}
 	}
@@ -222,8 +216,8 @@ function promptEntries(output, node, isRoot) {
 
 function apply(result) {
 	const output = result?.output;
-	const root = rootGraph();
-	if (!output || !root) return;
+	const root = app.rootGraph;
+	if (!output) return;
 	invalidate();
 	let count = 0;
 	for (const { source, node, slot, graph } of connections()) {
@@ -408,7 +402,7 @@ app.registerExtension({
 	afterConfigureGraph() {
 		invalidate();
 		for (const graph of allGraphs()) {
-			for (const node of graph.nodes ?? graph._nodes ?? []) if (isUE(node)) fixInputs(node);
+			for (const node of graph.nodes) if (isUE(node)) fixInputs(node);
 		}
 	},
 
@@ -419,7 +413,7 @@ app.registerExtension({
 			const r = onConnectionsChange?.apply(this, [side, slot, connected, link, ioSlot, ...rest]);
 			invalidate();
 			if (isUE(this) && side === LiteGraph.INPUT && !app.configuringGraph) {
-				const input = this.inputs?.[slot];
+				const input = this.inputs[slot];
 				if (input) {
 					try {
 						styleSlot(input, connected ? linkType(this.graph, link) : "*");
@@ -448,7 +442,7 @@ app.registerExtension({
 			this.properties = this.properties ?? {};
 			this.properties.title_regex = this.properties.title_regex ?? "";
 			this.properties.input_regex = this.properties.input_regex ?? "";
-			for (const input of this.inputs ?? []) if (input.link == null) styleSlot(input, "*");
+			for (const input of this.inputs ?? []) if (!input.isConnected) styleSlot(input, "*");
 			return r;
 		};
 

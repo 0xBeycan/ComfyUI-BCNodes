@@ -39,17 +39,14 @@ function call(route, body) {
 // ---------------------------------------------------------------------------
 
 function allGraphs() {
-	const root = app.rootGraph ?? app.graph?.rootGraph ?? app.graph;
-	if (!root) return [];
-	const graphs = [root];
-	if (root.subgraphs?.values) for (const sg of root.subgraphs.values()) graphs.push(sg);
-	return graphs;
+	const root = app.rootGraph;
+	return [root, ...root.subgraphs.values()];
 }
 
 function downloaderNodes() {
 	const nodes = [];
 	for (const g of allGraphs()) {
-		for (const n of g.nodes ?? g._nodes ?? []) if (n.type === NODE_TYPE) nodes.push(n);
+		for (const n of g.nodes) if (n.type === NODE_TYPE) nodes.push(n);
 	}
 	return nodes;
 }
@@ -138,41 +135,36 @@ function addLine(node, model = "", dir = "", hf = false, civitai = false) {
 function removeLastLine(node) {
 	const lines = lineWidgets(node);
 	if (lines.length <= 1) return;
-	const last = lines[lines.length - 1];
-	replaceWidgets(node, node.widgets.filter((w) => w !== last.model && w !== last.dir && w !== last.hf && w !== last.civitai));
+	for (const w of Object.values(lines[lines.length - 1])) node.removeWidget(w);
 	reorder(node);
 	syncEntries(node);
 }
 
 function clearLines(node) {
-	replaceWidgets(node, node.widgets.filter((w) => !LINE_RE.test(w.name ?? "")));
-}
-
-// In place: the frontend may hold a reference to the widgets array.
-function replaceWidgets(node, widgets) {
-	node.widgets.splice(0, node.widgets.length, ...widgets);
+	for (const w of node.widgets.filter((w) => LINE_RE.test(w.name ?? ""))) node.removeWidget(w);
 }
 
 // entries (hidden), lines..., then the controls — and the size follows.
+// Reordered in place: the frontend may hold a reference to the widgets array.
 function reorder(node) {
 	const { entries, tokens, controls } = node.bc;
 	const lines = lineWidgets(node).flatMap((l) => [l.model, l.dir, l.hf, l.civitai]);
-	replaceWidgets(node, [entries, ...tokens, ...lines, ...controls]);
+	node.widgets.splice(0, node.widgets.length, entries, ...tokens, ...lines, ...controls);
 	const width = node.size[0];
 	const computed = node.computeSize();
 	node.setSize([Math.max(width, computed[0]), computed[1]]);
-	node.setDirtyCanvas?.(true, true);
+	node.setDirtyCanvas(true, true);
 }
 
 function setStatus(node, text) {
 	node.bc.status.value = text;
-	node.setDirtyCanvas?.(true, false);
+	node.setDirtyCanvas(true, false);
 }
 
 function setButton(node, label, disabled) {
 	node.bc.button.label = label;
 	node.bc.button.disabled = disabled;
-	node.setDirtyCanvas?.(true, false);
+	node.setDirtyCanvas(true, false);
 }
 
 // ---------------------------------------------------------------------------
@@ -187,7 +179,7 @@ function applyTokenLabels(node) {
 		const w = node.bc.tokens[i];
 		w.label = tokensPresent[s.id] ? `${s.label} (saved)` : s.label;
 	}
-	node.setDirtyCanvas?.(true, false);
+	node.setDirtyCanvas(true, false);
 }
 
 async function saveTokens(update) {
@@ -204,7 +196,7 @@ function addTokenWidget(node, service) {
 		const text = (value ?? "").trim();
 		setTimeout(() => {
 			w.value = "";
-			node.setDirtyCanvas?.(true, false);
+			node.setDirtyCanvas(true, false);
 		}, 0);
 		if (!text) return;
 		saveTokens({ [service.id]: text }).catch((e) => setStatus(node, `token not saved: ${e.message}`));

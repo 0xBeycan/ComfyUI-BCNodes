@@ -23,6 +23,7 @@ function nodeType() {
 	function Node() {}
 	Node.prototype.onNodeCreated = function () {};
 	Node.prototype.onConfigure = function () {};
+	Node.prototype.setDirtyCanvas = function () {};
 	for (const extension of extensions) extension.beforeRegisterNodeDef?.(Node, { name: "BC_Krea2Sampler" });
 	return Node;
 }

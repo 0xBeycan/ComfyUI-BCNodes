@@ -18,7 +18,7 @@ export function fillPreset(node) {
 		const w = widget(node, name);
 		if (w) w.value = value;
 	}
-	node.setDirtyCanvas?.(true, false);
+	node.setDirtyCanvas(true, false);
 }
 
 app.registerExtension({

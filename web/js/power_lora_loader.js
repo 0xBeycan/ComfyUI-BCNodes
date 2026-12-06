@@ -217,8 +217,7 @@ function rowMenu(node, row) {
 }
 
 function removeRow(node, w) {
-	const i = node.widgets.indexOf(w);
-	if (i >= 0) node.widgets.splice(i, 1);
+	if (node.widgets.includes(w)) node.removeWidget(w);
 	relayout(node);
 }
 
@@ -228,12 +227,14 @@ let lastPointerEvent = null;
 document.addEventListener("pointerdown", (e) => (lastPointerEvent = e), true);
 
 // What the canvas would offer for a real slot if the node had no getSlotMenuOptions.
-function defaultSlotMenu(slot) {
+function defaultSlotMenu(node, slot) {
 	const options = [];
-	if (slot?.output?.links?.length || slot?.input?.link != null) options.push({ content: "Disconnect Links", slot });
+	if (slot?.output ? node.isOutputConnected(slot.slot) : slot?.input && node.isInputConnected(slot.slot)) {
+		options.push({ content: "Disconnect Links", slot });
+	}
 	const s = slot?.input || slot?.output;
 	if (!s) return options;
-	if (!s.nameLocked && !("link" in s && s.widget)) options.push({ content: "Rename Slot", slot });
+	if (!s.nameLocked && !slot.input?.widget) options.push({ content: "Rename Slot", slot });
 	if (s.removable) options.push(null, s.locked ? "Cannot remove" : { content: "Remove Slot", slot, className: "danger" });
 	return options;
 }
@@ -265,7 +266,7 @@ app.registerExtension({
 		const configure = nodeType.prototype.configure;
 		nodeType.prototype.configure = function (info, ...rest) {
 			const values = Array.isArray(info?.widgets_values) ? info.widgets_values : Object.values(info?.widgets_values_named ?? {});
-			for (const w of rows(this)) this.widgets.splice(this.widgets.indexOf(w), 1);
+			for (const w of rows(this)) this.removeWidget(w);
 			for (const v of values) if (v && typeof v === "object" && "lora" in v) addRow(this, v);
 			return configure?.apply(this, [info, ...rest]);
 		};
@@ -284,7 +285,7 @@ app.registerExtension({
 
 		nodeType.prototype.getSlotMenuOptions = function (slot) {
 			const row = slot?.widget;
-			if (row?.type !== ROW_TYPE) return defaultSlotMenu(slot);
+			if (row?.type !== ROW_TYPE) return defaultSlotMenu(this, slot);
 			new LiteGraph.ContextMenu(rowMenu(this, row), {
 				title: row.value.lora || NONE,
 				event: lastPointerEvent,

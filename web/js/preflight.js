@@ -80,17 +80,14 @@ function withRecords(fn) {
 }
 
 function allGraphs() {
-	const root = app.rootGraph ?? app.graph?.rootGraph ?? app.graph;
-	if (!root) return [];
-	const graphs = [root];
-	if (root.subgraphs?.values) for (const sg of root.subgraphs.values()) graphs.push(sg);
-	return graphs;
+	const root = app.rootGraph;
+	return [root, ...root.subgraphs.values()];
 }
 
 function outcomeNodes() {
 	const nodes = [];
 	for (const g of allGraphs()) {
-		for (const n of g.nodes ?? g._nodes ?? []) if (n.type === NODE_TYPE) nodes.push(n);
+		for (const n of g.nodes) if (n.type === NODE_TYPE) nodes.push(n);
 	}
 	return nodes;
 }
@@ -100,7 +97,7 @@ function applyList(node, labels) {
 	const w = widget(node, RECORD);
 	if (!w?.options) return;
 	w.options.values = [...labels];
-	node.setDirtyCanvas?.(true, false);
+	node.setDirtyCanvas(true, false);
 }
 
 // Nodes that were configured (loaded, pasted, restored by undo): their value is never set from here.
@@ -120,7 +117,7 @@ function installOutcomeNode(nodeType) {
 			// starts on the newest record.
 			if (added && w && !configured.has(node) && w.value === initial && labels.length) {
 				w.value = labels[0];
-				node.setDirtyCanvas?.(true, false);
+				node.setDirtyCanvas(true, false);
 			}
 		});
 	});

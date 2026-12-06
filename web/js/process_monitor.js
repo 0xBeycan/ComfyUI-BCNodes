@@ -129,8 +129,7 @@ function buildBar() {
 	// action bar is dropped with it. The legacy top-menu element (app.menu.element) is the place the
 	// frontend keeps for custom scripts: each new top menu takes it into its action bar again. The
 	// newer actionBarButtons extension field draws icon buttons only, no meters.
-	if (app.menu?.element) app.menu.element.prepend(root);
-	else console.warn("[BCNodes] Process Monitor: this ComfyUI frontend has no top menu (app.menu); the bar is not shown. Update the frontend.");
+	app.menu.element.prepend(root);
 }
 
 function setMeter(m, value, total, text) {
@@ -263,12 +262,12 @@ async function showTab(name) {
 function focusNode(id) {
 	// Display ids: "12" in the root graph, "12:5" inside subgraph node 12 (its outer node is centred).
 	const outer = String(id).split(":")[0];
-	const graph = app.rootGraph ?? app.graph;
-	const node = graph?.getNodeById?.(Number(outer)) ?? graph?.getNodeById?.(outer);
+	const graph = app.rootGraph;
+	const node = graph.getNodeById(outer);
 	if (!node) return;
 	closeModal();
 	app.canvas.selectNode(node, false);
-	app.canvas.centerOnNode?.(node);
+	app.canvas.centerOnNode(node);
 	app.canvas.setDirty(true, true);
 }
 

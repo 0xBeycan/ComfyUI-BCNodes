@@ -1,4 +1,5 @@
 import { app } from "../../../scripts/app.js";
+import { switchOnSavedBody } from "./subgraph_body.js";
 
 // Fast Groups Bypasser — one row per group, drawn as a canvas widget:
 //   Enable <group title> ............ yes ●
@@ -49,9 +50,9 @@ function nodeRect(node) {
 
 function groupNodes(group) {
 	const graph = group.graph;
-	const [gx, gy, gw, gh] = group._bounding ?? [group.pos[0], group.pos[1], group.size[0], group.size[1]];
+	const [gx, gy, gw, gh] = group.boundingRect;
 	const out = [];
-	for (const node of graph?._nodes ?? graph?.nodes ?? []) {
+	for (const node of graph?.nodes ?? []) {
 		if (typeof node.mode !== "number") continue;
 		const [x, y, w, h] = nodeRect(node);
 		const cx = x + w / 2;
@@ -61,25 +62,25 @@ function groupNodes(group) {
 	return out;
 }
 
-function setModeDeep(node, mode) {
-	const stack = [node];
-	const seen = new Set();
-	while (stack.length) {
-		const n = stack.pop();
-		if (!n || seen.has(n)) continue;
-		seen.add(n);
-		if (n.mode !== mode) n.mode = mode;
-		if (n.isSubgraphNode?.() && n.subgraph) stack.push(...(n.subgraph.nodes ?? n.subgraph._nodes ?? []));
-	}
-}
-
 function isActive(group) {
 	const nodes = groupNodes(group);
 	return nodes.length > 0 && nodes.some((n) => n.mode === MODE_ALWAYS);
 }
 
+// A subgraph node in the group gets its own mode only, as the frontend's own
+// Bypass sets it: the nodes in its body belong to the subgraph, which every
+// instance of it shares, so their modes (one the user set among them too)
+// stay. The frontend leaves the body of a bypassed subgraph node in the root
+// graph out of the prompt (executionUtil.ts graphToPrompt); frontend 1.59.15
+// keeps the body of one nested in a subgraph (SubgraphNode.getInnerNodes).
+// A body 2.1.1 saved bypassed is switched on with its node (subgraph_body.js).
 function setGroup(group, on) {
-	for (const n of groupNodes(group)) setModeDeep(n, on ? MODE_ALWAYS : MODE_BYPASS);
+	const mode = on ? MODE_ALWAYS : MODE_BYPASS;
+	for (const n of groupNodes(group)) {
+		if (n.mode === mode) continue;
+		n.mode = mode;
+		if (on) switchOnSavedBody(n);
+	}
 	group.graph?.setDirtyCanvas(true, false);
 }
 
@@ -90,16 +91,16 @@ function setGroup(group, on) {
 const groupLabel = (g) => g.title || "(untitled group)";
 
 function currentGraph() {
-	return app.canvas?.getCurrentGraph?.() ?? app.canvas?.graph ?? app.graph;
+	return app.canvas.getCurrentGraph();
 }
 
 // This graph's groups plus the ones inside every subgraph definition, so a
 // node at the root reaches groups that live in subgraphs too.
 function allGroups(node) {
-	const graph = node.graph ?? app.graph;
-	const groups = [...(graph?._groups ?? graph?.groups ?? [])];
-	for (const sub of graph?.subgraphs?.values?.() ?? []) {
-		if (sub !== graph) groups.push(...(sub._groups ?? sub.groups ?? []));
+	const graph = node.graph ?? app.rootGraph;
+	const groups = [...graph.groups];
+	for (const sub of graph.subgraphs.values()) {
+		if (sub !== graph) groups.push(...sub.groups);
 	}
 	return groups;
 }
@@ -282,7 +283,7 @@ function refreshUnsafe(node) {
 
 	if (!inSync) {
 		const width = node.size[0];
-		if (node.widgets) node.widgets.splice(0, node.widgets.length);
+		for (const w of [...widgets]) node.removeWidget(w);
 		for (const group of groups) node.addCustomWidget(new GroupRow(node, group));
 		if (!groups.length) {
 			// The message is the label: a value would be right-aligned and

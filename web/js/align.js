@@ -30,8 +30,8 @@ function ensureStyle() {
 // Selected items minus those already carried by a selected group.
 function topLevelSelection(canvas) {
 	const items = [...(canvas?.selectedItems ?? [])];
-	const groups = items.filter((i) => i.children instanceof Set || i._children instanceof Set);
-	return items.filter((item) => !groups.some((g) => g !== item && (g.children ?? g._children).has(item)));
+	const groups = items.filter((i) => i.children instanceof Set);
+	return items.filter((item) => !groups.some((g) => g !== item && g.children.has(item)));
 }
 
 // [x, y, w, h] from pos / size (boundingRect is only refreshed while the
@@ -91,9 +91,9 @@ function run(action) {
 	const moves = deltas(items, action.axis, action.mode).filter(([, d]) => Math.abs(d) > 0.01);
 	if (!moves.length) return;
 
-	graph?.beforeChange?.();
+	graph.beforeChange();
 	for (const [i, d] of moves) moveBy(items[i], action.axis === 0 ? d : 0, action.axis === 1 ? d : 0);
-	graph?.afterChange?.();
+	graph.afterChange();
 	canvas.setDirty(true, true);
 }
 
