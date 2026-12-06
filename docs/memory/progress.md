@@ -2,6 +2,20 @@
 
 > Newest entry on top. Each entry: what changed + the **Next step**.
 
+## 2026-12-06 — The working rules follow the user's own instructions
+
+- `AGENTS.md` opens by saying its rules add to the user's own instructions and never override
+  them. Plan first answers a question without an edit and reports steps outside the plan; new
+  golden rules **Decisions** and **Root cause** (moved up from Tests); a comment that keeps code
+  with its reason stays; the full gate runs when `alpha` goes into `main` and in CI, never after
+  every change; an upstream pull request, a slash command or a project skill comes at the user's
+  word.
+- The memory update is the last step of an agreed plan, not of every session (the session
+  protocol, `wrap-session`, the roadmap, the docs map); `ponytail` runs on coding tasks inside
+  Plan first, not in every response (the prompt hook, the skill); `clean-code`, `write-tests`,
+  `review-own-diff`, `ideate`, `write-adr`, the workflow and the Definition of Done follow.
+- **Next step:** Phase 1, the GPU run before the release (`docs/product/roadmap.md`).
+
 ## 2026-12-06 — Phase 1: the Anthropic SDK in one module
 
 - `pipelines/claude/chat.py` no longer imports `anthropic`: `pipelines/claude/messages.py`

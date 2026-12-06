@@ -80,4 +80,5 @@ Legend: `[ ]` todo · `[~]` in progress · `[x]` done
 
 > **Continuous (every phase):** pick a lane (`docs/process/workflow.md`) · obey
 > the shared invariants · record decisions (ADR when an alternative was
-> rejected) · DoD gate · update the memory bank every session.
+> rejected) · DoD gate · update the memory bank as the last step of each
+> agreed plan (`docs/process/ai-session-protocol.md`, End of session).

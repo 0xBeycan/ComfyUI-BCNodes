@@ -71,7 +71,7 @@ How anyone (agent or human) understands what the running node did and why it fai
 
 ## Testing
 
-The rules are in `AGENTS.md` §3 (Tests); this is how the suite is built.
+The rules are in `AGENTS.md` §3 (Test-first, Root cause, Tests); this is how the suite is built.
 
 - **The runner** — pytest with pytest-testmon, beside the script gates and Node's test runner.
   Their commands live in `AGENTS.md` §6 and `.github/workflows/tests.yml`; what they need:

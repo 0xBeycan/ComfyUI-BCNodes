@@ -1,9 +1,13 @@
 # AGENTS.md
 
+These are this project's rules. They add to the user's own instructions for the agent (the tool's
+user-level file, such as `~/.claude/CLAUDE.md`) and never override them: where the two disagree,
+the user's instructions win.
+
 ## 0. Language policy (mandatory)
 
-The repository is written in **English**. All code, comments, docs, commit messages, logs, errors
-and UI copy use this single language. Conversation with the user may be in any language.
+The repository is written in **English**: code, identifiers, comments, docs, commit messages, logs,
+error strings and UI copy. No exceptions. Conversation with the user may be in any language.
 
 ## 1. Project in one sentence
 
@@ -22,8 +26,10 @@ fixed and reported upstream.
 Everything else is read when a task needs it, starting from the map in `docs/README.md`; the ADRs
 when a task touches a past decision.
 
-**At the end of every session**, update `docs/memory/progress.md` (and `context.md` /
-`docs/product/roadmap.md` when relevant). Full ritual in `docs/process/ai-session-protocol.md`.
+**When agreed work is finished**, the last step of its plan updates `docs/memory/progress.md` (and
+`context.md` / `docs/product/roadmap.md` when they changed) and commits it with the work; checklist
+in `docs/process/ai-session-protocol.md`. A session that only answered questions or discussed
+changes no file.
 
 ## 3. Golden rules
 
@@ -32,29 +38,47 @@ when a task touches a past decision.
   `docs/architecture/overview.md`, a rejected alternative in an ADR. This file holds only what
   does not grow with the project (rules, the top-level map, commands); other agent entry files are
   thin wrappers that point here.
-- **Plan first, both lanes:** before changing anything, state how you read the request, each step
-  with its check, and the files it touches; then wait for the user's go. Follow the agreed steps; a
-  step outside them needs the user's go first.
+- **Plan first, both lanes:** discussion comes before the plan: while a point is open, messages
+  discuss it and carry no plan. Then write the plan once: how you read the request, each step with
+  its check, and the files it touches; then wait for the user's go. A question, a doubt or a
+  complaint gets an answer, never an edit or a command. Follow the agreed steps; a step outside
+  them is stated with its reason and waits for the user's go, unless the user has said to work
+  autonomously: then make it and report it, with its reason, at the end.
 - **Git:** work and commit on the checked-out branch; no new branch or worktree unless the user
   asks. After each verified commit, push when the branch already tracks a remote; a branch with no
   remote is pushed only when the user says so. Never force-push; open a PR only when asked. Work
   happens on `alpha`, which goes into `main` only when the user says so, once its tests have
-  passed. Contributors' pull requests go to `alpha`. A release is cut from `main` and comes last:
-  everything that names or describes the version is updated and committed before it.
+  passed. A separate branch the user asked for ends merged into `alpha`; `alpha` is the one pushed,
+  never the work branch. Contributors' pull requests go to `alpha`. A release is cut from `main`
+  and comes last: everything that names or describes the version is updated and committed before
+  it, and checked against that version just before it is published; never publish and fix the
+  docs after.
 - **Spec in the spec lane:** spec-lane work starts from `docs/features/<name>.md`; a new node or a
   change to a node's interface starts from its section on its topic page (The node surface,
   below). Vibe-lane work records intent and outcome in `docs/memory/progress.md`.
+- **Decisions:** a technical choice the evidence settles (the official docs or code, or several
+  independent sources that agree) is made in the plan, with its source. A goal, scope, priority or
+  spending choice, and a technical choice the evidence leaves open, goes to the user as a
+  recommendation, or as a test proposal when a test can settle it, and the user picks.
 - **ADR when an alternative was rejected** (or the decision will tempt a future undo):
   `docs/architecture/adr/`; the descriptive file names are the index.
 - **Vendor isolation:** each external vendor's SDK is imported in exactly one module.
   Interface/adapter + contract test arrive with the second implementation, not before.
 - **Test-first, both lanes:** the suite stays green. Behaviour-changing code starts from a failing
   test, in every lane (Tests, below; `docs/process/conventions.md` §Testing).
+- **Root cause, both lanes:** a bug, a review finding or a failing test is a symptom. Before the
+  first fix, find its cause, the design that let it happen and every place the same cause shows.
+  Before behaviour users rely on changes, a table of every input shape against the released
+  version's result (`git show vX.Y.Z:<file>`) becomes tests, and all of it is fixed in one pass,
+  at the cause. A fix that brings a new finding means the design is the cause: stop patching,
+  rebuild it. What a released version does is said only after reading its code.
 - **Definition of Done is a gate:** `docs/process/definition-of-done.md`.
 - **Two lanes, shared invariants:** work runs in a **vibe** or a **spec** lane
   (`docs/process/workflow.md`). Every rule and NEVER item here holds in **both**; the lanes differ
-  only in upfront ceremony (spec, ADR-before-code, PR review), never in the rules.
-- **Comments explain "why", not "what"**, in the repo language only.
+  only in upfront ceremony (spec, ADR-before-code), never in the rules.
+- **Comments explain "why", not "what"**, in English. Code kept in a comment on purpose, with its
+  reason beside it (the old version and why it changed, or what turns it back on), is a "why" and
+  stays; commented-out code with no reason is removed.
 
 ### The node surface
 
@@ -81,8 +105,8 @@ when a task touches a past decision.
   same result, and a simpler, faster, less bug-prone design that does the same job rebuilds the
   code. No node and no decision is untouchable; one is revisited when there is a reason, and
   changing what a node does is the maintainer's call.
-- A question these rules answer is not asked: it is fixed. Only product decisions and spending
-  go to the maintainer, few, each with a recommendation.
+- A question these rules answer is not asked: it is fixed. What goes to the maintainer (Decisions,
+  above) is few, each with a recommendation.
 
 ### Layers and imports
 
@@ -156,9 +180,10 @@ when a task touches a past decision.
   in our style (preallocated outputs, no list -> stack/cat, no clones of read-only inputs, no
   leaks), takes the logic only (no import of, dependency on or reference to the original) and
   never reproduces its bugs.
-- A bug found in ComfyUI or its frontend is fixed in the pack first, then sent upstream as a pull
-  request from a fork; none is opened when one for the same bug is already open. Comfy-Org's CI
-  (`check-ai-co-authors.yml`) rejects a pull request whose commits carry an AI co-author trailer.
+- A bug found in ComfyUI or its frontend is fixed in the pack first; the pull request upstream,
+  from a fork, is opened when the user says so, and none when one for the same bug is already
+  open. Comfy-Org's CI (`check-ai-co-authors.yml`) rejects a pull request whose commits carry an
+  AI co-author trailer.
 - Precision is decided per tensor, by measurement, never globally. A half-precision input is read
   a frame (or a few) at a time through `libs/image.float_frame`, the work runs in float32 and the
   output keeps the input's dtype, written into a preallocated output; no float16 arithmetic on the
@@ -170,11 +195,6 @@ when a task touches a past decision.
 
 ### Tests
 
-- A bug: find its root cause and every place it shows before the first fix. Before behaviour
-  users rely on changes, a table of every input shape against the released version's result
-  (`git show vX.Y.Z:<file>`) becomes tests, and all of it is fixed in one pass. A fix that brings a
-  new finding means the design is the cause: stop patching, rebuild it. What a released version
-  does is said only after reading its code.
 - Every test is light and runs on the CPU: tiny configs, synthetic inputs, no real model file, no
   GPU, no download. The same suite runs locally and in CI; real-model and GPU checks run outside
   it, before a release (Definition of Done, Release).
@@ -248,7 +268,8 @@ Run with the Python ComfyUI runs on, from the repo root (what each part needs:
 A change runs the tests it can affect: `python -m pytest --testmon` picks the pytest tests, plus
 each script gate the change reaches (an import: test_import_time; a node's surface: test_nodes;
 the executor path: the test_runtime sections that run the code, by name; `web/js`: the web tests).
-A docs-only change runs nothing. The full gate runs in CI and before a release.
+A docs-only change runs nothing. The full gate runs when `alpha` goes into `main` and wherever CI
+runs it (`tests.yml`: a pull request to `main`, or on demand), never after every change.
 
 ## 7. Tool-specific entry files & commands
 
@@ -257,17 +278,16 @@ A docs-only change runs nothing. The full gate runs in CI and before a release.
 
 **Slash commands** are optional, **tool-specific** wrappers (Claude Code: `.claude/commands/`,
 other tools: their own format) that user-trigger a ritual — e.g. `/wrap`, `/adr`, `/feature` —
-usually mapping to a skill in `skills/`. They are **not** pre-generated. The agent **asks the
-user**, based on the tool currently in use, whether to create them, and generates only what the
-user wants. This stays the user's standing decision — they can ask for (or drop) commands for any
-tool at any time later.
+usually mapping to a skill in `skills/`. They are **not** pre-generated: one is written when the
+user asks for it, and dropped when the user says so.
 
 ## 8. Skills
 
 Portable, tool-agnostic capabilities live in `skills/` (see `skills/README.md`).
 Built-in general skills: `wrap-session`, `write-adr`, `review-own-diff`, `clean-code`,
-`write-tests`, `ideate` (option space before big decisions), `ponytail` (minimal code — always
-on). Project-specific skills are researched and added based on the stack/project type.
+`write-tests`, `ideate` (option space before big decisions), `ponytail` (minimal code — whenever
+code is written). A project-specific skill is added like any other change: as a step of an agreed
+plan (`skills/README.md`).
 
 Skills are also **wired natively per tool in use** so descriptions load lazily instead of
 depending on this section being read — pre-wired for Claude Code (§7), added on demand for any
