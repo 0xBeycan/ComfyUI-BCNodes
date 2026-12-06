@@ -90,9 +90,24 @@ def test_a_line_cut_by_the_kill_is_dropped_but_a_bad_middle_line_raises(bb, tmp_
 def test_rotation_keeps_the_newest(bb, tmp_path):
     for i in range(6):
         (tmp_path / f"20260101-00000{i}-000-p{i}.jsonl").write_text("{}\n")
-    bb.rotate(str(tmp_path), keep=3)  # room for the run about to start: 2 kept
+    bb.rotate(str(tmp_path), keep=3, session="now")  # room for the run about to start: 2 kept
     assert sorted(os.listdir(tmp_path)) == ["20260101-000004-000-p4.jsonl", "20260101-000005-000-p5.jsonl"]
     assert bb.run_files(str(tmp_path / "missing")) == []
+
+
+def test_rotation_keeps_an_earlier_sessions_crash_for_the_whole_session(bb, tmp_path):
+    """The crash the Crash tab and the PM button show is never rotated out while this session runs, keep_runs 1
+    included; once an earlier session's later run ended, the crash is history and rotates as any run."""
+    end = {"type": "end", "t": 1, "status": "success", "seconds": 1, "monitor": {}}
+    write(bb, tmp_path / "20260101-000001-000-p.jsonl", [start(session="old"), sample(100.1, GIB)])  # killed
+    crash = bb.latest_crash(str(tmp_path), session="now")
+    for i in range(2, 5):  # this session's runs, keep_runs 1: each start makes room for itself
+        bb.rotate(str(tmp_path), keep=1, session="now")
+        write(bb, tmp_path / f"20260101-00000{i}-000-q.jsonl", [start(session="now"), end])
+    assert sorted(os.listdir(tmp_path)) == ["20260101-000001-000-p.jsonl", "20260101-000004-000-q.jsonl"]
+    assert crash is not None and bb.latest_crash(str(tmp_path), session="now") == crash
+    bb.rotate(str(tmp_path), keep=1, session="next")  # the next session: this one's last run ended
+    assert os.listdir(tmp_path) == []
 
 
 def test_run_path_sorts_by_time(bb, tmp_path):

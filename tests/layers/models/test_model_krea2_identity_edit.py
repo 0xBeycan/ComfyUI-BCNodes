@@ -11,7 +11,9 @@ checked in tests/test_runtime.py):
     [text | target | refs], with and without a mask on the last reference; a mask over a cropped reference is cropped
     with it (the original stretched the whole mask over the crop);
   - Edit: the references handed to core with the method "index", each fitted to the target's padded size unless
-    native, its first latent repeated for a batch of another size, a 5-D one as frames, padded by replicate; their
+    native, its first latent repeated for a batch of another size (said once when it holds several), a reference with
+    one latent per latent of the batch paired with them in every chunk core batches (cond, uncond), a 5-D one as
+    frames, padded by replicate; a boost mask that selects no token of its reference an error; their
     positions written by its post_input patch (the target's kept), after the caller's own post_input patches; the
     Bias only with a boost; the caller's options unchanged; an error for reference latents in the conditioning and
     for Krea 2 Ostris Edit's kv_cache wrapper;
@@ -175,6 +177,66 @@ def test_native_references_keep_their_size_and_pad_by_replicate(ie, orig):
     assert len(bias) == 1 and isinstance(bias[0], ie.Bias) and bias[0].boosts == [2.0] and bias[0].lengths == [20]
 
 
+def test_reference_frames_pair_with_the_latents_whatever_cores_batching(ie, caplog):
+    """Core runs cond and uncond in one call when memory allows (cond_or_uncond names the chunks, each the whole
+    latent batch): a reference with one latent per latent of the batch gives latent i its own in every chunk; one with
+    another count gives every latent its first, with a console line once."""
+    ref = torch.stack([torch.full((16, 4, 4), 1.0), torch.full((16, 4, 4), 2.0)])
+    edit = ie.Edit(settings(ie, [ie.Reference(ref)]))
+
+    def rows(batch, cond_or_uncond):
+        run = Executor()
+        edit(run, torch.zeros(batch, 16, 4, 4), torch.ones(batch), torch.zeros(batch, 3, 8), None, None,
+             {"cond_or_uncond": cond_or_uncond})
+        return [float(r[0, 0, 0]) for r in run.calls[0]["ref_latents"][0]]
+
+    assert rows(4, [0, 1]) == [1.0, 2.0, 1.0, 2.0]  # two latents, cond and uncond in one call
+    assert rows(2, [0]) == [1.0, 2.0]  # the same two latents, a chunk per call
+    assert caplog.records == []
+    with caplog.at_level(logging.INFO):
+        assert rows(2, [0, 1]) == [1.0, 1.0]  # one latent: cond and uncond get the same reference latent
+        assert rows(1, [0]) == [1.0]
+    assert caplog.messages == ["[BCNodes] Krea 2 Edit Model Patch: a reference holds 2 latents and the batch 1: every "
+                               "latent gets the reference's first. Give the reference one latent, or one per latent."]
+
+
+def test_the_reference_count_warning_comes_once_per_sampler_run(ie, caplog):
+    """The Edit lives in the patched model ComfyUI caches: a run queued again (only the seed changed) reuses it, and
+    Prepare, at the start of each run, lets it warn again."""
+    edit = ie.Edit(settings(ie, [ie.Reference(torch.zeros(2, 16, 4, 4))]))
+    run = ie.Prepare(edit)
+    model = types.SimpleNamespace(model=Real())
+
+    def sample(model, noise_shape, conds, **kwargs):
+        for _ in range(2):  # two steps of one run
+            edit(Executor(), torch.zeros(1, 16, 4, 4), torch.ones(1), torch.zeros(1, 3, 8), None, None, {})
+
+    with caplog.at_level(logging.WARNING):
+        run(sample, model, (1, 16, 4, 4), {})
+        run(sample, model, (1, 16, 4, 4), {})
+    assert [m.startswith("[BCNodes] Krea 2 Edit Model Patch: a reference holds 2 latents") for m in caplog.messages] == [
+        True, True]
+
+
+def test_a_boost_mask_that_selects_no_token_is_an_error(ie):
+    """ref_boost_mask over a part of the source the reference does not show (here its left eighth, the reference
+    the middle half): the boost would change nothing."""
+    mask = torch.zeros(1, 40, 80)
+    mask[:, :, :10] = 1.0
+    ref = ie.Reference(torch.zeros(1, 16, 4, 4), (0.0, 0.25, 1.0, 0.5))
+    with pytest.raises(ValueError, match=r"^Krea 2 Edit Model Patch: ref_boost_mask selects no token of the last "
+                                         r"reference: its region is empty, covers no token by more than half, or is "
+                                         r"outside the part of the source the reference shows \(top 0\.00, left 0\.25, "
+                                         r"height 1\.00, width 0\.50 of the source\), so ref_boost 2 would change "
+                                         r"nothing\. Move or grow the mask, or change fit_mode\.$"):
+        ie.Edit(settings(ie, [ref], boost=2.0, mask=mask))(Executor(), torch.zeros(1, 16, 4, 4), torch.ones(1),
+                                                           torch.zeros(1, 3, 8))
+    mask[:, :, 20:40] = 1.0  # the left half of what it shows: boosted there
+    run = Executor()
+    ie.Edit(settings(ie, [ref], boost=2.0, mask=mask))(run, torch.zeros(1, 16, 4, 4), torch.ones(1), torch.zeros(1, 3, 8))
+    assert run.calls[0]["options"]["patches"]["attn1_patch"][0].columns[0].numel() > 0
+
+
 def test_reference_latents_in_the_conditioning_are_an_error(ie):
     edit = ie.Edit(settings(ie, [ie.Reference(torch.zeros(1, 16, 4, 4))]))
     with pytest.raises(ValueError, match="the conditioning carries reference latents"):
@@ -224,7 +286,7 @@ def estimate(model, noise_shape, conds, **kwargs):
 
 
 def prepare(ie, refs, native=False):
-    return ie.Prepare(settings(ie, [ie.Reference(torch.zeros(1, 16, *hw)) for hw in refs], native=native))
+    return ie.Prepare(ie.Edit(settings(ie, [ie.Reference(torch.zeros(1, 16, *hw)) for hw in refs], native=native)))
 
 
 def test_prepare_counts_the_references_in_the_estimate(ie):

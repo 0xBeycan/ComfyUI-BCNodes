@@ -16,8 +16,8 @@ directory and models_dir in tmp_path) and a recording stand-in for the "core" LM
   - Report: the prediction logged and its id injected into the JSON and the summary, the image passed
     through, nothing written with logging off, a store failure survived; the record list sent to the
     browsers (bcnodes.preflight.records) only when a prediction was logged;
-  - Outcome: the record list from the store, newest first; any record label validates; override, no
-    selection and a bad value as status strings; IS_CHANGED differs on every call;
+  - Outcome: the record list from the store, newest first; any record label validates; override; no
+    selection, an id with no prediction and a bad value as status strings; IS_CHANGED differs on every call;
   - Calibrate: the tables of the store; IS_CHANGED is the store's stamp ("" without a store, the same until
     the store changes);
   - GET /bcnodes/preflight/records on a stand-in server, and no route without a running server.
@@ -231,7 +231,8 @@ def test_observe_through_the_lm_runtime(pf, flow, backend, bcnodes, tmp_path):
     obs = json.loads(obs_json_out)
     assert obs["garment"] == "bikini" and raw == VALID_JSON
     assert obs["meta"] == {"schema_version": "1", "prompt_version": "5", "model_name": "Qwen3.5-9B",
-                           "precision": "INT8 ConvRot", "lora": "None", "lora_strength": 1.0, "frames_analyzed": 6}
+                           "precision": "INT8 ConvRot", "lora": "None", "lora_strength": 1.0, "frames_analyzed": 6,
+                           "coerced": []}
     [(prompt, images, params)] = backend.generated
     # the images, then the prompt, in the user turn; no system turn, the thinking-off block, no prefill
     assert prompt == ("<|im_start|>user\n" + IMAGE_BLOCK * 6 + flow.prompts.OBSERVATION_PROMPT
@@ -355,12 +356,16 @@ def test_outcome_logs_via_override(pf, store, bcnodes):
     assert bcnodes["pipelines.preflight.feedback"].load_joined(store)[0]["outcomes"] == {"tiktok": "removed"}
 
 
-def test_outcome_no_selection_and_bad_value(pf, store):
+def test_outcome_no_selection_unknown_id_and_bad_value(pf, store):
     (status,) = pf.PreFlightOutcome().log(record="no records yet", platform="instagram", result="clean",
                                           record_id_override="")
     assert "no record selected" in status
-    (status,) = pf.PreFlightOutcome().log(record="badlabel", platform="myspace", result="clean", record_id_override="x")
-    assert status.startswith("error:")
+    rid = pf.PreFlightReport().report(obs_json(), "", True)[2]
+    (status,) = pf.PreFlightOutcome().log(record="no records yet", platform="instagram", result="clean",
+                                          record_id_override="p_20261205_typo")
+    assert status.startswith("error: no prediction 'p_20261205_typo' in the store")
+    (status,) = pf.PreFlightOutcome().log(record="badlabel", platform="myspace", result="clean", record_id_override=rid)
+    assert status.startswith("error:") and "myspace" in status
 
 
 def test_outcome_validates_any_record_label(pf):

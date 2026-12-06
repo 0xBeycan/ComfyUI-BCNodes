@@ -32,45 +32,77 @@ def strip_model_extension(value):
     return value
 
 
-def find_keys(prompt, wanted, found):
+def is_link(value):
+    """A link ([source node id, output slot]) in the prompt: a widget converted to an input and wired;
+    comfy_execution.graph_utils.is_link, restated (pipelines import nothing from ComfyUI here)."""
+    return isinstance(value, list) and len(value) == 2 and isinstance(value[0], str) and isinstance(value[1], (int, float))
+
+
+def find_keys(prompt, wanted, found, linked):
     """Walks `prompt` (a node, or the whole prompt) and records the value of
     every widget named in `wanted` into `found`. Later matches overwrite
     earlier ones, so with the whole prompt the highest node id wins. `x_path`
-    and `x_name` come from the same widget; `x_path` takes precedence."""
+    and `x_name` come from the same widget; `x_path` takes precedence. A
+    widget fed by a link has no value in the prompt: its key goes into
+    `linked` (key -> the link's source node id) instead."""
     for key, value in prompt.items():
         if key in wanted:
             if isinstance(value, dict):
                 value = value.get("content", "")  # checkpoint-with-thumbnail widget form
-            if key in NAME_KEYS:
-                path_key = NAME_KEYS[key]
-                if path_key in wanted:
-                    found[path_key] = strip_model_extension(str(Path(value).parent))
-                else:
-                    found[key] = strip_model_extension(Path(value).name)
+            out_key = NAME_KEYS[key] if key in NAME_KEYS and NAME_KEYS[key] in wanted else key
+            if is_link(value):
+                linked[out_key] = value[0]
+            elif out_key != key:
+                found[out_key] = strip_model_extension(str(Path(value).parent))
+            elif key in NAME_KEYS:
+                found[key] = strip_model_extension(Path(value).name)
             else:
                 found[key] = strip_model_extension(value)
         elif isinstance(value, dict):
-            find_keys(value, wanted, found)
+            find_keys(value, wanted, found, linked)
 
 
-def find_parameter_values(target_keys, prompt, found=None):
+LORA_NAME_KEY = re.compile(r"lora(_name)?(_\d+)?")
+NO_LORA = (None, "", "None")
+
+
+def find_parameter_values(target_keys, prompt):
     """The job JSON's flat lookup: last occurrence of each target key anywhere
-    in the prompt, plus every `lora*` widget joined as `loras`."""
-    if found is None:
-        found = {}
-    loras = []
-    for key, value in prompt.items():
-        if "loras" in target_keys and re.match(r"lora(_name)?(_\d+)?", key) and value is not None:
-            loras.append(str(strip_model_extension(value)))
-        if isinstance(value, dict):
-            find_parameter_values(target_keys, value, found)
-        if key in target_keys:
-            found[key] = strip_model_extension(value)
+    in the prompt, plus the LoRA of every LoRA name widget (lora_name, lora_N;
+    a Power Lora Loader row's when the row applies: on, at a strength other
+    than 0) joined as `loras`. A widget fed by a link is left out, with a
+    console line (a LoRA name's too)."""
+    found, loras, linked = {}, [], {}
+    _parameter_values(target_keys, prompt, found, loras, linked)
     if loras:
         found["loras"] = ", ".join(loras)
+    for key, source in linked.items():
+        if key not in found:
+            logging.warning("[BCNodes] Save Image: job data: `%s` is fed by a link (from node #%s), not a widget; "
+                            "it is left out", key, source)
     if len(target_keys) == 1:
         return found.get(target_keys[0])
     return found
+
+
+def _parameter_values(target_keys, prompt, found, loras, linked):
+    for key, value in prompt.items():
+        if "loras" in target_keys and LORA_NAME_KEY.fullmatch(key):
+            if isinstance(value, dict) and "lora" in value:  # a Power Lora Loader row, as the loader applies it
+                if value.get("on") and value["lora"] not in NO_LORA and float(value.get("strength", 1.0)) != 0:
+                    loras.append(str(strip_model_extension(value["lora"])))
+                continue
+            if is_link(value):
+                linked[key] = value[0]
+            elif isinstance(value, str) and value not in NO_LORA:
+                loras.append(strip_model_extension(value))
+        if isinstance(value, dict):
+            _parameter_values(target_keys, value, found, loras, linked)
+        if key in target_keys:
+            if is_link(value):
+                linked[key] = value[0]
+            else:
+                found[key] = strip_model_extension(value)
 
 
 def custom_name(keys, prefix, delimiter, prompt, resolution, timestamp, named_keys):
@@ -79,8 +111,10 @@ def custom_name(keys, prefix, delimiter, prompt, resolution, timestamp, named_ke
         %F %H-%M-%S     strftime format
         'fixed'         quoted fixed string
         /sub or ../sub  a subfolder step before the key (trailing / dropped)
+        sub/deeper      one subfolder per step, each step a key of its own
         13.cfg          widget `cfg` of node 13 (falls back to any node)
-        cfg             widget `cfg` of the highest-numbered node that has it
+        cfg             widget `cfg` of the highest-numbered node that has it (a widget fed
+                        by a link has no value: the key literal, with a console line)
         resolution      WxH of the first image
         ckpt_path       parent folder of the checkpoint widget
         anything else   kept as a literal
@@ -90,10 +124,10 @@ def custom_name(keys, prefix, delimiter, prompt, resolution, timestamp, named_ke
         parts.append(timestamp.strftime(prefix) if "%" in prefix else prefix)
 
     if prompt is not None and keys != [""]:
-        found = {}
-        for key in keys:
+        for key in (step for key in keys for step in key_steps(key)):
             if not key:
                 continue
+            found, linked = {}, {}  # each key on its own: "3.seed" never takes what "seed" found elsewhere
             value = None
             node_key = None
 
@@ -123,7 +157,7 @@ def custom_name(keys, prefix, delimiter, prompt, resolution, timestamp, named_ke
                             if node not in prompt:
                                 logging.warning("[BCNodes] Save Image: node #%s not in the prompt, looking for `%s` in "
                                                 "every node", node, node_key)
-                            find_keys(scope, wanted_keys(node_key), found)
+                            find_keys(scope, wanted_keys(node_key), found, linked)
                         else:
                             value = strip_model_extension(key)  # string.string: a literal
                     else:
@@ -133,12 +167,17 @@ def custom_name(keys, prefix, delimiter, prompt, resolution, timestamp, named_ke
                     if node_key == "resolution":
                         value = resolution
                     else:
-                        find_keys(prompt, wanted_keys(node_key), found)
+                        find_keys(prompt, wanted_keys(node_key), found, linked)
 
             if value is None and node_key is not None:
                 if node_key in found:
                     value = f"{node_key}={found[node_key]}" if named_keys else found[node_key]
                 else:
+                    if node_key in linked:
+                        logging.warning("[BCNodes] Save Image: `%s` is fed by a link (from node #%s), not a widget, so "
+                                        "the prompt holds no value for it; the name takes `%s` as it is. Name the source "
+                                        "node's widget instead (%s.<widget>).", node_key, linked[node_key], node_key,
+                                        linked[node_key])
                     value = node_key
 
             if isinstance(value, str):
@@ -154,6 +193,21 @@ def custom_name(keys, prefix, delimiter, prompt, resolution, timestamp, named_ke
     return re.sub(r'[*?:"<>|]', "", name).replace("/", os.sep)
 
 
+def key_steps(key):
+    """A key with several path steps as one key per step, each but the first starting with "/":
+    "sub/deeper" -> ["sub", "/deeper"], "/a/b" -> ["/a", "/b"], "../x/y" -> ["../x", "/y"]. A leading
+    "/", "./" or "../" stays on the first step, a trailing "/" is dropped; a strftime key (with "%")
+    is one step, its "/" its own."""
+    if "%" in key or "/" not in key:
+        return [key]
+    pieces = re.split("/+", key)
+    lead = pieces[0] + "/" if pieces[0] in ("", ".", "..") else None
+    steps = [piece for piece in (pieces[1:] if lead is not None else pieces) if piece]
+    if lead is not None:
+        steps[:1] = [lead + (steps[0] if steps else "")]
+    return [steps[0]] + ["/" + step for step in steps[1:]]
+
+
 def wanted_keys(node_key):
     if node_key in PATH_KEYS:
         return [PATH_KEYS[node_key], node_key]
@@ -167,11 +221,6 @@ def prompt_texts(prompt):
     texts = {}
     if prompt is None:
         return texts
-
-    def is_link(value):
-        return isinstance(value, list) and len(value) == 2 and isinstance(value[0], str) and len(value[0]) < 6 \
-            and isinstance(value[1], (int, float))
-
     for node in prompt.values():
         class_type = node.get("class_type")
         inputs = node.get("inputs", {})
@@ -213,16 +262,43 @@ def save_job(save_job_data, prompt, filename_prefix, positive_text_opt, negative
             entry.update(prompt_texts(prompt))
 
     path = os.path.join(folder, filename)
-    existing = {}
-    if os.path.exists(path):
-        with open(path, "r", encoding="utf-8") as fh:
-            try:
-                existing = json.load(fh)
-            except json.JSONDecodeError:
-                logging.warning("[BCNodes] Save Image: %s is not valid JSON, starting it over", path)
+    existing = job_entries(path, timestamp)
     existing[timestamp.strftime("%c")] = entry
-    with open(path, "w", encoding="utf-8") as fh:
-        json.dump(existing, fh, indent=4)
+    # written beside it and moved over it in one step: an interrupted write leaves the old file
+    temp = f"{path}.tmp"
+    try:
+        with open(temp, "w", encoding="utf-8") as fh:
+            json.dump(existing, fh, indent=4)
+        os.replace(temp, path)
+    finally:
+        if os.path.exists(temp):
+            os.remove(temp)
+
+
+_NOT_JSON = object()
+
+
+def job_entries(path, timestamp):
+    """The entries of the job file at `path` ({} when there is none). One that is not valid JSON is kept under
+    another name, with a console line, and {} comes back; one that holds other JSON than an object is a ValueError
+    naming the file."""
+    if not os.path.exists(path):
+        return {}
+    with open(path, "r", encoding="utf-8") as fh:
+        try:
+            existing = json.load(fh)
+        except ValueError:  # not JSON, or not UTF-8 text
+            existing = _NOT_JSON
+    if existing is _NOT_JSON:  # kept under another name, never written over
+        kept = f"{path}.bad-{timestamp.strftime('%Y%m%d-%H%M%S')}"
+        os.replace(path, kept)
+        logging.warning("[BCNodes] Save Image: %s is not valid JSON; it is kept as %s and a new one is started",
+                        path, kept)
+        return {}
+    if not isinstance(existing, dict):
+        raise ValueError(f"Save Image: {path} holds JSON that is not an object ({{...}}), so the job data cannot be "
+                         "added to it; move or fix the file")
+    return existing
 
 
 def save_batch(frames, output_dir, resolution, timestamp, filename_prefix, filename_keys, foldername_prefix,
@@ -230,8 +306,9 @@ def save_batch(frames, output_dir, resolution, timestamp, filename_prefix, filen
                counter_digits, counter_position, output_ext, quality, named_keys, positive_text_opt, negative_text_opt,
                prompt, extra_pnginfo):
     """Writes `frames` (PIL images) under output_dir/<folder name>/, the counter continued from
-    the files already there, plus the job JSON when asked; returns the gallery entries
-    ({filename, subfolder, type}) in frame order."""
+    the files already there (a name that exists is passed over; counter_digits 0 writes the one
+    fixed name), plus the job JSON when asked; returns the gallery entries ({filename, subfolder,
+    type}) in frame order."""
     folder_name = custom_name([k.strip() for k in foldername_keys.split(",")], foldername_prefix, delimiter, prompt,
                               resolution, timestamp, named_keys)
     file_name = custom_name([k.strip() for k in filename_keys.split(",")], filename_prefix, delimiter, prompt,
@@ -242,17 +319,23 @@ def save_batch(frames, output_dir, resolution, timestamp, filename_prefix, filen
     else:
         folder, filename = Path(os.path.join(output_dir, folder_name)), ""
     os.makedirs(folder, exist_ok=True)
-    counter = latest_counter(folder, filename, counter_digits, counter_position, output_ext)
+    counter = latest_counter(folder, filename, counter_digits, counter_position, output_ext, delimiter)
+    if save_job_data != "disabled" and not job_data_per_image:
+        job_entries(os.path.join(folder, "jobs.json"), timestamp)  # a jobs.json it cannot add to stops before any image
 
     results = []
     for img in frames:
         if counter_digits > 0:
-            if not filename:
-                image_name = f"{counter:0{counter_digits}}{output_ext}"
-            elif counter_position == "last":
-                image_name = f"{filename}{delimiter}{counter:0{counter_digits}}{output_ext}"
-            else:
-                image_name = f"{counter:0{counter_digits}}{delimiter}{filename}{output_ext}"
+            while True:  # a name that exists is passed over, never written over
+                if not filename:
+                    image_name = f"{counter:0{counter_digits}}{output_ext}"
+                elif counter_position == "last":
+                    image_name = f"{filename}{delimiter}{counter:0{counter_digits}}{output_ext}"
+                else:
+                    image_name = f"{counter:0{counter_digits}}{delimiter}{filename}{output_ext}"
+                if not os.path.exists(os.path.join(folder, image_name)):
+                    break
+                counter += 1
         else:
             image_name = f"{filename or filename_prefix}{output_ext}"
         image_path = os.path.join(folder, image_name)

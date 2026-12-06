@@ -74,9 +74,10 @@ def test_inputs(mod):
 
 def test_text_encode_hands_the_slots_in_order(mod, bcnodes, monkeypatch):
     seen = []
-    monkeypatch.setattr(bcnodes["pipelines.krea2_edit"], "encode", lambda *a: seen.append(a) or "cond")
+    monkeypatch.setattr(bcnodes["pipelines.krea2_edit"], "encode", lambda *a, **kw: seen.append((a, kw)) or "cond")
     assert mod.TextEncodeKrea2OstrisEdit().encode("clip", "p", image2="b") == ("cond",)
-    assert seen == [("clip", "p", None, (None, "b", None))]
+    names = tuple(f"Text Encode Krea 2 Ostris Edit: image{n}" for n in (1, 2, 3))  # for the error of a batch
+    assert seen == [(("clip", "p", None, (None, "b", None)), {"names": names})]
 
 
 def test_patch_sets_the_reference_method(mod):

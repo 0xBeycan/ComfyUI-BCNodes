@@ -275,8 +275,8 @@ def heavy_wanted(cls, prompt, unique_id, wanted=None):
                         cls.__name__, unique_id, ", ".join(sorted(missed)))
         wanted |= missed
     unlinked = [name for name in cls.HEAVY_OUTPUTS if name not in wanted]
-    if unlinked:
-        logging.info("BCNodes: %s (node %s): %s not linked, returned empty", cls.__name__, unique_id, ", ".join(unlinked))
+    if unlinked:  # the normal case (an output nobody connected): DEBUG, not a line per heavy node per run
+        logging.debug("BCNodes: %s (node %s): %s not linked, returned empty", cls.__name__, unique_id, ", ".join(unlinked))
     return wanted
 
 

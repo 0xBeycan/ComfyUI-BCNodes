@@ -150,7 +150,7 @@ class Wrapper:
     def __init__(self, entry, settings):
         self.adapter = entry
         self.settings = settings
-        self.reported = set()            # the (height, width) already logged
+        self.reported = set()            # the (height, width, start sigma: None when off) already logged
         self.step = None                 # (sigma over sigma_max, the step's latent size, its Settings): in the window
         self.run = None                  # (the run's sample_sigmas, its start sigma): start_sigma None
 
@@ -258,11 +258,14 @@ class Wrapper:
         return list(found.values()), list(control_models.values())
 
     def report(self, height, width, scale, dype_exponent, s=None):
-        """One console line per call size: whether DyPE is on for it and with what (`s`: the step's Settings)."""
-        if (height, width) in self.reported:
-            return
-        self.reported.add((height, width))
+        """One console line per call size and start sigma: whether DyPE is on for it and with what (`s`: the step's
+        Settings). A run whose own start sigma differs (start_sigma None: a run at another denoise through the same
+        wrapper, a cached DyPE Patcher output) gets its own line."""
         s = s or self.settings
+        key = (height, width, None if scale is None else s.start_sigma)
+        if key in self.reported:
+            return
+        self.reported.add(key)
         if scale is None:
             logging.info("%s %s %dx%d px: off, not larger than base_resolution %d px", PREFIX, self.adapter.name, width,
                          height, s.base_resolution)

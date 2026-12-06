@@ -179,7 +179,8 @@ def register_routes():
                                                 line, as they come (pipelines/claude/chat.send)
 
     A turn's request runs on a worker thread; when the browser goes away (Stop, a closed tab) the next write fails
-    and the turn is cancelled at its next event. Only inside a running ComfyUI server; returns at once without one."""
+    and the turn is cancelled at its next event. An error the turn raises is an error event and a console line (a
+    warning for a ValueError, the traceback for anything else). Only inside a running ComfyUI server; returns at once without one."""
     try:
         from server import PromptServer
     except ImportError:  # not under a ComfyUI server (tests, the import gate)
@@ -189,6 +190,7 @@ def register_routes():
         return
     import asyncio
     import json
+    import logging
     import threading
 
     from aiohttp import web
@@ -241,6 +243,10 @@ def register_routes():
                                        cancelled.is_set):
                     loop.call_soon_threadsafe(events.put_nowait, event)
             except Exception as error:  # an error before the request (no key, an empty message): shown, not raised
+                if isinstance(error, ValueError):  # the request's own problem: its message says what to do
+                    logging.warning("[BCNodes] Claude Chat: %s", error)
+                else:  # anything else keeps its traceback in the console
+                    logging.exception("[BCNodes] Claude Chat: the turn failed")
                 loop.call_soon_threadsafe(events.put_nowait, {"type": "error", "error": str(error)})
             finally:
                 loop.call_soon_threadsafe(events.put_nowait, None)

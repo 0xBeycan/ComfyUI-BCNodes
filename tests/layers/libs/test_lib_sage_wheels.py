@@ -1,7 +1,9 @@
 """libs/sage_wheels.py: torch's CUDA build from its version, the manifest match on platform, Python,
 torch minor release and CUDA build, the manifest fetched once per session, and the install advice
 for each case (no list, no matching wheel, a GPU the wheel has no kernels for, the matching wheel
-installed and failing, a matching wheel not installed). No network: the fetch is replaced.
+installed and failing, a matching wheel not installed). No network: the fetch is replaced. A CUDA build
+without the cuXYZ tag (NGC) matches no wheel and is described as CUDA; install.py tells a GPU query
+that fails from a torch that does not import.
 """
 
 import importlib.metadata
@@ -41,6 +43,16 @@ def env(sw, **changes):
 ])
 def test_cuda_build(sw, torch_version, cuda_version, build):
     assert sw.cuda_build(torch_version, cuda_version) == build
+
+
+def test_a_cuda_build_without_a_cu_tag_is_described_as_cuda_and_matches_no_wheel(sw):
+    """NVIDIA's NGC or a source build: CUDA, but no "+cuXYZ" the wheels are built for. No wheel matches (its torch is
+    not the official build a wheel was compiled against), and the stop message says so instead of "no CUDA"."""
+    ngc = env(sw, torch="2.8", torch_version="2.8.0a0+5228986c39.nv25.06", cuda=None, cuda_version="12.9")
+    assert sw.cuda_build(ngc.torch_version, "12.9") is None and sw.matching(MANIFEST, ngc) is None
+    assert sw.describe(ngc) == ("Python 3.12, torch 2.8.0a0+5228986c39.nv25.06 (CUDA 12.9, a build without the cuXYZ tag "
+                                "the prebuilt wheels are made for), linux_x86_64")
+    assert sw.describe(env(sw, torch_version="2.15.0+cpu", cuda=None)) == "Python 3.12, torch 2.15.0+cpu (no CUDA), linux_x86_64"
 
 
 def test_matching_needs_platform_python_torch_and_cuda(sw):
@@ -116,3 +128,31 @@ def test_advice_without_the_manifest_names_its_url_and_the_build_script(sw, monk
     lines = advice(sw, monkeypatch, env(sw), capability=None)
     assert lines[0] == "Environment: Python 3.12, torch 2.10.0+cu128 (cu128), linux_x86_64."
     assert lines[1:] == [f"The list of prebuilt wheels could not be read ({sw.MANIFEST_URL}: OSError: no network)."] + build_lines(sw)
+
+
+def test_install_py_tells_a_gpu_query_failure_from_a_torch_that_does_not_import(monkeypatch, capsys):
+    """install.py (which loads this module by path): torch imports, but reading the GPUs fails (a driver that does not
+    match): the warning says that, not that torch cannot be imported. Nothing is installed either way."""
+    import importlib.util
+    import os
+
+    import torch
+    from _harness import PKG_DIR
+
+    spec = importlib.util.spec_from_file_location("bcnodes_install", os.path.join(PKG_DIR, "install.py"))
+    assert spec is not None and spec.loader is not None
+    install = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(install)
+
+    def capability(i):
+        raise RuntimeError("CUDA driver initialization failed")
+
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
+    monkeypatch.setattr(torch.cuda, "device_count", lambda: 1)
+    monkeypatch.setattr(torch.cuda, "get_device_capability", capability)
+    monkeypatch.setattr(install, "installed", lambda: pytest.fail("nothing past the environment runs"))
+    install.main()
+    out = capsys.readouterr().out
+    assert "cannot be imported" not in out
+    assert out == ("[BCNodes] SageAttention: WARNING: torch imports, but reading its CUDA build or the GPUs failed "
+                   "(RuntimeError: CUDA driver initialization failed); no SageAttention wheel installed.\n")

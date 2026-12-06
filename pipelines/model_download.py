@@ -101,6 +101,9 @@ def resolve_entry(entry) -> ResolvedEntry:
 
     models_dir = os.path.abspath(folder_paths.models_dir)
     dest_dir = os.path.abspath(os.path.join(models_dir, rel_dir))
+    if dest_dir == models_dir:  # the models/ root ("", ".", "loras/.."), where no loader lists a file
+        raise ValueError(f"the folder under models/ is missing in {target!r}: write it as <folder>/{filename}, "
+                         f"e.g. diffusion_models/{filename}")
     if os.path.commonpath([dest_dir, models_dir]) != models_dir:
         raise ValueError(f"directory must stay under models/: {target}")
     # The final file must land in dest_dir itself. Compared against dest_dir's

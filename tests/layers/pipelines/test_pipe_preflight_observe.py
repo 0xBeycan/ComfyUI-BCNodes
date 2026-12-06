@@ -3,7 +3,9 @@
   - extract_json: the first balanced object, braces inside strings ignored, fences and prose skipped;
   - observe_from_generate: one call on a valid answer, exactly one retry (the corrective instruction) on an
     unusable one, {"error": ...} without meta after the second, enums coerced to the cautious defaults; the
-    meta stamp (schema and prompt versions, the LMSpec's model, precision, LoRA and strength, frames analysed);
+    meta stamp (schema and prompt versions, the LMSpec's model, precision, LoRA and strength, frames analysed,
+    the keys coerced);
+  - validate_observations: the keys it coerced (missing or outside the schema), in the schema's order;
   - sample_frames: evenly spaced picks (rounded linspace, each frame once) by index selection on the tensor,
     the batch itself when every frame is kept, dtype and device kept, an empty batch refused;
   - user_text: the prompt verbatim, the retry's instruction after a blank line;
@@ -82,7 +84,7 @@ def test_observe_valid_first_try_single_call(ob, prompts, spec):
     assert obs["garment"] == "bikini"
     assert obs["meta"] == {"schema_version": prompts.SCHEMA_VERSION, "prompt_version": prompts.PROMPT_VERSION,
                            "model_name": "Qwen3-VL-8B Instruct", "precision": "BF16", "lora": "my_lora.safetensors",
-                           "lora_strength": 0.6, "frames_analyzed": 6}
+                           "lora_strength": 0.6, "frames_analyzed": 6, "coerced": []}
 
 
 def test_observe_retries_once_then_succeeds(ob, spec):
@@ -121,6 +123,18 @@ def test_observe_coerces_unknown_enum(ob, spec):
     bad = json.dumps({**json.loads(VALID_JSON), "exposure": "extreme"})
     obs, _ = ob.observe_from_generate(lambda e: bad, 1, spec)
     assert obs["exposure"] == "moderate"                 # coerced to cautious default
+    assert obs["meta"]["coerced"] == ["exposure"]        # and recorded as not observed
+
+
+def test_validate_observations_lists_the_keys_it_coerced(prompts):
+    cleaned, coerced = prompts.validate_observations(
+        {"garment": "regular", "confidence": "high", "exposure": "high", "nudity_or_sexual_act": "yes",
+         "visible_text": 5})
+    assert coerced == ["subject_appears_under_18", "setting", "framing", "pose", "see_through_or_wet", "exposure",
+                       "motion_flags", "visible_text"]
+    assert cleaned == {**prompts.SAFE_DEFAULTS, "garment": "regular", "confidence": "high",
+                       "nudity_or_sexual_act": True}
+    assert prompts.validate_observations(json.loads(VALID_JSON)) == (json.loads(VALID_JSON), [])
 
 
 # --- sample_frames ----------------------------------------------------------------

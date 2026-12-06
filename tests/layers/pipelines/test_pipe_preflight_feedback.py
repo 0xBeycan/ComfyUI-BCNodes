@@ -132,6 +132,20 @@ def test_log_outcome_rejects_bad_values(pf, tmp_path, platform, result):
         pf.feedback.log_outcome("abcd1234", platform, result, path=store)
 
 
+def test_log_outcome_rejects_an_id_with_no_prediction(pf, tmp_path):
+    """An outcome for an id the store holds no prediction of (a typo) would be dropped by every read: refused."""
+    store = tmp_path / "fb.jsonl"
+    rid = pf.feedback.log_prediction(_report(pf), path=store)
+    before = store.read_text()
+    with pytest.raises(ValueError, match="no prediction 'a3f9c2d' in the store"):
+        pf.feedback.log_outcome("a3f9c2d", "instagram", "clean", path=store)
+    with pytest.raises(ValueError, match="no prediction 'abcd1234' in the store"):
+        pf.feedback.log_outcome("abcd1234", "instagram", "clean", path=tmp_path / "none.jsonl")
+    assert store.read_text() == before and not (tmp_path / "none.jsonl").exists()
+    pf.feedback.log_outcome(rid, "instagram", "clean", path=store)
+    assert pf.feedback.load_joined(store)[0]["outcomes"] == {"instagram": "clean"}
+
+
 # --- calibration report -------------------------------------------------------
 
 def test_calibrate_report_counts_and_rules(pf, tmp_path):

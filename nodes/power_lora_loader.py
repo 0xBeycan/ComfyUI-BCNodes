@@ -13,8 +13,11 @@ module of the model. Unlike Lora Loader (Key Fix), the node attaches no LoRA
 metadata to the model, as it never did: core's Get IC-LoRA Parameters reads
 that attachment, and a row's file would replace what an earlier loader set.
 A row that is on, at a strength other than 0, with a LoRA picked ("None" is
-the row's empty pick) stops the node when its file is not in the loras folder,
-and so does a LoRA none of whose keys this model takes (pipelines/lora.py).
+the row's empty pick) stops the node when no MODEL is connected or its file is
+not in the loras folder, and so does a LoRA none of whose keys this model takes
+(pipelines/lora.py). A saved name no longer at its path is looked up by its name
+without the extension or below a subfolder: one such file is used, with a
+console line naming it; several stop the node.
 
 Quantized Power Lora Loader: the same rows (the same frontend), each applied
 in bypass mode as Quantized Lora Loader applies its LoRA
@@ -23,6 +26,7 @@ quantized weight is never requantized with a LoRA merged into it, and the rows'
 adapters may share a layer.
 """
 
+import logging
 import re
 
 from .common import ANY, FlexibleOptionalInputType
@@ -31,17 +35,23 @@ _ROW = re.compile(r"^lora_(\d+)$")
 NONE = "None"  # a row's empty pick (web/js/power_lora_loader.js)
 
 
-def _lora_path(name):
-    """Full path of a LoRA by its listed name, tolerant to a missing extension; None when no file has it."""
+def _lora_path(name, node):
+    """Full path of a LoRA by its listed name; else of the one listed file the name gives without its extension or
+    below a subfolder, with a console line naming it; None when no file has it. Several such files stop `node`."""
     import folder_paths
 
     path = folder_paths.get_full_path("loras", name)
     if path is not None:
         return path
-    for candidate in folder_paths.get_filename_list("loras"):
-        if candidate == name or candidate.rsplit(".", 1)[0] == name or candidate.endswith("/" + name):
-            return folder_paths.get_full_path("loras", candidate)
-    return None
+    matches = [candidate for candidate in folder_paths.get_filename_list("loras")
+               if candidate == name or candidate.rsplit(".", 1)[0] == name or candidate.endswith("/" + name)]
+    if not matches:
+        return None
+    if len(matches) > 1:
+        raise ValueError(f"{node}: LoRA {name} is not in the loras folder at that path, and {len(matches)} files match "
+                         f"it: {', '.join(matches)}. Pick the one you mean in the row.")
+    logging.info("[BCNodes] %s: LoRA %s is not in the loras folder at that path; using %s", node, name, matches[0])
+    return folder_paths.get_full_path("loras", matches[0])
 
 
 class PowerLoraLoader:
@@ -60,8 +70,6 @@ class PowerLoraLoader:
     LOG_NAME = "Power Lora Loader"  # the node in its console lines
 
     def load_loras(self, model=None, **kwargs):
-        if model is None:
-            return (None,)
         rows = [v for k, v in kwargs.items() if _ROW.match(k) and isinstance(v, dict)]
         patched = None  # one clone of the model connected for every row (pipelines/lora.py), made at the first LoRA
         for row in rows:
@@ -70,7 +78,10 @@ class PowerLoraLoader:
             strength = float(row.get("strength", 1.0))
             if strength == 0:
                 continue
-            path = _lora_path(row["lora"])
+            if model is None:
+                raise ValueError(f"{self.LOG_NAME}: a LoRA row is on but no MODEL is connected: connect the model "
+                                 "input, or turn the rows off.")
+            path = _lora_path(row["lora"], self.LOG_NAME)
             if path is None:
                 raise ValueError(f"{self.LOG_NAME}: LoRA not found in the loras folder: {row['lora']}. Put the file "
                                  "there and refresh (R), pick another LoRA in the row, or turn the row off.")

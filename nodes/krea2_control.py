@@ -196,6 +196,10 @@ class Krea2Control:
             what = "a depth map (near = white)" if control_type == "depth" else "a pose map (skeleton on black)"
             raise ValueError(f"{NODE}: control_type {control_type} needs control_image: connect {what}, or set "
                              "control_type to none.")
+        if control_type == "pose" and control_image.shape[0] > 1:
+            raise ValueError(f"{NODE}: control_type pose takes one control_image, and it holds {control_image.shape[0]} "
+                             "images (the pose map is the edit encode's reference, which takes one image). Link one "
+                             "image.")
         from ..models.krea2.weights import FILES, lora_path
 
         path, name = lora_path(control_type), FILES[control_type]

@@ -17,16 +17,18 @@ before custom nodes are imported):
     entry: a node module imports its pipeline, model and lib modules inside the
     methods that use them, so the package import reads and compiles only nodes/
     and what runs at registration (on a cold start, with no bytecode cached,
-    every module read is compiled first).
+    every module read is compiled first);
+  * the registered node keys, and the root docstring's node list against them.
 
-Exits non-zero when the budget, the heavy-module rule or the eager-import rule
-is broken.
+Exits non-zero when the budget, the heavy-module rule, the eager-import rule,
+the node keys or the docstring's node list is broken.
 """
 
 import importlib
 import importlib.util
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -170,6 +172,11 @@ def main():
     if registered != expected:
         failures.append(f"NODE_CLASS_MAPPINGS keys differ: missing={sorted(expected - registered)} extra={sorted(registered - expected)}")
     print(f"\nregistered: {', '.join(sorted(registered))}")
+    # the root docstring's node list: one line per registered key, plus the frontend-only BC_AutoBypass
+    listed = set(re.findall(r"^    (BC_\w+) ", pkg.__doc__ or "", re.MULTILINE)) - {"BC_AutoBypass"}
+    if listed != registered:
+        failures.append(f"the root __init__ docstring's node list differs: missing={sorted(registered - listed)} "
+                        f"extra={sorted(listed - registered)}")
 
     if failures:
         print("\nFAIL")

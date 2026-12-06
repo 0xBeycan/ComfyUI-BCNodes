@@ -17,10 +17,13 @@ records each region and the model, and paints the region so a later detection ca
   - a pass at denoise 0 is off: denoise 0 skips the face pass while the eyes run, eye_denoise 0 the eye pass
     and its eye search;
   - face and eyes both off, or both at 0: the image passes through, SAM 3 is not loaded and no model is
-    cloned.
+    cloned;
+  - one console line per run: the faces found, the passes run, what was left as it is and why, the frames
+    without a face or whose mask overlaps none; a warning when no pass ran.
 """
 
 import importlib
+import logging
 
 import pytest
 import torch
@@ -248,3 +251,40 @@ def test_eye_denoise_zero_turns_the_eye_pass_off(flow, monkeypatch):
     assert details(world) == [(("dd", "main"), A)]
     assert [call[1] for call in world.calls if call[0] == "detect"] == ["face:200"]
     assert torch.equal(changed[0], face_mask("a"))
+
+
+def test_one_console_line_says_what_was_detailed_and_what_was_left(flow, monkeypatch, caplog):
+    world = World(faces=("a", "b", "c"), parts={"eyes:2": eye_masks})
+    with caplog.at_level(logging.INFO):  # a: the character, over max_face_height (its eyes run); b and c: no model_no_lora
+        run(flow, monkeypatch, world, model_no_lora=None, max_h=80, eyes=True)
+    assert caplog.messages == ["[BCNodes] Face Detailer: frames: 1, faces found: 3, face passes: 0, eye passes: 1; left as "
+                               "they are: other faces (model_no_lora not connected): 2, face passes over max_face_height "
+                               "80 px: 1"]
+    assert caplog.records[0].levelno == logging.INFO
+    caplog.clear()
+    world = World(faces=("a", "c"))
+    with caplog.at_level(logging.INFO):  # a: at face_size, c: under 64 px
+        run(flow, monkeypatch, world, size=100)
+    assert caplog.messages == ["[BCNodes] Face Detailer: frames: 1, faces found: 2, face passes: 0, eye passes: 0; left as "
+                               "they are: face passes at face_size 100 px or more: 1, faces under 64 px: 1"]
+    assert caplog.records[0].levelno == logging.WARNING
+
+
+def test_a_mask_on_no_face_and_no_face_found_are_warnings(flow, monkeypatch, caplog):
+    with caplog.at_level(logging.INFO):
+        run(flow, monkeypatch, World(), model_no_lora=None, select=torch.zeros(1, H, W))
+    assert caplog.messages == ["[BCNodes] Face Detailer: frames: 1, faces found: 3, face passes: 0, eye passes: 0; left as "
+                               "they are: other faces (model_no_lora not connected): 3; the mask overlaps no face on frames "
+                               "1: no character"]
+    assert caplog.records[0].levelno == logging.WARNING
+    caplog.clear()
+    with caplog.at_level(logging.INFO):  # the other faces detailed with model_no_lora: the character's still is not
+        run(flow, monkeypatch, World(), select=torch.zeros(1, H, W))
+    assert caplog.messages[0].endswith("; the mask overlaps no face on frames 1: no character")
+    assert "face passes: 2" in caplog.messages[0] and caplog.records[0].levelno == logging.WARNING
+    caplog.clear()
+    with caplog.at_level(logging.INFO):
+        run(flow, monkeypatch, World(faces=()))
+    assert caplog.messages == ["[BCNodes] Face Detailer: frames: 1, faces found: 0, face passes: 0, eye passes: 0; no face "
+                               "on frames 1"]
+    assert caplog.records[0].levelno == logging.WARNING

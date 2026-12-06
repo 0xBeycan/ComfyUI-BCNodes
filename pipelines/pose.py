@@ -216,12 +216,19 @@ def _detected_boxes(detector, images_np, W, H, threshold, pbar):
     return bboxes, person_counts
 
 
-def _supplied_boxes(bboxes, frames):
+def _supplied_boxes(bboxes, frames, W, H):
     """The caller's boxes, (x1, y1, x2, y2) per frame or a single one for every frame, as the
     detector would have handed them over: score 1 and one person each. They then go through the
     same box logic as detections (widened by box_window, snapped when edge_snap is on), with no
-    MIN_BOX_SIDE check: a box under it is cropped all the same."""
-    return supplied_boxes(bboxes, frames), [1] * frames
+    MIN_BOX_SIDE check: a box under it is cropped all the same. A box with no part on the W x H
+    frame is an error: its crop would be black and its pose empty, on every frame it is given for."""
+    boxes = supplied_boxes(bboxes, frames)
+    for i, box in enumerate(boxes):
+        if box[0] >= W or box[2] <= 0 or box[1] >= H or box[3] <= 0:
+            raise ValueError(f"bboxes: frame {i}'s box ({', '.join(f'{v:g}' for v in box[:4])}) has no part on the "
+                             f"{W}x{H} frame; boxes are (x1, y1, x2, y2) in the frame's own pixels, not 0-1 fractions "
+                             "or another frame size's pixels")
+    return boxes, [1] * frames
 
 
 def detect(detector, pose_model, images, bboxes=None, config=None
@@ -279,9 +286,11 @@ def detect_with(detector, pose_models, keypoints, images, bboxes=None, config=No
 
     pbar = ProgressBar(B * 2)
     if bboxes is not None:
-        raw, person_counts = _supplied_boxes(bboxes, B)
+        raw, person_counts = _supplied_boxes(bboxes, B, W, H)
         pbar.update_absolute(B)
-        logging.info("%s %d frames of %dx%d, the %d supplied person boxes", PREFIX, B, W, H, len(bboxes))
+        one = all(np.array_equal(box, raw[0]) for box in raw)
+        logging.info("%s %d frames of %dx%d, %s", PREFIX, B, W, H,
+                     "one supplied person box for every frame" if one else f"{B} supplied person boxes")
     else:
         raw, person_counts = _detected_boxes(detector, images_np, W, H, config.detection_threshold, pbar)
         logging.info("%s %d frames of %dx%d, frames without a person: %d, frames with several people: %d", PREFIX, B,

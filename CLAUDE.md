@@ -230,9 +230,11 @@ libs/degrid.py                VAE DeGrid: a notch at the three Nyquist points (c
 libs/color.py texture.py image_metrics.py   (color.match_band: a patch's colour matched over a band, the detailer's paste)
 libs/blend.py                 Laplacian-pyramid (multiband) blend
 libs/geometry.py              integer size arithmetic; short_side_size (a ControlNet preprocessor's output size)
-libs/resize.py                Image Resize: size plan, crop / resample / pad per frame
+libs/resize.py                Image Resize: size plan, crop / resample / pad per frame; is_placeholder (ComfyUI's
+                              all-zero 64x64 "no mask": Image Resize, PostFx Apply)
 libs/math_expression.py       whitelisted AST evaluator with injected resolvers
-libs/download.py              HTTP download with resume, host list, token store (the downloader's tokens and the
+libs/download.py              HTTP download with resume (one writer per file across threads: the downloader's job and
+                              every node's own download), host list, token store (the downloader's tokens and the
                               Claude node's Anthropic key, which no download gets)
 libs/files.py image_write.py  output counters, walk_once (os.walk with links followed, each folder once); image
                               formats, metadata, write_image

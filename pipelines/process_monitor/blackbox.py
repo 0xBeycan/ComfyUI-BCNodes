@@ -168,10 +168,14 @@ def run_files(runs_dir):
     return [os.path.join(runs_dir, n) for n in sorted(names, reverse=True)]
 
 
-def rotate(runs_dir, keep):
-    """Deletes all but the newest keep - 1 runs, making room for the one about to start."""
+def rotate(runs_dir, keep, session):
+    """Deletes all but the newest keep - 1 runs, making room for the one about to start. An earlier session's
+    crashed run (latest_crash for `session`, the running process) stays besides them: the crash report shows it for
+    the whole session."""
+    crash = latest_crash(runs_dir, session)
     for path in run_files(runs_dir)[max(keep - 1, 0):]:
-        os.remove(path)
+        if path != crash:
+            os.remove(path)
 
 
 def read_records(path):

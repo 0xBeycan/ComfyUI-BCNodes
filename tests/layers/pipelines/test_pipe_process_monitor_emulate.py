@@ -235,6 +235,35 @@ def test_weights_and_vram_need(em, bcnodes, tmp_path):
     assert r["weights_total"] == 500_400
 
 
+def test_a_weights_file_that_cannot_be_read_is_named_on_its_row(em, bcnodes, tmp_path):
+    from safetensors.torch import save_file
+
+    unet, broken = tmp_path / "unet.safetensors", tmp_path / "broken.safetensors"
+    save_file({"w": torch.zeros(1000, 250, dtype=torch.float16)}, str(unet))
+    broken.write_bytes(b"")  # cut to 0 bytes
+
+    def weights(path):
+        if path.endswith("locked.safetensors"):
+            raise PermissionError(13, "Permission denied", path)
+        return bcnodes["libs.safetensors_info"].weights_info(path)
+
+    env = Env(weights=weights, models={"unet.safetensors": str(unet), "broken.safetensors": str(broken),
+                                       "locked.safetensors": str(tmp_path / "locked.safetensors")})
+    p = {
+        "1": N("UNETLoader", unet_name="unet.safetensors", weight_dtype="default"),
+        "2": N("LoraLoaderModelOnly", model=["1", 0], lora_name="broken.safetensors", strength_model=1.0),
+        "3": N("VAELoader", vae_name="locked.safetensors"),
+    }
+    r = em.estimate(p, env)  # one bad file no longer fails the whole estimate
+    rows = {row["id"]: row for row in r["rows"]}
+    assert rows["2"]["weights"] == [] and "weights not counted: broken.safetensors cannot be read" in rows["2"]["note"]
+    assert "weights not counted: locked.safetensors cannot be read (PermissionError" in rows["3"]["note"]
+    assert r["weights_total"] == 500_000 and rows["2"]["vram_need"] == 500_000  # the UNet's; the LoRA adds nothing
+    assert rows["1"]["note"] == "outputs are numbers or model handles (weights are counted at the loaders)"
+    # the totals and the fit check leave those weights out: the nodes are listed as not counted, above the table
+    assert sorted(r["not_counted"]) == ["2", "3"] and rows["2"]["status"] == rows["3"]["status"] == "counted"
+
+
 def test_bcv_loader_reference_and_conform(em):
     env = Env(videos={"v.mp4": {"width": 1920, "height": 1080, "frames": 300, "fps": 30.0}})
     p = {"1": N("BCVLoadVideo", video="v.mp4", model="Wan", resolution="720p", orientation="auto", force_fps="", start_frame=1,
@@ -311,6 +340,45 @@ def test_a_loader_measured_without_frames_scales_nothing(em):
     r = em.estimate(old_chain(), env, {"frames": 161, "w": 720, "h": 1280}, measured)
     assert all(row["status"] != "measured" for row in r["rows"])
     assert r == em.estimate(old_chain(), env, {"frames": 161, "w": 720, "h": 1280})
+
+
+def test_the_current_estimate_scales_the_measurement_to_what_the_loader_loads_now(em):
+    # armed at 81 frames, the frame cap then raised to 641: the workflow as it is is scaled like a scenario, by the
+    # pixels its loader loads now over the measured run's, never shown at the measured run's size
+    env = Env(videos={"clip.mp4": {"width": 1080, "height": 1920, "frames": 700, "fps": 30.0}})
+    full, small = 81 * 1920 * 1080 * 3 * 4, 81 * 1280 * 720 * 3 * 4
+    measured = {"nodes": {
+        "1": {"state": "executed", "outputs": [{"shape": [81, 1920, 1080, 3]}], "output_bytes": full, "ram_start": GIB,
+              "ram_peak": GIB + full + 100},
+        "2": {"state": "executed", "outputs": [{"shape": [81, 1280, 720, 3]}], "output_bytes": small, "ram_start": GIB,
+              "ram_peak": GIB + 2 * small}}}
+
+    def rows_at(cap, video="clip.mp4"):
+        p = old_chain()
+        p["1"]["inputs"].update(frame_load_cap=cap, video=video)
+        return {row["id"]: row for row in em.estimate(p, env, None, measured)["rows"]}
+
+    rows = rows_at(641)
+    ratio = 641 / 81
+    assert rows["1"]["status"] == rows["2"]["status"] == "measured" and rows["1"]["note"] == "measured run, scaled x7.91"
+    assert rows["1"]["output_bytes"] == int(full * ratio) and rows["2"]["output_bytes"] == int(small * ratio)
+    assert rows["1"]["transient"] == int(100 * ratio) and rows["2"]["transient"] == int(small * ratio)
+    rows = rows_at(81)  # as measured
+    assert rows["1"]["output_bytes"] == full and rows["2"]["transient"] == small
+    assert rows["1"]["note"] == "measured run, scaled x1.00"
+    # a loader whose size cannot be told now (its video is gone): the measurement as it is, and the row says so
+    rows = rows_at(641, video="gone.mp4")
+    assert rows["1"]["output_bytes"] == full and rows["1"]["note"].startswith("measured run, not scaled: the video "
+                                                                               "loader's size now is not known")
+    # a size widget fed by a link (an INT node, a math node): its value is not in the prompt, so the loader's size now
+    # is not known either; the measurement stays as it is, never scaled by the widget's default
+    p = old_chain()
+    p["1"]["inputs"]["frame_load_cap"] = ["9", 0]
+    p["9"] = N("PrimitiveInt", value=81)
+    rows = {row["id"]: row for row in em.estimate(p, env, None, measured)["rows"]}
+    assert rows["1"]["output_bytes"] == full and rows["2"]["transient"] == small
+    assert rows["1"]["note"] == ("measured run, not scaled: the video loader's size now is not known (linked "
+                                 "frame_load_cap)")
 
 
 # -- the profiles of the video nodes, each worked out by hand from the node's code ----------------

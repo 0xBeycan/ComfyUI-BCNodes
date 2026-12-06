@@ -3,9 +3,9 @@ tests/test_scheduled_bypass.py):
 - the three-phase curve: hard plateaus with each boundary in its outer phase; ramps centred on the boundaries, linear,
   the mean of the two phases at a boundary; ramps shrunk so they never overlap or leave [0, 1], the curve continuous;
   negative strengths; invalid boundaries and blends are errors naming the node;
-- block weights: ranges and groups parsed, a later entry overriding an earlier one, malformed elements an error naming
-  the node; each layout's numbered blocks and the refiner / other groups; a key's multiplier its block's, else its
-  group's, else 1.
+- block weights: ranges and groups parsed, a later entry overriding an earlier one, malformed elements and a group
+  name the layouts do not have an error naming the node; each layout's numbered blocks and the refiner / other
+  groups; a key's multiplier its block's, else its group's, else 1.
 """
 
 import pytest
@@ -62,6 +62,14 @@ def test_block_weight_spec(lib):
     for spec in ("0-2", "3-1:1", "a1:1", "0:x", "0:inf"):
         with pytest.raises(ValueError, match=r"^N: block_weights"):
             lib.parse_block_weights(spec, "N")
+
+
+def test_an_unknown_group_is_refused(lib):
+    # a misspelt group would leave its layers at 1 with no word
+    for spec in ("refiners:0", "otehr:0.5", "0-9:1, embedder:0"):
+        with pytest.raises(ValueError, match=r"^N: block_weights group .*block, refiner, other"):
+            lib.parse_block_weights(spec, "N")
+    assert lib.parse_block_weights("block:0.5, Refiner:0, OTHER:1", "N")[1] == {"block": 0.5, "refiner": 0.0, "other": 1.0}
 
 
 def test_block_of_key_per_layout(lib):

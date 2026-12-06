@@ -295,13 +295,19 @@ class CudaMemory:
 
     kind = "cuda"
 
-    def __init__(self, nvml=None):
+    def __init__(self, nvml=None, nvml_error=None):
         self.device = torch.cuda.current_device()
         self.nvml = nvml
+        self.nvml_error = nvml_error  # why an installed NVML binding did not start (open_nvml)
 
     def describe(self):
         name = torch.cuda.get_device_name(self.device)
-        extra = "NVML for device use and GPU load" if self.nvml else "NVML not installed (pip package nvidia-ml-py): no GPU load, device use from cudaMemGetInfo"
+        if self.nvml:
+            extra = "NVML for device use and GPU load"
+        elif self.nvml_error:
+            extra = f"NVML could not start ({self.nvml_error}): no GPU load, device use from cudaMemGetInfo"
+        else:
+            extra = "NVML not installed (pip package nvidia-ml-py): no GPU load, device use from cudaMemGetInfo"
         return f"CUDA {name}: torch allocator counters; {extra}"
 
     def enter_thread(self):
@@ -383,25 +389,26 @@ class Nvml:
 
 
 def open_nvml(device):
-    """Nvml for torch's CUDA device, or None when no binding is importable or NVML fails to start."""
+    """(Nvml for torch's CUDA device, None), or (None, None) when no binding is importable, or (None, the error) when
+    the binding is installed but NVML fails to start (a container without libnvidia-ml, a device it cannot find)."""
     try:
         import pynvml
     except ImportError:
-        return None
+        return None, None
     try:
         pynvml.nvmlInit()
         uuid = getattr(torch.cuda.get_device_properties(device), "uuid", None)
         handle = pynvml.nvmlDeviceGetHandleByUUID(f"GPU-{uuid}") if uuid is not None else pynvml.nvmlDeviceGetHandleByIndex(device)
-        return Nvml(pynvml, handle)
-    except Exception:  # pynvml raises its own NVMLError family; no NVML means the torch counters only
-        return None
+        return Nvml(pynvml, handle), None
+    except Exception as e:  # pynvml raises its own NVMLError family; no NVML means the torch counters only
+        return None, f"{type(e).__name__}: {e}"
 
 
 def gpu_source():
     """CudaMemory, MpsMemory or None. CUDA is read only once something initialised it (ComfyUI does
     at startup): a read before that would create a CUDA context of its own."""
     if torch.cuda.is_available() and torch.cuda.is_initialized():
-        return CudaMemory(open_nvml(torch.cuda.current_device()))
+        return CudaMemory(*open_nvml(torch.cuda.current_device()))
     if getattr(torch.backends, "mps", None) is not None and torch.backends.mps.is_available():
         return MpsMemory()
     return None

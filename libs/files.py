@@ -2,30 +2,29 @@
 that follows links and ends on link loops."""
 
 import os
+import re
 
 COUNTER_POSITIONS = ["last", "first"]
 
 
-def latest_counter(folder, filename, counter_digits, counter_position, output_ext):
-    """1 + the highest counter among the files in `folder` that carry
-    `filename` and `output_ext`; 1 when there are none. Gaps are ignored."""
+def latest_counter(folder, filename, counter_digits, counter_position, output_ext, delimiter):
+    """1 + the highest counter among the files in `folder` named as Save Image names them:
+    <filename><delimiter><counter><output_ext> ("last"), <counter><delimiter><filename><output_ext>
+    ("first") or <counter><output_ext> (no filename); 1 when there are none. The counter is
+    `counter_digits` digits or more, read whole once it has grown past its width. Gaps are ignored."""
     if not os.path.isdir(folder):
-        return 1
-    files = [f for f in os.listdir(folder) if f.endswith(output_ext)]
-    if not files:
         return 1
     if counter_position not in COUNTER_POSITIONS:
         counter_position = COUNTER_POSITIONS[0]
-    ext_len = len(output_ext)
+    digits = f"([0-9]{{{max(1, counter_digits)},}})"
     if not filename:
-        counters = [int(f[:counter_digits]) if f[:counter_digits].isdecimal() and len(f) == counter_digits + ext_len else 0
-                    for f in files]
+        pattern = digits
     elif counter_position == "last":
-        counters = [int(f[-(ext_len + counter_digits):-ext_len]) if f[-(ext_len + counter_digits):-ext_len].isdecimal() else 0
-                    for f in files if f.startswith(filename)]
+        pattern = re.escape(filename + delimiter) + digits
     else:
-        counters = [int(f[:counter_digits]) if f[:counter_digits].isdecimal() else 0
-                    for f in files if f[counter_digits + 1:].startswith(filename)]
+        pattern = digits + re.escape(delimiter + filename)
+    name = re.compile(pattern + re.escape(output_ext))
+    counters = [int(found.group(1)) for found in map(name.fullmatch, os.listdir(folder)) if found]
     return max(counters) + 1 if counters else 1
 
 

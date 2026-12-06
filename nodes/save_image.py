@@ -16,6 +16,7 @@ PIL and folder_paths are imported inside the methods; the optional AVIF and
 JXL Pillow plugins are imported only when a file of that type is written.
 """
 
+import logging
 from datetime import datetime
 
 JOB_DATA_OPTIONS = ["disabled", "prompt", "basic, prompt", "basic, sampler, prompt", "basic, models, sampler, prompt"]
@@ -41,15 +42,17 @@ class SaveImage:
                 "save_job_data": (JOB_DATA_OPTIONS, {"default": "disabled", "tooltip": "Append an entry per job to jobs.json in the subfolder: prompt texts, basic data, sampler settings, loaded models"}),
                 "job_data_per_image": ("BOOLEAN", {"default": False, "tooltip": "One <image>.json per image instead of jobs.json"}),
                 "job_custom_text": ("STRING", {"default": "", "multiline": False, "tooltip": "Free text saved with the job data"}),
-                "save_metadata": ("BOOLEAN", {"default": True, "tooltip": "Embed prompt and workflow in the image (PNG text chunks; EXIF for WebP / AVIF / JXL / JPEG / TIFF, at most 64 KB in JPEG; none for JPEG 2000 / GIF / BMP)"}),
+                "save_metadata": ("BOOLEAN", {"default": True, "tooltip": "Embed prompt and workflow in the image (PNG text chunks; EXIF for WebP / AVIF / JXL / JPEG / TIFF, at most 64 KB in JPEG; none for JPEG 2000 / GIF / BMP). ComfyUI's --disable-metadata turns it off"}),
                 "counter_digits": ("INT", {"default": 4, "min": 0, "max": 8, "step": 1, "display": "slider", "tooltip": (
-                    "Digits of the image counter: 3 gives image_001.png. Continues from the highest counter in the subfolder; 0 disables it")}),
+                    "Digits of the image counter: 3 gives image_001.png. Continues from the highest counter in the subfolder and never "
+                    "writes over a file; 0 disables it: one fixed name, replaced on every run, one image per batch")}),
                 "counter_position": (COUNTER_POSITIONS, {"default": "last", "tooltip": "image_001.png or 001_image.png"}),
                 "one_counter_per_folder": ("BOOLEAN", {"default": True, "tooltip": "Unused"}),
                 "image_preview": ("BOOLEAN", {"default": True, "tooltip": "List the saved images in the queue / history gallery. They are never drawn under the node"}),
                 "output_ext": (output_extensions(), {"default": ".webp", "tooltip": "File format; AVIF and JXL appear when their Pillow plugins are installed"}),
                 "quality": ("INT", {"default": DEFAULT_QUALITY, "min": 0, "max": 100, "step": 1, "display": "slider", "tooltip": (
-                    "Encoder quality for JPEG / JXL / WebP / AVIF (100 = lossless for WebP / AVIF / JXL). JPEG 2000: below 100 lossy at "
+                    "Encoder quality for JPEG / JXL / WebP / AVIF (100 = lossless for WebP / JXL; AVIF has no lossless mode, 100 is its "
+                    "highest quality). JPEG 2000: below 100 lossy at "
                     "Pillow's default rate (every value below 100 gives the same file), 100 lossless. PNG maps it to compression level 0-6 "
                     "(60 and above: 6; PNG is lossless at every level). TIFF, GIF and BMP do not use it. 0 = the default 90")}),
                 "named_keys": ("BOOLEAN", {"default": False, "tooltip": "Prefix each value with its key: prefix-seed=123456-cfg=5.0-0001.webp"}),
@@ -85,6 +88,7 @@ class SaveImage:
                     one_counter_per_folder, image_preview, output_ext, quality, named_keys,
                     positive_text_opt=None, negative_text_opt=None, prompt=None, extra_pnginfo=None):
         import folder_paths
+        from comfy.cli_args import args
         from PIL import Image  # noqa: F401 - unused here: a missing Pillow must fail before the empty-batch guard
 
         from ..libs.image import tensor_to_pil_u8
@@ -92,6 +96,13 @@ class SaveImage:
 
         if images is None or len(images) == 0:
             return {"ui": {"images": []}}
+        if counter_digits == 0 and len(images) > 1:
+            raise ValueError(f"Save Image: counter_digits 0 writes one fixed name, so the {len(images)} images of this "
+                             "batch would overwrite each other; set counter_digits to 1 or more")
+        if save_metadata and args.disable_metadata:
+            logging.info("[BCNodes] Save Image: ComfyUI runs with --disable-metadata, so the prompt and workflow are "
+                         "not embedded (save_metadata is on)")
+            save_metadata = False
         if delimiter:
             delimiter = delimiter[0]
         output_dir = folder_paths.get_output_directory()

@@ -16,6 +16,7 @@ PIL and folder_paths are imported inside the methods; the IMAGE tensor goes
 to 8 bits through libs/image.tensor_to_u8.
 """
 
+import logging
 import os
 from typing import TYPE_CHECKING
 
@@ -86,18 +87,29 @@ class SocialMediaExport:
         try:
             specs = core.load_specs(_SPECS_PATH)
             names = core.platform_names(specs)
-        except Exception:
+        except Exception as exc:  # the node still loads, with no checkbox; a run stops with the same reason
+            logging.error("[BCNodes] Social Media Export: %s cannot be used (%s: %s); the node shows no platform "
+                          "checkbox until the file is fixed and the page reloaded", _SPECS_PATH, type(exc).__name__, exc)
             specs, names = {}, []
 
         required = {"images": ("IMAGE",)}
 
         # --- one checkbox per platform (auto-generated) ----------------------
+        # A platform that fails its checks keeps its checkbox (a saved workflow's widget values stay in place);
+        # a run that ticks it stops with the same reason.
         for name in names:
+            try:
+                core.check_spec(name, specs[name])
+                tooltip = _platform_tooltip(name, specs[name])
+            except ValueError as exc:
+                logging.error("[BCNodes] Social Media Export: %s; a run with %s ticked stops until the file is fixed",
+                              exc, name)
+                tooltip = f"{_pretty(name)} cannot be exported: {exc}."
             required[name] = ("BOOLEAN", {
                 "default": name in _DEFAULT_ON,
                 "label_on": "export",
                 "label_off": "skip",
-                "tooltip": _platform_tooltip(name, specs[name]),
+                "tooltip": tooltip,
             })
 
         # --- the single aspect-ratio decision, in plain language -------------
@@ -179,6 +191,8 @@ class SocialMediaExport:
                 "SocialMediaExport: no platform selected. Turn on at least one "
                 "platform checkbox (for example instagram_feed)."
             )
+        for platform in requested:  # every ticked platform before the first file is written
+            core.check_spec(platform, specs[platform])
 
         # Map the single, user-facing resize_mode onto the core engine's two
         # controls. 'crop' = always crop-to-fill with no ceiling; 'pad' = never

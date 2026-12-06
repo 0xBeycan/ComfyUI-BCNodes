@@ -23,7 +23,9 @@ In a step window (Krea 2 Sampler's control_end), the control runs beside the wei
 instead, one scheduled row on at 1 inside the window and at 0 outside: the block LoRA with each key's multiplier the
 loader's strength, and first's trained image half and bias as their differences from the model's own (W_t - W_o,
 b_t - b_o) beside first, so first is the trained one inside the window and the model's own outside it; Project adds
-the control half inside the window only.
+the control half inside the window only. The model's own is its weight before any patch: core's backup of it when a
+loaded clone patched it in place (the clones share the backup; another clone's "set" first may be what is live), the
+live weight otherwise.
 """
 
 from dataclasses import dataclass
@@ -137,7 +139,7 @@ def attach(patcher, path, name, strength, node, window=None):
     else:
         from ...libs.bypass_lora import Row, add_bypass
 
-        first = {PREFIX + "first." + part: ("diff", (trained.float() - _own(patcher.model, "first." + part),))
+        first = {PREFIX + "first." + part: ("diff", (trained.float() - _own(patcher, "first." + part),))
                  for part, trained in (("weight", lora.first_weight), ("bias", lora.first_bias))}
         blocks = lora.blocks if strength != 0 else {}
         add_bypass(patcher, {**blocks, **first}, Row(node, name, 1.0, window.strength(1.0)),
@@ -145,11 +147,14 @@ def attach(patcher, path, name, strength, node, window=None):
     patcher.add_wrapper_with_key(WrappersMP.DIFFUSION_MODEL, WRAPPER_KEY, Project(lora.control_weight, name, window))
 
 
-def _own(model, key):
-    """The model's own diffusion_model.`key` in float32 on the CPU, dequantized when it is a quantized tensor."""
+def _own(patcher, key):
+    """The model's own diffusion_model.`key` in float32 on the CPU, dequantized when it is a quantized tensor: core's
+    backup of it when a loaded clone patched it in place (as core's get_key_patches reads it), the live weight
+    otherwise."""
     import comfy.utils
 
-    tensor = comfy.utils.get_attr(model, PREFIX + key).data
+    backup = patcher.backup.get(PREFIX + key)
+    tensor = (comfy.utils.get_attr(patcher.model, PREFIX + key) if backup is None else backup.weight).data
     tensor = tensor.dequantize() if hasattr(tensor, "dequantize") else tensor
     return tensor.float().cpu()
 

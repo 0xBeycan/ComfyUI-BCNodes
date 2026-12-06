@@ -71,15 +71,19 @@ def log_prediction(report, caption="", *, path):
 
 
 def log_outcome(record_id, platform, result, *, path):
-    """Append one outcome record. Raises ValueError on an unknown platform / result so bad data never
-    enters the store; the Outcome flow reports the error as its status string rather than raising into the
-    graph."""
+    """Append one outcome record. Raises ValueError on an unknown platform / result, and on an id the store
+    holds no prediction of (every read would drop that outcome), so bad data never enters the store; the
+    Outcome flow reports the error as its status string rather than raising into the graph."""
     if platform not in PLATFORMS:
         raise ValueError("platform must be one of %s, got %r" % (PLATFORMS, platform))
     if result not in RESULTS:
         raise ValueError("result must be one of %s, got %r" % (RESULTS, result))
     if not record_id:
         raise ValueError("record_id is required")
+    if not any(isinstance(rec, dict) and rec.get("type") == "prediction" and rec.get("id") == record_id
+               for rec in _read_records(path)):
+        raise ValueError("no prediction %r in the store %s: check the id (it is in the Report summary as "
+                         "'record: <id>')" % (record_id, path))
     _append(path, {
         "type": "outcome",
         "id": record_id,

@@ -226,6 +226,17 @@ def test_auto_needs_the_control_image(auto, mode, what):
     assert calls["lora_path"] == calls["prompt"] == calls["control"] == calls["add_lora"] == auto.read_calls == []
 
 
+def test_auto_pose_refuses_a_batch_before_any_work(auto):
+    """The pose map is the edit encode's one reference image: a batch of control images stops the node, naming the
+    input, before a LoRA is looked up or loaded."""
+    with pytest.raises(ValueError, match=r"^Krea 2 Control: control_type pose takes one control_image, and it holds 2 "
+                                         r"images"):
+        auto.Krea2Control().apply(Patcher(), "clip", VAE(), {"samples": torch.zeros(1, 16, 6, 5)}, PROMPT, "pose", 0.8,
+                                  control_image=torch.rand(2, 30, 20, 3))
+    calls = auto.calls
+    assert calls["lora_path"] == calls["prompt"] == calls["add_lora"] == calls["kv_cache"] == []
+
+
 def test_auto_refuses_a_model_with_a_control_lora(auto):
     (loaded,) = auto.Krea2ControlLoRALoader().load(Patcher(), "first.safetensors", 1.0)
     with pytest.raises(ValueError, match="Krea 2 Control: the model already has the control LoRA first.safetensors"):

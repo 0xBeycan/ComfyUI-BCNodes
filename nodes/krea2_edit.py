@@ -44,7 +44,8 @@ class TextEncodeKrea2OstrisEdit:
     def encode(self, clip, prompt, vae=None, image1=None, image2=None, image3=None):
         from ..pipelines.krea2_edit import encode
 
-        return (encode(clip, prompt, vae, (image1, image2, image3)),)
+        return (encode(clip, prompt, vae, (image1, image2, image3),
+                       names=tuple(f"Text Encode Krea 2 Ostris Edit: image{n}" for n in (1, 2, 3))),)
 
 
 class Krea2OstrisEditModelPatch:

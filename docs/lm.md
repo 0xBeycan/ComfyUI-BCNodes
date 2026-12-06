@@ -48,7 +48,7 @@ Where the file comes from, first hit wins (by exact file name, links followed):
 
 1. each `Qwen-LM` folder in ComfyUI's folder order (`ComfyUI/models/Qwen-LM/`, and any folder `extra_model_paths.yaml` gives the `Qwen-LM` key): the folder itself, then its subfolders in name order;
 2. each `text_encoders` folder, with its subfolders, so a file already there is used where it is;
-3. otherwise it is downloaded into the first `Qwen-LM` folder on the first run that needs it, through `<file>.part` (an interrupted download resumes on the next run), with a console line every 10%. A catalog entry without a URL (only a user `models.yaml` can have one) is an error instead, naming the folders searched and the folder to put the file in.
+3. otherwise it is downloaded into the first `Qwen-LM` folder on the first run that needs it, through `<file>.part` (Cancel stops it; an interrupted or cancelled download resumes on the next run), with a console line every 10%. A catalog entry without a URL (only a user `models.yaml` can have one) is an error instead, naming the folders searched and the folder to put the file in.
 
 A Hugging Face token saved in [Auto Model Downloader](loaders.md#bc_automodeldownloader--auto-model-downloader) is sent with a huggingface.co URL, so a `models.yaml` entry may point at a gated repository; the built-in files need none.
 
@@ -92,7 +92,7 @@ Every frame of the `image` batch is one image, in batch order (a video's frames 
 - each side rounded to a multiple of 32 (patch 16 × merge 2), then scaled with the aspect kept into 65,536 to 16,777,216 pixels; the same size for every frame;
 - resampled bicubic with antialiasing in float32, a pass along the width and then one along the height, each clamped to [0, 1], as the official processor's 8-bit resize does (within about one 8-bit level of it); a frame already at its size is only clamped;
 - an alpha channel is dropped (the official processor converts to RGB); an image more than 200 times wider than tall (or taller than wide) is refused, as the official processor refuses it; a half-precision batch (float16 / bfloat16) is read a frame at a time, as the pack's other image nodes read it ([Image](image.md));
-- core's own resize then keeps that size, up to 12,845,056 pixels (see [Known limits](#known-limits)).
+- core's own resize then keeps that size. Core caps an image at 12,845,056 pixels and would resize a larger one again, bilinearly without antialiasing; an image the official sizing puts above that is sized here to core's cap instead, by the same rule and resampling, with a console line naming both sizes (see [Known limits](#known-limits)).
 
 | Input (width × height) | The model sees |
 | --- | --- |
@@ -100,7 +100,7 @@ Every frame of the `image` batch is one image, in batch order (a video's frames 
 | 300 × 200 | 320 × 224 |
 | 512 × 512 | 512 × 512 |
 | 1920 × 1080 | 1920 × 1088 |
-| 4096 × 4096 | 4096 × 4096 here, 3584 × 3584 after core's cap |
+| 4096 × 4096 | 3584 × 3584 (core's cap; officially 4096 × 4096) |
 
 An empty batch (0 frames) counts as no image. MTP does not run with images ([MTP](#mtp)).
 
@@ -375,7 +375,8 @@ Every frame of every image input is one image, in input order (`image_1`'s frame
 ### Answers and errors
 
 - **Cut at `max_tokens`**: an error, never a partial text (thinking counts toward the limit). Raise `max_tokens` or lower `effort`.
-- **Refusal**: the model's safety classifiers can decline a request. With Claude Config's `on_refusal` at `fallback` (the default) the API runs it again on the model Anthropic recommends for that refusal category, billed at that model's rates, and the console logs `[BCNodes] Claude: <model> declined the request and <model> answered it`; Haiku 5.5 has no fallback. A refusal that stands is an error naming its category.
+- **Cut at the context window** (the system prompt, the prompt, the images and the answer together reach the model's context window): an error, never a partial text. Lower `max_tokens` or shorten the input.
+- **Refusal**: the model's safety classifiers can decline a request. With Claude Config's `on_refusal` at `fallback` (the default) the API runs it again on the model Anthropic recommends for that refusal category, billed at that model's rates, and the console logs `[BCNodes] Claude: <fallback model> answered in place of <model>` (read from the answer's usage, which marks a fallback-served answer; a model ID given as an alias is answered under its full ID, which is no fallback); Haiku 5.5 has no fallback. A refusal that stands is an error naming its category.
 - **Errors** say what to do: no key or a key the API refuses (the setting), a timeout (Claude Config's `timeout`), no connection, and any other API error with its status, message and request id. The SDK retries connection errors, rate limits and server errors itself (`max_retries`).
 - **Cancel** (ComfyUI's Interrupt) closes the stream between its events; tokens written until then are billed.
 - **Console**: one line per run with the model, its input tokens (with the cache reads and writes), its output tokens and the request id.
@@ -402,13 +403,13 @@ Not a node: the **Claude** tab in ComfyUI's left sidebar (a speech-bubble icon),
 - **Sessions** are kept on the ComfyUI server, one file per session in `user/BCNodes/claude_chat/`, so a reload or another browser finds them (a destroyed pod takes them with it). The list at the top picks one, `— new chat —` starts one (it is created with your first message), Delete removes the selected one (press twice). A session's title is its first message's first line, cut to 60 characters (`Images` for a first message with no text); a session that has none yet is listed as `New chat (<its last change>)`.
 - **Settings**, per session: `model`, `effort`, `max_tokens` (default 64000, thinking and answer together) and the system prompt, the same choices as the node. They apply from the next message.
 - **A message**: Enter sends, Shift+Enter starts a new line. Images are pasted, dropped on the panel or picked with Image; they are sized and encoded as the node's ([Images](#images-1)), JPEG stays JPEG, and two or more get `Image 1:`, `Image 2:`, … labels. The answer streams in and renders as Markdown (the frontend's own renderer, sanitized); the thinking summary sits in a collapsed *Thinking* above it. Under each answer: the model, the input tokens (with the cache reads and writes) and the output tokens, and the stop reason when it is not the normal end (`max_tokens`: the answer was cut; it is kept).
-- **Stop** ends the request. A turn that did not end with an answer (Stop, an error, a refusal, a lost connection) is not saved: its text and images come back to the input to send again.
+- **Stop** ends the request. A turn that did not end with an answer (Stop, an error, a refusal, a lost connection) is not saved: its text and images come back to the input to send again. An error raised before or outside the API request (no key, an empty message, an unusable image, or a bug) is shown in the panel and logged in the console, with its traceback when it is not a problem of the message itself.
 - **The request** is the node's, with the history: the whole conversation is sent on every turn (the API keeps none), the assistant's earlier answers exactly as the API returned them (the current models require their thinking blocks back unchanged). Prompt caching is on: each turn reads the conversation before it from Anthropic's cache, billed below the input price (a cache write is billed above it, [pricing](https://www.anthropic.com/pricing); the cache lasts 5 minutes after its last use); the answers are the same. The server-side refusal fallback is on, as the node's default (not on Haiku 5.5). No tools.
 
 ## Known limits
 
 - **top_p in core.** Core drops the token whose cumulative probability crosses `top_p`, a smaller nucleus than the official implementation (Hugging Face transformers) keeps: probabilities [0.5, 0.3, 0.2] with `top_p` 0.7 — core keeps {0.5}, transformers keeps {0.5, 0.3}. It is core's sampler and is not changed here.
-- **Very large images.** An image the official sizing puts between 12,845,056 and 16,777,216 pixels is still capped by core's own resize to at most 12,845,056 pixels, bilinearly (4096 × 4096 → 3584 × 3584). Below that, core keeps the official size.
+- **Very large images.** Core caps an image at 12,845,056 pixels, below the official 16,777,216: an image the official sizing puts above that runs smaller than officially (4096 × 4096 → 3584 × 3584; 6000 × 4000 → 4384 × 2912 instead of 4992 × 3328), sized in the node's one antialiased resize so core keeps it, with a console line. Below that, core keeps the official size.
 - **The Vue node renderer** shows LM Config's un-edited fields without the greyed look; they still show the defaults, and `edited` and the links still decide what is applied.
 - **No prompt syntax.** Token weights such as `(word:1.2)`, `embedding:` names and `\(` escapes are not interpreted; the text is tokenized as written.
 - **Silent cases.** MTP with an image connected, and edited sampling fields while `do_sample` is off, are not used and not warned about.

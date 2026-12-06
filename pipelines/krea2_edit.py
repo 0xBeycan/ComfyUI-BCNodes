@@ -10,7 +10,9 @@ sizes are the ai-toolkit krea2 training's. An image marked in `keep_size` is a r
 snapped to 16): a spatial control, such as a pose map drawn at the latent's pixel size, then lines up with the latent
 being sampled (core gives every reference the y / x grid of the image tokens from 0, so a reference smaller than the
 latent covers only its top-left part). The conditioning carries the reference latents and core's reference method
-index_timestep_zero (models/krea2/edit.py REF_METHOD), so core's Krea 2 model takes them as the training did.
+index_timestep_zero (models/krea2/edit.py REF_METHOD), so core's Krea 2 model takes them as the training did. An input
+holding a batch of images is an error: Krea 2's VAE reads a batch as the frames of one video, and core's text encoder
+takes a batch's first image only.
 """
 
 import math
@@ -27,16 +29,23 @@ def fit_size(height, width, max_pixels, snap=1):
     return max(round(height * scale / snap) * snap, snap), max(round(width * scale / snap) * snap, snap)
 
 
-def encode(clip, prompt, vae, images, keep_size=()):
+def encode(clip, prompt, vae, images, keep_size=(), names=()):
     """The conditioning of `prompt` with `images` (IMAGE tensors, None for an empty slot): the vision placeholders and
     images for the text encoder and, with a VAE, the reference latents and their method. `keep_size`: one flag per
-    image (missing ones False); a True image's reference latent keeps its own size."""
+    image (missing ones False); a True image's reference latent keeps its own size. `names`: the caller's node and
+    input of each slot, for the error of a batch ("Picture N" without)."""
     import node_helpers
     from comfy.text_encoders.krea2 import KREA2_TEMPLATE
 
     from ..libs.image import fitted
     from ..models.krea2.edit import REF_METHOD
 
+    for n, (i, image) in enumerate(((i, image) for i, image in enumerate(images) if image is not None), 1):
+        if image.shape[0] > 1:
+            where = names[i] if i < len(names) else f"Krea 2 edit encode: Picture {n}"
+            raise ValueError(f"{where} holds {image.shape[0]} images; a reference takes one image (Krea 2's VAE would "
+                             "read the batch as the frames of one video, and the text encoder sees its first image "
+                             "only). Link one image per input.")
     images_vl, ref_latents, image_prompt = [], [], ""
     for i, image in enumerate(images):
         if image is None:

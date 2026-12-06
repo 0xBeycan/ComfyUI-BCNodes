@@ -1862,7 +1862,8 @@ def pack_models_managed():
     held = upscaler["inference"].load
     try:
         def before():
-            upscaler["inference"].load = lambda path: (reference(upscaler["arch"].LatentModel3d, state, torch.float32), device)
+            upscaler["inference"].load = lambda path, memory_required: (reference(upscaler["arch"].LatentModel3d, state,
+                                                                                  torch.float32), device)
             try:
                 return upscaler["inference"].upscale(latent, path)
             finally:
@@ -3533,7 +3534,8 @@ async def krea2_identity_edit():
         stand-in VAE), fit (stride 1 at the centre offset, half a token on one side) scene aligned + person beside, and
         crop (legacy) scene bag of features + person aligned; ref_boost 3 with a mask on the last reference and
         ref_boost_a 0.5; a batch of two latents with one reference; a 5-D latent; the reference counts (the output
-        without the patch differs);
+        without the patch differs); a boost mask that covers no token by more than half is an error (the original's
+        boost with it changes nothing);
       - a LoRA through core's loader (model only), merged: the original's forward on the merged model; the same model
         partially loaded (every LoRA'd linear cast per call, its LoRA applied per call): the original's forward in
         that state, and the merged result within 1e-3 (core's per-call LoRA sums in another order);
@@ -3584,7 +3586,9 @@ async def krea2_identity_edit():
     noisy, scene, person = (torch.randn(1, 16, 12, 16, generator=g) for _ in range(3))
     small = torch.randn(1, 16, 1, 10, 9, generator=g)
     images = (torch.rand(1, 80, 150, 3, generator=g), torch.rand(1, 120, 60, 3, generator=g))
-    mask = (torch.rand(1, 96, 128, generator=g) > 0.6).float()
+    sparse = (torch.rand(1, 96, 128, generator=g) > 0.6).float()  # about 0.4 of every token: no token above 1/2
+    mask = torch.zeros(1, 96, 128)
+    mask[:, 20:60, 40:100] = 1.0  # a block over whole tokens and parts of others (area-averaged against 1/2)
 
     class Vae:
         """A stand-in VAE: each 8 x 8 block's mean, its three channels repeated to 16, 5-D as core's Wan 2.1 VAE; counts
@@ -3661,6 +3665,18 @@ async def krea2_identity_edit():
     plain = call(base, noisy, t, context)
     check("Krea 2 Edit Model Patch: the reference counts (the output without the patch differs)",
           float((one - plain).abs().max()) > 1e-2 * float(plain.abs().max()))
+    pair = dict(crop, source_latent={"samples": scene}, source_latent_b={"samples": person})
+    refs = [process(scene), process(person)]
+    try:
+        call(patch(base, **pair, ref_boost=3.0, ref_boost_mask=sparse)[0], noisy, t, context)
+        refused = ""
+    except ValueError as error:
+        refused = str(error)
+    boosted = call(base, noisy, t, context, refs, ref_boost=3.0, ref_boost_mask=sparse, pos_mode="stride1")
+    ok, detail = close(boosted, call(base, noisy, t, context, refs, pos_mode="stride1"))
+    check("Krea 2 Edit Model Patch: a ref_boost_mask that covers no token by more than half is an error at the first "
+          "model call (the original's boost with it changes nothing)",
+          "ref_boost_mask selects no token of the last reference" in refused and ok, f"{refused!r} {detail}")
 
     def estimate(patcher, refs=()):
         """core's estimate for a run on noisy with a positive and a negative (`refs` as ReferenceLatent gives them):
@@ -5823,7 +5839,8 @@ async def claude_chat_routes():
     """Claude Chat's routes from the real PromptServer's route table, served by aiohttp's test server, the SDK client
     replaced by a stand-in (no network): create, list (with the settings' choices), send (the NDJSON events as they
     come: thinking, text, done; the turn saved with the thinking signature), get, update, a bad setting (400), a
-    second turn sending the history first, delete."""
+    second turn sending the history first, an error in the send worker (an error event and a console line, the
+    traceback for an unexpected one), delete."""
     import importlib
 
     import anthropic.types.beta as bt
@@ -5896,6 +5913,37 @@ async def claude_chat_routes():
               and calls[1]["messages"][2]["content"] == [{"type": "text", "text": "Again"}]
               and calls[1]["output_config"] == {"effort": "low"} and calls[1]["cache_control"] == {"type": "ephemeral"},
               f"{str(calls[1:])[:300]}")
+
+        class Records(logging.Handler):
+            def __init__(self):
+                super().__init__()
+                self.records = []
+
+            def emit(self, record):
+                self.records.append(record)
+
+        def broken(config):
+            raise RuntimeError("a bug in the turn")
+
+        console = Records()
+        logging.getLogger().addHandler(console)
+        try:
+            empty = await (await client.post(f"/bcnodes/claude/chats/{sid}/send", json={"text": " ", "images": []})).text()
+            messages.make_client = broken
+            failed = await (await client.post(f"/bcnodes/claude/chats/{sid}/send", json={"text": "Hi", "images": []})).text()
+        finally:
+            messages.make_client = lambda config: StandIn()
+            logging.getLogger().removeHandler(console)
+        empty, failed = ([json.loads(line) for line in text.splitlines() if line.strip()] for text in (empty, failed))
+        warned = [r for r in console.records if "Claude Chat" in r.getMessage() and "message is empty" in r.getMessage()]
+        traced = [r for r in console.records if "Claude Chat" in r.getMessage() and r.exc_info
+                  and "a bug in the turn" in str(r.exc_info[1])]
+        check("Claude Chat: an error in the send worker is an error event and a console line (the traceback for an "
+              "unexpected one)",
+              [e["type"] for e in empty] == ["error"] and "message is empty" in empty[0]["error"]
+              and [e["type"] for e in failed] == ["error"] and "a bug in the turn" in failed[0]["error"]
+              and len(warned) == 1 and not warned[0].exc_info and len(traced) == 1,
+              f"{empty} {failed} {[r.getMessage() for r in console.records]}")
         gone = await client.post(f"/bcnodes/claude/chats/{sid}/delete", json={})
         missing = await client.get(f"/bcnodes/claude/chats/{sid}")
         check("Claude Chat: a deleted session is gone (400)", gone.status == 200 and missing.status == 400,

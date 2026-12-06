@@ -1,5 +1,5 @@
 """Caption Audit plumbing: the caption_audit package guard, AuditArgs, the allowed roots and
-resolve_dir, build_args, run_audit, the text/JSON reports and the caption-file fingerprint.
+resolve_dir, build_args, run_audit, the text/JSON reports and the dataset fingerprint.
 """
 
 import os
@@ -182,29 +182,50 @@ def report_json(rep):
     return to_json(rep)
 
 
-def dir_fingerprint(directory, recursive=False):
-    """(path, mtime, size) digest of the caption files under `directory`.
+def dir_fingerprint(directory, recursive=False, images_dir=None):
+    """(path, mtime, size) digest of every file the audit reads: the caption and image files of
+    `directory` and the image files of `images_dir` (none when it is empty), found the way
+    caption_audit's scan_dir finds them (dot-files left out; `recursive`: the subfolders too, but
+    not the dot-folders). The audit pairs captions with images and counts an image without a
+    caption as critical, so an image added or removed changes the digest as a caption edit does.
 
-    Used by IS_CHANGED so editing captions re-runs the audit, while an
-    untouched dataset still hits ComfyUI's execution cache.
+    Used by IS_CHANGED so a changed dataset re-runs the audit, while an untouched one still hits
+    ComfyUI's execution cache.
     """
     import hashlib
+
+    _ca()
+    from caption_audit.constants import CAPTION_EXT, IMAGE_EXTS
+
+    def walk(root):
+        if recursive:
+            for dirpath, dirnames, filenames in os.walk(root):
+                dirnames[:] = [d for d in dirnames if not d.startswith(".")]
+                for fn in filenames:
+                    yield os.path.join(dirpath, fn)
+        else:
+            for fn in os.listdir(root):
+                p = os.path.join(root, fn)
+                if os.path.isfile(p):
+                    yield p
 
     h = hashlib.sha256()
     directory = str(directory or "")
     if not os.path.isdir(directory):
         return directory
     try:
-        if recursive:
-            walker = ((dp, fn) for dp, _dn, fns in os.walk(directory) for fn in fns)
-        else:
-            walker = ((directory, fn) for fn in os.listdir(directory))
-        for dirpath, fn in sorted(walker):
-            if not fn.lower().endswith(".txt") or fn.startswith("."):
+        for root, exts in ((directory, (CAPTION_EXT, *IMAGE_EXTS)), (images_dir, tuple(IMAGE_EXTS))):
+            if not root:
                 continue
-            p = os.path.join(dirpath, fn)
-            st = os.stat(p)
-            h.update(("%s|%d|%d;" % (p, st.st_mtime_ns, st.st_size)).encode("utf-8"))
+            if not os.path.isdir(root):  # the audit stops on it; the digest moves when it appears
+                h.update(("missing:%s;" % root).encode("utf-8"))
+                continue
+            for p in sorted(walk(root)):
+                fn = os.path.basename(p)
+                if fn.startswith(".") or os.path.splitext(fn)[1].lower() not in exts:
+                    continue
+                st = os.stat(p)
+                h.update(("%s|%d|%d;" % (p, st.st_mtime_ns, st.st_size)).encode("utf-8"))
     except OSError as exc:
         return "%s|error:%s" % (directory, exc)
     return h.hexdigest()

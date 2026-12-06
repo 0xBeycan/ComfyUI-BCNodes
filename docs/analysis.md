@@ -8,7 +8,7 @@ The node needs `caption-audit>=1.3`, in the pack's `requirements.txt`. Without i
 
 A caption set is a **folder**: images plus `.txt` sidecars sharing each image's basename. The node takes the path, runs the audit in-process and draws the report card as a preview inside the node.
 
-The node runs again when a widget changes or when the caption files change: it fingerprints the `.txt` files in `directory` (path, modification time and size; subdirectories too with `recursive`), so captions edited outside ComfyUI are audited again on the next queue and an untouched set stays cached. A path outside the allowed roots stays cached on its error card.
+The node runs again when a widget changes or when the dataset changes: it fingerprints the files the audit reads, the `.txt` captions and the images (`.png`, `.jpg`, `.jpeg`, `.webp`) in `directory` and the images in `images_dir` (path, modification time and size; subdirectories too with `recursive`, dot-files and dot-folders left out, as the audit leaves them), so a caption edited, or an image added or removed, outside ComfyUI is audited again on the next queue and an untouched set stays cached. A path outside the allowed roots stays cached on its error card.
 
 | Input | Default | Meaning |
 | --- | --- | --- |
@@ -31,7 +31,7 @@ BC_CAPTION_ROOTS=/path/to/datasets python main.py
 
 A path outside those roots is refused on the error card with the roots listed, the same as a missing folder.
 
-Outputs: `report_image` (the card), `report_text` (the complete terminal report), `report_json` (identical to `caption-audit --format json`), `critical` and `warning` counts. `critical` exists to stop a workflow: wire it into a compare node ahead of the training branch. If the audit cannot run (missing folder, no `.txt` files, thresholds out of order, no `caption-audit` package) the node renders an error card and returns `critical = 1` instead of raising — a set that could not be checked has not been cleared.
+Outputs: `report_image` (the card), `report_text` (the complete terminal report), `report_json` (identical to `caption-audit --format json`), `critical` and `warning` counts. `critical` exists to stop a workflow: wire it into a compare node ahead of the training branch. If the audit cannot run (missing folder, no `.txt` files, thresholds out of order, no `caption-audit` package) the node renders an error card and returns `critical = 1` instead of raising — a set that could not be checked has not been cleared. The console gets one warning line with the reason; an unexpected error (a bug in the pack or in caption-audit) its traceback.
 
 The card ends with the question the tool refuses to answer: every flagged term has two possible causes with opposite fixes — caption hygiene (delete the word where it is not the point) or dataset composition (collect contrast data) — and telling them apart means looking at the images, which neither the node nor the package does.
 
@@ -45,7 +45,7 @@ Single-node quality control for AI-generated images, built for filtering LoRA tr
 | SO-SO | `1` | no hard failure, but a metric sits in the margin zone (within 1.4× of its threshold) |
 | FAIL | `0` | a metric is past the margin zone |
 
-Only the first image of a batch is analysed: the verdict, the badge and the scores are that image's (an image list runs the node once per image).
+Only the first image of a batch is analysed: the verdict, the badge and the scores are that image's (an image list runs the node once per image). A batch of more than one image gets a console line naming the frames not checked.
 
 The node needs OpenCV: `opencv-python` from the pack's `requirements.txt`, or the `opencv-python-headless` that `postfx` installs. Without it the node stops with Python's import error when run.
 
@@ -71,4 +71,4 @@ The node needs OpenCV: `opencv-python` from the pack's `requirements.txt`, or th
 
 A close-up is judged stricter, a wide shot looser; `medium` is the same as `custom`, which uses the widget values as they are.
 
-Outputs: a colour-coded `badge` image with the per-metric breakdown, the integer `verdict` for a Switch node, a text `report` and the five raw scores (`blur_score`, `sharpness_score`, `noise_score`, `clipping_score`, `entropy_score`).
+Outputs: a colour-coded `badge` image with the per-metric breakdown, the integer `verdict` for a Switch node, a text `report` and the five raw scores (`blur_score`, `sharpness_score`, `noise_score`, `clipping_score`, `entropy_score`). The badge and the report show each metric's condition with its effective (preset-scaled) threshold as it is, unrounded, and the sign the check uses: `<=` for blur, noise and clipping, `>=` for sharpness and entropy.

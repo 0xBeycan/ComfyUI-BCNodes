@@ -10,8 +10,9 @@
     thinking with the summary, the effort, the model's ID or Claude Config's model_id, one image without a label
     and two with "Image N:" labels, an empty prompt left out (an error with no image), stop sequences, fast
     mode, the server-side fallback (its beta) except on Haiku 5.5 and with on_refusal error;
-  - the answer: text blocks joined, thinking summaries joined, a refusal and an answer cut at max_tokens errors, a
-    fallback model's answer logged;
+  - the answer: text blocks joined, thinking summaries joined, a refusal and an answer cut at max_tokens or at the
+    context window errors, a fallback model's answer (a fallback_message entry in usage.iterations) logged, an
+    alias answered by its canonical id not;
   - the client: no key is an error naming the settings, a stored key builds the SDK client with the config's
     timeout and retries; SDK errors become messages that say what to do; ComfyUI's interrupt ends the stream.
 """
@@ -60,10 +61,17 @@ def block(kind, value=""):
     return types.SimpleNamespace(type=kind)
 
 
-def message(content, model="claude-opus-5-5", stop_reason="end_turn", stop_details=None, output_tokens=7):
+def message(content, model="claude-opus-5-5", stop_reason="end_turn", stop_details=None, output_tokens=7,
+            iterations=None):
     return types.SimpleNamespace(content=content, model=model, stop_reason=stop_reason, stop_details=stop_details,
                                  usage=types.SimpleNamespace(input_tokens=11, output_tokens=output_tokens,
-                                                       cache_read_input_tokens=0, cache_creation_input_tokens=None))
+                                                       cache_read_input_tokens=0, cache_creation_input_tokens=None,
+                                                       iterations=iterations))
+
+
+def iteration(kind, model):
+    """One usage.iterations entry: "message" (a hop that ran) or "fallback_message" (the fallback hop that served)."""
+    return types.SimpleNamespace(type=kind, model=model, input_tokens=11, output_tokens=7)
 
 
 class StandIn:
@@ -266,6 +274,12 @@ def test_answer_cut_at_max_tokens_is_an_error(claude, monkeypatch, interrupt):
         run_with(claude, monkeypatch, request(claude), StandIn(final))
 
 
+def test_answer_cut_at_the_context_window_is_an_error(claude, monkeypatch, interrupt):
+    final = message([block("text", "A red")], stop_reason="model_context_window_exceeded", output_tokens=900)
+    with pytest.raises(RuntimeError, match=r"context window \(900 output tokens.*Lower max_tokens or shorten"):
+        run_with(claude, monkeypatch, request(claude), StandIn(final))
+
+
 def test_stop_sequence_is_an_answer(claude, monkeypatch, interrupt):
     final = message([block("text", "A red cube.")], stop_reason="stop_sequence")
     result, _ = run_with(claude, monkeypatch, request(claude), StandIn(final))
@@ -273,11 +287,37 @@ def test_stop_sequence_is_an_answer(claude, monkeypatch, interrupt):
 
 
 def test_fallback_answer_is_logged(claude, monkeypatch, interrupt, caplog):
-    final = message([block("fallback"), block("text", "A red cube.")], model="claude-opus-4-8")
+    final = message([block("fallback"), block("text", "A red cube.")], model="claude-opus-4-8",
+                    iterations=[iteration("message", "claude-opus-5-5"), iteration("fallback_message", "claude-opus-4-8")])
     with caplog.at_level(logging.WARNING):
         result, _ = run_with(claude, monkeypatch, request(claude), StandIn(final))
     assert result.text == "A red cube."
-    assert "claude-opus-5-5 declined the request and claude-opus-4-8 answered it" in caplog.text
+    assert "claude-opus-4-8 answered in place of claude-opus-5-5 (the server-side fallback" in caplog.text
+
+
+@pytest.mark.parametrize("iterations", [None, [iteration("message", "claude-opus-5-5-20261101")]])
+def test_an_alias_answered_by_its_canonical_id_is_no_fallback(claude, monkeypatch, interrupt, caplog, iterations):
+    """The answer names the canonical id of the model asked for by an alias: only a fallback_message entry in
+    usage.iterations says a fallback model served it."""
+    final = message([block("text", "A red cube.")], model="claude-opus-5-5-20261101", iterations=iterations)
+    with caplog.at_level(logging.WARNING):
+        result, _ = run_with(claude, monkeypatch, request(claude), StandIn(final))
+    assert result.text == "A red cube." and "fallback" not in caplog.text
+
+
+def test_usage_without_iterations_or_with_entries_without_a_model_is_no_fallback(claude, monkeypatch, interrupt,
+                                                                                 caplog):
+    """usage.iterations is the beta usage's own field; a usage without it (the plain Usage, a stand-in) and an
+    entry without a model (a compaction hop) are read without an error and log nothing."""
+    plain = message([block("text", "A red cube.")])
+    del plain.usage.iterations
+    compaction = message([block("text", "A red cube.")],
+                         iterations=[types.SimpleNamespace(type="compaction", input_tokens=11, output_tokens=7)])
+    with caplog.at_level(logging.WARNING):
+        for final in (plain, compaction):
+            result, _ = run_with(claude, monkeypatch, request(claude), StandIn(final))
+            assert result.text == "A red cube."
+    assert "fallback" not in caplog.text
 
 
 # --- the client, errors, interrupt --------------------------------------------------------------------------

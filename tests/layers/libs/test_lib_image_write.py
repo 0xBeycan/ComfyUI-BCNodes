@@ -2,7 +2,8 @@
 anything above gives 6; quality 0 is DEFAULT_QUALITY (90), so 6; Save Image With Caption's
 PNG_QUALITY (40) stays level 4. A TIFF written with save_metadata reads back with the prompt in EXIF
 `Make` and the workflow in `ImageDescription`, a workflow larger than JPEG's 64 KB too. JPEG 2000 does
-not use the value: every quality below 100 writes the same lossy file, 100 a lossless one."""
+not use the value: every quality below 100 writes the same lossy file, 100 a lossless one. AVIF at 100
+asks its writer for quality 100 (it has no lossless option)."""
 
 import json
 
@@ -60,3 +61,14 @@ def test_jpeg2000_lossy_below_100_lossless_at_100(image_write, tmp_path):
     assert (tmp_path / "50.jp2").read_bytes() == (tmp_path / "95.jp2").read_bytes()
     assert not np.array_equal(np.array(Image.open(tmp_path / "95.jp2")), pixels)
     assert np.array_equal(np.array(Image.open(tmp_path / "100.jp2")), pixels)
+
+
+def test_avif_at_100_asks_quality_100(image_write, monkeypatch):
+    # Neither AVIF writer (pillow_avif's, Pillow's own) reads `lossless`: it would encode at their default 75
+    import sys
+    import types
+
+    monkeypatch.setitem(sys.modules, "pillow_avif", types.ModuleType("pillow_avif"))
+    img = RecordingImage()
+    image_write.write_image("out.avif", img, None, False, None, 100)
+    assert img.kwargs["quality"] == 100 and "lossless" not in img.kwargs

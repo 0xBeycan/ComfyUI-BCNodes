@@ -60,6 +60,37 @@ def test_an_inverted_supplied_box_raises():
         pose.detect(NoDetector(), FakePose(), frames(), bboxes=[(90, 20, 30, 140)])
 
 
+@pytest.mark.parametrize("box", [(2000, 2000, 2400, 2600), (-50, 20, 0, 140), (30, 160, 90, 200)])
+def test_a_supplied_box_off_the_frame_raises(box):
+    """A box with no part on the frame (another frame size's coordinates, say) would give a black crop and an empty
+    pose on every frame: refused, naming the box and the frame."""
+    with pytest.raises(ValueError, match=rf"frame 0's box \({box[0]}, {box[1]}, {box[2]}, {box[3]}\) has no part on "
+                                         rf"the {W}x{H} frame.*pixel"):
+        pose.detect(NoDetector(), FakePose(), frames(), bboxes=[box])
+
+
+def test_a_supplied_box_partly_on_the_frame_is_kept():
+    _, boxes = pose.detect(NoDetector(), FakePose(), frames(), bboxes=[(-20.0, -10.0, 60.0, 80.0)])
+    assert boxes == [(-20.0, -10.0, 60.0, 80.0)] * B
+
+
+def supplied_line(caplog):
+    return next(r.getMessage() for r in caplog.records if "supplied" in r.getMessage())
+
+
+def test_a_single_supplied_box_is_logged_as_one_box(caplog):
+    with caplog.at_level("INFO"):
+        pose.detect(NoDetector(), FakePose(), frames(), bboxes="[10, 20, 100, 140]")
+    assert supplied_line(caplog) == (f"[BCNodes] Pose Detection: {B} frames of {W}x{H}, one supplied person box for "
+                                     "every frame")
+
+
+def test_per_frame_supplied_boxes_are_logged_by_their_count(caplog):
+    with caplog.at_level("INFO"):
+        pose.detect(NoDetector(), FakePose(), frames(), bboxes=[(30.0 + i, 20.0, 90.0 + i, 140.0) for i in range(B)])
+    assert supplied_line(caplog) == f"[BCNodes] Pose Detection: {B} frames of {W}x{H}, {B} supplied person boxes"
+
+
 def test_the_detection_threshold_reaches_the_detector_and_is_restored():
     detector = FakeDetector()
     pose.detect(detector, FakePose(), frames(), config=pose.PoseConfig(detection_threshold=0.2))

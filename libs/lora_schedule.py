@@ -9,9 +9,9 @@ x0 + sigma noise.
 
 Block weights: a spec such as "0-19:1, 20-59:0.3, other:1, refiner:0.8" gives every LoRA key a multiplier from the
 block its weight is in (numbered blocks) or its group; a key in neither gets 1, and a later entry overrides an earlier
-one. The block of a weight key comes from the model's key layout (BLOCKS); its groups are `refiner` (Z-Image's
-noise / context / siglip refiners) and `other` (every key outside a numbered block: input and output layers,
-embedders).
+one. The block of a weight key comes from the model's key layout (BLOCKS); its groups are `block` (the numbered
+blocks no range names), `refiner` (Z-Image's noise / context / siglip refiners) and `other` (every key outside a
+numbered block: input and output layers, embedders). Any other group name is an error.
 """
 
 import math
@@ -26,6 +26,8 @@ BLOCKS = (
     (re.compile(r"(?:^|\.)blocks\.(\d+)\."), "block"),                 # Krea 2, Wan
     (re.compile(r"(?:^|\.)(?:noise_refiner|context_refiner|siglip_refiner)\."), "refiner"),  # Z-Image
 )
+# the groups block_of_key gives a key: a spec naming any other would change nothing
+GROUPS = tuple(dict.fromkeys([group for _, group in BLOCKS] + ["other"]))
 
 
 def validate_three_phase(sigma_early_end: float, sigma_late_start: float, blend: float, node: str) -> None:
@@ -77,7 +79,7 @@ def three_phase_curve(sigma: float, early: float, mid: float, late: float, sigma
 
 def parse_block_weights(spec: str, node: str) -> Tuple[Dict[int, float], Dict[str, float]]:
     """A block-weight spec -> ({block index: multiplier}, {group: multiplier}); an empty spec gives two empty dicts. An
-    element that is not `range:weight` or `group:weight` is an error prefixed with `node`."""
+    element that is not `range:weight` or `group:weight`, or a group not in GROUPS, is an error prefixed with `node`."""
     blocks: Dict[int, float] = {}
     groups: Dict[str, float] = {}
     for part in (spec or "").split(","):
@@ -101,6 +103,9 @@ def parse_block_weights(spec: str, node: str) -> Tuple[Dict[int, float], Dict[st
                 raise ValueError(f"{node}: block_weights range {selector!r} ends before it starts.")
             blocks.update(dict.fromkeys(range(first, last + 1), weight))
         elif re.fullmatch(r"[a-z_]+", selector):
+            if selector not in GROUPS:
+                raise ValueError(f"{node}: block_weights group {selector!r} is not one of {', '.join(GROUPS)}; a layer "
+                                 "it does not name keeps 1.")
             groups[selector] = weight
         else:
             raise ValueError(f"{node}: block_weights selector {selector!r} is neither a block range nor a group name.")

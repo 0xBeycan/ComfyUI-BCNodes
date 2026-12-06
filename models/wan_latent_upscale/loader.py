@@ -27,10 +27,10 @@ def unload():
     return held
 
 
-def load(path):
-    """(module, device) with the weights file at path, the module on ComfyUI's compute device: built once
-    per file, then loaded through ComfyUI's model management at every call; ValueError naming the file
-    when its weights do not fit."""
+def load(path, memory_required):
+    """(module, device) with the weights file at path, the module on ComfyUI's compute device with
+    `memory_required` bytes of working memory asked for: built once per file, then loaded through ComfyUI's model
+    management at every call; ValueError naming the file when its weights do not fit."""
     import comfy.model_management as mm
 
     if _Loaded.path != path or _Loaded.patcher is None:
@@ -52,5 +52,5 @@ def load(path):
         model.to(dtype=torch.float32)
         patcher = comfy.model_patcher.CoreModelPatcher(model, load_device=mm.get_torch_device(), offload_device=mm.unet_offload_device())
         _Loaded.path, _Loaded.patcher = path, patcher
-    mm.load_models_gpu([_Loaded.patcher], force_full_load=True)
+    mm.load_models_gpu([_Loaded.patcher], memory_required=memory_required, force_full_load=True)
     return _Loaded.patcher.model, _Loaded.patcher.load_device

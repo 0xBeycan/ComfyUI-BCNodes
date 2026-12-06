@@ -17,6 +17,11 @@ as it always does. Two places hold them:
 
 A ControlNet of another kind cannot be cut: the Detailer raises an error that names its class instead of
 sampling a crop with the whole image's hint.
+
+A conditioning mask (Conditioning (Set Mask)) is cut too: core stretches it over whatever latent is sampled
+(samplers.py resolve_areas_and_cond_masks_multidim: common_upscale, no centre cut), so the whole image's mask
+would land stretched over each crop. An area (Conditioning (Set Area) and its kin) is an error: core resolves it
+against the crop's latent, and the crop is sampled at a scale of its own.
 """
 
 import copy
@@ -105,12 +110,19 @@ def _crop_control(control, crop, image_width, image_height, done):
 
 
 def crop_conditioning(conditioning, crop, image_width, image_height, done):
-    """`conditioning` with every ControlNet chain in it cut to `crop` of an image_width x image_height
-    image; the input is left as it is. `done` ({}, then handed to the negative too) keeps one copy of a
-    chain the positive and the negative share, as core's Apply ControlNet makes it."""
+    """`conditioning` with every ControlNet chain and conditioning mask in it cut to `crop` of an image_width x
+    image_height image; the input is left as it is. `done` ({}, then handed to the negative too) keeps one copy of
+    a chain the positive and the negative share, as core's Apply ControlNet makes it. An area is an error."""
     out = []
     for t in conditioning:
         extra = t[1]
+        if extra.get("area") is not None:
+            raise ValueError(f"Detailer: the conditioning holds an area {extra['area']} (Conditioning (Set Area) and the "
+                             "nodes like it), which the Detailer cannot lay onto its crops: each crop is sampled at a scale "
+                             "of its own. Connect a conditioning without it, or set the region with Conditioning (Set "
+                             "Mask), whose mask the Detailer cuts to each crop.")
+        if extra.get("mask") is not None:
+            extra = dict(extra, mask=_cut(extra["mask"], crop, image_width, image_height, centre=False))
         if extra.get("control") is not None:
             extra = dict(extra, control=_crop_control(extra["control"], crop, image_width, image_height, done))
         out.append([t[0], extra])

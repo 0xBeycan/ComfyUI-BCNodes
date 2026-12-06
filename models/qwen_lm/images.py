@@ -1,8 +1,9 @@
 """The image batch at the size the official Qwen image processor gives it (the preprocessor_config of
 Qwen3.5, Qwen3.8 and Qwen3-VL: patch 16 x merge 2 = factor 32, min_pixels 65536, max_pixels 16777216,
 bicubic, antialiased), not core's defaults (min 3136, max 12845056, bilinear). Core's own resize then
-keeps every frame as it is, up to 12845056 pixels; a frame the official sizing puts between 12845056 and
-16777216 pixels is still capped by core.
+keeps every frame as it is, up to 12845056 pixels (CORE_MAX_PIXELS). A frame the official sizing puts above
+that is sized here to core's cap, by the official rule and resampling, so core keeps it too (it would resize
+it again, bilinearly without antialias); a console line names both sizes.
 
 The official processor resizes 8-bit images (PIL's bicubic, or torchvision's uint8 kernel that copies it): a
 pass along the width, then one along the height, each stored in 8 bits, so each clamps the overshoot of the
@@ -11,6 +12,7 @@ bicubic kernel to [0, 1]. The resize here makes the same two passes in float32 a
 the end differs by up to 26 levels next to sharp edges. A frame kept at its size is only clamped.
 """
 
+import logging
 import math
 
 import torch
@@ -21,11 +23,14 @@ from ...libs.image import float_frame, is_half
 FACTOR = 32
 MIN_PIXELS = 65536
 MAX_PIXELS = 16777216
+# core's cap: process_qwen2vl_images' max_pixels default (comfy/text_encoders/qwen_vl.py), which core's Qwen3-VL and
+# Qwen3.5 encoders leave as it is (qwen3vl.py, qwen35.py)
+CORE_MAX_PIXELS = 12845056
 
 
-def smart_resize(height, width):
+def smart_resize(height, width, max_pixels=MAX_PIXELS):
     """(h, w): the official smart_resize: each side rounded to a multiple of FACTOR, then scaled (aspect kept)
-    into [MIN_PIXELS, MAX_PIXELS]."""
+    into [MIN_PIXELS, max_pixels] (the official MAX_PIXELS unless given)."""
     if min(height, width) < 1:
         raise ValueError(f"an image of {width}x{height} has no pixels: connect an image with at least one pixel per "
                          f"side, or disconnect image")
@@ -34,8 +39,8 @@ def smart_resize(height, width):
                          f"wide), which the Qwen image processor refuses: crop it")
     h_bar = round(height / FACTOR) * FACTOR
     w_bar = round(width / FACTOR) * FACTOR
-    if h_bar * w_bar > MAX_PIXELS:
-        beta = math.sqrt((height * width) / MAX_PIXELS)
+    if h_bar * w_bar > max_pixels:
+        beta = math.sqrt((height * width) / max_pixels)
         h_bar = max(FACTOR, math.floor(height / beta / FACTOR) * FACTOR)
         w_bar = max(FACTOR, math.floor(width / beta / FACTOR) * FACTOR)
     elif h_bar * w_bar < MIN_PIXELS:
@@ -46,9 +51,9 @@ def smart_resize(height, width):
 
 
 def prepare_images(image):
-    """The IMAGE batch (N, H, W, 3 or 4) as a float32 (N, h, w, 3) batch at smart_resize's size, one image per
-    frame; None for None or an empty batch. A half-precision batch is read a frame at a time (float_frame);
-    an alpha channel is dropped, as the official processor converts to RGB."""
+    """The IMAGE batch (N, H, W, 3 or 4) as a float32 (N, h, w, 3) batch at smart_resize's size within core's cap,
+    one image per frame; None for None or an empty batch. A half-precision batch is read a frame at a time
+    (float_frame); an alpha channel is dropped, as the official processor converts to RGB."""
     if image is None:
         return None
     if image.ndim != 4 or image.shape[-1] not in (3, 4):
@@ -56,7 +61,11 @@ def prepare_images(image):
     if image.shape[0] == 0:
         return None
     n, h, w = image.shape[:3]
-    th, tw = smart_resize(h, w)
+    th, tw = smart_resize(h, w, min(MAX_PIXELS, CORE_MAX_PIXELS))
+    official = smart_resize(h, w)
+    if (th, tw) != official:
+        logging.info("[BCNodes] Qwen images: a %dx%d image is sized to %dx%d, not the official %dx%d: core caps a Qwen "
+                     "image at %d pixels", w, h, tw, th, official[1], official[0], CORE_MAX_PIXELS)
     out = torch.empty((n, th, tw, 3), dtype=torch.float32)
     buf = torch.empty((h, w, 3), dtype=torch.float32, device=image.device) if is_half(image) else None
     for i in range(n):

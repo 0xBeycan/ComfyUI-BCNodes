@@ -46,13 +46,14 @@ def decode(vae, latent):
 
 
 def zero_out(conditioning):
-    """core's ConditioningZeroOut: every tensor zeroed, pooled_output and conditioning_lyrics too."""
+    """core's ConditioningZeroOut: the cond tensor zeroed, and pooled_output, conditioning_lyrics,
+    conditioning_scale and direct_context when present; any other entry kept as it is."""
     import torch
 
     out = []
     for cond, meta in conditioning:
         meta = meta.copy()
-        for key in ("pooled_output", "conditioning_lyrics"):
+        for key in ("pooled_output", "conditioning_lyrics", "conditioning_scale", "direct_context"):
             if meta.get(key, None) is not None:
                 meta[key] = torch.zeros_like(meta[key])
         out.append([torch.zeros_like(cond), meta])

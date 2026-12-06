@@ -6,7 +6,9 @@ lists it in its `record` combo, and the records route and event hand it to the f
 
 log(record, platform, result, record_id_override, store): one outcome line appended to the store for the
 id of `record_id_override` when set, else of the `record` label; the status string says what was logged,
-or why nothing was. Errors come back in the string, never raised into the graph.
+or why nothing was (nothing selected, an id the store holds no prediction of, an unknown platform or result, a
+store that cannot be read or written: "error: <reason>"), with the same reason as a console warning. Errors
+come back in the string, never raised into the graph.
 """
 
 import logging
@@ -64,9 +66,15 @@ def log(record, platform, result, record_id_override, store):
     """The status string of one outcome logged (module docstring)."""
     record_id = record_id_override.strip() or id_from_label(record)
     if not record_id:
-        return "no record selected — pick one from the list or set record_id_override"
-    try:
-        feedback.log_outcome(record_id, platform, result, path=store)
-        return "logged: %s %s=%s" % (record_id, platform, result)
-    except Exception as exc:  # never raise into the graph
-        return "error: %s" % exc
+        status = "no record selected — pick one from the list or set record_id_override"
+    else:
+        try:
+            feedback.log_outcome(record_id, platform, result, path=store)
+            return "logged: %s %s=%s" % (record_id, platform, result)
+        except Exception as exc:  # never raise into the graph; an unexpected error keeps its traceback in the log
+            status = "error: %s" % exc
+            logging.warning("[BCNodes] PreFlight Outcome: nothing logged: %s", status,
+                            exc_info=not isinstance(exc, (ValueError, OSError)))
+            return status
+    logging.warning("[BCNodes] PreFlight Outcome: nothing logged: %s", status)
+    return status

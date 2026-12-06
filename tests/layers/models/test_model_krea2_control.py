@@ -9,9 +9,12 @@
     process_img in the call's dtype; another size or a batch it does not divide stops;
   - Project: a call without a control latent stops; otherwise the call's options get a post_input patch first in the
     list, adding strength x control half . control tokens to the noisy tokens only (reference tokens after them
-    untouched); the caller's options never changed.
+    untouched); the caller's options never changed;
+  - attach in a step window: first's differences are taken from the model's own weights, core's backup of them when
+    a loaded clone patched them in place (the clones share it), not the live weights another clone left.
 """
 
+import collections
 import sys
 import types
 
@@ -185,3 +188,48 @@ CONTROL_KEY = "bcnodes_krea2_control"
 def test_project_without_a_control_latent_stops(control):
     with pytest.raises(ValueError, match="Krea 2 Control LoRA ctrl: no control latent. Add Krea 2 Control Apply"):
         control.Project(torch.zeros(5, 12), "ctrl")(Executor(None), torch.zeros(1, 3, 4, 6), "t", "ctx", None, None, {})
+
+
+class ClonePatcher:
+    """A clone core's ModelPatcher made: the shared BaseModel and the shared backup (key -> (weight, inplace_update)),
+    add_wrapper_with_key, get_wrappers."""
+
+    def __init__(self, model, backup):
+        self.model, self.backup, self.wrappers = model, backup, []
+
+    def get_wrappers(self, kind, key):
+        return []
+
+    def add_wrapper_with_key(self, kind, key, wrapper):
+        self.wrappers.append(wrapper)
+
+
+def test_attach_in_a_window_takes_firsts_differences_from_the_models_own_weights(control, bcnodes, monkeypatch):
+    """Without dynamic VRAM core patches a loaded clone's weights in place and keeps the originals in the backup the
+    clones share: another clone's "set" first (the trained image half, an earlier run without a window) is what a new
+    clone sees live. The window's differences are trained - the model's own, from the backup, whatever was loaded."""
+    sd = checkpoint()
+    trained_w, trained_b = sd["first.weight"][:, :4], sd["first.bias"]
+    base = model()
+    base.diffusion_model.first.bias = torch.full((8,), -1.0)
+    own_w, own_b = base.diffusion_model.first.weight.clone(), base.diffusion_model.first.bias.clone()
+    entry = collections.namedtuple("Dimension", ["weight", "inplace_update"])
+    backup = {"diffusion_model.first.weight": entry(own_w, True), "diffusion_model.first.bias": entry(own_b, True)}
+    base.diffusion_model.first.weight = trained_w.clone()  # an earlier clone's "set" patch, applied in place
+    base.diffusion_model.first.bias = trained_b.clone()
+    rows = []
+    monkeypatch.setattr(sys.modules["comfy.utils"], "load_torch_file", lambda path, safe_load=False: sd, raising=False)
+    monkeypatch.setitem(sys.modules, "comfy.patcher_extension",
+                        types.SimpleNamespace(WrappersMP=types.SimpleNamespace(DIFFUSION_MODEL="diffusion_model")))
+    monkeypatch.setattr(bcnodes["libs.bypass_lora"], "add_bypass", lambda patcher, patches, row, weights: rows.append(patches))
+    window = types.SimpleNamespace(strength=lambda s: (lambda sigma, run: s))
+    control.attach(ClonePatcher(base, backup), "/loras/ctrl.safetensors", "ctrl", 1.0, "Krea 2 Sampler", window)
+    (patches,) = rows
+    assert torch.equal(patches["diffusion_model.first.weight"][1][0], trained_w - own_w)
+    assert torch.equal(patches["diffusion_model.first.bias"][1][0], trained_b - own_b)
+    # no backup entry (nothing patched in place, or core's low-VRAM patches): the live weight is the model's own
+    rows.clear()
+    fresh = model()
+    fresh.diffusion_model.first.bias = torch.zeros(8)
+    control.attach(ClonePatcher(fresh, {}), "/loras/ctrl.safetensors", "ctrl", 1.0, "Krea 2 Sampler", window)
+    assert torch.equal(rows[0]["diffusion_model.first.weight"][1][0], trained_w)

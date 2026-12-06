@@ -12,7 +12,9 @@ the workflow says why). Subgraphs arrive expanded (`outer:inner` ids).
 
 A video workflow (a video loader in the prompt) also gets a table of resolution x frame count.
 Once a workflow has run armed, its measured nodes replace the formulas, scaled by the pixel count
-of the scenario over the measured one.
+of the scenario over the measured one; the workflow as it is by what its video loader loads now
+over the measured one. A model file that cannot be read is named on its row, its weights not
+counted.
 
 `env` is the node layer's adapter: return_types(class_type), input_types(class_type),
 model_path(name), weights(path), video_meta(name) -> {"width", "height", "frames", "fps"} or None,
@@ -63,15 +65,23 @@ def skipped_nodes(workflow):
 
 
 def _weights(node, env, cache):
-    files = []
+    """(the weights of the model files the node names, each found and read once per cache; "<name> cannot be read
+    (...)" for each one found that cannot be read: its weights are not counted, the estimate goes on)."""
+    files, unreadable = [], []
     for value in node.get("inputs", {}).values():
         if isinstance(value, str) and value.lower().endswith(MODEL_FILES):
             if value not in cache:
                 path = env.model_path(value)
-                cache[value] = None if path is None else {"name": value, **env.weights(path)}
-            if cache[value] is not None:
-                files.append(cache[value])
-    return files
+                try:
+                    cache[value] = None if path is None else {"name": value, **env.weights(path)}
+                except (OSError, ValueError) as e:
+                    cache[value] = {"name": value, "error": f"{value} cannot be read ({type(e).__name__}: {e})"}
+            info = cache[value]
+            if info is not None and "error" in info:
+                unreadable.append(info["error"])
+            elif info is not None:
+                files.append(info)
+    return files, unreadable
 
 
 def estimate(prompt, env, scenario=None, measured=None, weight_cache=None):
@@ -79,19 +89,19 @@ def estimate(prompt, env, scenario=None, measured=None, weight_cache=None):
     the workflow as it is)."""
     weight_cache = {} if weight_cache is None else weight_cache
     measured_nodes = (measured or {}).get("nodes", {})
-    ratio = _ratio(prompt, measured_nodes, scenario)
-    upstream, models, types_of, rows = {}, {}, {}, []
+    upstream, models, types_of, rows, unread = {}, {}, {}, [], set()
     consumed = {}  # node id -> its output slots some node links
     for node in prompt.values():
         for value in node.get("inputs", {}).values():
             if is_link(value):
                 consumed.setdefault(value[0], set()).add(value[1])
+    ratio, measured_note = _ratio(prompt, measured_nodes, scenario, env, consumed)
     cache = 0
     ram_peak = vram_peak = (0, None)
     for nid in execution_order(prompt):
         node = prompt[nid]
         row = {"id": nid, "class_type": node["class_type"], "title": (node.get("_meta") or {}).get("title") or node["class_type"]}
-        files = _weights(node, env, weight_cache)
+        files, unreadable = _weights(node, env, weight_cache)
         types = types_of[nid] = env.return_types(node["class_type"])
         used = set()  # model files reaching this node through model-handle links (MODEL, VAE, ...)
         for value in node.get("inputs", {}).values():
@@ -117,7 +127,10 @@ def estimate(prompt, env, scenario=None, measured=None, weight_cache=None):
             out_bytes = int(added * ratio)
             # ram_peak and ram_start are the working set (page cache out: memory.peak is ram_peak_raw)
             transient = int(max(0, m["ram_peak"] - m["ram_start"] - added) * ratio)
-            row["status"], row["note"] = "measured", f"measured run, scaled x{ratio:.2f}"
+            row["status"], row["note"] = "measured", measured_note
+        if unreadable:  # its tensors are counted, the weights not: the node is listed with the not counted ones
+            row["note"] = f"{row['note']}; weights not counted: {'; '.join(unreadable)}"
+            unread.add(nid)
         row.update(output_bytes=out_bytes, transient=transient)
         at_node = cache + out_bytes + (transient or 0)
         cache += out_bytes
@@ -125,10 +138,10 @@ def estimate(prompt, env, scenario=None, measured=None, weight_cache=None):
         ram_peak = max(ram_peak, (at_node, nid), key=lambda x: x[0])
         vram_peak = max(vram_peak, (vram, nid), key=lambda x: x[0])
         rows.append(row)
-    weights_total = sum(w["bytes"] for w in weight_cache.values() if w)
+    weights_total = sum(w["bytes"] for w in weight_cache.values() if w and "error" not in w)
     return {"rows": rows, "ram_peak": ram_peak[0], "ram_peak_node": ram_peak[1], "vram_peak": vram_peak[0],
             "vram_peak_node": vram_peak[1], "cache_total": cache, "weights_total": weights_total,
-            "not_counted": [r["id"] for r in rows if r["status"] == "not counted"]}
+            "not_counted": [r["id"] for r in rows if r["status"] == "not counted" or r["id"] in unread]}
 
 
 def _carries_models(types, slot):
@@ -151,21 +164,47 @@ def _profile(node, types, ctx):
     return {}, 0, "outputs are numbers or model handles (weights are counted at the loaders)"
 
 
-def _ratio(prompt, measured_nodes, scenario):
-    """Scenario pixels over the measured run's pixels at the video loader, or None (no measurement,
-    or no loader to scale by: an unlinked images output is measured with 0 frames). 1.0 for the
-    workflow as it is."""
+def _ratio(prompt, measured_nodes, scenario, env, consumed):
+    """(the factor a measured node's bytes are scaled by, the note of its row), or (None, None): the measurement is
+    not used. The factor is the video loader's pixels over the measured run's: the scenario's, or, for the workflow
+    as it is, what the loader loads now (another frame cap, size or video since the measured run). A scenario
+    without a loader measured with frames (an unlinked images output is measured with 0 frames) has nothing to
+    scale by: None. The workflow as it is without one, or with a loader whose size now cannot be told: 1.0, and
+    the second says so."""
     if not measured_nodes:
-        return None
-    if scenario is None:
-        return 1.0
+        return None, None
     for nid, node in prompt.items():
         m = measured_nodes.get(nid)
         if node["class_type"] in VIDEO_LOADERS and m and m.get("outputs"):
             n, h, w = m["outputs"][0]["shape"][:3]
             if n * h * w:
-                return scenario["frames"] * scenario["h"] * scenario["w"] / (n * h * w)
-    return None
+                if scenario is not None:
+                    pixels = scenario["frames"] * scenario["h"] * scenario["w"]
+                else:
+                    pixels, why = _loaded_pixels(node, env, consumed.get(nid, set()))
+                    if pixels is None:
+                        return 1.0, f"measured run, not scaled: the video loader's size now is not known ({why})"
+                ratio = pixels / (n * h * w)
+                return ratio, f"measured run, scaled x{ratio:.2f}"
+    return (1.0, "measured run, scaled x1.00") if scenario is None else (None, None)
+
+
+def _loaded_pixels(node, env, consumed):
+    """(frames x height x width the video loader `node` loads as the workflow is now, None) from its profile, or
+    (None, why) when the profile cannot size it, or reads a widget a link feeds (its value is not in the prompt:
+    the profile would size the loader by the widget's default)."""
+    ctx = Ctx(node, {}, None, env, consumed)
+    try:
+        outputs, _, _ = _profile(node, env.return_types(node["class_type"]), ctx)
+        why = "its profile gives no frame size"
+    except NotCounted as e:
+        outputs, why = {}, str(e)
+    if ctx.linked_reads:
+        return None, "linked " + ", ".join(dict.fromkeys(ctx.linked_reads))
+    for t in outputs.values():
+        if t.get("n") is not None:
+            return t["n"] * t["h"] * t["w"], None
+    return None, why
 
 
 def fit(result, ram_limit, ram_now):

@@ -8,6 +8,8 @@ Both nodes run one core: a region of the image is cut out with its surroundings,
 
 Each mask of the `mask` batch is one region (SAM 3 Detect with `individual_masks` on gives one mask per object), detailed in batch order on every frame of `image`, each on the frame the previous one left. The `mask` output holds the pixels that changed.
 
+Each run prints one console line: the regions detailed, by their number in the `mask` batch and their size, and each one left as it is with its size and why (empty, over `max_region_size`, or at `region_size` or more), e.g. `Detailer: 1 of 3 regions detailed: 1 (212 px); left as they are: 2 (500 px, over max_region_size 384 px), 3 (empty)`. It is a warning when no region was detailed (but at `denoise` `0`). With only the mask output linked nothing is sampled, and the line names the regions the mask marks instead.
+
 ### Sampling widgets (both nodes)
 
 | Widget | Default | What it does |
@@ -46,13 +48,15 @@ Each crop is sampled with every ControlNet's control image cut to the same part 
 
 A ControlNet the detailer cannot cut stops the node with an error that names it, before the crop is encoded or sampled: one in the conditioning that is not one of ComfyUI's ControlNet objects, and Apply SUPIR Patch on the model (it holds the latent of the whole image, encoded when it is applied).
 
-Not cut: area or mask conditioning, reference latents (Qwen-Image Edit), and the model patches of other node packs, which are sampled as they are. A control latent the conditioning holds where the inpaint latent goes (`concat_latent_image`: MOSS-Image Color/Depth Control, WanFunControlToVideo, Wan22FunControlToVideo) is replaced by the crop's inpaint conditioning.
+A conditioning mask (Conditioning (Set Mask)) is cut to each crop the same way, scaled as ComfyUI lays it onto the latent (no centre cut), so a regional prompt stays on its part of the image; a crop its region does not reach gets an empty mask there, which turns that prompt off for the crop. An area (Conditioning (Set Area) and the nodes like it) stops the node with an error: ComfyUI resolves it against the crop's latent, which is sampled at a scale of its own.
+
+Not cut: reference latents (Qwen-Image Edit) and the model patches of other node packs, which are sampled as they are. A control latent the conditioning holds where the inpaint latent goes (`concat_latent_image`: MOSS-Image Color/Depth Control, WanFunControlToVideo, Wan22FunControlToVideo) is replaced by the crop's inpaint conditioning.
 
 ## `BC_FaceDetailer` — Face Detailer
 
 `image` (`IMAGE`), `model` (`MODEL`), `vae` (`VAE`), `positive` and `negative` (`CONDITIONING`), the sampling widgets, `face_size`, `face_crop_size`, `max_face_height`, `eye_size`, `eye_crop_size` (above), `eye_denoise`, `sam3_model`, `threshold`, `face`, `eyes`; optional `model_no_lora` (`MODEL`) and `mask` (`MASK`) → `image` (`IMAGE`), `mask` (`MASK`, the pixels that changed).
 
-SAM 3 finds every face of each frame (`sam3_model` is a checkpoint under `models/checkpoints`; the default `sam3.1_multiplex_fp16.safetensors` is downloaded on first use; `threshold` is its detection threshold). The prompts are fixed: `face` (every face), `eyes`.
+SAM 3 finds every face of each frame (`sam3_model` is a checkpoint under `models/checkpoints`; the default `sam3.1_multiplex_fp16.safetensors` is downloaded on first use; a checkpoint that is not SAM 3 stops the run with an error naming it; `threshold` is its detection threshold). The prompts are fixed: `face` (every face), `eyes`.
 
 **The character and the models.** `model` is the pipeline's main model, with the character LoRA. The character's face is detailed with it: the face `mask` overlaps most when `mask` is connected (no face is the character when it overlaps none), the face of the largest area otherwise. The character is chosen among every face found, before the size gate. With `model_no_lora` connected, every other face is detailed with it; without it, the other faces are left as they are. The character goes first, so the model changes once per frame.
 
@@ -73,6 +77,8 @@ The eyes are found on the face's box of the frame the face pass left, and cut to
 - Height over `max_face_height`: the face pass is skipped; the eyes still run, judged on their own.
 - Longer side at `face_size` or more (a face up to `max_face_height`, when `face_size` is the smaller): the face pass is skipped, there is nothing to enlarge; the eyes still run.
 - The eye pass is skipped when the box of the eyes has its longer side at `eye_size` or more. At the defaults a face up to 384 px tall is redrawn, and its eyes while the box of both is under 320 px: a face too large for the face pass keeps its own pixels while its eyes are still detailed.
+
+Each run prints one console line: the frames, the faces found, the face and eye passes run, what was left as it is and why (faces under 64 px, other faces without `model_no_lora`, face passes over `max_face_height` or at `face_size` or more, eye passes with no eyes found or at `eye_size` or more), and the frames with no face or whose `mask` overlaps no face. It is a warning when no pass ran, or when `mask` overlaps no face (the character's face is then not detailed with `model`).
 
 The image and the mask are computed together (the eyes are found on the detailed face): an unconnected one is dropped when the node returns.
 

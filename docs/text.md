@@ -2,7 +2,7 @@
 
 ## `BC_PromptList` — Prompt List
 
-`prepend_text`, `multiline_text`, `append_text`, `start_index`, `max_rows` → `prompt` (list), `body_text` (list), `show_help` (string). One entry per line of `multiline_text`, windowed by `start_index` / `max_rows`; `prompt` wraps each line in the prepend / append texts, `body_text` is the bare line. Both lists are `OUTPUT_IS_LIST`, so downstream nodes run once per line.
+`prepend_text`, `multiline_text`, `append_text`, `start_index`, `max_rows` → `prompt` (list), `body_text` (list), `show_help` (string). One entry per line of `multiline_text`, windowed by `start_index` / `max_rows`; `prompt` wraps each line in the prepend / append texts, `body_text` is the bare line. Both lists are `OUTPUT_IS_LIST`, so downstream nodes run once per line. Blank lines (a trailing newline, an empty line between prompts, spaces only) are skipped and a pasted CRLF text loses its `\r`, so `start_index` and `max_rows` count prompt lines only; a `start_index` at or past their count is an error naming it. An empty text gives one empty line: `prompt` is then the prepend and append texts alone.
 
 ## `BC_AspectPromptList` — Aspect Prompt List
 

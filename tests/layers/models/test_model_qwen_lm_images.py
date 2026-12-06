@@ -7,8 +7,12 @@
     values clamped to [0, 1]; a frame at its own size kept as it is; on 8-bit data within about one
     level of PIL's bicubic resize (the official 8-bit resize: width pass, then height pass, each clamped)
     where one 2-D pass clamped at the end is far off; a half-precision batch read as CLAUDE.md's rule
-    says (float16 8-bit data as its float32 source, other half frames as their exact values).
+    says (float16 8-bit data as its float32 source, other half frames as their exact values);
+  - a frame the official sizing puts above core's cap (12,845,056 pixels) sized to that cap in the one resize, so
+    core's own aliased bilinear resize keeps it, with a console line naming both sizes.
 """
+
+import logging
 
 import numpy as np
 import pytest
@@ -135,3 +139,22 @@ def test_half_precision(images, hw):
     continuous = torch.rand((2, *hw, 3), generator=torch.Generator().manual_seed(9)).half()
     assert torch.equal(images.prepare_images(continuous), images.prepare_images(continuous.float()))
     assert images.prepare_images(x.half()).dtype == torch.float32
+
+
+def test_a_frame_over_cores_cap_is_sized_to_it_in_the_one_resize(images, monkeypatch, caplog):
+    """Core caps a Qwen image at 12,845,056 pixels and resizes it again, bilinearly without antialias: a frame above
+    that is sized to the cap here, so core keeps it (a multiple of 32 within its cap). A small cap stands in for
+    core's, so the frame stays light."""
+    assert images.smart_resize(4000, 6000, images.CORE_MAX_PIXELS) == (2912, 4384)
+    assert images.smart_resize(4000, 6000) == (3328, 4992)  # the official size, over core's cap
+    monkeypatch.setattr(images, "CORE_MAX_PIXELS", 262144)
+    x, _ = frames(1, 600, 900)
+    with caplog.at_level(logging.INFO):
+        out = images.prepare_images(x)
+    assert out.shape == (1, 416, 608, 3) and 416 * 608 <= 262144
+    assert caplog.messages == ["[BCNodes] Qwen images: a 900x600 image is sized to 608x416, not the official 896x608: "
+                               "core caps a Qwen image at 262144 pixels"]
+    caplog.clear()
+    with caplog.at_level(logging.INFO):
+        images.prepare_images(frames(1, 300, 200)[0])
+    assert caplog.messages == []

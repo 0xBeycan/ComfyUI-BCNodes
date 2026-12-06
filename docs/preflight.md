@@ -41,7 +41,7 @@ A typical graph: Load Image and [LM Loader](lm.md#bc_lmloader--lm-loader) → **
 
 **The run.** Whatever the model, the run is the same. The sampled frames go first, then the observation prompt as the user text, in the model's official chat template ([Prompt and thinking](lm.md#prompt-and-thinking)): no system turn, thinking off, no prefill. Decoding is pure greedy (the most likely token at each step, no penalties), seed 42, at most 300 new tokens, so the same image and settings give the same observation run to run, a requirement for calibration. The model is asked for a strict JSON object; the first `{…}` of its answer is read, whatever prose or code fence surrounds it. An answer with no usable object gets **exactly one** retry, with `Your previous response was not valid JSON. Return ONLY the JSON object, nothing else.` added to the prompt after a blank line; a second failure is `{"error": ...}`. A missing value, or one outside the [schema](#the-observation-schema), is replaced by its cautious default, never by the permissive end; the high-stakes flags (minor, nudity, see-through) are only set by a positive observation.
 
-Every valid observation carries a `meta` stamp: `schema_version`, `prompt_version`, the LM Loader's `model_name` (e.g. `Qwen3.5-9B`), `precision` (e.g. `INT8 ConvRot`), `lora` (`None` without one) and `lora_strength`, and `frames_analyzed`. Another model or LoRA observes differently, so the stamp tells which one a logged prediction came from.
+Every valid observation carries a `meta` stamp: `schema_version`, `prompt_version`, the LM Loader's `model_name` (e.g. `Qwen3.5-9B`), `precision` (e.g. `INT8 ConvRot`), `lora` (`None` without one) and `lora_strength`, `frames_analyzed`, and `coerced`, the keys whose value was missing or outside the schema (empty when the model gave them all). Another model or LoRA observes differently, so the stamp tells which one a logged prediction came from.
 
 **Errors never break the graph.** Anything that goes wrong (the model file, the download, the GPU, an empty batch) comes back as `{"error": "<type>: <message>"}` with the traceback in the console, and Report then gives `UNKNOWN` for that run. Cancelling the queue still stops the run.
 
@@ -63,7 +63,7 @@ Schema version `1`: the keys the model is asked for (`pipelines/preflight/prompt
 | `visible_text` | the text readable in the image (watermarks, overlays, usernames, URLs), verbatim | `""` |
 | `confidence` | `high`, `medium`, `low` | `low` |
 
-The default replaces a missing value or one outside the list. A boolean also reads from `"true"` / `"yes"` / `1` and their opposites; a `visible_text` that is not a string reads as `""`. Observe adds `meta`; the model does not.
+The default replaces a missing value or one outside the list. A boolean also reads from `"true"` / `"yes"` / `1` and their opposites; a `visible_text` that is missing or not a string reads as `""`. Observe adds `meta`; the model does not. A replaced key is listed in `meta.coerced`, and every verdict's reasons name it with the value assumed, e.g. `exposure: no valid value from the sensor, "moderate" assumed`, so a verdict resting on it does not read as observed (the verdicts are the same as for that value observed).
 
 ## `BC_PreFlightReport` — PreFlight Report
 
@@ -82,6 +82,8 @@ The default replaces a missing value or one outside the list. A boolean also rea
 | `summary` | The verdicts to read, one line per platform, then the range drivers and `record: <id>`. |
 | `record_id` | The prediction's id in the store; empty when logging is off or the store cannot be written (the verdicts still come out). |
 | `image` | The `image` input. |
+
+An observation that did not come from Observe (written by hand, cut short) is read the same way: a key missing or outside the schema takes its default from the table above and joins `meta.coerced`. An `{"error": ...}` observation, or one without `meta`, gives `UNKNOWN`.
 
 The caption **and** the text the model read inside the image (`visible_text`) are scanned together, so an adult-platform watermark burned into a frame flags exactly like a link in the caption. Motion rules apply only to a video (more than one frame analysed).
 
@@ -145,7 +147,7 @@ The stages run in a fixed order, and the ID of every rule that fires is appended
 | `result` | `clean` | `clean` / `demoted` / `removed`. |
 | `record_id_override` | empty | When set, this record id is used instead of the `record` selection. |
 
-`status` says what was logged, e.g. `logged: a3f9c2d1 instagram=demoted`, or why nothing was (no record selected, an unknown platform); errors come back in the string, never raised. The node has no image input: outcomes attach to records, not files.
+`status` says what was logged, e.g. `logged: a3f9c2d1 instagram=demoted`, or why nothing was: no record selected, or `error: <reason>` for an id the store holds no prediction of (a mistyped `record_id_override`), an unknown platform, or a store that cannot be read or written. Nothing is written then, and the same reason goes to the console as a warning; errors come back in the string, never raised. The node has no image input: outcomes attach to records, not files.
 
 **The record list follows the store.** Each prediction is listed by a label built from the record itself, so no file-name convention is needed to find it later:
 

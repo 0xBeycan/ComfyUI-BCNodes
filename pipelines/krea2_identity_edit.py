@@ -7,6 +7,8 @@ optional (no reference at all is an error); an input the node would not use is a
 original ignored it: source_latent / source_latent_b beside the pixel path, a pixel path missing vae or source_image,
 source_image_b without it, target_latent without it, fit_mode fit on latents, ref_boost_mask with ref_boost 1, the
 first reference's dials with one reference; image_b without image, system_prompt or grounding_px without an image); an
+image input holding a batch is an error (the original encoded a source batch as one video with Krea 2's VAE, and core's
+text encoder takes a batch's first image only); an
 image is read frame by frame (a half frame through libs/image's float_frame); a custom system prompt goes through core's
 system_prompt argument, so braces in it are text (the original's template formatting failed on them).
 
@@ -104,6 +106,12 @@ def patch(model, source_latent, source_latent_b, ref_boost, ref_boost_a, ref_boo
              "or unlink vae.")
     pixel = vae is not None
     if pixel:
+        batches = [f"{name} holds {image.shape[0]} images" for name, image in (("source_image", source_image),
+                                                                              ("source_image_b", source_image_b))
+                   if image is not None and image.shape[0] > 1]
+        if batches:
+            fail(f"{' and '.join(batches)}; a reference takes one image (Krea 2's VAE would read the batch as the frames "
+                 "of one video). Link one image per input.")
         unused = [name for name, value in (("source_latent", source_latent), ("source_latent_b", source_latent_b))
                   if value is not None]
         if unused:
@@ -148,9 +156,8 @@ def patch(model, source_latent, source_latent_b, ref_boost, ref_boost_a, ref_boo
                      "sampling; without it the VAE is loaded inside the sampler run.", PATCH)
     settings = Settings(sources, sources.sizes, pixel and fit_mode == "fit", ref_position, ref_position_a, ref_boost,
                         ref_boost_a, ref_boost_mask)
-    patched = model.clone()
-    for kind, wrapper in ((WrappersMP.DIFFUSION_MODEL, Edit(settings)),
-                          (WrappersMP.PREPARE_SAMPLING, Prepare(settings))):
+    patched, edit = model.clone(), Edit(settings)
+    for kind, wrapper in ((WrappersMP.DIFFUSION_MODEL, edit), (WrappersMP.PREPARE_SAMPLING, Prepare(edit))):
         patched.remove_wrappers_with_key(kind, WRAPPER_KEY)
         patched.add_wrapper_with_key(kind, WRAPPER_KEY, wrapper)
     return patched
@@ -185,6 +192,11 @@ def grounded_encode(clip, prompt, image, image_b, grounding_px, system_prompt):
         return clip.encode_from_tokens_scheduled(clip.tokenize(prompt))
     from comfy.text_encoders.krea2 import KREA2_TEMPLATE
 
+    batches = [f"{name} holds {i.shape[0]} images" for name, i in (("image", image), ("image_b", image_b))
+               if i is not None and i.shape[0] > 1]
+    if batches:
+        raise ValueError(f"Krea 2 Edit Grounded Encode: {' and '.join(batches)}; the text encoder takes one image per "
+                         "input (the first of a batch only). Link one image per input.")
     images = [grounding_image(i, grounding_px) for i in (image, image_b) if i is not None]
     template = KREA2_TEMPLATE.replace("{}", VISION * len(images) + "{}")
     tokens = clip.tokenize(prompt, images=images, llama_template=template, system_prompt=system_prompt.strip())

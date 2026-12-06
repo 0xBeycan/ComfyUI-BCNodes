@@ -30,13 +30,25 @@ def unload():
 
 
 def package():
-    """The sesqui_lsr module; RuntimeError saying to install SesquiLSR when ComfyUI has not loaded it."""
+    """The sesqui_lsr module; RuntimeError saying to install SesquiLSR when ComfyUI has not loaded it (again when a
+    module of its own is missing), naming the module it needs when another one is missing, or with the import's own
+    error (a name a module does not have: a version mismatch)."""
     import importlib
 
     try:
         return importlib.import_module("sesqui_lsr")
+    except ModuleNotFoundError as e:
+        if e.name == "sesqui_lsr":
+            raise RuntimeError("Install SesquiLSR in custom_nodes and restart ComfyUI to use sesquilsr_wan21.") from e
+        if e.name and e.name.startswith("sesqui_lsr."):
+            raise RuntimeError(f"Install SesquiLSR in custom_nodes again (its module {e.name} is missing) and restart "
+                               "ComfyUI to use sesquilsr_wan21.") from e
+        needs = f" (the module {e.name})" if e.name else ""
+        raise RuntimeError(f"SesquiLSR is installed, but its import failed: {e}. Install what it needs{needs} and "
+                           "restart ComfyUI to use sesquilsr_wan21.") from e
     except ImportError as e:
-        raise RuntimeError("Install SesquiLSR in custom_nodes and restart ComfyUI to use sesquilsr_wan21.") from e
+        raise RuntimeError(f"SesquiLSR is installed, but its import failed: {e}. Check that its requirements fit this "
+                           "ComfyUI's packages and restart ComfyUI to use sesquilsr_wan21.") from e
 
 
 def load(memory_required):

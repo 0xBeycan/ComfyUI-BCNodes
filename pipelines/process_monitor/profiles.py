@@ -49,7 +49,8 @@ def is_link(value):
 
 class Ctx:
     """One node as a profile sees it: its widget values, its upstream estimates, the scenario, and
-    which of its output slots some node of the prompt links (`consumed`)."""
+    which of its output slots some node of the prompt links (`consumed`). `linked_reads`: the widgets
+    the profile read that a link feeds, so their default stood in for a value the prompt does not hold."""
 
     def __init__(self, node, upstream, scenario, env, consumed):
         self.inputs = node.get("inputs", {})
@@ -58,10 +59,14 @@ class Ctx:
         self.env = env
         self.types = env.return_types(node["class_type"])
         self.consumed = consumed
+        self.linked_reads = []
 
     def widget(self, name, default=None):
         value = self.inputs.get(name, default)
-        return default if is_link(value) else value
+        if is_link(value):
+            self.linked_reads.append(name)
+            return default
+        return value
 
     def linked(self, name):
         return is_link(self.inputs.get(name))

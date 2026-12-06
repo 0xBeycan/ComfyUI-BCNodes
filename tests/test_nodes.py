@@ -109,7 +109,7 @@ def main():
     pl = m["prompt_list"].PromptList()
     check("PromptList empty text", lambda: pl.make_list("") == ([""], [""], m["prompt_list"].HELP) or _fail())
     check("PromptList None text", lambda: pl.make_list(None)[0] == [""] or _fail())
-    check("PromptList start beyond end", lambda: pl.make_list("a\nb", start_index=99, max_rows=5)[0] == ["b"] or _fail())
+    check("PromptList start beyond end -> ValueError", lambda: _raises(ValueError, lambda: pl.make_list("a\nb", start_index=99, max_rows=5)))
 
     apl = m["prompt_list"].AspectPromptList()
     check("AspectPromptList empty text -> ValueError", lambda: _raises(ValueError, lambda: apl.make_list("")))
@@ -595,11 +595,11 @@ def main():
     os.makedirs(cdir)
     for f in ("img-0001.webp", "img-0007.webp", "other-0009.webp", "0003.webp", "0002-img.webp"):
         open(os.path.join(cdir, f), "w").close()
-    check("SaveImage counter: last -> 8", lambda: m["libs.files"].latest_counter(cdir, "img", 4, "last", ".webp") == 8 or _fail())
-    check("SaveImage counter: first -> 3", lambda: m["libs.files"].latest_counter(cdir, "img", 4, "first", ".webp") == 3 or _fail())
+    check("SaveImage counter: last -> 8", lambda: m["libs.files"].latest_counter(cdir, "img", 4, "last", ".webp", "-") == 8 or _fail())
+    check("SaveImage counter: first -> 3", lambda: m["libs.files"].latest_counter(cdir, "img", 4, "first", ".webp", "-") == 3 or _fail())
     check("SaveImage counter: no name -> 4; other ext -> 1; missing dir -> 1",
-          lambda: (m["libs.files"].latest_counter(cdir, "", 4, "last", ".webp") == 4 and m["libs.files"].latest_counter(cdir, "img", 4, "last", ".png") == 1
-                   and m["libs.files"].latest_counter(os.path.join(tmp, "nope"), "img", 4, "last", ".webp") == 1) or _fail())
+          lambda: (m["libs.files"].latest_counter(cdir, "", 4, "last", ".webp", "-") == 4 and m["libs.files"].latest_counter(cdir, "img", 4, "last", ".png", "-") == 1
+                   and m["libs.files"].latest_counter(os.path.join(tmp, "nope"), "img", 4, "last", ".webp", "-") == 1) or _fail())
     node = si.SaveImage()
     save_kw = dict(filename_prefix="shot", filename_keys="sampler_name, 3.cfg", foldername_prefix="", foldername_keys="ckpt_name", delimiter="-",
                    save_job_data="basic, models, sampler, prompt", job_data_per_image=False, job_custom_text="note", save_metadata=True,
@@ -689,8 +689,8 @@ def main():
     check("SkinTexture: deterministic in the seed", lambda: torch.equal(node.run(src, mask=ones, **kw)[0], node.run(src, mask=ones, **kw)[0]) or _fail())
     check("SkinTexture: another seed, another field", lambda: not torch.equal(node.run(src, mask=ones, **dict(kw, seed=4))[0], r[0]) or _fail())
     check("SkinTexture: black stays black (luma gate)", lambda: torch.allclose(node.run(torch.zeros(1, 64, 80, 3), mask=ones, **kw)[0], torch.zeros(1, 64, 80, 3), atol=1e-6) or _fail())
-    check("SkinTexture: face gate — no face = 1, small face fades", lambda: (m["pipelines.skin_texture"].face_gate(None, 100) == 1.0 and m["pipelines.skin_texture"].face_gate(torch.zeros(100, 100), 100) == 1.0
-          and 0 < m["pipelines.skin_texture"].face_gate((lambda f: (f.__setitem__((slice(40, 50), slice(0, 10)), 1.0), f)[1])(torch.zeros(100, 100)), 100) < 1.0) or _fail())
+    check("SkinTexture: face gate — no face = 1, small face fades", lambda: (m["pipelines.skin_texture"].face_gate([], 100) == 1.0
+          and 0 < m["pipelines.skin_texture"].face_gate([{"x": 0.0, "y": 40.0, "width": 10.0, "height": 10.0, "score": 0.9}], 100) < 1.0) or _fail())
     check("SkinTexture: batch of 3 with one mask", lambda: node.run(torch.rand(3, 64, 80, 3), mask=ones, **kw)[0].shape == (3, 64, 80, 3) or _fail())
 
     # --- Frequency Merge ----------------------------------------------------

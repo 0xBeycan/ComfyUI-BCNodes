@@ -6,7 +6,9 @@ back, on ComfyUI's intermediate device. A latent with other than 16 channels is 
 The weights file is the one asked for: kept loaded while it is asked for again (one ModelPatcher, which ComfyUI's
 load_models_gpu loads at every call), replaced when another is;
 a file whose weights do not fit the model is refused naming it. The network's output is the
-nearest-upscaled input plus what the network adds.
+nearest-upscaled input plus what the network adds. The whole clip runs in one call, so ComfyUI is asked for the
+working memory of its peak activations (WORKING_MAPS float32 channel maps of the input's size) when it loads the
+model.
 """
 
 import sys
@@ -85,13 +87,13 @@ def test_the_file_asked_for_is_loaded_and_kept(bcnodes, tmp_path, monkeypatch):
     monkeypatch.setattr(sys.modules["comfy.model_management"], "load_models_gpu", lambda models, **kw: loads.append((models, kw)))
     a, b = tmp_path / "a.safetensors", tmp_path / "b.safetensors"
     net_a, net_b = save_weights(arch, a, 1), save_weights(arch, b, 2)
-    model, _ = loader.load(str(a))
+    model, _ = loader.load(str(a), 0)
     assert torch.equal(model.conv_in.weight, net_a.conv_in.weight)
-    assert loader.load(str(a))[0] is model  # asked again: kept
+    assert loader.load(str(a), 0)[0] is model  # asked again: kept
     # in one ModelPatcher, loaded through ComfyUI's model management at every call
     patcher = loader._Loaded.patcher
-    assert patcher.model is model and loads == [([patcher], {"force_full_load": True})] * 2
-    model_b, _ = loader.load(str(b))
+    assert patcher.model is model and loads == [([patcher], {"force_full_load": True, "memory_required": 0})] * 2
+    model_b, _ = loader.load(str(b), 0)
     assert model_b is not model and torch.equal(model_b.conv_in.weight, net_b.conv_in.weight)
     assert loader._Loaded.path == str(b)
     loader.unload()
@@ -103,7 +105,7 @@ def test_a_file_of_another_model_is_refused_naming_it(bcnodes, tmp_path):
     other = tmp_path / "other.safetensors"
     save_weights(arch, other, 3, hidden_size=8, depth=1)
     with pytest.raises(ValueError, match=r"^other\.safetensors is not a Wan 2\.1 2x latent upscaler .*pick its model, or another file"):
-        loader.load(str(other))
+        loader.load(str(other), 0)
     assert loader._Loaded.patcher is None
 
 
@@ -122,3 +124,16 @@ def test_unload_counts_and_drops(bcnodes):
     loader._Loaded.patcher = ModelPatcher(torch.nn.Linear(10, 10, bias=False), torch.device("cpu"), torch.device("cpu"))
     assert loader.unload() == {"up.safetensors": 400}
     assert (loader._Loaded.path, loader._Loaded.patcher) == (None, None) and loader.unload() == {}
+
+
+def test_the_whole_clips_working_memory_is_asked_for(upscaler, bcnodes, monkeypatch):
+    """One forward over the whole clip (the channel attention pools all of it): ComfyUI frees room for its peak
+    activations, WORKING_MAPS float32 maps of B x F x H x W, before the call."""
+    inference, _, path = upscaler
+    loads = []
+    monkeypatch.setattr(sys.modules["comfy.model_management"], "load_models_gpu", lambda models, **kw: loads.append(kw))
+    inference.upscale(torch.randn(2, 16, 3, 8, 8), path)
+    inference.upscale(torch.randn(1, 16, 6, 4), path)
+    maps = inference.WORKING_MAPS
+    assert maps == 1408 and loads == [{"force_full_load": True, "memory_required": maps * 4 * 2 * 3 * 8 * 8},
+                                      {"force_full_load": True, "memory_required": maps * 4 * 6 * 4}]

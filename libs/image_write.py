@@ -61,9 +61,9 @@ def write_image(path, img, prompt, save_metadata, extra_pnginfo, quality):
     if ext in (".avif", ".webp", ".jxl"):
         if save_metadata:
             kwargs["exif"] = exif_bytes(img, prompt, extra_pnginfo)
-        if quality == 100:
+        if quality == 100 and ext != ".avif":
             kwargs["lossless"] = True
-        else:
+        else:  # the AVIF writers (pillow_avif's, Pillow's own) have no lossless option: 100 is quality 100
             kwargs["quality"] = quality
         kwargs["optimize"] = OPTIMIZE
     elif ext in (".j2k", ".jp2", ".jpc", ".jpf", ".jpx", ".j2c"):

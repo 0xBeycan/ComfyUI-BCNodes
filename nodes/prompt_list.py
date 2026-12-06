@@ -1,9 +1,9 @@
 """BC_PromptList (Prompt List), BC_AspectPromptList (Aspect Prompt List)
 
-BC_PromptList: one prompt per line of `multiline_text`, optionally wrapped in
-`prepend_text` and `append_text`, windowed by `start_index` / `max_rows`. The
-two list outputs (OUTPUT_IS_LIST) drive one execution per line downstream; the
-third output is a plain string.
+BC_PromptList: one prompt per line of `multiline_text` (blank lines skipped, a
+CRLF's carriage return dropped), optionally wrapped in `prepend_text` and `append_text`,
+windowed by `start_index` / `max_rows`. The two list outputs (OUTPUT_IS_LIST)
+drive one execution per line downstream; the third output is a plain string.
 
 BC_AspectPromptList: the same prompt lines grouped under `[WxH]` header lines;
 every prompt carries the size of the header above it, as width / height lists
@@ -12,7 +12,8 @@ of the same length as the prompt list.
 
 import re
 
-HELP = "One prompt per line. prompt = prepend_text + line + append_text; body_text = the bare line. start_index and max_rows pick a window of lines."
+HELP = ("One prompt per line; blank lines are skipped. prompt = prepend_text + line + append_text; body_text = the bare line. "
+        "start_index and max_rows pick a window of the prompt lines.")
 
 
 class PromptList:
@@ -36,8 +37,13 @@ class PromptList:
     SEARCH_ALIASES = ['BCNodes', 'prompt list', 'prompts', 'multiline list']
 
     def make_list(self, multiline_text="", prepend_text="", append_text="", start_index=0, max_rows=1000):
-        lines = (multiline_text or "").split("\n")
-        start = max(0, min(int(start_index), len(lines) - 1))
+        # an empty text is one empty line: the prepend / append texts alone
+        lines = [line for line in (multiline_text or "").replace("\r", "").split("\n") if line.strip()] or [""]
+        start = max(0, int(start_index))
+        if start >= len(lines):
+            count = f"{len(lines)} prompt line" + ("s" if len(lines) > 1 else "")
+            raise ValueError(f"Prompt List: start_index {start} is past the end: the text has {count} (blank lines "
+                             f"are skipped), so it takes 0 to {len(lines) - 1}.")
         end = min(start + max(1, int(max_rows)), len(lines))
         body = lines[start:end]
         prompts = [f"{prepend_text or ''}{line}{append_text or ''}" for line in body]

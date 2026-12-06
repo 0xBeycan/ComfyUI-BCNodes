@@ -6,7 +6,8 @@ node_helpers replaced by stand-ins:
   - encode: one "Picture N" placeholder per linked image, numbered in order, before the prompt, Krea 2's template;
     the images at the text encoder's size; with a VAE the reference latents (RGB only) appended to any the
     conditioning has and the reference method index_timestep_zero; without a VAE neither; an image marked in
-    keep_size a reference latent at its own size (sides snapped to 16), the others at 1 megapixel.
+    keep_size a reference latent at its own size (sides snapped to 16), the others at 1 megapixel; an input holding a
+    batch of images an error naming its picture, before any encode.
 """
 
 import sys
@@ -121,3 +122,18 @@ def test_encode_without_vae_or_images(pipe):
     assert cond[1] == {"reference_latents": ["earlier"]}
     (cond,) = pipe.encode(clip, "a cat", VAE(), (None, None, None))
     assert clip.tokenized[1] == ("a cat", [], TEMPLATE) and cond[1] == {"reference_latents": ["earlier"]}
+
+
+def test_a_batch_in_one_input_is_an_error(pipe):
+    """Krea 2's VAE reads a batch as the frames of one video and core's text encoder takes a batch's first image: a
+    reference takes one image, and a batch stops the encode before anything is encoded."""
+    clip, vae = Clip(), VAE()
+    with pytest.raises(ValueError, match=r"^Krea 2 edit encode: Picture 2 holds 2 images; a reference takes one image"):
+        pipe.encode(clip, "x", vae, (torch.rand(1, 64, 64, 3), None, torch.rand(2, 64, 64, 3)))
+    assert vae.encoded == [] and clip.tokenized == []
+    with pytest.raises(ValueError, match=r"^Krea 2 edit encode: Picture 1 holds 3 images"):
+        pipe.encode(clip, "x", None, (torch.rand(3, 64, 64, 3),))
+    # the caller's names: its node and input, not the Picture number (which counts the linked slots only)
+    with pytest.raises(ValueError, match=r"^Node X: image3 holds 2 images; a reference takes one image"):
+        pipe.encode(clip, "x", vae, (torch.rand(1, 64, 64, 3), None, torch.rand(2, 64, 64, 3)),
+                    names=("Node X: image1", "Node X: image2", "Node X: image3"))

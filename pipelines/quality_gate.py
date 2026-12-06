@@ -4,6 +4,7 @@ libs/image_metrics scores are checked three-tier (QualityCheck), folded into a v
 inside the functions that use them.
 """
 
+import logging
 from dataclasses import dataclass
 
 from ..libs.image import tensor_to_u8
@@ -69,10 +70,14 @@ class QualityCheck:
 def analyze(image, shot_type, blur_mode, blur_threshold, blur_var_threshold,
             sharpness_threshold, noise_threshold, clipping_threshold, entropy_threshold):
     """Frame 0 of an IMAGE batch -> (badge PIL image, verdict int, report, blur, sharpness,
-    noise, clipping and entropy scores)."""
+    noise, clipping and entropy scores); a console line names the frames of a batch not checked."""
     import cv2
 
     profile = SHOT_PROFILES[shot_type]
+    if image.shape[0] > 1:
+        skipped = "frame 1" if image.shape[0] == 2 else f"frames 1-{image.shape[0] - 1}"
+        logging.warning("[BCNodes] Image Quality Gate: only frame 0 of this %d-image batch is scored; %s not "
+                        "checked. Send an image list to check each image.", image.shape[0], skipped)
 
     # Effective thresholds (custom = 1.0 multiplier = raw slider value)
     eff_blur_t = blur_threshold * profile["blur"]
@@ -145,8 +150,8 @@ def evaluate_upper(name, score, threshold, margin_factor):
         name=name,
         score=score,
         threshold=threshold,
-        condition=f"< {threshold:.3f}",
-        margin=f"< {margin_limit:.3f}",
+        condition=f"<= {threshold:g}",
+        margin=f"<= {margin_limit:g}",
         state=state,
     )
 
@@ -164,8 +169,8 @@ def evaluate_lower(name, score, threshold, margin_factor):
         name=name,
         score=score,
         threshold=threshold,
-        condition=f"> {threshold:.1f}",
-        margin=f"> {margin_limit:.1f}",
+        condition=f">= {threshold:g}",
+        margin=f">= {margin_limit:g}",
         state=state,
     )
 

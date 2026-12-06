@@ -28,8 +28,11 @@ bypass path, with a stand-in for libs/bypass_lora.add_bypass:
   by the single loader only;
 - the console line after the key fix's: adapters beside their weights (on slices), patches merged; a
   warning naming the keys applied neither way, and one for a DoRA file;
-- strength 0 / no model as the Key Fix node; Power rows all on one clone, in row order, each named by
-  the quantized node.
+- Quantized Lora Loader: strength 0 / no model as the Key Fix node; Power rows all on one clone, in row
+  order, each named by the quantized node.
+
+Both Power loaders: a row that is on with no MODEL connected is an error naming the node (no row on: None
+passes through); a row's saved name not at its path is found by its file name, one match used with a line.
 
 The renames themselves are tests/layers/libs/test_lib_lora_keys.py; both nodes against core's real
 loader on a real (tiny) Wan model, and the bypass nodes on a real (tiny) Z-Image, are
@@ -360,3 +363,31 @@ def test_a_lora_the_model_takes_no_key_of_stops(module, bcnodes, core, bypass, n
                                          r"its 1 keys matches a layer of it\."):
         run()
     assert bypass.calls == [] and all(not clone.added for clone in [model])
+
+
+@pytest.mark.parametrize("node", ["PowerLoraLoader", "QuantizedPowerLoraLoader"])
+def test_power_rows_on_with_no_model_stop(bcnodes, core, bypass, node):
+    """The model input is optional on the node: rows that would apply with no MODEL connected are an error naming the
+    node, not a None output the next node fails on. No row on: the node passes None through, as before."""
+    loader = getattr(bcnodes["power_lora_loader"], node)
+    with pytest.raises(ValueError, match=rf"^{loader.LOG_NAME}: a LoRA row is on but no MODEL is connected"):
+        loader().load_loras(lora_1={"on": True, "lora": "a.safetensors", "strength": 1.0})
+    assert loader().load_loras(lora_1={"on": False, "lora": "a.safetensors", "strength": 1.0}) == (None,)
+    assert core.calls == [] and bypass.calls == []
+
+
+def test_power_row_saved_name_found_elsewhere(bcnodes, core, monkeypatch, caplog):
+    """A row's saved name not at its path: one listed file it names (no extension, or below a subfolder) is used with
+    an info line naming it; several are an error listing them, since which one the row meant is not known."""
+    power = bcnodes["power_lora_loader"]
+    fp = sys.modules["folder_paths"]
+    with caplog.at_level(logging.INFO):
+        assert power._lora_path("b.safetensors", "Power Lora Loader") == "/loras/sub/b.safetensors"
+    assert caplog.messages == ["[BCNodes] Power Lora Loader: LoRA b.safetensors is not in the loras folder at that path; "
+                               "using sub/b.safetensors"]
+    listed = ["x/style.safetensors", "y/style.safetensors"]
+    monkeypatch.setattr(fp, "get_filename_list", lambda name: listed if name == "loras" else [])
+    monkeypatch.setattr(fp, "get_full_path", lambda folder, name: f"/loras/{name}" if name in listed else None)
+    with pytest.raises(ValueError, match=r"^Power Lora Loader: LoRA style\.safetensors is not in the loras folder at that "
+                                         r"path, and 2 files match it: x/style\.safetensors, y/style\.safetensors\. "):
+        power._lora_path("style.safetensors", "Power Lora Loader")

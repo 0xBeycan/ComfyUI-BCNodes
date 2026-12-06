@@ -8,7 +8,8 @@
     call's other patches;
   - RefKV (DIFFUSION_MODEL): a call without references runs untouched; with references one precompute per fingerprint
     (references equal in content, rebuilt per step, hit the cache; other references or another batch size add an
-    entry), the call run without them, Append last among the attn1 patches, the caller's options never changed; with
+    entry; the same references on another device too: core's multi-GPU threads share the wrapper), the call run without
+    them, Append last among the attn1 patches, the caller's options never changed; with
     `keep` the first `keep` references go to core's own pass (in order) and only the rest are cached, packed from
     index keep + 1 (the fingerprint over the cached ones only); a call with no reference past `keep` runs untouched;
   - Reset (OUTER_SAMPLE): the cache emptied when a run starts and when it ends, also when it fails.
@@ -183,6 +184,18 @@ def test_refkv_caches_per_fingerprint(edit, counted):
     step([ref.clone()], 0.2, batch_x=torch.zeros(2, 4, 4, 4))
     step([ref.clone()], 0.1)
     assert len(counted) == 4 and len(cache.kv) == 4
+
+
+def test_refkv_caches_per_device(edit, counted):
+    """Core's multi-GPU sampling runs the same wrapper on each device's thread, with that device's model: each device
+    precomputes its own keys and values and gets only its own."""
+    cache, ex = edit.Cache(), Executor()
+    ref, ctx = torch.arange(32.0).reshape(1, 2, 4, 4), torch.zeros(1, 3, 8)
+    wrapper = edit.RefKV(cache)
+    for device in ("cpu", "meta", "cpu", "meta"):
+        wrapper(ex, torch.zeros(1, 4, 4, 4, device=device), torch.tensor([0.5]), ctx, None, [ref.clone()], {})
+    assert len(counted) == 2 and len(cache.kv) == 2
+    assert [args[5]["patches"]["attn1_patch"][-1].kv for args, _ in ex.calls] == [[("k1", "v1")], [("k2", "v2")]] * 2
 
 
 def test_refkv_keep_leaves_the_first_references_to_core(edit, counted):

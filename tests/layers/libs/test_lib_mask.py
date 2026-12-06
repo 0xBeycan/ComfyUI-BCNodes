@@ -7,7 +7,7 @@
     (scipy.ndimage grey_dilation / grey_erosion with the cross footprint on 8-bit levels),
     grow and shrink, invert, blur;
   - draw_mask_on_image: the blend formula by hand, alpha as opacity, RGBA alpha, masks repeated
-    and scaled, the colour forms;
+    and scaled, the colour forms, a value outside 0-255 refused;
   - blockify: blocks of a bounding box by hand, the last block taking the remainder.
 """
 
@@ -142,7 +142,8 @@ def test_draw_color_forms(mk, text, rgb, alpha):
     assert mk.parse_draw_color(text) == (rgb, alpha)
 
 
-@pytest.mark.parametrize("text", ["", "red", "1, 2", "#12345", "#ggg", "1, 2, 3, 4, 5"])
+@pytest.mark.parametrize("text", ["", "red", "1, 2", "#12345", "#ggg", "1, 2, 3, 4, 5", "300, 0, 0", "-1, 0, 0",
+                                  "0, 0, 0, 300", "-0.5", "nan, 0, 0", "inf"])
 def test_bad_draw_color_is_refused(mk, text):
     with pytest.raises(ValueError, match="color"):
         mk.parse_draw_color(text)

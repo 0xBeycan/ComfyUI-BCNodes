@@ -10,7 +10,8 @@ observe(image, max_frames, lm, generator), in this order:
      observation key, gets exactly one retry with RETRY_INSTRUCTION appended to the user text after a
      blank line; a second failure is {"error": ...} with no meta, which rules.judge fails closed on;
   4. prompts.validate_observations coerces the object to the schema, and the meta stamp records the schema
-     and prompt versions, the model, its precision, the LoRA and its strength, and the frames analysed.
+     and prompt versions, the model, its precision, the LoRA and its strength, the frames analysed, and the
+     keys coerced (missing or outside the schema: their values were assumed, not observed).
 Fail closed: an error comes back as {"error": "<type>: <message>"} with its traceback on the console, never
 raised into the graph. ComfyUI's interrupt is a BaseException (comfy.model_management.InterruptProcessingException)
 and passes, so cancelling the queue still stops the run.
@@ -102,8 +103,9 @@ def extract_json(raw):
     return None
 
 
-def meta(frames_analyzed, lm):
-    """The meta block stamped into every valid observation; `lm` is the LMSpec the observation ran."""
+def meta(frames_analyzed, lm, coerced):
+    """The meta block stamped into every valid observation; `lm` is the LMSpec the observation ran, `coerced`
+    the keys validate_observations coerced."""
     return {
         "schema_version": prompts.SCHEMA_VERSION,
         "prompt_version": prompts.PROMPT_VERSION,
@@ -112,6 +114,7 @@ def meta(frames_analyzed, lm):
         "lora": lm.lora,
         "lora_strength": lm.lora_strength,
         "frames_analyzed": int(frames_analyzed),
+        "coerced": coerced,
     }
 
 
@@ -135,8 +138,8 @@ def observe_from_generate(generate, frames_analyzed, lm):
             return {"error": "model did not return valid observations JSON after "
                              "one retry"}, raw
 
-    observations = prompts.validate_observations(parsed)
-    observations["meta"] = meta(frames_analyzed, lm)
+    observations, coerced = prompts.validate_observations(parsed)
+    observations["meta"] = meta(frames_analyzed, lm, coerced)
     return observations, raw
 
 

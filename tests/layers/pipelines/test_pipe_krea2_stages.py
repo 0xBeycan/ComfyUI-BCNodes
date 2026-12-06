@@ -6,7 +6,8 @@
   whose previous sigma is above it, its first sigma replaced by the handoff sigma; stage 3 stage 1's schedule from
   stage3_handoff_percent; the original's errors;
 - two_stage / three_stage: the runs, their sigmas, noise (fresh_high_res: stage 1's last sigma 0, a resize, new noise;
-  carry_leftover: no new noise), the stage 2 negative zeroed at cfg 1, the 0% / 100% / equal-handoff branches;
+  carry_leftover: no new noise), the stage 2 negative zeroed at cfg 1, the 0% / 100% / equal-handoff branches; a
+  resize asked for at 100% (stage 1 alone, which never resizes) a warning naming both sizes;
 - with Krea 2 Shift on the models: each stage planned at its own run's mu, each run handed the grid its wrapper shifts
   back to the plan, so stage 2 starts at the sigma stage 1 stopped at;
 - target_size follows the latent's aspect for a 0 side; upscale's methods;
@@ -204,6 +205,31 @@ def test_two_stage_one_stage_only(ks, runs, percent, who):
     steps = 12 if who == "m2" else 52
     assert only.model == who and only.disable_noise is False and torch.allclose(only.sigmas, torch.linspace(1, 0, steps + 1))
     assert only.shape == ((1, 16, 128, 128))  # 1024 x 1024 is the latent's own size: no resize
+
+
+def test_two_stage_stage_1_alone_warns_of_a_resize_it_does_not_make(ks, runs, caplog):
+    """100% runs stage 1 alone at the latent's size: final_width / final_height asking for another size is not
+    applied, and the console says so; a size equal to the latent's is no resize and says nothing. Three-Stage with
+    both handoffs at 100 takes the same branch."""
+    s1, s2 = stages(ks)
+    with caplog.at_level("INFO"):
+        ks.two_stage(s1, s2, "pos", NEG, latent(), 11, 100.0, 2048, 0, "bislerp")
+    assert runs[0].shape == (1, 16, 128, 128)
+    warned = [r for r in caplog.records if r.levelname == "WARNING"]
+    assert [r.getMessage() for r in warned] == [
+        "[BCNodes] Krea Two-Stage Sampler: handoff_percent 100 runs stage 1 alone, which does not resize: the output stays "
+        "1024 x 1024 px, final_width / final_height ask for 2048 x 2048 px. Lower handoff_percent to resize."]
+    caplog.clear()
+    with caplog.at_level("INFO"):
+        ks.two_stage(s1, s2, "pos", NEG, latent(), 11, 100.0, 1024, 1024, "bislerp")
+        ks.three_stage(s1, s2, "pos", NEG, latent(), 11, 100.0, 100.0, 0, 0, "bislerp")
+    assert not [r for r in caplog.records if r.levelname == "WARNING"]
+    caplog.clear()
+    with caplog.at_level("INFO"):
+        ks.three_stage(s1, s2, "pos", NEG, latent(), 11, 100.0, 100.0, 0, 512, "bislerp")
+    [warned] = [r.getMessage() for r in caplog.records if r.levelname == "WARNING"]
+    assert warned.startswith("[BCNodes] Krea Three-Stage Sampler: handoff_percent 100 runs stage 1 alone")
+    assert all(r.getMessage().startswith("[BCNodes] Krea Three-Stage Sampler:") for r in caplog.records)
 
 
 class Shift:

@@ -87,3 +87,12 @@ def test_zero_out_is_cores(bcnodes):
     assert negative[0][0] is cond and negative[0][1] is meta and meta["pooled_output"] is pooled
     assert pooled.all() and cond.all()
 
+
+def test_zero_out_zeroes_cores_four_keys(bcnodes):
+    reference = [torch.ones(1, 4, 2, 2)]
+    meta = {"direct_context": torch.ones(2, 3), "conditioning_scale": torch.ones(1), "reference_latents": reference,
+            "attention_mask": torch.ones(1, 3)}
+    out = bcnodes["libs.sampling"].zero_out([[torch.ones(1, 3, 4), meta]])[0][1]
+    assert not out["direct_context"].any() and not out["conditioning_scale"].any()
+    assert out["reference_latents"] is reference and out["attention_mask"].all()  # core leaves the rest
+

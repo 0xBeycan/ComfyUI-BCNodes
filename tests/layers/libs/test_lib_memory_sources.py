@@ -245,6 +245,23 @@ def test_cuda_with_nvml(ms, monkeypatch):
     assert r["vram_device"] == 7 * GIB and r["vram_total"] == 32 * GIB and r["gpu_util"] == 87 and r["vram"] == 3 * GIB
 
 
+def test_nvml_installed_but_failing_to_start_says_why(ms, monkeypatch):
+    """pynvml imports, NVML does not start (libnvidia-ml not mounted in the container): the torch counters only, and
+    the source names NVML's error instead of telling the user to install a package they have."""
+    monkeypatch.setattr(ms.torch, "cuda", FakeCuda())
+    nvml = types.ModuleType("pynvml")
+
+    def init():
+        raise RuntimeError("NVML Shared Library Not Found")
+
+    nvml.nvmlInit = init
+    monkeypatch.setitem(sys.modules, "pynvml", nvml)
+    gpu = ms.gpu_source()
+    assert gpu.nvml is None and gpu.read()["vram_device"] == 6 * GIB
+    text = gpu.describe()
+    assert "not installed" not in text and "NVML could not start (RuntimeError: NVML Shared Library Not Found)" in text
+
+
 def test_cuda_not_initialised_is_not_read(ms, monkeypatch):
     fake = FakeCuda()
     fake.is_initialized = lambda: False

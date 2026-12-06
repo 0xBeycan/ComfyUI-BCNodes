@@ -9,14 +9,15 @@ has the same step, with core's model, model patcher, VAE, area resize and text e
     encode's;
   - patch: a Krea 2 model only; a reference needed (source_latent, or vae + source_image); every input it would not
     use an error naming it (pixel path half linked, latents beside it, its inputs without it, fit_mode fit on latents,
-    a mask without a boost, the first reference's dials with one reference); the latents through process_latent_in in
+    a mask without a boost, the first reference's dials with one reference, a source image holding a batch); the
+    latents through process_latent_in in
     order (a, b), not native; the pixel path native in fit mode only, encoded at target_latent's size before
     sampling; a clone with one Edit and one Prepare wrapper under its key, on the same settings (a second patch
     replaces the first), the input model unchanged;
   - grounding_image: the original's _prep (area resize of the longer side to grounding_px, RGB; 0 or a smaller image
     kept);
   - grounded_encode: without an image the original's plain encode, and image_b, a system prompt or another
-    grounding_px an error; with images the text core's tokenizer builds
+    grounding_px an error; an image holding a batch an error; with images the text core's tokenizer builds
     (its template and system-prompt rule, restated from comfy/text_encoders/qwen3vl.py) is the original's template
     formatted, for the default and a custom system prompt; a system prompt with braces, where the original's
     formatting fails, is text.
@@ -194,6 +195,8 @@ CROP = dict(source_latent=LATENT, fit_mode="crop (legacy)")
     ({**CROP, "ref_position_a": "beside (right of target)", "ref_boost_a": 0.5},
      "ref_boost_a and ref_position_a are for .* \\(source_latent_b\\), or set ref_boost_a back to 1.0 and "
      "ref_position_a to aligned \\(trained\\)"),
+    ({**PIXEL, "source_image": torch.zeros(2, 32, 32, 3)}, "source_image holds 2 images; a reference takes one image"),
+    ({**PIXEL, "source_image_b": torch.zeros(3, 32, 32, 3)}, "source_image_b holds 3 images; a reference takes one"),
 ])
 def test_an_input_the_patch_would_not_use_is_an_error(pipe, inputs, message):
     with pytest.raises(ValueError, match="Krea 2 Edit Model Patch: " + message):
@@ -287,6 +290,13 @@ def test_an_input_the_encode_would_not_use_is_an_error(pipe):
         pipe.grounded_encode(Clip(), "x", None, None, 1024, "")
     with pytest.raises(ValueError, match="link image, or clear system_prompt; grounding_px is 0 without image"):
         pipe.grounded_encode(Clip(), "x", None, None, 0, "s")
+
+
+def test_an_image_holding_a_batch_is_an_error(pipe):
+    """Core's text encoder takes the first image of a batch only: a batch in image or image_b is an error naming it."""
+    with pytest.raises(ValueError, match=r"^Krea 2 Edit Grounded Encode: image_b holds 2 images; the text encoder takes "
+                                         r"one image per input"):
+        pipe.grounded_encode(Clip(), "x", torch.rand(1, 8, 8, 3), torch.rand(2, 8, 8, 3), 768, "")
 
 
 def test_a_system_prompt_with_braces_is_text(pipe, orig):

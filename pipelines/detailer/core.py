@@ -16,12 +16,15 @@ longer side is `size` px, sampled, shrunk back and pasted through the region's o
 - The paste: the decoded crop shrunk back, its colour matched to the image's in the mask's edge band
   (libs/color.match_band), Laplacian-pyramid blended under the mask softened inward (libs/blend), and
   only the pixels inside the mask taken: every other pixel keeps its exact value.
+- One console line per run: the regions detailed with their size, each one left as it is with its size and
+  the rule that left it; a warning when none was detailed (but at denoise 0, which the user set).
 
 It knows nothing of what a mask shows and nothing of the model: MODEL, VAE and CONDITIONING go through
 core's sampler, VAE and ControlNet objects (the sampler run: libs/sampling.ksampler). comfy.* and comfy_extras.*
 are imported on first use.
 """
 
+import logging
 from dataclasses import dataclass
 
 import torch
@@ -138,6 +141,19 @@ def mark(changed, located):
     changed[crop.y0:crop.y1, crop.x0:crop.x1][region] = 1
 
 
+def _report(count, denoise, done, left, want_image):
+    """Detailer's console line of a run: `done` and `left` the regions detailed and left as they are, each its
+    number in the mask batch and its size (and why it was left); a warning when none of `count` was detailed.
+    Without `want_image` nothing is sampled: the regions are those the mask output marks."""
+    if denoise <= 0:
+        logging.info("[BCNodes] Detailer: denoise 0: 0 of %d regions detailed", count)
+        return
+    what = "regions detailed" if want_image else "regions marked in the mask (image not linked: nothing sampled)"
+    line = f"[BCNodes] Detailer: {len(done)} of {count} {what}" + (f": {', '.join(done)}" if done else "")
+    line += f"; left as they are: {', '.join(left)}" if left else ""
+    logging.log(logging.INFO if done else logging.WARNING, line)
+
+
 def run(image, masks, model, s, max_size, want_image=True):
     """BC_Detailer: (image with every region detailed, the pixels changed). Each mask of `masks` is one
     region, detailed in batch order on every frame of `image`, each on the frame the previous ones left; a
@@ -147,13 +163,22 @@ def run(image, masks, model, s, max_size, want_image=True):
     [0, H, W, 3] (the mask does not read it)."""
     b, h, w, c = image.shape
     count = masks.reshape(-1, *masks.shape[-2:]).shape[0]
-    regions = []
+    regions, done, left = [], [], []
     for n in range(count if s.denoise > 0 else 0):
         hard = fit_mask_frame(masks, n, h, w, count) > 0.5
         box = bounds(hard)
-        located = None if box is None or max(box[2] - box[0], box[3] - box[1]) > max_size else locate(hard, s)
+        longer = None if box is None else max(box[2] - box[0], box[3] - box[1])
+        located = None if longer is None or longer > max_size else locate(hard, s)
         if located is not None:
             regions.append(located)
+            done.append(f"{n + 1} ({longer} px)")
+        elif longer is None:
+            left.append(f"{n + 1} (empty)")
+        elif longer > max_size:
+            left.append(f"{n + 1} ({longer} px, over max_region_size {max_size} px)")
+        else:
+            left.append(f"{n + 1} ({longer} px, region_size {s.size} px or more: nothing to enlarge)")
+    _report(count, s.denoise, done, left, want_image)
     changed = torch.zeros((b, h, w), dtype=output_dtype(image))
     for located in regions:
         mark(changed[0], located)

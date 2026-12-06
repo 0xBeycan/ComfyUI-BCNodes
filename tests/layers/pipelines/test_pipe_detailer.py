@@ -10,6 +10,8 @@ VAE, Differential Diffusion and node_helpers:
     scaled as it is), channels last; a chain copied link by link and shared by the positive and the
     negative, a 1x1 extra concat kept, the input conditioning untouched; a link that is no ControlBase an
     error, before any encode;
+  - a conditioning mask (Conditioning (Set Mask)) cut to the crop, scaled as core lays it (no centre cut), its
+    batch kept; an area (Conditioning (Set Area) and its kin) an error naming it;
   - core's model-patch ControlNets, one stand-in per kind (each with the fields core's class sets): Z-Image's
     Fun ControlNet (hint, inpaint image and mask cut with the centre cut, no encoded hint kept, one copy per
     region on a Differential Diffusion clone of the model connected, never a clone of the run's Differential
@@ -28,10 +30,13 @@ VAE, Differential Diffusion and node_helpers:
     masked pixels changed, a region of `size` px or more skipped, a region over max_size skipped (at it
     detailed), the mask output, the image unlinked (nothing sampled), half precision;
   - denoise 0: every region left as it is (no Differential Diffusion clone, no VAE call, no sampling),
-    the image bit-identical in float32 and float16, the mask output empty.
+    the image bit-identical in float32 and float16, the mask output empty;
+  - one console line per run: each region detailed with its size, each one left as it is with its size and the
+    rule that left it; a warning when none was detailed, an info line at denoise 0.
 """
 
 import gc
+import logging
 import sys
 import types
 import weakref
@@ -511,6 +516,28 @@ def test_control_chain_cut_once_for_positive_and_negative(det):
     assert second.previous_controlnet is first and neg[1][1] is negative[1][1]
 
 
+def test_conditioning_mask_cut_to_the_crop(det):
+    """Core stretches a cond mask over the latent sampled (common_upscale, no centre cut): a region of the whole image
+    is cut to the crop, so it lands on the same pixels; one the crop does not reach is all zero there."""
+    crop = det.region.Crop(10, 20, 30, 40, 128, 128)
+    mask = hint(50, 200)[:, 0]  # (1, 50, 200): another size and aspect than the image's 100 x 100
+    meta = {"mask": mask, "set_area_to_bounds": False, "mask_strength": 1.0}
+    (out,) = det.cond.crop_conditioning([[torch.zeros(1), meta]], crop, 100, 100, {})
+    assert torch.equal(out[1]["mask"], mask[:, 10:20, 20:60]) and out[1]["mask_strength"] == 1.0
+    assert meta["mask"] is mask  # the input is untouched
+    region = torch.zeros(1, 100, 100)
+    region[:, 60:90, 60:90] = 1.0
+    (out,) = det.cond.crop_conditioning([[torch.zeros(1), {"mask": region}]], crop, 100, 100, {})
+    assert out[1]["mask"].shape == (1, 20, 20) and not bool(out[1]["mask"].any())
+
+
+@pytest.mark.parametrize("area", [(8, 8, 0, 0), ("percentage", 0.5, 0.5, 0.0, 0.0)])
+def test_an_area_conditioning_is_an_error(det, area):
+    crop = det.region.Crop(10, 20, 30, 40, 128, 128)
+    with pytest.raises(ValueError, match=r"^Detailer: the conditioning holds an area"):
+        det.cond.crop_conditioning([[torch.zeros(1), {"area": area, "strength": 1.0}]], crop, 100, 100, {})
+
+
 class OtherControl:
     """A ControlNet of another kind: a hint the cut could reach, but no ControlBase."""
 
@@ -711,3 +738,29 @@ def test_half_precision_in_and_out(det, sampled):
     assert out.dtype == torch.float16 and changed.dtype == torch.float16
     inside = square()[0] > 0.5
     assert torch.equal(out[0][~inside], image[0][~inside])
+
+
+def test_one_console_line_names_each_region_and_why_it_is_left(det, sampled, caplog):
+    masks = torch.cat([square(top=4, left=4, size=8), square(top=40, left=40, size=10), torch.zeros(1, 64, 64)])
+    with caplog.at_level(logging.INFO):
+        det.core.run(picture(4), masks, FakeModel(), settings(det), 9)
+    assert caplog.messages == ["[BCNodes] Detailer: 1 of 3 regions detailed: 1 (8 px); left as they are: 2 (10 px, over "
+                               "max_region_size 9 px), 3 (empty)"]
+    assert caplog.records[0].levelno == logging.INFO
+    caplog.clear()
+    with caplog.at_level(logging.INFO):  # the whole-image mask is 64 px, the size: nothing detailed, a warning
+        det.core.run(picture(4), torch.ones(1, 64, 64), FakeModel(), settings(det), 64)
+    assert caplog.messages == ["[BCNodes] Detailer: 0 of 1 regions detailed; left as they are: 1 (64 px, region_size 64 px "
+                               "or more: nothing to enlarge)"]
+    assert caplog.records[0].levelno == logging.WARNING
+    caplog.clear()
+    with caplog.at_level(logging.INFO):
+        det.core.run(picture(4), masks, FakeModel(), settings(det, vae=UnusedVAE(), denoise=0.0), 9)
+    assert caplog.messages == ["[BCNodes] Detailer: denoise 0: 0 of 3 regions detailed"]
+    assert caplog.records[0].levelno == logging.INFO
+    caplog.clear()
+    with caplog.at_level(logging.INFO):  # only the mask output linked: nothing is sampled, the regions are marked
+        det.core.run(picture(4), masks, FakeModel(), settings(det), 9, want_image=False)
+    assert caplog.messages == ["[BCNodes] Detailer: 1 of 3 regions marked in the mask (image not linked: nothing "
+                               "sampled): 1 (8 px); left as they are: 2 (10 px, over max_region_size 9 px), 3 (empty)"]
+    assert caplog.records[0].levelno == logging.INFO

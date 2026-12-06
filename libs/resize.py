@@ -11,8 +11,10 @@ Size (`plan`), from the source size and the widgets:
                  `crop_position`; the padding is `pad_color`, the mean of the frame's edge row /
                  column, the edge pixels repeated, or a blurred, desaturated and dimmed cover of
                  the frame itself.
-Both sides are then floored to a multiple of `divisible_by`; a padded frame instead grows its
-right / bottom padding up to the next multiple.
+Both sides are then floored to a multiple of `divisible_by`; a padded frame instead keeps its
+size (and so its aspect) and grows its right / bottom padding up to the next multiple, so the
+output is at least width x height. A pad mode whose frame needs no padding (the source already
+at the target aspect) is floored like resize.
 
 Resampling: nearest-exact, bilinear, area and bicubic through torch; lanczos through PIL on
 8-bit frames, as ComfyUI's lanczos does; nvidia_rtx_vsr through NVIDIA RTX Video Super
@@ -91,7 +93,8 @@ def plan(src_height, src_width, width, height, keep_proportion, crop_position, d
         width, height = new_width, new_height
     else:
         width, height = width or src_width, height or src_height
-    if divisible_by > 1:
+    pads = padded and max(top, bottom, left, right) > 0
+    if divisible_by > 1 and not pads:  # a padded frame keeps its size: its padding grows below instead
         width -= width % divisible_by
         height -= height % divisible_by
     if width < 1 or height < 1:
@@ -113,7 +116,7 @@ def plan(src_height, src_width, width, height, keep_proportion, crop_position, d
         width, height = max(8, round(width / 8) * 8), max(8, round(height / 8) * 8)
 
     pad = None
-    if padded and max(top, bottom, left, right) > 0:
+    if pads:
         if divisible_by > 1:
             right += -(width + left + right) % divisible_by
             bottom += -(height + top + bottom) % divisible_by
@@ -288,7 +291,7 @@ def _super_resolution(size):
     return _Context()
 
 
-def _is_placeholder(mask, height, width):
+def is_placeholder(mask, height, width):
     """ComfyUI's stand-in for "no mask": a zero 64x64 mask on an image of another size."""
     return tuple(mask.shape[-2:]) == (64, 64) and (height, width) != (64, 64) and not bool(mask.any())
 
@@ -304,7 +307,7 @@ def resize_image(image, mask, width, height, upscale_method, keep_proportion, pa
         raise ValueError("Image Resize: lanczos runs on the CPU only; set device to cpu or pick another upscale_method")
     if mask is not None:
         mask = mask.reshape(-1, mask.shape[-2], mask.shape[-1])
-        if _is_placeholder(mask, src_height, src_width):
+        if is_placeholder(mask, src_height, src_width):
             mask = None
     p = plan(src_height, src_width, width, height, keep_proportion, crop_position, divisible_by, upscale_method)
     out_height, out_width = p.output

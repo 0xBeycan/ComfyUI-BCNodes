@@ -313,6 +313,18 @@ def test_the_stamp_says_what_is_wanted_and_a_missed_link_is_kept(common, mapping
     assert "the prompt links IMAGE, which its link stamp does not list" in caplog.text
 
 
+def test_an_unlinked_output_is_the_normal_case_and_says_nothing_at_info(common, mappings, caplog):
+    """ComfyUI's console shows INFO: a line per heavy node per run for an output nobody connected would be noise.
+    The line is there at DEBUG."""
+    cls = mappings["BC_ImageResize"]
+    caplog.set_level(logging.INFO)
+    assert common.heavy_wanted(cls, graph(common, cls, ["IMAGE"]), NODE) == {"IMAGE"}
+    assert caplog.text == ""
+    caplog.set_level(logging.DEBUG)
+    common.heavy_wanted(cls, graph(common, cls, ["IMAGE"]), NODE)
+    assert "mask not linked, returned empty" in caplog.text
+
+
 def test_a_dropped_output_is_a_new_empty_tensor_of_its_kind(common, mappings):
     cls = mappings["BC_BiRefNetRemoveBackground"]
     full = (torch.rand(3, 4, 5, 4), torch.rand(3, 4, 5).half(), torch.rand(3, 4, 5, 3))
@@ -365,8 +377,8 @@ def test_image_scale_by_aspect_ratio_computes_only_linked_outputs(bcnodes, commo
     fits = spy(monkeypatch, bcnodes["libs.image"], "fit_image")  # the node imports it when it runs
     out = cls().scale(**widgets, image=image, mask=mask, **hidden(common, cls, linked))
     check_outputs(cls, out, full, set(cls.HEAVY_OUTPUTS) - set(linked))
-    # one fit per frame of each linked output
-    assert len(fits) == 2 * (("image" in linked) + ("mask" in linked and with_mask))
+    # one fit per channel of each frame of each linked output (3 per image frame, 1 per mask frame)
+    assert len(fits) == 2 * (3 * ("image" in linked) + ("mask" in linked and with_mask))
 
 
 @pytest.fixture

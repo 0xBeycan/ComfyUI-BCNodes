@@ -3,7 +3,9 @@
   - the label: id · MM-DD HH:MM · worst verdict per platform · garment/setting · caption start, its id back;
   - the record list: newest first, at most RECORD_LIMIT, [NO_RECORDS] for an empty or unreadable store
     (logged), the RecordsPayload shape;
-  - log: record_id_override over the label's id, nothing selected, an unknown platform as an "error:" status.
+  - log: record_id_override over the label's id; nothing selected, an id with no prediction in the store, an
+    unknown platform and a store that cannot be written come back as the status, with a console warning, never
+    raised, and nothing is appended.
 """
 
 import json
@@ -82,11 +84,37 @@ def test_log_via_override_and_via_label(oc, feedback, bcnodes, tmp_path):
     assert feedback.load_joined(store)[0]["outcomes"] == {"tiktok": "removed", "instagram": "clean", "x": "demoted"}
 
 
-def test_log_nothing_selected(oc, tmp_path):
-    status = oc.log(oc.NO_RECORDS, "instagram", "clean", "", tmp_path / "fb.jsonl")
+def test_log_nothing_selected(oc, tmp_path, caplog):
+    with caplog.at_level(logging.WARNING):
+        status = oc.log(oc.NO_RECORDS, "instagram", "clean", "", tmp_path / "fb.jsonl")
     assert "no record selected" in status and not (tmp_path / "fb.jsonl").exists()
+    assert "no record selected" in caplog.text
 
 
-def test_log_bad_value_reported_not_raised(oc, tmp_path):
-    status = oc.log("badlabel", "myspace", "clean", "x", tmp_path / "fb.jsonl")
-    assert status.startswith("error:") and "myspace" in status
+def test_log_an_id_with_no_prediction_is_an_error_status(oc, feedback, bcnodes, tmp_path, caplog):
+    store = tmp_path / "fb.jsonl"
+    feedback.log_prediction(judged(bcnodes), path=store)
+    before = store.read_text()
+    with caplog.at_level(logging.WARNING):
+        status = oc.log("", "instagram", "clean", "nope", store)
+    assert status.startswith("error: no prediction 'nope' in the store") and store.read_text() == before
+    assert "no prediction 'nope'" in caplog.text
+
+
+def test_log_bad_value_reported_not_raised(oc, tmp_path, caplog):
+    with caplog.at_level(logging.WARNING):
+        status = oc.log("badlabel", "myspace", "clean", "x", tmp_path / "fb.jsonl")
+    assert status.startswith("error:") and "myspace" in status and "myspace" in caplog.text
+
+
+def test_log_a_store_that_cannot_be_written_reported_not_raised(oc, feedback, bcnodes, tmp_path, caplog, monkeypatch):
+    store = tmp_path / "fb.jsonl"
+    rid = feedback.log_prediction(judged(bcnodes), path=store)
+
+    def full(path, record):
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(feedback, "_append", full)
+    with caplog.at_level(logging.WARNING):
+        status = oc.log("", "x", "removed", rid, store)
+    assert status == "error: [Errno 28] No space left on device" and "No space left on device" in caplog.text

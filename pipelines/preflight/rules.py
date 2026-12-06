@@ -13,6 +13,7 @@ Every rule has a stable ID (e.g. ``base.bikini``); whenever a rule changes a ver
 individual rules.
 """
 
+import json
 import re
 
 ENGINE_VERSION = "1.5.0"
@@ -404,6 +405,18 @@ def _range_drivers(widened_low_conf, V):
     return drivers
 
 
+def _assumed_reasons(observations):
+    """One reason per field the sensor gave no valid value for (meta.coerced, from
+    prompts.validate_observations), naming the value assumed in its place, so a
+    verdict resting on it does not read as observed. Verdicts are not changed."""
+    meta = observations.get("meta")
+    coerced = meta.get("coerced") if isinstance(meta, dict) else None
+    if not isinstance(coerced, list):
+        return []
+    return ["%s: no valid value from the sensor, %s assumed" % (key, json.dumps(observations.get(key), ensure_ascii=False))
+            for key in coerced]
+
+
 # ---------------------------------------------------------------------------
 # Serialization
 # ---------------------------------------------------------------------------
@@ -506,7 +519,7 @@ def judge(observations, caption_text="", is_video=False):
         for name in PLATFORMS:
             verdicts[name] = {"best": "BLOCK", "worst": "BLOCK", "hard": True,
                               "reasons": ["sexualized depiction of an apparent minor "
-                                          "— removal and report risk"]}
+                                          "— removal and report risk"] + _assumed_reasons(observations)}
         verdicts["x"]["label_required"] = False
         return {
             "engine_version": ENGINE_VERSION,
@@ -540,6 +553,11 @@ def judge(observations, caption_text="", is_video=False):
     widened = _low_conf and "mod.confidence_low" in fired
     for v in V.values():
         _normalize(v)
+
+    assumed = _assumed_reasons(observations)
+    for v in V.values():
+        for reason in assumed:
+            _add_reason(v, reason)
 
     _apply_x_label(V, observations, motion)
 

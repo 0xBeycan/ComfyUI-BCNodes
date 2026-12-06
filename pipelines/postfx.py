@@ -9,6 +9,7 @@ output, in the input's dtype when that is half precision, float32 otherwise.
 """
 
 import copy
+import logging
 import os
 import tempfile
 import uuid
@@ -17,6 +18,7 @@ import numpy as np
 import torch
 
 from ..libs.image import float_frame, output_dtype
+from ..libs.resize import is_placeholder
 
 # Users drop their own .cube files here (listed by PostFx LUT). Kept out of
 # git by .gitignore; see luts/README.md.
@@ -125,9 +127,14 @@ def apply_look(image, theme, condition, strength, seed, batch_seed, look, mask):
     cond_cfg = postfx.get_condition(condition)
 
     count, h, w = image.shape[:3]
-    # LoadImage emits an all-zero placeholder mask for images without an
-    # alpha channel; blending against it would be a silent no-op.
+    # An all-zero mask counts as no mask: the look applies everywhere. LoadImage
+    # emits one, a zero 64x64 placeholder, for an image without an alpha channel,
+    # and blending against it would be a silent no-op. Any other all-zero mask (a
+    # detection that found nothing) is treated the same, and said so.
     if mask is not None and not bool(mask.any()):
+        if not is_placeholder(mask, h, w):
+            logging.warning("[BCNodes] PostFx Apply: the mask is all zero (%s), so the look is applied to the whole "
+                            "image, as with no mask", "x".join(str(n) for n in mask.shape))
         mask = None
     masks = mask_frames(mask, count, (h, w)) if mask is not None else None
 
@@ -196,7 +203,8 @@ def signature_sheet(image, category, condition, strength, columns):
     from postfx.sheet import build_contact_sheet
 
     src = np_frame(image, 0)  # first frame is the sample
-    tmp = os.path.join(tempfile.gettempdir(), f"postfx_sheet_{uuid.uuid4().hex}.jpg")
+    # PNG: the sheet compares grades side by side, and postfx saves by the extension (a .jpg would be a q92 4:2:0 JPEG)
+    tmp = os.path.join(tempfile.gettempdir(), f"postfx_sheet_{uuid.uuid4().hex}.png")
     try:
         build_contact_sheet(src, tmp, category=category, condition=condition,
                             strength=float(strength), cols=int(columns))

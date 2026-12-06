@@ -6,7 +6,9 @@ runs through core's own forward (the original rebuilt it in its wrapper), with t
 instead of before them; a reference-boost mask is cropped with its reference; reference latents in the conditioning
 and a Krea 2 Ostris Edit kv_cache on the same model are errors (the original dropped the former); the references are
 counted in core's memory estimate before sampling (the original left them out), and a latent side that is not a
-multiple of the patch (padded differently from the original) is a warning at each sampler run.
+multiple of the patch (padded differently from the original) is a warning at each sampler run; a reference's latents
+are paired with the latents of the batch (the original paired them with the call's rows, which change with core's cond
+/ uncond batching); a boost mask that selects no token is an error (the original boosted nothing).
 
 The LoRA is trained on [text | references | target]: the VAE latents of the references as clean tokens beside the
 noisy target, every token modulated by the current timestep, told apart by the RoPE positions alone (text at 0,
@@ -213,13 +215,17 @@ def to_frames(latent):
 
 class Edit:
     """The DIFFUSION_MODEL wrapper: (executor, x, timesteps, context, attention_mask, ref_latents, transformer_options,
-    **kwargs), as SingleStreamDiT.forward. Each call: the references for the call's latent size, the first latent of
-    each for every latent of a batch of another size, fitted to the target's padded size (unless native), padded to
-    the patch size (replicate), handed to core with the method "index"; the positions and the boost through patches on
-    the call's own options."""
+    **kwargs), as SingleStreamDiT.forward. Each call: the references for the call's latent size, fitted to the target's
+    padded size (unless native), padded to the patch size (replicate), handed to core with the method "index"; the
+    positions and the boost through patches on the call's own options. The call's rows are core's chunks
+    (cond_or_uncond: cond, uncond, batched together when memory allows), each the whole latent batch: a reference with
+    one latent per latent of the batch gives latent i its own in every chunk; one with another count gives every
+    latent its first (a console line once per sampler run when it holds several; Prepare starts the run). A boost mask
+    that selects no token of its reference is an error: the boost would change nothing."""
 
     def __init__(self, settings):
         self.settings = settings
+        self.warned = False
 
     def __call__(self, executor, x, timesteps, context, attention_mask=None, ref_latents=None, transformer_options={},
                  **kwargs):
@@ -236,12 +242,21 @@ class Edit:
         s = self.settings
         patch = executor.class_obj.patch
         frames = x.shape[0] * (x.shape[2] if x.ndim == 5 else 1)
+        chunks = len(transformer_options.get("cond_or_uncond") or [0])
+        chunks = chunks if frames % chunks == 0 else 1
         height, width = x.shape[-2:]
         grid_h, grid_w = -(-height // patch), -(-width // patch)
         latents, grids, boxes = [], [], []
         for ref in s.sources(height, width):
             src, box = to_frames(ref.latent).to(x.device, x.dtype), ref.box
-            if src.shape[0] != frames:
+            if src.shape[0] == frames // chunks and src.shape[0] > 1:  # one per latent: the same in every chunk
+                src = src.repeat(chunks, 1, 1, 1) if chunks > 1 else src
+            else:  # one, or another count: its first for every row
+                if src.shape[0] > 1 and not self.warned:
+                    self.warned = True
+                    logging.warning("[BCNodes] Krea 2 Edit Model Patch: a reference holds %d latents and the batch %d: "
+                                    "every latent gets the reference's first. Give the reference one latent, or one per "
+                                    "latent.", src.shape[0], frames // chunks)
                 src = src[:1].expand(frames, *src.shape[1:])
             if not s.native and tuple(src.shape[-2:]) != (grid_h * patch, grid_w * patch):
                 src, box = fit_latent(src, box, grid_h * patch, grid_w * patch)
@@ -267,6 +282,12 @@ class Edit:
         if any(b != 1.0 for b in boosts):
             columns = [boosted_columns(g, b, s.mask if i == n - 1 else None)
                        for i, (g, b) in enumerate(zip(grids, boxes))]
+            if s.boost != 1.0 and columns[-1].numel() == 0:
+                raise ValueError("Krea 2 Edit Model Patch: ref_boost_mask selects no token of the last reference: its "
+                                 "region is empty, covers no token by more than half, or is outside the part of the "
+                                 "source the reference shows (top {:.2f}, left {:.2f}, height {:.2f}, width {:.2f} of "
+                                 "the source), so ref_boost {:g} would change nothing. Move or grow the mask, or "
+                                 "change fit_mode.".format(*boxes[-1], s.boost))
             patches["attn1_patch"] = [*patches.get("attn1_patch", []),
                                       Bias(boosts, columns, target, [gh * gw for gh, gw in grids])]
         options = {**transformer_options, "patches": patches}
@@ -276,7 +297,8 @@ class Edit:
 
 class Prepare:
     """The PREPARE_SAMPLING wrapper: (executor, model, noise_shape, conds, ...), as core's prepare_sampling, once at the
-    start of each sampler run, before core loads the model.
+    start of each sampler run, before core loads the model. Built on the model's Edit, which it lets warn again in
+    this run (the Edit lives in the patched model ComfyUI caches, so a run queued again reuses it).
 
     - A latent side that is not a multiple of the patch (an output side not a multiple of 16 px): a warning. Core pads
       the target by wrapping around, the original by repeating the edge, and the padded row or column is attended to
@@ -288,11 +310,13 @@ class Prepare:
       decided for the sequence the model runs. The override is the model's own attribute for that call only; the one
       before it (none, or another pack's) is put back when the executor returns or raises."""
 
-    def __init__(self, settings):
-        self.settings = settings
+    def __init__(self, edit):
+        self.edit = edit
+        self.settings = edit.settings
 
     def __call__(self, executor, model, noise_shape, conds, *args, **kwargs):
         s, real = self.settings, model.model
+        self.edit.warned = False
         patch = real.diffusion_model.patch
         height, width = noise_shape[-2:]
         if height % patch or width % patch:

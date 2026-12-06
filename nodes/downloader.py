@@ -59,12 +59,15 @@ def _send(data):
         instance.send_sync(EVENT, data)
 
 
-def _download_item(item, on_progress):
-    """One resolved item, announced on the console first (the job runner and the node)."""
+def _download_item(item, on_progress, interrupt=None):
+    """One resolved item, announced on the console first (the job runner and the node). libs/download writes a file
+    from one thread at a time: the job, the node or another node's own download; a file another one finished
+    meanwhile is not fetched again. `interrupt`: the node's (ComfyUI's interrupt check), which also ends a wait for
+    another writer; never the job's (the interrupt flag belongs to the running prompt)."""
     from ..libs.download import download_file
 
     logging.info("[BCNodes] downloading %s -> models/%s/%s", item["url"], item["dir"], item["filename"])
-    download_file(item["url"], item["path"], on_progress)
+    download_file(item["url"], item["path"], on_progress, interrupt=interrupt)
 
 
 def _run_job(job):
@@ -137,7 +140,10 @@ if _server is not None and web is not None:
         from ..libs.download import SERVICE_NAMES, save_tokens, tokens_present
 
         body = await request.json()
-        save_tokens({k: body.get(k) for k in SERVICE_NAMES if k in body})
+        try:
+            save_tokens({k: body.get(k) for k in SERVICE_NAMES if k in body})
+        except (OSError, ValueError) as e:  # a token file that cannot be read is never overwritten: the UI shows why
+            return json_response({"error": str(e), "tokens": tokens_present()}, status=500)
         return json_response({"tokens": tokens_present()})
 
     @routes.post("/bcnodes/downloader/dismiss")
@@ -195,6 +201,7 @@ class AutoModelDownloader:
         return float("nan")  # always check: a file may have been deleted meanwhile
 
     def download(self, entries):
+        import comfy.model_management
         from comfy.utils import ProgressBar
 
         from ..pipelines.model_download import describe, entries_key, mark_seen, missing_tokens, missing_tokens_message, parse_entries
@@ -222,7 +229,7 @@ class AutoModelDownloader:
                     state["pct"] = pct
                     logging.info("[BCNodes] %s %d%% (%.0f/%.0f MB)", item["filename"], pct, downloaded / 1e6, total / 1e6)
 
-            _download_item(item, on_progress)
+            _download_item(item, on_progress, interrupt=comfy.model_management.throw_exception_if_processing_interrupted)
             pbar.update(1)
         if not missing:
             pbar.update(1)

@@ -14,10 +14,15 @@ from .common import ANY
 
 
 def _size_of(value, name, attr):
-    """width / height of an IMAGE (B, H, W, C) or LATENT ({"samples": (B, C, H/8, W/8)})."""
+    """width / height of an IMAGE (B, H, W, C) or LATENT ({"samples": (..., H / r, W / r)}, 4-D or 5-D):
+    the latent's last two axes times r, its downscale_ratio_spacial when it carries one (core's empty
+    latents do), else 8. A latent of another rank (an audio latent) has no width or height: an error."""
     if isinstance(value, dict) and "samples" in value:
         shape = value["samples"].shape
-        return (shape[3] if attr == "width" else shape[2]) * 8
+        if len(shape) not in (4, 5):
+            raise ValueError(f"{name}.{attr}: {name} is a LATENT of shape {tuple(shape)}, not an image or video "
+                             "latent (4-D or 5-D), so it has no width or height")
+        return (shape[-1] if attr == "width" else shape[-2]) * (value.get("downscale_ratio_spacial") or 8)
     if hasattr(value, "shape") and len(value.shape) >= 3:
         shape = value.shape
         return shape[2] if attr == "width" else shape[1]

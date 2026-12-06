@@ -6,7 +6,8 @@
 Image Scale By Aspect Ratio: five outputs, with integer-truncation size arithmetic and round-up
 to the multiple. The MASK output is never None — with no usable mask it is a zero mask of the
 output size — and the two failure cases raise instead of returning `(None, None, None, 0, 0)`.
-PIL is imported inside the function.
+Frames are fitted in float32 (PIL float images, one per channel), never through 8 bit. PIL is
+imported inside the functions.
 
 Image Resize: stretch / keep proportion / pad / crop to a width and height, frame by frame into
 one preallocated output (libs/resize.py).
@@ -27,14 +28,26 @@ SIDES = ["None", "longest", "shortest", "width", "height", "total_pixel(kilo pix
 PLACEHOLDER_MASK_SHAPE = (64, 64)
 
 
-def _to_pil(frame):
-    """float (H, W) or (H, W, C) in 0..1 -> 8-bit PIL image (truncated, as the
-    original does; a half frame with tensor_to_u8's margin)."""
-    from ..libs.image import tensor_to_pil_u8
+def _fit_float(frame, width, height, fit, sampler, fills):
+    """A float (H, W) or (H, W, C) frame fitted to width x height (libs/image.fit_image) in float32, channel
+    by channel as PIL float images, so no 8-bit step: `fills` holds each output channel's letterbox value
+    (a one-channel frame fills them all, a fourth channel is left out); the result is clipped to [0, 1], as
+    the filters overshoot. (height, width) for an (H, W) frame, else (height, width, len(fills)); a half
+    frame read through float_frame."""
+    import numpy as np
+    from PIL import Image
 
-    if frame.ndim == 3 and frame.shape[-1] == 1:
-        frame = frame[..., 0]
-    return tensor_to_pil_u8(frame)
+    from ..libs.image import fit_image, float_frame
+
+    planes = float_frame(frame).cpu()
+    if planes.ndim == 2:
+        planes = planes[..., None]
+    out = torch.empty((height, width, len(fills)), dtype=torch.float32)
+    for c, fill in enumerate(fills):
+        plane = Image.fromarray(planes[..., min(c, planes.shape[-1] - 1)].contiguous().numpy())
+        out[..., c] = torch.from_numpy(np.array(fit_image(plane, width, height, fit, sampler, fill)))
+    out.clamp_(0.0, 1.0)
+    return out[..., 0] if frame.ndim == 2 else out
 
 
 class ImageScaleByAspectRatio:
@@ -71,10 +84,10 @@ class ImageScaleByAspectRatio:
 
     def scale(self, aspect_ratio, proportional_width, proportional_height, fit, method, round_to_multiple,
               scale_to_side, scale_to_length, background_color, image=None, mask=None, prompt_graph=None, unique_id=None):
-        from PIL import Image
+        from PIL import Image, ImageColor
 
         from ..libs.geometry import aspect_ratio as ratio_of, round_up_to_multiple, target_size
-        from ..libs.image import fit_image, output_dtype, pil_to_tensor_hwc
+        from ..libs.image import output_dtype
 
         wanted = heavy_wanted(type(self), prompt_graph, unique_id)
 
@@ -119,20 +132,21 @@ class ImageScaleByAspectRatio:
         }.get(method, Image.Resampling.LANCZOS)
 
         # each output in its input's dtype when that is half precision, float32 otherwise; fitted frame by
-        # frame (8-bit PIL) into it
+        # frame (in float32) into it
         out_images = None
         if frames:
-            out_images = torch.empty((len(frames) if wants(wanted, "image") else 0, target_height, target_width, 3),
-                                     dtype=output_dtype(image))  # 0 frames: not fitted
+            count = len(frames) if wants(wanted, "image") else 0  # 0 frames: not fitted
+            # the colour is read only where a letterbox fills with it (crop and fill take any text there)
+            fills = ([c / 255.0 for c in ImageColor.getrgb(background_color)[:3]] if fit == "letterbox" and count
+                     else [0.0, 0.0, 0.0])
+            out_images = torch.empty((count, target_height, target_width, 3), dtype=output_dtype(image))
             for i in range(out_images.shape[0]):
-                out_images[i] = pil_to_tensor_hwc(fit_image(_to_pil(frames[i]).convert("RGB"), target_width, target_height,
-                                                            fit, sampler, background_color))
+                out_images[i] = _fit_float(frames[i], target_width, target_height, fit, sampler, fills)
         if mask_frames:
             out_masks = torch.empty((len(mask_frames) if wants(wanted, "mask") else 0, target_height, target_width),
                                     dtype=output_dtype(mask))
             for i in range(out_masks.shape[0]):
-                out_masks[i] = pil_to_tensor_hwc(fit_image(_to_pil(mask_frames[i]).convert("L"), target_width, target_height,
-                                                           fit, sampler, "black"))
+                out_masks[i] = _fit_float(mask_frames[i], target_width, target_height, fit, sampler, [0.0])
         else:  # zeros, one per frame, in the image's dtype
             out_masks = torch.zeros((len(frames) if wants(wanted, "mask") else 0, target_height, target_width),
                                     dtype=output_dtype(image) if frames else torch.float32)

@@ -308,6 +308,24 @@ def test_weights_of_other_formats_are_their_file_size(bcnodes, tmp_path):
         si.weights_info(str(bad))
 
 
+@pytest.mark.parametrize("content, why", [
+    (b"", "shorter than"),                                                       # 0 bytes
+    (b"\x05\x00", "shorter than"),                                               # cut inside the length
+    ((100).to_bytes(8, "little") + b"{}", "shorter than"),                       # cut inside the header
+    ((2).to_bytes(8, "little") + b"[]", "not a JSON object"),
+    ((3).to_bytes(8, "little") + b"{x}", "not JSON"),
+    ((37).to_bytes(8, "little") + b'{"a": {"dtype": "F32", "shape": [2]}}', "'a'"),  # no data_offsets
+    ((10).to_bytes(8, "little") + b'{"a": [1]}', "'a'"),
+])
+def test_a_malformed_safetensors_file_is_a_value_error(bcnodes, tmp_path, content, why):
+    """The Emulate route turns a ValueError into a message; any other error type was a 500 for the whole estimate."""
+    path = tmp_path / "broken.safetensors"
+    path.write_bytes(content)
+    with pytest.raises(ValueError, match=why) as caught:
+        bcnodes["libs.safetensors_info"].weights_info(str(path))
+    assert str(path) in str(caught.value)
+
+
 def test_module_bytes_counts_each_weight_once(tc):
     a = torch.nn.Linear(10, 10)  # 100 + 10 float32
     b = torch.nn.Linear(10, 10, bias=False)

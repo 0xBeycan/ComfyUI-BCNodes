@@ -3,8 +3,8 @@ the per-frame work against torch / PIL written out here, the padding modes, the 
 pass-through.
 
   - plan: stretch / resize / total_pixels / crop / the pad modes at each crop_position, the
-    divisible_by floor and the padding that grows to the next multiple, RTX VSR's multiple of 8,
-    a zero size refused;
+    divisible_by floor and, for a padded frame, the padding that grows to the next multiple instead
+    (the frame keeps its size and aspect), RTX VSR's multiple of 8, a zero size refused;
   - resize_image: stretch equals F.interpolate on the batch (ComfyUI's common_upscale), lanczos
     equals PIL LANCZOS on 8-bit frames, crop takes the window, pad / pad_edge / pad_edge_pixel /
     pillarbox_blur fill the padding as stated, the mask follows the image, the padding mask
@@ -68,10 +68,17 @@ def test_pad_places_a_tall_frame(rs, position, pad):
 
 
 def test_pad_grows_to_the_next_multiple(rs):
-    # 100x48 into 64x64: 64x31 (round(30.72)), pad 16 / 17; the frame floors to 64x24 and the
-    # bottom pad grows from 17 to 24 so the output is 64x64 again.
+    # 100x48 into 64x64: 64x31 (round(30.72)), pad 16 / 17. The frame keeps its size (a floor would
+    # change its aspect); 31 + 16 + 17 = 64 is already a multiple of 8.
     p = rs.plan(48, 100, 64, 64, "pad_edge", "center", 8, "bilinear")
-    assert (p.size, p.pad, p.output) == ((24, 64), (16, 24, 0, 0), (64, 64))
+    assert (p.size, p.pad, p.output) == ((31, 64), (16, 17, 0, 0), (64, 64))
+
+
+def test_a_padded_frame_keeps_its_aspect(rs):
+    # 2000x1000 into 1000x1000 at divisible_by 64: the frame stays 1000x500 (no floor to 960x448), its
+    # padding 250 / 250 grows right and bottom to the next multiple: 1024x1024.
+    p = rs.plan(1000, 2000, 1000, 1000, "pad", "center", 64, "bilinear")
+    assert (p.size, p.pad, p.output) == ((500, 1000), (250, 274, 0, 24), (1024, 1024))
 
 
 def test_pad_mode_at_the_target_aspect_has_no_padding(rs):

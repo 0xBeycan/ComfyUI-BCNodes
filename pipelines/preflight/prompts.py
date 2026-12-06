@@ -118,8 +118,8 @@ _TRUE_STRINGS = {"true", "1", "yes", "y", "t"}
 _FALSE_STRINGS = {"false", "0", "no", "n", "f"}
 
 
-def _coerce_bool(value, default):
-    """Best-effort bool from model output; unrecognized/missing -> default.
+def _coerce_bool(value):
+    """Best-effort bool from model output; None when unrecognized or missing.
 
     bool is checked before int because ``isinstance(True, int)`` is True.
     """
@@ -133,7 +133,7 @@ def _coerce_bool(value, default):
             return True
         if s in _FALSE_STRINGS:
             return False
-    return default
+    return None
 
 
 def has_observation_keys(obj):
@@ -148,19 +148,29 @@ def has_observation_keys(obj):
 
 
 def validate_observations(obj):
-    """Return a schema-clean copy of ``obj``.
+    """Return ``(cleaned, coerced)``: a schema-clean copy of ``obj`` and the keys
+    whose value was missing or invalid, in the schema's order.
 
     Every enum value not in its allowed set (or missing) is coerced to the
-    cautious default; booleans are coerced from common truthy/falsy forms;
-    ``visible_text`` becomes "" if it is not a string. The result always has
-    exactly the schema keys (no ``meta`` — the observe flow injects that afterwards).
+    cautious default; booleans are read from common truthy/falsy forms, anything
+    else coerced to the default; ``visible_text`` becomes "" if it is missing or
+    not a string. ``cleaned`` always has exactly the schema keys (no ``meta`` —
+    the observe flow injects that afterwards, ``coerced`` in it, so the rules can
+    name each value that was assumed rather than observed).
     """
-    cleaned = {}
+    cleaned, coerced = {}, set()
     for key, allowed in ENUMS.items():
         val = obj.get(key)
         cleaned[key] = val if val in allowed else SAFE_DEFAULTS[key]
+        if val not in allowed:
+            coerced.add(key)
     for key in BOOL_KEYS:
-        cleaned[key] = _coerce_bool(obj.get(key), SAFE_DEFAULTS[key])
-    text = obj.get("visible_text", "")
+        val = _coerce_bool(obj.get(key))
+        cleaned[key] = SAFE_DEFAULTS[key] if val is None else val
+        if val is None:
+            coerced.add(key)
+    text = obj.get("visible_text")
     cleaned["visible_text"] = text if isinstance(text, str) else ""
-    return cleaned
+    if not isinstance(text, str):
+        coerced.add("visible_text")
+    return cleaned, [key for key in SAFE_DEFAULTS if key in coerced]

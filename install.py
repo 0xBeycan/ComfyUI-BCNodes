@@ -99,9 +99,15 @@ def torch_version():
 def main():
     wheels = load_wheels()
     try:
-        env = wheels.environment()
+        importlib.import_module("torch")  # apart from environment(), which also queries the GPUs
     except Exception as e:
         say(f"WARNING: torch cannot be imported ({type(e).__name__}: {e}); no SageAttention wheel installed.")
+        return
+    try:
+        env = wheels.environment()
+    except Exception as e:  # a driver that does not match, a CUDA that does not start
+        say(f"WARNING: torch imports, but reading its CUDA build or the GPUs failed ({type(e).__name__}: {e}); "
+            "no SageAttention wheel installed.")
         return
     version = installed()
     if version and version.startswith("2.2.") and works():

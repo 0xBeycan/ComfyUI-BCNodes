@@ -385,6 +385,28 @@ def test_best_never_exceeds_worst_across_grid(rules):
                 assert _RANK[best] <= _RANK[worst], (garment, setting, exposure, pose, conf, cap, p)
 
 
+def test_coerced_fields_are_named_in_every_reason_list(rules):
+    """A field the sensor gave no valid value for (meta.coerced) is named with the value assumed in its place, so a
+    verdict resting on it does not read as observed; the verdicts are the same as for those values observed."""
+    seen = rules.judge(obs(exposure="moderate", pose="mildly_suggestive"))
+    assumed = rules.judge(obs(exposure="moderate", pose="mildly_suggestive",
+                              meta={"schema_version": "1", "coerced": ["pose", "exposure"]}))
+    for p in rules.PLATFORMS:
+        assert V(assumed, p) == V(seen, p)
+        assert assumed["verdicts"][p]["reasons"] == seen["verdicts"][p]["reasons"] + [
+            'pose: no valid value from the sensor, "mildly_suggestive" assumed',
+            'exposure: no valid value from the sensor, "moderate" assumed']
+    assert assumed["fired_rules"] == seen["fired_rules"]
+    assert 'exposure: no valid value from the sensor, "moderate" assumed' in rules.summary_text(assumed)
+
+
+def test_coerced_fields_are_named_beside_the_minor_override(rules):
+    r = rules.judge(obs(subject_appears_under_18=True, exposure="moderate",
+                        meta={"schema_version": "1", "coerced": ["exposure"]}))
+    assert r["fired_rules"] == ["override.minor"]
+    assert r["verdicts"]["instagram"]["reasons"][-1] == 'exposure: no valid value from the sensor, "moderate" assumed'
+
+
 def test_report_carries_engine_version(rules):
     assert rules.judge(obs())["engine_version"] == rules.ENGINE_VERSION
 

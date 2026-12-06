@@ -7,7 +7,10 @@ Anthropic API key (pipelines/claude/messages.py), which no download ever sends.
 """
 
 import json
+import logging
 import os
+import re
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -45,18 +48,42 @@ def tokens_file():
     return user_file("downloader_tokens.json")
 
 
-def read_tokens():
+def _load_tokens(path):
+    """The stored tokens; {} when there is no file. ValueError naming the file when it exists but cannot be read."""
     try:
-        with open(tokens_file(), "r", encoding="utf-8") as f:
+        with open(path, "r", encoding="utf-8") as f:
             data = json.load(f)
-        return {k: v for k, v in data.items() if k in SERVICE_NAMES and isinstance(v, str) and v} if isinstance(data, dict) else {}
-    except (OSError, ValueError):
+    except FileNotFoundError:
+        return {}
+    except (OSError, ValueError) as e:
+        raise ValueError(f"the token file {path} cannot be read ({type(e).__name__}: {e}): fix or delete it, then enter "
+                         "the tokens again") from e
+    if not isinstance(data, dict):
+        raise ValueError(f"the token file {path} does not hold a JSON object: fix or delete it, then enter the tokens again")
+    return {k: v for k, v in data.items() if k in SERVICE_NAMES and isinstance(v, str) and v}
+
+
+_reported = set()  # the token file errors already logged: read_tokens runs on every check and every download
+
+
+def read_tokens():
+    """The stored tokens; {} without a file, and {} with a console warning (once per error) for a file that cannot
+    be read: every download then runs without a token, and Claude without its key."""
+    try:
+        return _load_tokens(tokens_file())
+    except ValueError as e:
+        if str(e) not in _reported:
+            _reported.add(str(e))
+            logging.warning("[BCNodes] %s; until then no download gets a token and Claude has no key", e)
         return {}
 
 
 def save_tokens(update):
-    """Merges {service: token}; an empty string removes that token."""
-    tokens = read_tokens()
+    """Merges {service: token}; an empty string removes that token. ValueError, the file left as it is, when the
+    token file exists but cannot be read: rewriting it would drop every other token it holds. The file is written
+    whole (a temp file renamed over it) and is owner-only from its creation."""
+    path = tokens_file()
+    tokens = _load_tokens(path)
     for service, value in update.items():
         if service not in SERVICE_NAMES:
             continue
@@ -65,15 +92,20 @@ def save_tokens(update):
             tokens[service] = value
         else:
             tokens.pop(service, None)
-    path = tokens_file()
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path, "w", encoding="utf-8") as f:
+    tmp = path + ".tmp"
+    _remove(tmp)  # left by a crash: O_EXCL then creates the file with this mode, never keeps an older one's
+    with os.fdopen(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w", encoding="utf-8") as f:
         json.dump(tokens, f)
-    try:
-        os.chmod(path, 0o600)
-    except OSError:
-        pass
+    os.replace(tmp, path)
     return tokens
+
+
+def _remove(path):
+    try:
+        os.remove(path)
+    except FileNotFoundError:
+        pass
 
 
 def tokens_present():
@@ -111,24 +143,102 @@ class _StripAuthOnHostChange(urllib.request.HTTPRedirectHandler):
         return new
 
 
-def download_file(url, path, on_progress=None):
-    """Streams url into path via path + ".part", resuming a previous partial
-    download when the server supports ranges. on_progress(downloaded, total)."""
+def _content_range(value):
+    """(first byte, file size) of a Content-Range header ("bytes 4-9/10", "bytes */10"), each None where it gives none."""
+    m = re.fullmatch(r"\s*bytes\s+(?:(\d+)-\d+|\*)/(\d+|\*)\s*", value or "")
+    if m is None:
+        return None, None
+    return (int(m[1]) if m[1] else None), (int(m[2]) if m[2] != "*" else None)
+
+
+def _validator(headers):
+    """The response's strong ETag, else its Last-Modified (both are what If-Range takes), else None."""
+    etag = headers.get("ETag")
+    return etag if etag and not etag.startswith("W/") else headers.get("Last-Modified")
+
+
+def _read_record(meta):
+    """{"url", "validator"} of the download a .part came from, or None (no record: a .part of an older pack)."""
+    try:
+        with open(meta, encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def _start_over(part, meta, url, why):
+    """Drops a .part that does not fit url's file, and its record, with a console line; -> 0, the bytes kept."""
+    logging.warning("[BCNodes] %s not resumed (%s): downloading %s from the start", os.path.basename(part), why, url)
+    _remove(part)
+    _remove(meta)
+    return 0
+
+
+# One lock per file (its realpath), across every thread that downloads: the downloader's job, a node's download.
+_WRITERS_GUARD = threading.Lock()
+_WRITERS = {}
+
+
+def download_file(url, path, on_progress=None, interrupt=None):
+    """Streams url into path via path + ".part" (_fetch), one writer per file: a call for a file another thread is
+    writing (the downloader's job, a node's own download) waits for it, then finds the file there and fetches
+    nothing (two writers would interleave their bytes in one .part); a file already at `path` is not fetched again.
+    on_progress(downloaded, total). interrupt(): called after each chunk and while waiting, raises to stop
+    (ComfyUI's Cancel); the .part and its record stay, so the next call resumes."""
+    name = os.path.basename(path)
+    with _WRITERS_GUARD:
+        lock = _WRITERS.setdefault(os.path.realpath(path), threading.Lock())
+    if not lock.acquire(blocking=False):
+        logging.info("[BCNodes] %s is being downloaded already (the downloader's job or a node): waiting for it", name)
+        while not lock.acquire(timeout=0.5):
+            if interrupt is not None:
+                interrupt()
+    try:
+        if os.path.isfile(path):
+            logging.info("[BCNodes] %s is there already: not downloaded again", name)
+            return
+        _fetch(url, path, on_progress, interrupt)
+    finally:
+        lock.release()
+
+
+def _fetch(url, path, on_progress, interrupt):
+    """download_file's transfer. A previous .part is resumed only while it fits: its record (path + ".part.meta": the
+    URL and the server's validator, ETag or Last-Modified) names this url, and the range is asked with If-Range, so a
+    file changed since comes whole. A .part that does not fit (another URL, a changed file, longer than the file, a
+    range the server starts elsewhere) is downloaded again from the start, with a console line. A .part without a
+    record (one an older pack left, or whose record could not be written) is resumed unchecked, with a console
+    line: only the 416 size and the 206 start below guard it."""
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    part = path + ".part"
+    part, meta = path + ".part", path + ".part.meta"
     request_url, headers = _auth(url)  # url itself stays token-free: it goes into every message below
 
     have = os.path.getsize(part) if os.path.isfile(part) else 0
+    record = _read_record(meta) if have else None
+    if record is not None and record.get("url") != url:
+        have, record = _start_over(part, meta, url, f"it came from {record.get('url')}"), None
+    if have and record is None:
+        logging.warning("[BCNodes] %s has no record of the URL and file it came from (an older pack's download, or "
+                        "its record could not be written): resumed at byte %d unchecked; delete it to download %s "
+                        "from the start", os.path.basename(part), have, url)
     if have:
         headers["Range"] = f"bytes={have}-"
+        if record is not None and record.get("validator"):
+            headers["If-Range"] = record["validator"]
 
     req = urllib.request.Request(request_url, headers=headers)
     try:
         resp = urllib.request.build_opener(_StripAuthOnHostChange).open(req, timeout=60)
     except urllib.error.HTTPError as e:
-        if e.code == 416 and have:  # the .part is already complete
-            os.replace(part, path)
-            return
+        if e.code == 416 and have:  # nothing after the .part's end
+            size = _content_range(e.headers.get("Content-Range"))[1]
+            if size == have:  # the .part is the whole file
+                os.replace(part, path)
+                _remove(meta)
+                return
+            _start_over(part, meta, url, f"it holds {have} bytes, the file {'?' if size is None else size}")
+            return _fetch(url, path, on_progress, interrupt)
         hint = ""
         if e.code in (401, 403):
             service = service_of(url)
@@ -138,28 +248,49 @@ def download_file(url, path, on_progress=None):
         raise RuntimeError(f"cannot reach {url}: {e.reason}") from e
 
     with resp:
-        if have and resp.status != 206:
-            have = 0  # server ignored the range; start over
-        ctype = resp.headers.get("Content-Type", "")
-        if ctype.startswith("text/html"):
-            raise RuntimeError(f"{url} returned a web page instead of a file (login or consent required?)")
-        length = resp.headers.get("Content-Length")
-        total = (int(length) + have) if length else 0
-        downloaded = have
-        last = 0.0
-        with open(part, "ab" if have else "wb") as f:
-            while True:
-                chunk = resp.read(CHUNK)
-                if not chunk:
-                    break
-                f.write(chunk)
-                downloaded += len(chunk)
-                now = time.monotonic()
-                if on_progress and (now - last >= 0.5 or downloaded == total):
-                    last = now
-                    on_progress(downloaded, total)
+        received = _receive(resp, url, part, meta, have, on_progress, interrupt)
+    if received is None:  # a range the .part cannot take: asked again for the whole file
+        return _fetch(url, path, on_progress, interrupt)
+    downloaded, total = received
     if total and downloaded < total:
         raise RuntimeError(f"connection closed early for {url}: {downloaded}/{total} bytes (run again to resume)")
     os.replace(part, path)
+    _remove(meta)
     if on_progress:
         on_progress(downloaded, total or downloaded)
+
+
+def _receive(resp, url, part, meta, have, on_progress, interrupt):
+    """Writes the response body after the .part's first `have` bytes, or into a new .part (its record written first)
+    when the server sent the whole file; -> (bytes in the .part, the file size or 0). None, the .part dropped, for a
+    range that starts elsewhere than at `have`."""
+    if resp.headers.get("Content-Type", "").startswith("text/html"):
+        raise RuntimeError(f"{url} returned a web page instead of a file (login or consent required?)")
+    if have and resp.status == 206:
+        start = _content_range(resp.headers.get("Content-Range"))[0]
+        if start != have:
+            _start_over(part, meta, url, f"the server sent the range from byte {start}, not {have}")
+            return None
+    elif have:
+        have = _start_over(part, meta, url, "the server sent the whole file: it changed since, or takes no ranges")
+    if not have:
+        with open(meta, "w", encoding="utf-8") as f:
+            json.dump({"url": url, "validator": _validator(resp.headers)}, f)
+    length = resp.headers.get("Content-Length")
+    total = (int(length) + have) if length else 0
+    downloaded = have
+    last = 0.0
+    with open(part, "ab" if have else "wb") as f:
+        while True:
+            chunk = resp.read(CHUNK)
+            if not chunk:
+                break
+            f.write(chunk)
+            downloaded += len(chunk)
+            now = time.monotonic()
+            if on_progress and (now - last >= 0.5 or downloaded == total):
+                last = now
+                on_progress(downloaded, total)
+            if interrupt is not None:
+                interrupt()
+    return downloaded, total

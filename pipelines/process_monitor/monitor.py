@@ -480,7 +480,7 @@ class Monitor:
         log = None
         if self.settings.black_box or armed:
             os.makedirs(self.runs_dir, exist_ok=True)
-            blackbox.rotate(self.runs_dir, self.settings.keep_runs)
+            blackbox.rotate(self.runs_dir, self.settings.keep_runs, self.session)
             log = blackbox.RunLog(blackbox.run_path(self.runs_dir, time.time(), prompt_id))
         run = Run(prompt_id, extra_data, armed, log, self.hook.seconds if self.hook else 0.0)
         run.models_known = models is not None

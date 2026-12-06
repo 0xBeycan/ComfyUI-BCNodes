@@ -19,7 +19,8 @@
   embedder (Qwen-Image's Fun) at its own input's; ControlNet models without an embedder of their own keep it; every
   embedder is back and every hook removed after the step, also when it raises; the APPLY_MODEL wrapper outside a step
   runs the call as it is; a start sigma of None is the sigma of each run's first model call (a run known by its
-  sample_sigmas), kept for the run's later steps and read again for the next run.
+  sample_sigmas), kept for the run's later steps and read again for the next run; the console line comes once per
+  size and start sigma, so a later run at another start sigma gets its own.
 
 The registry is the pack's, with a test adapter registered first; the patcher is a stand-in with ModelPatcher's
 clone semantics for wrappers and object patches.
@@ -358,3 +359,22 @@ def test_no_start_sigma_takes_each_runs_first(dype):
     assert one(0.62, second)[7] == pytest.approx(0.62)  # another run (an equal tensor, another object): read again
     assert one(1.4, torch.tensor([1.4]))[7] == 1.0      # clamped to [0.001, 1]
     assert w.settings.start_sigma is None
+
+
+def test_the_console_line_shows_each_runs_own_start_sigma(dype, caplog):
+    """A cached DyPE Patcher output keeps its wrapper across queued runs: a run at another denoise (another first
+    sigma) at a size already logged gets its own line, with the start sigma it uses; a run with the same values none."""
+    (w,) = dype.patch(Patcher(), "enable", None, None).wrappers[CALC][KEY]
+    model, x_in = base_model(), latent(2048, 2048)
+
+    def run(first):
+        sigmas = torch.tensor([first, first / 2, 0.0])
+        for sigma in (first, first / 2):
+            w(Step(w, [("model", x_in)]), model, [[{}]], x_in, torch.tensor([sigma]), {"transformer_options": {"sample_sigmas": sigmas}})
+
+    with caplog.at_level("INFO"):
+        run(1.0)
+        run(0.5)  # denoise 0.5: the same size, another start sigma
+        run(0.5)
+    lines = [r.getMessage() for r in caplog.records if "2048x2048 px: on" in r.getMessage()]
+    assert len(lines) == 2 and "start sigma 1.0000" in lines[0] and "start sigma 0.5000" in lines[1], lines

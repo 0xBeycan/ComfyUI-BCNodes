@@ -18,14 +18,21 @@ alone when only one is found.
 - A pass at denoise 0 is off, as its toggle off: it would redraw nothing, so its regions keep their pixels and
   are not marked (the eye pass off: no eye search).
 - Face and eyes both off: the image passes through as it is and SAM 3 is not loaded.
+- One console line per run: the faces found, the passes run, what was left as it is and why, the frames
+  without a face or whose mask overlaps none; a warning when no pass ran or the mask overlaps no face (the
+  character's face is then not detailed with `model`).
 
 SAM 3 is the multiplex checkpoint under models/checkpoints (models/sam3, downloaded on first use when
 missing); its prompts are fixed here. Everything beyond torch is imported on first use.
 """
 
+import logging
+from collections import Counter
+
 import torch
 
 from ...libs.image import output_dtype
+from ...libs.lora_keys import first_names
 from ...libs.mask import fit_mask_frame
 from ...models.sam3.detect import detect, text_condition
 from ...models.sam3.loader import load
@@ -70,11 +77,12 @@ def find_part(sam, cond, frame, face, threshold):
 def _detail(frame, region, model, sampler, s, changed):
     """One pass of the core on `region` (H, W bool) of `frame` (`model` the model connected, `sampler` its
     Differential Diffusion clone), its pixels marked in `changed`; nothing when its longer side is s.size px
-    or more."""
+    or more. Whether it ran."""
     located = locate(region, s)
     if located is not None:
         detail(frame, located, model, sampler, s)
         mark(changed, located)
+    return located is not None
 
 
 def run(image, model, model_no_lora, face_s, eye_s, sam3_model, threshold, select, max_height, face_pass, eyes_pass):
@@ -93,22 +101,40 @@ def run(image, model, model_no_lora, face_s, eye_s, sam3_model, threshold, selec
     other = None if model_no_lora is None else (model_no_lora, differential(model_no_lora))
     out = torch.empty((b, h, w, c), dtype=output_dtype(image))
     changed = torch.zeros((b, h, w), dtype=output_dtype(image))
+    found, passes, left, no_face, missed = 0, Counter(), Counter(), [], []  # for the run's console line
     for i in range(b):
         frame = working_frame(image[i])
         faces = find_faces(sam, face_cond, frame, threshold)
         chosen = character(faces, None if select is None else fit_mask_frame(select, i, h, w, b) > 0.5)
+        found += len(faces)
+        no_face += [] if faces else [str(i + 1)]
+        missed += [str(i + 1)] if faces and chosen is None else []
         order = [] if chosen is None else [(faces[chosen], main)]
         if other is not None:
             order += [(face, other) for n, face in enumerate(faces) if n != chosen]
+        else:
+            left["other faces (model_no_lora not connected)"] += len(faces) - len(order)
         for face, (connected, sampler) in order:
             _, top, _, bottom = bounds(face)
             if bottom - top < MIN_FACE_HEIGHT:
+                left[f"faces under {MIN_FACE_HEIGHT} px"] += 1
                 continue
-            if face_pass and bottom - top <= max_height:
-                _detail(frame, face, connected, sampler, face_s, changed[i])
+            if face_pass and bottom - top > max_height:
+                left[f"face passes over max_face_height {max_height} px"] += 1
+            elif face_pass:
+                ran = _detail(frame, face, connected, sampler, face_s, changed[i])
+                passes["face"] += ran
+                left[f"face passes at face_size {face_s.size} px or more"] += not ran
             if eyes_pass:
                 eyes = find_part(sam, eyes_cond, frame, face, threshold)
-                if eyes is not None:
-                    _detail(frame, eyes, connected, sampler, eye_s, changed[i])
+                ran = eyes is not None and _detail(frame, eyes, connected, sampler, eye_s, changed[i])
+                passes["eye"] += ran
+                left["eye passes with no eyes found" if eyes is None else f"eye passes at eye_size {eye_s.size} px or more"] += not ran
         out[i] = frame
+    line = (f"[BCNodes] Face Detailer: frames: {b}, faces found: {found}, face passes: {passes['face']}, eye passes: "
+            f"{passes['eye']}")
+    line += "; left as they are: " + ", ".join(f"{why}: {n}" for why, n in left.items() if n) if any(left.values()) else ""
+    line += f"; the mask overlaps no face on frames {first_names(missed)}: no character" if missed else ""
+    line += f"; no face on frames {first_names(no_face)}" if no_face else ""
+    logging.log(logging.INFO if passes.total() and not missed else logging.WARNING, line)
     return out, changed
