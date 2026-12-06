@@ -14,6 +14,7 @@ kept by libs/download's token store under TOKEN_SERVICE.
 """
 
 import base64
+import contextlib
 import dataclasses
 import io
 import logging
@@ -193,6 +194,22 @@ def stream_message(client, params):
         return stream.get_final_message(), stream.request_id
 
 
+class APIRequestError(RuntimeError):
+    """A request the API failed: the message says what failed and what to do (api_error). This module is the one
+    that imports the SDK, so its callers catch this, never the SDK's own exceptions."""
+
+
+@contextlib.contextmanager
+def api_errors(timeout):
+    """Turns an SDK APIError raised inside into an APIRequestError with api_error's message, chained to it."""
+    import anthropic
+
+    try:
+        yield
+    except anthropic.APIError as error:
+        raise APIRequestError(api_error(error, timeout)) from error
+
+
 def api_error(error, timeout):
     """The run's error message for the SDK exception `error`: what failed and what to do."""
     import anthropic
@@ -244,16 +261,12 @@ def read_answer(message, model):
 def run(request):
     """One Claude run: the client (the key checked first), the images encoded, the request streamed, the answer
     read. -> ClaudeResult."""
-    import anthropic
-
     client = make_client(request.config)
     sources = [encode_image(image, request.config.image_format, number)
                for number, image in enumerate(request.images, 1)]
     params = request_params(request, sources)
-    try:
+    with api_errors(request.config.timeout):
         message, request_id = stream_message(client, params)
-    except anthropic.APIError as error:
-        raise RuntimeError(api_error(error, request.config.timeout)) from error
     usage = message.usage
     logging.info("[BCNodes] Claude: %s, %d input (cache read %d, written %d) + %d output tokens, request %s",
                  message.model, usage.input_tokens, usage.cache_read_input_tokens or 0,

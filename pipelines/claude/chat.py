@@ -178,16 +178,15 @@ def send(session_id, text, images, cancelled):
     turn's model, usage and stop reason); {"type": "error", "error"}: nothing was saved; {"type": "cancelled"}:
     `cancelled()` turned true (the browser left), the stream was closed and nothing was saved. Errors before the
     request (no key, an empty message, an unusable image) raise."""
-    import anthropic
-
     session = load(session_id)
     if not text.strip() and not images:
         raise ValueError("Claude Chat: the message is empty.")
-    client = messages.make_client(messages.ClaudeConfigValues())
+    config = messages.ClaudeConfigValues()
+    client = messages.make_client(config)
     content = messages.user_content(text, _sources(images))
     params = turn_params(session, content)
     try:
-        with client.beta.messages.stream(**params) as stream:
+        with messages.api_errors(config.timeout), client.beta.messages.stream(**params) as stream:
             for event in stream:
                 if cancelled():
                     yield {"type": "cancelled"}
@@ -200,8 +199,8 @@ def send(session_id, text, images, cancelled):
                     yield {"type": "fallback", "from": event.content_block.from_.model,
                            "to": event.content_block.to.model}
             message = stream.get_final_message()
-    except anthropic.APIError as error:
-        yield {"type": "error", "error": messages.api_error(error, messages.ClaudeConfigValues().timeout)}
+    except messages.APIRequestError as error:
+        yield {"type": "error", "error": str(error)}
         return
     if message.stop_reason == "refusal":
         details = message.stop_details

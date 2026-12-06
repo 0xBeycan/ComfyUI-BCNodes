@@ -93,10 +93,11 @@ Locked, because code outside this repository reads them; the detail is in the co
 
 ## Vendor isolation
 
-Each SDK or optional package is imported in one module:
+Each SDK or optional package is imported in one module (`VENDOR_MODULES` in
+`tests/test_layers.py`, which enforces it for the importable ones):
 
-- `anthropic`: `pipelines/claude/messages.py`. `pipelines/claude/chat.py` imports it too, only to
-  catch `anthropic.APIError`: the one breach (`docs/product/roadmap.md`).
+- `anthropic`: `pipelines/claude/messages.py`; its callers catch `APIRequestError`, never the
+  SDK's own exceptions.
 - `postfx`: `pipelines/postfx.py`; `caption_audit`: `pipelines/caption_audit/audit.py`.
 - SageAttention: `libs/sage_attention.py`; its prebuilt wheels: `libs/sage_wheels.py`, run by
   `install.py`.

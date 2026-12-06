@@ -229,6 +229,30 @@ if not TYPE_CHECKING:
         "module-level imports that run, not all reported:\n" + _report(found)
 
 
+# Vendor isolation (AGENTS.md section 3): each external SDK or optional package is imported in one module.
+VENDOR_MODULES = {
+    "anthropic": "pipelines/claude/messages.py",
+    "postfx": "pipelines/postfx.py",
+    "caption_audit": "pipelines/caption_audit/audit.py",
+    "nvvfx": "libs/resize.py",
+    "pynvml": "libs/memory_sources.py",
+}
+
+
+def test_each_vendor_sdk_is_imported_in_one_module():
+    found = {}
+    for rel, _module in _files():
+        for node, _lazy, _in_try, _checker_only in _imports(rel, PKG_DIR):
+            if isinstance(node, ast.ImportFrom) and node.level:
+                continue
+            names = [node.module] if isinstance(node, ast.ImportFrom) else [a.name for a in node.names]
+            for name in names:
+                if name.split(".")[0] in VENDOR_MODULES:
+                    found.setdefault(name.split(".")[0], set()).add(rel)
+    wrong = {sdk: sorted(where) for sdk, where in found.items() if where != {VENDOR_MODULES[sdk]}}
+    assert not wrong, f"an SDK imported outside its one module ({VENDOR_MODULES}): {wrong}"
+
+
 def test_every_layer_directory_is_a_package():
     missing = set()
     for rel, _ in _files():

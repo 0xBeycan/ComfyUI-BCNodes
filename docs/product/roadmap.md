@@ -15,7 +15,7 @@ Legend: `[ ]` todo · `[~]` in progress · `[x]` done
       (int8 ConvRot and bf16) with Krea 2 Sampler's LoRAs, the LoRA merges against a full load,
       bypass, Patch Sage Attention, Kandinsky Image Upscale, BiRefNet, and the maintainer's own
       workflows on `alpha`.
-- [ ] `pipelines/claude/chat.py` stops importing `anthropic` (vendor isolation,
+- [x] `pipelines/claude/chat.py` stops importing `anthropic` (vendor isolation,
       `docs/architecture/overview.md`).
 - [ ] `install.py` installs the SageAttention wheel through a subprocess, which the Comfy
       registry's standards forbid: settled before the release.
