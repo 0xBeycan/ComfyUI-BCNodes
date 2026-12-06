@@ -53,6 +53,16 @@ def slot_index(pattern, name):
     return int(m.group(1)) if m else float("inf")
 
 
+def require_input(value, node, name, kind):
+    """`value`, the input `name` of node `node`, as it is; None (nothing connected, or a node before it that gave
+    nothing, such as an Any Switch none of whose inputs holds a value) stops the node with an error naming the input,
+    the `kind` it needs ("MODEL", "IMAGE") and both causes. A node runs because its output is used (or it is an output
+    node), and None passed on would only fail a node further down."""
+    if value is None:
+        raise ValueError(f"{node}: the {name} input got no {kind}: it is not connected, or the node feeding it gave none.")
+    return value
+
+
 DEVICES = ["cpu", "gpu"]
 
 

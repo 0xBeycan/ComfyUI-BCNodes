@@ -581,8 +581,6 @@ async def basic_nodes():
         "RepeatMaskBatch": {"1": solid, "2": N("BC_RepeatMaskBatch", mask=["1", 0], amount=2), "3": N("BC_MathExpression", expression="a.width", a=["2", 0])},
         "ImageResize": {"1": image, "2": N("BC_ImageResize", image=["1", 0], width=8, height=8, upscale_method="bilinear", keep_proportion="stretch",
                                            pad_color="0, 0, 0", crop_position="center", divisible_by=2), "3": N("BC_MathExpression", expression="a.width", a=["2", 0])},
-        "PowerLoraLoader": {"1": N("BC_PowerLoraLoader"), "2": N("PreviewAny", source=["1", 0])},
-        "QuantizedPowerLoraLoader": {"1": N("BC_QuantizedPowerLoraLoader"), "2": N("PreviewAny", source=["1", 0])},
         "AnythingEverywhere / FastGroupsBypasser": {"1": N("BC_MathExpression", expression="3"), "2": N("BC_AnythingEverywhere", anything=["1", 0]), "3": N("BC_FastGroupsBypasser"), "4": N("PreviewAny", source=["1", 0])},
     }
     for name, prompt in deterministic.items():
@@ -938,6 +936,14 @@ def same(a, b):
     return a == b
 
 
+def unmerged(patches):
+    """A patcher's patches with each of the pack's merged adapters (libs/lora_merge's Merged) replaced by the core patch
+    tuples it holds, in order: what core's add_patches puts on each key for the same LoRAs."""
+    merged = pack_module(".libs.lora_merge")._merged_class()
+    return {key: [sub for entry in entries for sub in (entry[1].weights[0] if type(entry[1]) is merged else (entry,))]
+            for key, entries in patches.items()}
+
+
 def tracked_after_gc(make, connected):
     """(the model ComfyUI's record (comfy.model_management.LoadedModel) of the MODEL `make()` returns tracks once that
     MODEL is freed by the garbage collector, as an interrupted sampling leaves it: held by a reference cycle; whether
@@ -952,6 +958,14 @@ def tracked_after_gc(make, connected):
     del out, cycle
     gc.collect()
     return record.model, below
+
+
+# the line a merge prints for a LoRA's patches on parameters of modules with child layers, which core's load leaves out:
+# lora_key_fix's distill LoRA, its three modulation patches; lora_merge's one
+LEFT_OUT = ("[BCNodes] {}: {}: {} patches on parameters of modules with child layers ({}): ComfyUI 0.47.0 leaves them "
+            "out (core PR #18193 would apply them; lightx2v reports its .diff_m ones have basically no effect on output)")
+NON_LEAF = LEFT_OUT.format("{}", "distill.safetensors", 3, "diffusion_model.blocks.0.modulation, "
+                           "diffusion_model.blocks.1.modulation, diffusion_model.head.modulation")
 
 
 async def lora_key_fix():
@@ -1036,7 +1050,8 @@ async def lora_key_fix():
     check("LoraLoaderKeyFix: patches on every modulation, the plain pair's weight and both k weights",
           set(patched.patches) == {f"{b}.modulation" for b in blocks} | {f"{b}.cross_attn.k.weight" for b in blocks}
           | {"diffusion_model.head.modulation", "diffusion_model.blocks.0.self_attn.q.weight"}, f"{sorted(patched.patches)}")
-    check("LoraLoaderKeyFix: a modulation is the base + 0.5 x its .diff_m (blocks and head)",
+    check("LoraLoaderKeyFix: a modulation's patch makes the base + 0.5 x its .diff_m in core's calculate_weight (blocks "
+          "and head; ComfyUI 0.47.0's load leaves it out: lora_merge)",
           all(torch.allclose(merged(f"{b}.modulation"), base(f"{b}.modulation") + 0.5 * distill[f"{b}.diff_m"], atol=1e-6)
               for b in blocks + ("diffusion_model.head",)))
     check("LoraLoaderKeyFix: a PEFT k weight is the base + 0.5 x B @ A",
@@ -1065,23 +1080,25 @@ async def lora_key_fix():
     before, _ = comfy.sd.load_lora_for_models(patcher, None, comfy.utils.load_torch_file(clean_path, safe_load=True), 0.5, 0)
     power = NODE_CLASS_MAPPINGS["BC_PowerLoraLoader"]()
     (after,), printed = logged(lambda: power.load_loras(model=patcher, lora_1={"on": True, "lora": "clean.safetensors", "strength": 0.5}))
-    check("PowerLoraLoader: a LoRA with nothing to rename gives the patches of the code before the key fix, no metadata, no line",
-          len(before.patches) == 4 and same(before.patches, after.patches) and "lora_metadata" not in after.attachments
+    check("PowerLoraLoader: a LoRA with nothing to rename gives the patches of the code before the key fix (each key's in "
+          "one merged adapter), no metadata, no line",
+          len(before.patches) == 4 and same(before.patches, unmerged(after.patches)) and "lora_metadata" not in after.attachments
           and before.attachments.keys() == after.attachments.keys() and not any("Power Lora Loader" in line for line in printed),
           f"{sorted(before.patches)} {sorted(after.patches)} {list(after.attachments)} {printed}")
     (keyfix_clean,) = node.load(patcher, "clean.safetensors", 0.5)
     check("LoraLoaderKeyFix: the same patches for the clean LoRA, with the file's metadata attached",
-          same(before.patches, keyfix_clean.patches) and keyfix_clean.get_attachment("lora_metadata") == {"ss_network_dim": "4"})
+          same(before.patches, unmerged(keyfix_clean.patches)) and keyfix_clean.get_attachment("lora_metadata") == {"ss_network_dim": "4"})
 
     # The two LoRAs core loads in part, as two rows: the key-fix node's patches, one line per row.
     (power_fixed,), printed = logged(lambda: power.load_loras(model=patcher, lora_1={"on": True, "lora": "distill.safetensors", "strength": 0.5},
                                                               lora_2={"on": True, "lora": "peft.safetensors", "strength": 0.5}))
-    check("PowerLoraLoader: the .diff_m and prefix-less PEFT rows renamed and applied, the key-fix node's patches",
+    check("PowerLoraLoader: the .diff_m and prefix-less PEFT rows renamed and patched, the key-fix node's patches",
           same(power_fixed.patches, patched.patches), f"{sorted(power_fixed.patches)}")
-    check("PowerLoraLoader: one console line per row with renames, nothing left out by core",
+    check("PowerLoraLoader: one console line per row with renames, one for the modulation patches ComfyUI 0.47.0's load "
+          "leaves out, no key left out by core's LoRA loader",
           [line for line in printed if line.startswith("[BCNodes] Power Lora Loader")]
           == ["[BCNodes] Power Lora Loader: distill.safetensors: 6 keys, 3 renamed (3 .diff_m -> .modulation.diff, "
-              "0 given the diffusion_model. prefix), 0 match no module of this model",
+              "0 given the diffusion_model. prefix), 0 match no module of this model", NON_LEAF.format("Power Lora Loader"),
               "[BCNodes] Power Lora Loader: peft.safetensors: 4 keys, 4 renamed (0 .diff_m -> .modulation.diff, "
               "4 given the diffusion_model. prefix), 0 match no module of this model"]
           and not any(line.startswith("lora key not loaded") for line in printed), f"{printed}")
@@ -1100,8 +1117,8 @@ async def lora_key_fix():
 
     chain = chained()
     check("PowerLoraLoader: the rows on one clone give the patches of core's loader chained row by row (each key's patches in "
-          "row order, the strengths) and the same merged weights, bit for bit",
-          same(chain.patches, power_fixed.patches) and all(
+          "row order, the strengths, in one merged adapter) and the same merged weights, bit for bit",
+          same(chain.patches, unmerged(power_fixed.patches)) and all(
               torch.equal(comfy.lora.calculate_weight(chain.patches[k], base(k).clone(), k),
                           comfy.lora.calculate_weight(power_fixed.patches[k], base(k).clone(), k)) for k in chain.patches),
           f"{sorted(chain.patches)} {sorted(power_fixed.patches)}")
@@ -1137,9 +1154,21 @@ async def lora_key_fix():
     check("LoraLoaderKeyFix: one console line per LoRA with its renames, nothing left out by core",
           ours == ["[BCNodes] Lora Loader (Key Fix): distill.safetensors: 6 keys, 3 renamed (3 .diff_m -> .modulation.diff, "
                    "0 given the diffusion_model. prefix), 0 match no module of this model",
+                   NON_LEAF.format("Lora Loader (Key Fix)"),
                    "[BCNodes] Lora Loader (Key Fix): peft.safetensors: 4 keys, 4 renamed (0 .diff_m -> .modulation.diff, "
                    "4 given the diffusion_model. prefix), 0 match no module of this model"]
           and not any(line.startswith("lora key not loaded") for line in lines.lines), f"{lines.lines}")
+
+    # Both Power Lora Loaders with nothing on model (an optional input) and no row: ComfyUI runs the node because its
+    # output is used, and the node stops with its message instead of handing the next node None.
+    for key, name in (("BC_PowerLoraLoader", "Power Lora Loader"), ("BC_QuantizedPowerLoraLoader", "Quantized Power Lora Loader")):
+        server = Server()
+        await run({"1": N(key), "2": N("PreviewAny", source=["1", 0])}, f"power-no-model-{key}", {"client_id": "test"}, server)
+        errors = [(data.get("node_id"), data.get("exception_message", "").strip()) for event, data in server.events
+                  if event == "execution_error"]
+        check(f"{name}: nothing on model stops the node with its message through the executor",
+              errors == [("1", f"{name}: the model input got no MODEL: it is not connected, or the node feeding it gave "
+                                "none.")], f"{errors}")
 
 
 async def quantized_lora():
@@ -1238,10 +1267,11 @@ def quantized_lora_checks():
 
     loader = NODE_CLASS_MAPPINGS["BC_QuantizedLoraLoader"]()
     (one,), printed = logged(lambda: loader.load(patcher, "zimage_qkv.safetensors", 0.7))
-    check("QuantizedLoraLoader: four adapters beside their weights, three on qkv slices, the .diff merged",
+    check("QuantizedLoraLoader: four adapters beside their weights, three on qkv slices, the norm's .diff merged and named",
           set(one.patches) == {"diffusion_model.layers.0.attention_norm1.weight"}
-          and printed[-1] == "[BCNodes] Quantized Lora Loader: zimage_qkv.safetensors: 4 adapters beside their weights "
-                             "(3 on a slice of a fused weight), 1 patches merged"
+          and printed[-1] == "[BCNodes] Quantized Lora Loader: zimage_qkv.safetensors: 4 patches beside their layers "
+                             "(3 on a slice of a fused weight), 1 merged (not on a Linear or conv layer): "
+                             "diffusion_model.layers.0.attention_norm1.weight"
           and not any("not loaded" in line.lower() for line in printed), f"{sorted(one.patches)} {printed}")
     cycles = []
     for _ in range(2):
@@ -1271,9 +1301,13 @@ def quantized_lora_checks():
     power = NODE_CLASS_MAPPINGS["BC_QuantizedPowerLoraLoader"]()
     (rows,), printed = logged(lambda: power.load_loras(model=patcher, lora_1={"on": True, "lora": "zimage_qkv.safetensors", "strength": 0.7},
                                                        lora_2={"on": True, "lora": "zimage_q.safetensors", "strength": 0.5}))
-    check("QuantizedPowerLoraLoader: two rows give the chained loaders' outputs, no console line for clean rows",
+    check("QuantizedPowerLoraLoader: two rows give the chained loaders' outputs; a console line only for the row that "
+          "merges a patch (its norm's .diff), naming it",
           torch.allclose(injected(rows, qkv), two_qkv, atol=1e-5) and torch.allclose(injected(rows, out), one_out, atol=1e-5)
-          and base_back() and not any(line.startswith("[BCNodes]") for line in printed), f"{printed}")
+          and base_back() and [line for line in printed if line.startswith("[BCNodes]")]
+          == ["[BCNodes] Quantized Power Lora Loader: zimage_qkv.safetensors: 4 patches beside their layers (3 on a slice "
+              "of a fused weight), 1 merged (not on a Linear or conv layer): diffusion_model.layers.0.attention_norm1.weight"],
+          f"{printed}")
 
     # The two rows go onto one clone of the model connected: the adapters, merged patches and outputs of the structure
     # before (a clone per row, each row's adapters added onto the previous row's clone), and a record of the output that
@@ -1344,6 +1378,42 @@ def quantized_lora_checks():
     expected[..., dim:2 * dim] = F.linear(x + a, qkv.weight[dim:2 * dim]) + b
     check("QuantizedLoraLoader: an adapter with its own forward (GLoRA-like) on the k slice changes that slice only",
           torch.allclose(injected(shifted, qkv), expected, atol=1e-5) and base_back())
+
+    # a constant row runs a Linear's .diff and bias difference beside it (no weight patch), as merging them at the
+    # strength would give
+    ada = patcher.model.diffusion_model.layers[0].adaLN_modulation[0]  # a Linear with a bias
+    ada_key = "diffusion_model.layers.0.adaLN_modulation.0"
+    diff = torch.randn(ada.weight.shape, generator=generator) * 0.01
+    diff_b = torch.randn(ada.bias.shape, generator=generator) * 0.1
+    signal = torch.randn(2, ada.weight.shape[1], generator=generator)
+    beside = patcher.clone()
+    applied = lib.add_bypass(beside, {f"{ada_key}.weight": ("diff", (diff,)), f"{ada_key}.bias": ("diff", (diff_b,))},
+                             lib.Row("Test", "diffs", 0.7))
+    beside.inject_model()
+    try:
+        ran = ada(signal)
+    finally:
+        beside.eject_model()
+    check("QuantizedLoraLoader: a constant row's .diff and bias difference on a Linear run beside it (no weight patch), "
+          "as merged at its strength; ejected, the base output",
+          (applied.bypass, applied.merged, applied.missed) == (2, [], []) and beside.patches == {}
+          and torch.allclose(ran, F.linear(signal, ada.weight + 0.7 * diff, ada.bias + 0.7 * diff_b), atol=1e-5)
+          and torch.equal(ada(signal), F.linear(signal, ada.weight, ada.bias)), f"{applied}")
+
+    # a DoRA file: bypass mode has no weight to take its magnitude from, so the node stops before applying anything
+    dora = pairs(("to_out.0",))
+    dora[f"{prefix}.to_out.0.dora_scale"] = torch.ones(dim, 1)
+    save_file(dora, os.path.join(root, "loras", "zimage_dora.safetensors"))
+    try:
+        loader.load(patcher, "zimage_dora.safetensors", 1.0)
+        refused = None
+    except ValueError as e:
+        refused = str(e)
+    check("QuantizedLoraLoader: a DoRA file is an error naming it and the loaders that merge it",
+          refused == "Quantized Lora Loader: zimage_dora.safetensors is a DoRA (1 modules carry a magnitude, .dora_scale), "
+                     "which bypass mode cannot apply: it has no weight to take the magnitude from. Load it with a loader "
+                     "that merges it: Lora Loader (Key Fix), Power Lora Loader, or Scheduled Lora Loader at a constant "
+                     "strength.", f"{refused}")
 
 
 async def scheduled_lora():
@@ -1480,9 +1550,11 @@ async def scheduled_lora_checks():
             lib.add_bypass(patcher.clone(), patches, row)
         except ValueError as e:
             refused.append(str(e))
-    check("ScheduledLora engine: a norm's .diff cannot run beside its weight: refused, naming the key",
-          refused == ["Test: sched: the diff patch at diffusion_model.layers.0.attention_norm1.weight cannot run beside "
-                      "its weight, so its strength cannot change during a run: load the LoRA with a constant strength."],
+    norm_class = type(patcher.model.diffusion_model.layers[0].attention_norm1).__name__
+    check("ScheduledLora engine: a norm's .diff cannot run beside its layer: refused, naming the key and the layer",
+          refused == [f"Test: sched: the difference on a {norm_class} at diffusion_model.layers.0.attention_norm1.weight "
+                      "cannot run beside its layer, so its strength cannot change during a run: load the LoRA with a "
+                      "constant strength."],
           f"{refused}")
     # a quantized model's Linear: core's mixed-precision layer is a torch.nn.Module named Linear, not a torch.nn.Linear
     mixed = comfy.ops.mixed_precision_ops({}, torch.float32).Linear(dim, dim, bias=False)  # out has no bias
@@ -1571,6 +1643,234 @@ async def scheduled_lora_checks():
     check("ScheduledLoraStack: every slot None or at 0 gives the model connected",
           stack.load(patcher, boundary, 0.0, 0.0, "", **empty) == (patcher,)
           and stack.load(patcher, boundary, 0.0, 0.0, "", **zero) == (patcher,))
+
+
+async def lora_merge():
+    """The pack's merge (libs/lora_merge.py) against core's own add_patches, on core's ModelPatcher, LowVramPatch and
+    ModelPatcherDynamic.
+
+    Precision (Comfy-Org/ComfyUI #17690). A bfloat16 Linear (core's manual_cast op) with two LoRAs whose changes are
+    below half a bfloat16 step on most weights, merged one after the other on a clone: one merged adapter holds both. A
+    full load (patch_weight_to_device) gives core's weight bit for bit. Patched as dynamic VRAM and low-VRAM loading patch
+    it (LowVramPatch on the weight cast to bfloat16) it gives the full load's weight bit for bit, with the LoRA compute
+    dtype float32 and float16; core's own patches there do not (control). Given the weight at the LoRA compute dtype
+    (core summing there itself, as a fix of #17690 would), the merge is core's own chain bit for bit: nothing stacks. A
+    real low-VRAM load (patch_model with no memory) runs the layer as the full load does. On a float8 weight the merge
+    keeps the LoRA's change on average through core's stochastic requantization (the projection of the change on the
+    LoRA's within 5% of 1 on a 512 x 512 weight, as the full load's), where core's own patches lose a large part; the
+    same call twice gives the same weight. A merge onto a clone whose key ends with the pack's adapter extends it and
+    leaves the parent's adapter as it was.
+
+    Parameters of modules with child layers (#18184): a .diff on a tiny real Wan's blocks.0.modulation (the block holds
+    the modulation and its layers). The pack does not apply it: after the merge, ModelPatcher.load() (full, low-VRAM,
+    dynamic loaded twice) leaves the modulation as it is, as with core's own add_patches, and the merge logs one console
+    line naming the key; nothing else is put on the patcher. When core applies such patches in its load itself (PR
+    #18193's change, put in for the check), the merged patch is applied once."""
+    import comfy.float
+    import comfy.model_management
+    import comfy.model_patcher
+    import comfy.ops
+    import comfy.utils
+    import comfy_aimdo.host_buffer
+    import torch
+    from comfy.ldm.wan.model import WanModel
+    from comfy.patcher_extension import CallbacksMP
+    from comfy.weight_adapter.lora import LoRAAdapter
+
+    lib = pack_module(".libs.lora_merge")
+    cpu = torch.device("cpu")
+    key = "lin.weight"
+
+    class Net(torch.nn.Module):
+        def __init__(self, dtype, size):
+            super().__init__()
+            self.lin = comfy.ops.manual_cast.Linear(size, size, bias=False, dtype=dtype)
+
+    def patcher_for(dtype, size=64):
+        net = Net(dtype, size)
+        with torch.no_grad():
+            net.lin.weight.copy_(torch.randn(size, size, generator=torch.Generator().manual_seed(0)) * 0.02)
+        net.requires_grad_(False)
+        return comfy.model_patcher.ModelPatcher(net, cpu, cpu)
+
+    def lora(size, scale, seed):
+        g = torch.Generator().manual_seed(seed)
+        up, down = torch.randn(size, 4, generator=g) * scale, torch.randn(4, size, generator=g) * scale
+        return LoRAAdapter(set(), (up, down, None, None, None, None)), up @ down
+
+    def both(base, loras):
+        """(core's clone, the merge's clone) with `loras` added one after the other at 1."""
+        core, ours = base.clone(), base.clone()
+        for i, adapter in enumerate(loras):
+            core.add_patches({key: adapter}, 1.0)
+            lib.merge(ours, {key: adapter}, 1.0, "Test", f"lora{i}")
+        return core, ours
+
+    held = dict(comfy.model_management.LORA_COMPUTE_DTYPES)
+    try:
+        for compute in (torch.float32, torch.float16):
+            comfy.model_management.LORA_COMPUTE_DTYPES[cpu] = compute
+            base = patcher_for(torch.bfloat16)
+            (a, _), (b, _) = lora(64, 0.0015, 1), lora(64, 0.0015, 2)
+            core, ours = both(base, (a, b))
+            weight = base.model.lin.weight.detach()
+            full = core.patch_weight_to_device(key, device_to=cpu, return_weight=True)
+            entries = ours.patches[key]
+            check(f"LoraMerge ({compute}): two LoRAs on a key in one merged adapter, the full load's weight bit for bit",
+                  len(entries) == 1 and len(entries[0][1].weights[0]) == 2 and not entries[0][1].weights[1]
+                  and torch.equal(ours.patch_weight_to_device(key, device_to=cpu, return_weight=True), full))
+            fast = comfy.model_patcher.LowVramPatch(key, ours.patches)(weight.clone())
+            own = comfy.model_patcher.LowVramPatch(key, core.patches)(weight.clone())
+            check(f"LoraMerge ({compute}): patched on the bfloat16 cast (dynamic VRAM, low VRAM), the full load's weight "
+                  "bit for bit; core's own patches are not (control)",
+                  fast.dtype == torch.bfloat16 and torch.equal(fast, full) and not torch.equal(own, full),
+                  f"{(fast.float() - full.float()).abs().max()} {(own.float() - full.float()).abs().max()}")
+            wide = weight.to(compute)
+            check(f"LoraMerge ({compute}): given the weight at the LoRA compute dtype (core's own fix), core's chain bit for "
+                  "bit: nothing stacks",
+                  torch.equal(comfy.model_patcher.LowVramPatch(key, ours.patches)(wide.clone()),
+                              comfy.model_patcher.LowVramPatch(key, core.patches)(wide.clone())))
+        comfy.model_management.LORA_COMPUTE_DTYPES[cpu] = torch.float32
+
+        # a real low-VRAM load: the layer runs with the patch in its cast, as the full load's merged weight
+        base = patcher_for(torch.bfloat16)
+        core, ours = both(base, (lora(64, 0.0015, 1)[0], lora(64, 0.0015, 2)[0]))
+        x = torch.randn(3, 64, generator=torch.Generator().manual_seed(5)).to(torch.bfloat16)
+        reference = torch.nn.functional.linear(x, ours.patch_weight_to_device(key, device_to=cpu, return_weight=True))
+        ran = {}
+        for name, patcher in (("merge", ours), ("core", core)):
+            patcher.patch_model(cpu, lowvram_model_memory=1)
+            try:
+                ran[name] = (len(base.model.lin.weight_function), base.model.lin(x))
+            finally:
+                patcher.unpatch_model(cpu)
+        check("LoraMerge: a real low-VRAM load runs the layer as the full load's merged weight; with core's own patches "
+              "it does not (control)",
+              ran["merge"][0] == ran["core"][0] == 1 and torch.equal(ran["merge"][1], reference)
+              and not torch.equal(ran["core"][1], reference),
+              f"{(ran['merge'][1].float() - reference.float()).abs().max()} {(ran['core'][1].float() - reference.float()).abs().max()}")
+
+        # float8 storage: the result goes through core's stochastic requantization, so the merge rounds stochastically
+        base = patcher_for(torch.float8_e4m3fn, 512)
+        adapter, delta = lora(512, 0.004, 3)
+        core, ours = both(base, (adapter,))
+        weight = base.model.lin.weight.detach()
+        seed = comfy.utils.string_to_seed("lin")
+
+        def kept(patched):
+            change = patched.float() - weight.float()
+            return float((change * delta).sum() / (delta * delta).sum())
+
+        def requantized(patcher):
+            return comfy.float.stochastic_rounding(
+                comfy.model_patcher.LowVramPatch(key, patcher.patches)(weight.to(torch.bfloat16)), torch.float8_e4m3fn, seed=seed)
+
+        full = kept(core.patch_weight_to_device(key, device_to=cpu, return_weight=True))
+        mine, theirs = kept(requantized(ours)), kept(requantized(core))
+        check("LoraMerge: on a float8 weight the change kept through core's requantization is the full load's (within 5% "
+              "of 1); core's own patches lose a large part (control)",
+              ours.patches[key][0][1].weights[1] and abs(full - 1) < 0.05 and abs(mine - 1) < 0.05 and theirs < 0.85,
+              f"full {full:.3f} merge {mine:.3f} core {theirs:.3f}")
+        check("LoraMerge: the stochastic rounding is seeded by the key: one weight for every call",
+              torch.equal(requantized(ours), requantized(ours)))
+    finally:
+        comfy.model_management.LORA_COMPUTE_DTYPES.clear()
+        comfy.model_management.LORA_COMPUTE_DTYPES.update(held)
+
+    # a merge extends the clone's adapter; its parent keeps its own
+    base = patcher_for(torch.bfloat16)
+    (a, _), (b, _) = lora(64, 0.01, 1), lora(64, 0.01, 2)
+    first = base.clone()
+    lib.merge(first, {key: a}, 0.5, "Test", "a")
+    second = first.clone()
+    taken = lib.merge(second, {key: b}, 0.25, "Test", "b")
+    subs = [(p[0], p[1]) for p in second.patches[key][0][1].weights[0]]
+    check("LoraMerge: a merge onto a clone extends its adapter (strengths and LoRAs in order); the parent keeps its own; "
+          "the keys taken returned",
+          taken == [key] and len(second.patches[key]) == 1 and subs == [(0.5, a), (0.25, b)]
+          and [(p[0], p[1]) for p in first.patches[key][0][1].weights[0]] == [(0.5, a)]
+          and second.patches_uuid != first.patches_uuid, f"{subs}")
+
+    # parameters of modules with child layers
+    class Base(torch.nn.Module):
+        def __init__(self):
+            super().__init__()
+            self.diffusion_model = WanModel(model_type="t2v", dim=32, ffn_dim=64, num_heads=1, num_layers=2, text_len=8,
+                                            in_dim=4, out_dim=4, freq_dim=32, text_dim=16,
+                                            operations=comfy.ops.disable_weight_init)
+            self.requires_grad_(False)
+
+    torch.manual_seed(0)
+    model = Base()
+    mod_key = "diffusion_model.blocks.0.modulation"
+
+    def modulation():
+        return comfy.utils.get_attr(model, mod_key).detach()
+
+    original = modulation().clone()
+    diff = torch.randn(original.shape, generator=torch.Generator().manual_seed(6))
+    wanted = original + 0.5 * diff
+
+    def dynamic(patcher):
+        """A ModelPatcherDynamic on the CPU with `patcher`'s patches and callbacks (its pinned host buffers stood in for)."""
+        dyn = object.__new__(comfy.model_patcher.ModelPatcherDynamic)
+        with unittest.mock.patch.object(comfy_aimdo.host_buffer, "HostBuffer", unittest.mock.MagicMock()):
+            comfy.model_patcher.ModelPatcherDynamic.__init__(dyn, model, cpu, cpu)
+        dyn.patches = {k: list(v) for k, v in patcher.patches.items()}
+        dyn.callbacks, dyn.patches_uuid = patcher.callbacks, patcher.patches_uuid
+        return dyn
+
+    results, lines = {}, {}
+    for mode in ("full", "lowvram", "dynamic"):
+        for who in ("core", "merge"):
+            patcher = comfy.model_patcher.ModelPatcher(model, cpu, cpu)
+            if who == "core":
+                _, lines[(mode, who)] = logged(lambda: patcher.add_patches({mod_key: ("diff", (diff,))}, 0.5))
+            else:
+                _, lines[(mode, who)] = logged(lambda: lib.merge(patcher, {mod_key: ("diff", (diff,))}, 0.5, "Test",
+                                                                 "distill"))
+            callbacks = patcher.get_all_callbacks(CallbacksMP.ON_LOAD)
+            if mode == "dynamic":
+                patcher = dynamic(patcher)
+                with unittest.mock.patch.object(comfy_aimdo.host_buffer, "HostBuffer", unittest.mock.MagicMock()):
+                    patcher.load(device_to=cpu)
+                    patcher.load(device_to=cpu)
+                after = modulation().clone()
+                patcher.restore_loaded_backups()
+            else:
+                patcher.patch_model(cpu, lowvram_model_memory=0 if mode == "full" else 1)
+                after = modulation().clone()
+                patcher.unpatch_model(cpu)
+            results[(mode, who)] = (torch.equal(after, original), torch.equal(modulation(), original), callbacks)
+    check("LoraMerge: a patch on a modulation (a module with child layers) is not applied by ModelPatcher.load() after "
+          "the merge, full, low-VRAM or dynamic (loaded twice), as after core's own add_patches; no ON_LOAD callback",
+          all(results[(mode, who)] == (True, True, []) for mode in ("full", "lowvram", "dynamic")
+              for who in ("core", "merge")), f"{results}")
+    check("LoraMerge: the merge logs one console line naming the key ComfyUI 0.47.0 leaves out; core's add_patches none",
+          all(lines[(mode, "merge")] == [LEFT_OUT.format("Test", "distill", 1, mod_key)] and lines[(mode, "core")] == []
+              for mode in ("full", "lowvram", "dynamic")), f"{lines}")
+
+    # core applying such patches in its load (PR #18193's change): the merged patch is applied once
+    original_load = comfy.model_patcher.ModelPatcher.load
+
+    def fixed_load(self, *args, **kwargs):
+        for name, module in self.model.named_modules():
+            own = dict(module.named_parameters(recurse=False))
+            if own and any(n not in own for n, _ in module.named_parameters()):
+                for param, value in own.items():
+                    full_key = f"{name}.{param}" if name else param
+                    if full_key in self.patches and full_key not in self.backup:
+                        self.patch_weight_to_device(full_key, device_to=value.device)
+        return original_load(self, *args, **kwargs)
+
+    patcher = comfy.model_patcher.ModelPatcher(model, cpu, cpu)
+    lib.merge(patcher, {mod_key: ("diff", (diff,))}, 0.5, "Test", "distill")
+    with unittest.mock.patch.object(comfy.model_patcher.ModelPatcher, "load", fixed_load):
+        patcher.patch_model(cpu, 0)
+    once = torch.allclose(modulation(), wanted, atol=1e-6)
+    patcher.unpatch_model(cpu)
+    check("LoraMerge: when core's load applies the modulation patch itself (PR #18193), the merged patch is applied "
+          "once, restored after", once and torch.equal(modulation(), original))
 
 
 async def vae_loader():
@@ -6372,7 +6672,7 @@ async def process_monitor_clear():
 
 
 # the sections main() runs, in this order; tests/test_runtime.py <name> ... runs the ones named
-SECTIONS = (basic_nodes, cond_pipe, lora_key_fix, quantized_lora, scheduled_lora, vae_loader, latent_upscale,
+SECTIONS = (basic_nodes, cond_pipe, lora_key_fix, quantized_lora, scheduled_lora, lora_merge, vae_loader, latent_upscale,
             pack_models_managed, kandinsky_imagesr, sage_attention, detail_boost, qwen_image_shift, krea2_stages,
             krea2_edit, krea2_control, krea2_sampler, krea2_projector, krea2_identity_edit, dype_models, detailer_zimage_patch,
             detailer_qwen_fun_controlnet, detailer_qwen21_patch, detailer_controlnet_kinds, detailer_areas,

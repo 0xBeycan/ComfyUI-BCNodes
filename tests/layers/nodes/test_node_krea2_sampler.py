@@ -72,8 +72,8 @@ def sampler_fixture(bcnodes, monkeypatch, comfy_stubs):
         calls["encode"].append((clip, prompt, vae, images, keep_size))
         return [[torch.full((1, 3, 4), float(len(calls["encode"]))), {"prompt": prompt, "images": images}]]
 
-    def put_patches(model, patches, strength):
-        calls["put_patches"].append((model, patches, strength))
+    def put_patches(model, patches, strength, node, name):
+        calls["put_patches"].append((model, patches, strength, node, name))
         model.patches.append((patches, strength))
 
     def add_lora(model, path, strength, node, name, **kw):
@@ -215,7 +215,8 @@ def test_every_combination(sampler, control, style, cfg):
     assert calls["lora_path"] == [(m, "Krea 2 Sampler") for m in expected_paths]
     if style:
         assert [c[3] for c in calls["lora_patches"]] == ["krea_2/krea2_style_reference.safetensors"]
-        assert [(c[0], c[2]) for c in calls["put_patches"]] == [(out_model, 0.6), (sampled, 0.6)]
+        style_lora = ("Krea 2 Sampler", "krea_2/krea2_style_reference.safetensors")
+        assert [(c[0], c[2], c[3:]) for c in calls["put_patches"]] == [(out_model, 0.6, style_lora), (sampled, 0.6, style_lora)]
     else:
         assert calls["lora_patches"] == calls["put_patches"] == []
     assert out_model.patches == ([({"style": "patches"}, 0.6)] if style else []) and out_model.control is None

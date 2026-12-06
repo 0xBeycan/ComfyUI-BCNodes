@@ -3,14 +3,19 @@
 keys core's loader sees. Two ways in, each adding onto a clone the node made, in place:
 
 - `add_lora`: what core's own loader (`load_lora_for_models`) does to the clone it makes, which
-  merges every patch into its weight; Lora Loader (Key Fix) and each row of Power Lora Loader. Its two
-  steps, `lora_patches` (the file read once) and `put_patches`, put one file on two clones of one
-  model (Krea 2 Sampler's sampling model and its model output);
-- `add_bypass_lora`: every adapter on a module's weight runs beside the weight instead
-  (libs/bypass_lora.py), so a quantized weight is never requantized with the LoRA in it; Quantized
-  Lora Loader and each row of Quantized Power Lora Loader. With a schedule, an uncond factor or block
-  weights (Scheduled Lora Loader) its strength can change between model calls and per block
-  (libs/lora_schedule.py).
+  merges every patch into its weight, through libs/lora_merge.py (merged in every load mode as core's
+  full load merges it: dynamic VRAM's precision; a patch on a parameter of a module with child layers,
+  such as Wan's modulation, ComfyUI 0.47.0's load leaves out, with a console line); Lora
+  Loader (Key Fix) and each row of Power Lora Loader. Its two steps, `lora_patches` (the file read
+  once) and `put_patches`, put one file on two clones of one model (Krea 2 Sampler's sampling model
+  and its model output);
+- `add_bypass_lora`: every adapter on a module's weight, and every difference of a Linear or conv
+  layer, runs beside it instead (libs/bypass_lora.py), so a quantized weight is never requantized
+  with the LoRA in it; any other patch is merged (libs/lora_merge.py) and named in the console line.
+  Quantized Lora Loader and each row of Quantized Power Lora Loader. With a schedule, an uncond
+  factor or block weights (Scheduled Lora Loader) its strength can change between model calls and per
+  block (libs/lora_schedule.py). A DoRA file is an error: bypass mode has no weight to take its
+  magnitude from.
 
 A LoRA none of whose keys the model takes (a LoRA for another model) stops the node with an error
 (`_checked`): applied, it would change nothing. A LoRA some of whose keys the model does not take
@@ -70,13 +75,14 @@ def add_lora(model, path, strength, node, lora_name, *, log_clean, with_metadata
     """The LoRA file at `path` added at `strength` onto `model`, a ModelPatcher clone the node made,
     in place, after the key fix's console line (`_fixed_lora`): the model half of core's loader
     (comfy.sd.load_lora_for_models) on that clone, its conversion, core's load_lora with the model's
-    key map (model_lora_keys_unet, `_fixed_lora`'s), add_patches at `strength` and core's "NOT
-    LOADED" line for each patch no weight took. `with_metadata` attaches the file's metadata as core
-    does (core's Get IC-LoRA Parameters reads it there); the patches do not depend on it."""
+    key map (model_lora_keys_unet, `_fixed_lora`'s), the patches added at `strength` (`put_patches`)
+    and core's "NOT LOADED" line for each patch no weight took. `with_metadata` attaches the file's
+    metadata as core does (core's Get IC-LoRA Parameters reads it there); the patches do not depend on
+    it."""
     patches, metadata = lora_patches(model, path, node, lora_name, log_clean=log_clean)
     if with_metadata and metadata:
         model.set_attachments("lora_metadata", metadata)
-    put_patches(model, patches, strength)
+    put_patches(model, patches, strength, node, lora_name)
 
 
 def lora_patches(model, path, node, lora_name, *, log_clean):
@@ -89,10 +95,13 @@ def lora_patches(model, path, node, lora_name, *, log_clean):
     return _checked(comfy.lora.load_lora(comfy.lora_convert.convert_lora(lora), key_map), lora, node, lora_name), metadata
 
 
-def put_patches(model, patches, strength):
-    """`patches` (from lora_patches) added at `strength` onto `model`, a clone the node made, in place, with core's
-    "NOT LOADED" line for each patch no weight took."""
-    applied = set(model.add_patches(patches, strength))
+def put_patches(model, patches, strength, node, lora_name):
+    """`patches` (from lora_patches) added at `strength` onto `model`, a clone the node made, in place, as core's
+    add_patches adds them but merged in every load mode as core's full load merges them (libs/lora_merge.merge;
+    `node` and `lora_name` name its console line), with core's "NOT LOADED" line for each patch no weight took."""
+    from ..libs.lora_merge import merge
+
+    applied = set(merge(model, patches, strength, node, lora_name))
     for key in patches:
         if key not in applied:
             logging.warning("NOT LOADED {}".format(key))
@@ -101,40 +110,44 @@ def put_patches(model, patches, strength):
 def add_bypass_lora(model, path, strength, node, lora_name, *, log_clean, with_metadata, schedule=None,
                     uncond_factor=1.0, block_weights=""):
     """The LoRA file at `path` added at `strength` onto `model`, a ModelPatcher clone the node made,
-    in place: every adapter on a module's weight beside the weight, a slice of a fused weight
-    included, on top of the bypass adapters already on the model (earlier rows, earlier loaders);
-    every other patch merged as core merges it (libs/bypass_lora.add_bypass). `log_clean` and
-    `with_metadata` as in `add_lora`. `schedule` (sigma, the run's sigmas -> strength) and
-    `uncond_factor` make it a scheduled row (libs/bypass_lora.Row: its differences beside their
-    modules too, any other patch an error); `block_weights` (libs/lora_schedule's spec) multiplies
-    each key's strength by its block's weight, and a spec naming blocks when no key of the LoRA is in
-    a numbered block is an error.
+    in place: every adapter on a module's weight, and every .diff / .diff_b of a Linear or conv layer,
+    beside it, a slice of a fused weight included, on top of the bypass adapters already on the model
+    (earlier rows, earlier loaders); every other patch merged (libs/bypass_lora.add_bypass). `log_clean`
+    and `with_metadata` as in `add_lora`. `schedule` (sigma, the run's sigmas -> strength) and
+    `uncond_factor` make it a scheduled row (libs/bypass_lora.Row: any patch that cannot run beside a
+    layer an error); `block_weights` (libs/lora_schedule's spec) multiplies each key's strength by its
+    block's weight, and a spec naming blocks when no key of the LoRA is in a numbered block is an
+    error. A DoRA file (.dora_scale keys) is an error before anything is applied: bypass mode has no
+    weight to take the magnitude from.
 
-    After the key fix's line, one more: how many adapters run beside their weights (how many of them
-    on a slice) and how many patches are merged; a warning naming the first five keys applied
-    neither way when there are any, with `log_clean` False printed only then. A DoRA file gets a
-    warning of its own: bypass mode has no weight to take the magnitude from, so those modules get
-    the plain LoRA."""
+    After the key fix's line, one more: how many patches run beside their layers (how many of them on a
+    slice) and how many are merged, naming the first five merged; a warning naming the first five keys
+    applied neither way when there are any. With `log_clean` False it is printed only when a patch is
+    merged or applied neither way."""
     import comfy.lora
 
     from ..libs.bypass_lora import Row, add_bypass
 
     lora, metadata, key_map = _fixed_lora(model, path, node, lora_name, log_clean)
+    dora = sum(k.endswith(".dora_scale") for k in lora)
+    if dora:
+        raise ValueError(f"{node}: {lora_name} is a DoRA ({dora} modules carry a magnitude, .dora_scale), which bypass "
+                         "mode cannot apply: it has no weight to take the magnitude from. Load it with a loader that "
+                         "merges it: Lora Loader (Key Fix), Power Lora Loader, or Scheduled Lora Loader at a constant "
+                         "strength.")
     patches = _checked(comfy.lora.load_lora(lora, key_map), lora, node, lora_name)
     weights = _block_weights(patches, block_weights, node, lora_name)
     applied = add_bypass(model, patches, Row(node, lora_name, strength, schedule, uncond_factor), weights)
     if with_metadata and metadata:
         model.set_attachments("lora_metadata", metadata)
-    line = (f"[BCNodes] {node}: {lora_name}: {applied.bypass} adapters beside their weights "
-            f"({applied.sliced} on a slice of a fused weight), {applied.merged} patches merged")
+    line = (f"[BCNodes] {node}: {lora_name}: {applied.bypass} patches beside their layers "
+            f"({applied.sliced} on a slice of a fused weight), {len(applied.merged)} merged")
+    if applied.merged:
+        line += f" (not on a Linear or conv layer): {first_names([str(k) for k in applied.merged])}"
     if applied.missed:
-        logging.warning("%s, %d not applied: %s", line, len(applied.missed), first_names([str(k) for k in applied.missed]))
-    elif log_clean:
+        logging.warning("%s; %d not applied: %s", line, len(applied.missed), first_names([str(k) for k in applied.missed]))
+    elif log_clean or applied.merged:
         logging.info(line)
-    dora = sum(k.endswith(".dora_scale") for k in lora)
-    if dora:
-        logging.warning("[BCNodes] %s: %s: %d modules carry a DoRA magnitude (.dora_scale), which bypass mode leaves out: "
-                        "they get the plain LoRA", node, lora_name, dora)
 
 
 def _block_weights(patches, spec, node, lora_name):

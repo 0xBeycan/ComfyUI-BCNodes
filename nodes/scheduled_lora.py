@@ -6,9 +6,12 @@ Scheduled LoRA (Bypass) and Scheduled LoRA Stack (Bypass). A scheduled LoRA runs
 Quantized Lora Loader (libs/bypass_lora.py): its strength changes inside one sampler run, with no re-patching between
 steps, and a quantized weight keeps its values. A LoRA whose three strengths are equal, with no block weights and an
 uncond factor of 1, is merged like Lora Loader (Key Fix) (no metadata attached); one at 0 in all three is not read.
-The key fix of Lora Loader (Key Fix) runs first; a missing LoRA file, or a LoRA the model takes no key of, is an error,
-as in every LoRA loader of the pack. The stack's LoRAs go onto one clone of the model connected, in slot order.
+The key fix of Lora Loader (Key Fix) runs first; a missing LoRA file, a LoRA the model takes no key of, or no MODEL on
+the model input (the node before it gave none) is an error, as in every LoRA loader of the pack. The stack's LoRAs go
+onto one clone of the model connected, in slot order.
 """
+
+from .common import require_input
 
 NONE = "None"  # a stack slot without a LoRA
 SLOTS = 4
@@ -113,6 +116,7 @@ class ScheduledLoraLoader:
              sigma_late_start, blend, block_weights):
         from ..libs.lora_schedule import validate_three_phase
 
+        require_input(model, self.NODE, "model", "MODEL")
         validate_three_phase(sigma_early_end, sigma_late_start, blend, self.NODE)
         if strength_early == strength_mid == strength_late == 0:
             return (model,)
@@ -151,6 +155,7 @@ class ScheduledLoraStack:
     def load(self, model, sigma_early_end, sigma_late_start, blend, block_weights, **slots):
         from ..libs.lora_schedule import validate_three_phase
 
+        require_input(model, self.NODE, "model", "MODEL")
         validate_three_phase(sigma_early_end, sigma_late_start, blend, self.NODE)
         patched = None  # one clone of the model connected for every slot, made at the first LoRA
         for i in range(1, SLOTS + 1):

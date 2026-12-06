@@ -12,12 +12,14 @@ console line names a row's LoRA only when a key was renamed or matches no
 module of the model. Unlike Lora Loader (Key Fix), the node attaches no LoRA
 metadata to the model, as it never did: core's Get IC-LoRA Parameters reads
 that attachment, and a row's file would replace what an earlier loader set.
-A row that is on, at a strength other than 0, with a LoRA picked ("None" is
-the row's empty pick) stops the node when no MODEL is connected or its file is
-not in the loras folder, and so does a LoRA none of whose keys this model takes
-(pipelines/lora.py). A saved name no longer at its path is looked up by its name
-without the extension or below a subfolder: one such file is used, with a
-console line naming it; several stop the node.
+No MODEL on the model input stops the node, rows or not: it runs only when
+its MODEL output is used, and None there fails the next node. A row that is
+on, at a strength other than 0, with a LoRA picked ("None" is the row's empty
+pick) stops the node when its file is not in the loras folder, and so does a
+LoRA none of whose keys this model takes (pipelines/lora.py). A saved name no
+longer at its path is looked up by its name without the extension or below a
+subfolder: one such file is used, with a console line naming it; several stop
+the node.
 
 Quantized Power Lora Loader: the same rows (the same frontend), each applied
 in bypass mode as Quantized Lora Loader applies its LoRA
@@ -29,7 +31,7 @@ adapters may share a layer.
 import logging
 import re
 
-from .common import ANY, FlexibleOptionalInputType
+from .common import ANY, FlexibleOptionalInputType, require_input
 
 _ROW = re.compile(r"^lora_(\d+)$")
 NONE = "None"  # a row's empty pick (web/js/power_lora_loader.js)
@@ -70,6 +72,7 @@ class PowerLoraLoader:
     LOG_NAME = "Power Lora Loader"  # the node in its console lines
 
     def load_loras(self, model=None, **kwargs):
+        model = require_input(model, self.LOG_NAME, "model", "MODEL")
         rows = [v for k, v in kwargs.items() if _ROW.match(k) and isinstance(v, dict)]
         patched = None  # one clone of the model connected for every row (pipelines/lora.py), made at the first LoRA
         for row in rows:
@@ -78,9 +81,6 @@ class PowerLoraLoader:
             strength = float(row.get("strength", 1.0))
             if strength == 0:
                 continue
-            if model is None:
-                raise ValueError(f"{self.LOG_NAME}: a LoRA row is on but no MODEL is connected: connect the model "
-                                 "input, or turn the rows off.")
             path = _lora_path(row["lora"], self.LOG_NAME)
             if path is None:
                 raise ValueError(f"{self.LOG_NAME}: LoRA not found in the loras folder: {row['lora']}. Put the file "

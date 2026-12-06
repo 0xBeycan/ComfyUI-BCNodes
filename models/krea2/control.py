@@ -11,8 +11,9 @@ features and first's weight has the image half (:64) and the control half (64:).
 
 Here the block LoRA goes through core's LoRA patches at the loader's strength (the official scale, alpha / rank x
 lora_scale with alpha = rank, is lora_scale), and the trained image half and bias replace first's own through core's
-"set" patches (the trained image half is not the base model's: the training moved it), so the model's weights stay
-under ComfyUI's model management (offload, low VRAM, quantized weights, other LoRAs). The control half is the one part
+"set" patches (the trained image half is not the base model's: the training moved it), merged through
+libs/lora_merge.py as every merge of the pack, so the model's weights stay under ComfyUI's model management (offload,
+low VRAM, quantized weights, other LoRAs) and merge as a full load merges them. The control half is the one part
 a 64-feature first cannot hold: Project, a DIFFUSION_MODEL wrapper, adds control half . control tokens to first's
 output inside each model call, through a post_input patch on that call's own options (nothing is left on the model
 after the call). The control tokens are the control latent (process_latent_in, as the official encode's normalisation)
@@ -132,10 +133,12 @@ def attach(patcher, path, name, strength, node, window=None):
         raise ValueError(f"{node}: the model already has the control LoRA {present.name}; one control LoRA per model.")
     lora = read(comfy.utils.load_torch_file(path, safe_load=True), patcher.model, name, node)
     if window is None:
+        from ...libs.lora_merge import merge
+
         if strength != 0:
-            patcher.add_patches(lora.blocks, strength)
-        patcher.add_patches({PREFIX + "first.weight": ("set", (lora.first_weight,)),
-                             PREFIX + "first.bias": ("set", (lora.first_bias,))}, 1.0)
+            merge(patcher, lora.blocks, strength, node, name)
+        merge(patcher, {PREFIX + "first.weight": ("set", (lora.first_weight,)),
+                        PREFIX + "first.bias": ("set", (lora.first_bias,))}, 1.0, node, name)
     else:
         from ...libs.bypass_lora import Row, add_bypass
 

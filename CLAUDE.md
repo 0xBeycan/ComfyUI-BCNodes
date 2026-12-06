@@ -34,7 +34,8 @@ nodes/common.py               AnyType, FlexibleOptionalInputType, slot_index, co
                               registered; Qwen LM and PreFlight Observe), the unused-heavy-outputs helper (LinkStamp,
                               register_link_stamp, stamps_last, heavy_wanted, linked_heavy, wants, drop_unwanted,
                               drop_unlinked_heavy),
-                              edited_fields (a config node's edited and linked fields: LM Config, DyPE Config)
+                              edited_fields (a config node's edited and linked fields: LM Config, DyPE Config),
+                              require_input (None on an input the node needs: an error naming it)
 nodes/<domain>.py             one per domain (49); social_specs.json is the user-editable platform table
 nodes/lm.py                   Qwen LM, LM Config, LM Loader (family, model, precision, LoRA, keep -> a BC_LM value, an
                               LMSpec; loads nothing);
@@ -96,11 +97,11 @@ pipelines/krea2_control.py    Krea 2 Control Image Encode: each image on its own
                               apply_depth (the depth LoRA and the depth map's control latent on a clone: Krea 2 Control,
                               Krea 2 Sampler)
 pipelines/lora.py             a LoRA file through core's conversion and libs/lora_keys' renames, then add_lora (the model
-                              half of core's load_lora_for_models, merged: Lora Loader (Key Fix), each Power Lora Loader
-                              row) or add_bypass_lora (libs/bypass_lora: Quantized Lora Loader, each Quantized Power Lora
-                              Loader row, a Scheduled Lora Loader / Stack LoRA with its schedule, uncond factor and
-                              block weights), in place on the one clone the node makes for all its rows; a LoRA the
-                              model takes no key of an error; add_lora's two
+                              half of core's load_lora_for_models, merged through libs/lora_merge: Lora Loader (Key Fix),
+                              each Power Lora Loader row) or add_bypass_lora (libs/bypass_lora: Quantized Lora Loader,
+                              each Quantized Power Lora Loader row, a Scheduled Lora Loader / Stack LoRA with its
+                              schedule, uncond factor and block weights; a DoRA file an error), in place on the one clone
+                              the node makes for all its rows; a LoRA the model takes no key of an error; add_lora's two
                               steps, lora_patches (the file read once) and put_patches, for one file on two clones of
                               one model (Krea 2 Sampler)
 pipelines/lm.py               the LM flow: one LM node run (family, catalog, model file found or downloaded, LoRA,
@@ -250,17 +251,28 @@ libs/pose/                    pose helpers ported from ComfyUI-BCVideoNodes: bbo
                               and heatmap decoding, Apache-2.0, LICENSE there; cv2 imported inside the functions)
 libs/lora_keys.py             LoRA keys core's loader leaves out (.diff_m, PEFT keys without the diffusion_model.
                               prefix or with base_model.model. in its place), renamed to the names its key map
-                              holds; strings only; first_names (the "first five, then ..." list of names in messages)
+                              holds (a renamed .diff_m patches a Wan modulation, which ComfyUI 0.47.0's load still
+                              leaves out: libs/lora_merge); strings only; first_names (the "first five, then ..." list
+                              of names in messages)
 libs/lm_lora.py               LM LoRA files (PEFT, core's names) -> the tensors core applies: the alpha resolved, the
                               base-model and tied-head check; the LoRA folder listing
 libs/bypass_lora.py           LoRA adapters beside their weights (bypass mode, for quantized models) over core's bypass
                               hook: a fused weight's slices (Z-Image's q / k / v on attention.qkv), any number of
                               adapters per module, one injection per model that chains loaders (ejected in reverse),
-                              each hook's device copy of its adapter dropped on eject; rows: constant (core's hook,
-                              other patches merged) or scheduled (additive adapters scaled by the call's strength,
-                              .diff / bias differences beside their module, any other patch an error), the strengths
-                              published per model call by the injection's APPLY_MODEL wrapper (sigma, the run's
-                              sample_sigmas, cond_or_uncond), the run's strengths printed at its first call
+                              each hook's device copy of its adapter dropped on eject; a Linear / conv layer's .diff /
+                              bias difference beside it; rows: constant (core's hook, any other patch merged through
+                              libs/lora_merge) or scheduled (additive adapters scaled by the call's strength, any other
+                              patch an error), the strengths published per model call by the injection's APPLY_MODEL
+                              wrapper (sigma, the run's sample_sigmas, cond_or_uncond), the run's strengths printed at
+                              its first call
+libs/lora_merge.py            the pack's merges (merge: core's add_patches, each key's patches in one Merged adapter)
+                              as core's full load merges them in every load mode: under dynamic VRAM / low VRAM a
+                              weight's patches summed at core's LoRA compute dtype and rounded once (stochastically,
+                              stochastic_round, for a float8 / quantized weight), core's own chain when the weight
+                              comes at that dtype (#17690); patches on parameters of modules with child layers (Wan's
+                              modulation), which ComfyUI 0.47.0's load leaves out (#18184), not applied by the pack
+                              either: added as any patch (a core with PR #18193 applies them once), one console line
+                              per merge naming them
 libs/lora_schedule.py         Scheduled Lora Loader's three-phase sigma curve (early / mid / late, centred ramps;
                               ported from ComfyUI-ZQX) and its block-weight spec (numbered blocks per model layout,
                               the refiner / other groups)

@@ -228,22 +228,22 @@ def main():
     check("ImageComparer empty batches", lambda: ic.compare(torch.zeros((0, 8, 8, 3)), torch.zeros((0, 8, 8, 3))) == {"ui": {"a_images": [], "b_images": []}} or _fail())
 
     pl2 = m["power_lora_loader"].PowerLoraLoader()
-    check("PowerLoraLoader no model", lambda: pl2.load_loras() == (None,) or _fail())
+    check("PowerLoraLoader no model -> error", lambda: _raises(ValueError, lambda: pl2.load_loras()))
     check("PowerLoraLoader model, no rows", lambda: pl2.load_loras(model="M") == ("M",) or _fail())
     check("PowerLoraLoader rows off / at 0 / None -> model untouched", lambda: pl2.load_loras(model="M", lora_1={"on": False, "lora": "x", "strength": 1}, lora_2={"on": True, "lora": "missing.safetensors", "strength": 0}, lora_3={"on": True, "lora": "None", "strength": 1}) == ("M",) or _fail())
     check("PowerLoraLoader missing file -> error", lambda: _raises(ValueError, lambda: pl2.load_loras(model="M", lora_1={"on": True, "lora": "missing.safetensors", "strength": 1})))
     check("PowerLoraLoader None row ignored", lambda: pl2.load_loras(model="M", lora_1=None) == ("M",) or _fail())
 
     lkf = m["lora_key_fix"].LoraLoaderKeyFix()
-    check("LoraLoaderKeyFix no model -> None", lambda: lkf.load(None, "missing.safetensors", 1.0) == (None,) or _fail())
+    check("LoraLoaderKeyFix no model -> error", lambda: _raises(ValueError, lambda: lkf.load(None, "missing.safetensors", 1.0)))
     check("LoraLoaderKeyFix strength 0 -> model untouched, no file read", lambda: lkf.load("M", "missing.safetensors", 0.0) == ("M",) or _fail())
     check("LoraLoaderKeyFix INPUT_TYPES with no LoRA on disk", lambda: lkf.INPUT_TYPES()["required"]["lora_name"][0] == [] or _fail())
     qpl = m["power_lora_loader"].QuantizedPowerLoraLoader()
-    check("QuantizedPowerLoraLoader no model", lambda: qpl.load_loras() == (None,) or _fail())
+    check("QuantizedPowerLoraLoader no model -> error", lambda: _raises(ValueError, lambda: qpl.load_loras()))
     check("QuantizedPowerLoraLoader rows off / at 0 / None -> model untouched", lambda: qpl.load_loras(model="M", lora_1={"on": False, "lora": "x", "strength": 1}, lora_2={"on": True, "lora": "missing.safetensors", "strength": 0}, lora_3={"on": True, "lora": "None", "strength": 1}) == ("M",) or _fail())
     check("QuantizedPowerLoraLoader missing file -> error", lambda: _raises(ValueError, lambda: qpl.load_loras(model="M", lora_1={"on": True, "lora": "missing.safetensors", "strength": 1})))
     qlk = m["lora_key_fix"].QuantizedLoraLoader()
-    check("QuantizedLoraLoader no model -> None", lambda: qlk.load(None, "missing.safetensors", 1.0) == (None,) or _fail())
+    check("QuantizedLoraLoader no model -> error", lambda: _raises(ValueError, lambda: qlk.load(None, "missing.safetensors", 1.0)))
     check("QuantizedLoraLoader strength 0 -> model untouched, no file read", lambda: qlk.load("M", "missing.safetensors", 0.0) == ("M",) or _fail())
 
     vl_inputs = m["vae_loader"].VAELoader.INPUT_TYPES()["required"]

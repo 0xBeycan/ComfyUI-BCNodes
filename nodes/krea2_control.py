@@ -17,6 +17,8 @@ no image: core's plain Krea 2 encode). The mode is chosen here and each branch c
 nodes/preflight.py, an exception to the one-pipeline-call rule (CLAUDE.md).
 """
 
+from .common import require_input
+
 CONTROL_TYPES = ("depth", "pose", "none")
 NODE = "Krea 2 Control"
 
@@ -50,9 +52,7 @@ class Krea2ControlLoRALoader:
                    "keep working. Follow it with Krea 2 Control Apply: sampling without a control latent stops.")
 
     def load(self, model, lora_name, strength):
-        # as the pack's other MODEL nodes: nothing to patch
-        if model is None:
-            return (model,)
+        require_input(model, "Krea 2 Control LoRA Loader", "model", "MODEL")
         import folder_paths
 
         from ..models.krea2.control import attach

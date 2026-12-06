@@ -172,9 +172,9 @@ class Krea2Sampler:
         if style:
             path = lora_path("style", NODE)
             patches, _ = lora_patches(sampling, path, NODE, FILES["style"], log_clean=True)
-            put_patches(output_model, patches, style_strength)
+            put_patches(output_model, patches, style_strength, NODE, FILES["style"])
             if style_window.whole:
-                put_patches(sampling, patches, style_strength)
+                put_patches(sampling, patches, style_strength, NODE, FILES["style"])
             else:
                 add_bypass(sampling, patches, Row(NODE, FILES["style"], style_strength,
                                                   style_window.strength(style_strength)))

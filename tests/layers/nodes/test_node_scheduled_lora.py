@@ -4,7 +4,7 @@ pipelines/lora.py's add_lora and add_bypass_lora and for folder_paths:
 - the surfaces: a MODEL in and out under BCNodes/loaders; the loader's LoRA, three strengths, uncond factor, the two
   boundaries, the ramp and the block weights; the stack's four slots (None by default) sharing the boundaries, the
   ramp and the block weights;
-- invalid boundaries or a blend out of range stop before any file is looked up;
+- invalid boundaries or a blend out of range, or no MODEL, stop before any file is looked up;
 - all three strengths 0: the model connected, no file looked up; equal strengths, no block weights and uncond factor 1:
   the LoRA merged (add_lora at that strength, no metadata) on one clone; otherwise add_bypass_lora with the three-phase
   schedule (the curve at the node's boundaries and ramp), the uncond factor and the block weights; equal strengths
@@ -96,6 +96,16 @@ def test_invalid_boundaries_stop_before_any_file(module, lora, phases):
         module.ScheduledLoraStack().load(Patcher(), **{**PHASES, **phases}, lora_1="a.safetensors",
                                          strength_early_1=1.0, strength_mid_1=0.0, strength_late_1=0.0,
                                          uncond_factor_1=1.0)
+    assert lora.calls == []
+
+
+def test_no_model_stops(module, lora):
+    """No MODEL on the input (the node before gave none) is an error naming the node, at any strength, before any file
+    is looked up: the output is used, and None there fails the next node."""
+    with pytest.raises(ValueError, match=r"^Scheduled Lora Loader: the model input got no MODEL: it is not connected, or the node feeding it gave none\.$"):
+        load(module, None, 0.0, 0.0, 0.0)
+    with pytest.raises(ValueError, match=r"^Scheduled Lora Stack: the model input got no MODEL: it is not connected, or the node feeding it gave none\.$"):
+        module.ScheduledLoraStack().load(None, **PHASES, **{f"lora_{i}": "None" for i in range(1, 5)})
     assert lora.calls == []
 
 

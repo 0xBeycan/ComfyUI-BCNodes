@@ -213,7 +213,8 @@ A file present there is used; a missing one is downloaded there on the node's fi
 
 - The block LoRA goes on the model as core's LoRA patches at `strength`: the official `lora_scale`, the control's dial (below 1 the structure is followed more loosely, above 1 more tightly, at some cost in quality). 0 leaves the blocks as they are.
 - The input projection's image half and bias are the file's: they replace the model's own (core's `set` patch, at any `strength`). Training moved them: in Patil's file the image half differs from Krea 2 Raw's and Turbo's by about 12% (relative L2), the bias by about 7%, so the base model's own would not be the trained layer.
-- Both are core weight patches, as any LoRA ComfyUI loads: offloading, low VRAM, quantized models and other LoRAs work with them as with any LoRA. The control half, the one part a 64-wide projection cannot hold, is added inside each model call (Krea 2 Control Apply).
+- Both are core weight patches, as any LoRA ComfyUI loads: offloading, low VRAM, quantized models and other LoRAs work with them as with any LoRA, merged as [Lora Loader (Key Fix)](loaders.md#bc_loraloaderkeyfix--lora-loader-key-fix) merges in every load mode. The control half, the one part a 64-wide projection cannot hold, is added inside each model call (Krea 2 Control Apply).
+- No `MODEL` on its input (the node before it gave none) stops it with an error, as in every LoRA loader of the pack.
 - The file is checked against the model's live weights: an unknown key, a block the model has not or a size that does not fit stops the node with an error naming the file. A model that already has a control LoRA stops it too: one control LoRA per model.
 - Sampling the loader's model without Krea 2 Control Apply stops with an error: the LoRA was trained with a control image at every step.
 

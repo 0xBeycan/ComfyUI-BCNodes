@@ -13,7 +13,8 @@ fits the pose map to the latent's pixel size (cover, centre crop), its reference
 no mode touches another mode's file, LoRA or encode (spies that fail when called).
 
 The patcher is a stand-in with ModelPatcher's clone semantics for wrappers, patches and model_options; comfy.utils,
-folder_paths, comfy.patcher_extension and models/krea2/control.read are stubs.
+folder_paths, comfy.patcher_extension, models/krea2/control.read and libs/lora_merge.merge (core's add_patches,
+recording the names) are stubs. The loader with no MODEL stops.
 """
 
 import sys
@@ -69,8 +70,18 @@ def mod(bcnodes, monkeypatch):
         return control.ControlLoRA({"block": "patch"}, "w_img", "bias", torch.ones(2, 2))
 
     monkeypatch.setattr(control, "read", fake_read)
+    merged = []
+
+    def merge(patcher, patches, strength, node, name):
+        # libs/lora_merge.merge as the stand-in patcher sees it: core's add_patches (its precision and parameter work
+        # is tests/test_runtime.py's lora_merge)
+        merged.append((node, name))
+        patcher.add_patches(patches, strength)
+        return list(patches)
+
+    monkeypatch.setattr(bcnodes["libs.lora_merge"], "merge", merge)
     module = bcnodes["krea2_control"]
-    module.read_calls = read
+    module.read_calls, module.merged = read, merged
     return module
 
 
@@ -98,6 +109,8 @@ def test_loader(mod, strength, blocks):
                                 "Krea 2 Control LoRA Loader")]
     assert out.patches == blocks + [({"diffusion_model.first.weight": ("set", ("w_img",)),
                                       "diffusion_model.first.bias": ("set", ("bias",))}, 1.0)]
+    # every patch through the pack's merge (libs/lora_merge), named by the loader and the LoRA
+    assert mod.merged == [("Krea 2 Control LoRA Loader", "ctrl.safetensors")] * (len(blocks) + 1)
     (project,) = out.wrappers[DIFFUSION][KEY]
     assert project.name == "ctrl.safetensors" and torch.equal(project.control_weight, torch.ones(2, 2))
     assert model.patches == [] and model.wrappers == {}
@@ -125,7 +138,13 @@ def test_apply_needs_the_loader_and_passes_none(mod):
     with pytest.raises(ValueError, match="the model has no Krea 2 control LoRA"):
         mod.Krea2ControlApply().apply(Patcher(), {"samples": torch.ones(1, 16, 3, 4)}, 1.0)
     assert mod.Krea2ControlApply().apply(None, {"samples": torch.ones(1, 16, 3, 4)}, 1.0) == (None,)
-    assert mod.Krea2ControlLoRALoader().load(None, "c", 1.0) == (None,)
+
+
+def test_loader_needs_a_model(mod):
+    """As every LoRA loader of the pack: no MODEL on its input is an error, not a None output the next node fails on."""
+    with pytest.raises(ValueError, match=r"^Krea 2 Control LoRA Loader: the model input got no MODEL: it is not connected, or the node feeding it gave none\.$"):
+        mod.Krea2ControlLoRALoader().load(None, "c", 1.0)
+    assert mod.read_calls == []
 
 
 PROMPT = "a dancer"
