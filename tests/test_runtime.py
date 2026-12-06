@@ -683,6 +683,43 @@ async def basic_nodes():
     out, valid = await run({"1": N("EmptyImage", width=32, height=24, batch_size=1, color=0), "2": N("BC_PostFxApply", image=["1", 0], theme="none", condition="neutral", strength=1.0, seed=0, batch_seed="fixed", look=["1", 0])}, "postfx-badlink")
     check("PostFx: validation rejects IMAGE -> POSTFX_LOOK", out is None and not valid[0])
 
+    # PostFx reads only the files a workflow may name: ComfyUI passes a JSON literal on a POSTFX_LOOK input through
+    # as the look, and a link from Any Switch reaches a list widget unchecked (it validates only typed values).
+    import folder_paths
+
+    # beside output/, temp/ and user/ in this run's scratch folder: outside every folder a LUT is read from
+    elsewhere = os.path.join(os.path.dirname(folder_paths.get_output_directory()), "postfx_outside")
+    os.makedirs(elsewhere, exist_ok=True)
+    outside_lut = os.path.join(elsewhere, "outside.cube")
+    with open(outside_lut, "w") as fh:
+        fh.write("LUT_3D_SIZE 2\n" + "1 0 0\n" * 8)
+    literal = {**NODE_CLASS_MAPPINGS["BC_PostFxCustomLook"]().build(0, 0, 0, 0, 0, 1, 0, 1.5, 0, 0, 0)[0],
+               "lut": {"file": outside_lut, "intensity": 1.0}}
+    traversal = os.path.relpath(outside_lut, pack_module(".pipelines.postfx").LUTS_DIR)  # luts/<this> is the file
+    image = N("EmptyImage", width=8, height=8, batch_size=1, color=0)
+
+    def width_of(node):  # the output node that makes the prompt run its image node
+        return N("BC_MathExpression", expression="a.width", a=[node, 0])
+
+    apply_kw = dict(image=["1", 0], theme="none", condition="neutral", strength=1.0, seed=0, batch_seed="fixed")
+    for label, prompt, message in (
+        ("postfx-literal-look", {"1": image, "2": N("BC_PostFxApply", **apply_kw, look=literal), "9": width_of("2")},
+         f"PostFx Apply: the look's LUT {outside_lut!r} is outside the folders a LUT is read from"),
+        ("postfx-linked-lut", {"1": image, "2": N("PrimitiveString", value=traversal), "3": N("BC_AnySwitch", any_01=["2", 0]),
+                               "4": N("BC_PostFxLut", lut=["3", 0], intensity=1.0), "5": N("BC_PostFxApply", **apply_kw, look=["4", 0]),
+                               "9": width_of("5")},
+         f"PostFx LUT: lut {traversal!r} is not in its list"),
+        ("postfx-linked-category", {"1": image, "2": N("PrimitiveString", value=elsewhere), "3": N("BC_AnySwitch", any_01=["2", 0]),
+                                    "4": N("BC_PostFxSignatureSheet", image=["1", 0], category=["3", 0], condition="neutral", strength=1.0, columns=5),
+                                    "9": width_of("4")},
+         f"PostFx Signature Sheet: category {elsewhere!r} is not in its list"),
+    ):
+        server = Server()
+        out, valid = await run(prompt, label, {"client_id": "test"}, server)
+        errors = [data.get("exception_message", "") for event, data in server.events if event == "execution_error"]
+        check(f"PostFx: {label} passes validation and stops at the node, naming what to pick",
+              valid[0] and out is None and any(e.startswith(message) for e in errors), f"{valid[1]} {errors}")
+
     # Caption Audit: an output node over a folder; the card lands in temp/ and
     # comes back through "ui"; the folder fingerprint keeps it cached.
     # The node only reads under the ComfyUI tree plus BC_CAPTION_ROOTS, and a

@@ -97,9 +97,9 @@ class PostFxTheme:
         return {"required": {"theme": (themes, {"default": default_theme(themes)})}}
 
     def load(self, theme):
-        from ..pipelines.postfx import postfx_package, theme_stem
+        from ..pipelines.postfx import builtin_theme
 
-        return (postfx_package().load_theme(theme_stem(theme)),)
+        return (builtin_theme(theme, "PostFx Theme"),)
 
 
 class PostFxCustomLook:
@@ -167,7 +167,7 @@ class PostFxLut:
     RETURN_NAMES = ("look",)
     SEARCH_ALIASES = ["BCNodes", "postfx", "lut", "cube"]
     DESCRIPTION = ("Apply a 3D .cube LUT as a look. Select a file from the pack's "
-                   "luts/ folder or give an absolute lut_path. Standalone by "
+                   "luts/ folder or give a lut_path inside luts/ or ComfyUI's folder. Standalone by "
                    "default; connect a look to layer the LUT on top of it. The "
                    "LUT applies mid-pipeline, so grain/vignette still finish on top.")
 
@@ -184,7 +184,8 @@ class PostFxLut:
             },
             "optional": {
                 "lut_path": ("STRING", {"default": "",
-                                        "tooltip": "Absolute path to a .cube (overrides the dropdown)."}),
+                                        "tooltip": "Path to a .cube inside the pack's luts/ folder or ComfyUI's "
+                                                   "folder (overrides the dropdown); a path elsewhere stops the run."}),
                 "look": (POSTFX_LOOK, {"tooltip": "Base look to layer the LUT on top of."}),
             },
         }
@@ -210,12 +211,12 @@ class PostFxSignatureSheet:
 
     @classmethod
     def INPUT_TYPES(cls):
-        from ..pipelines.postfx import condition_names
+        from ..pipelines.postfx import SHEET_CATEGORIES, condition_names
 
         return {
             "required": {
                 "image": ("IMAGE",),
-                "category": (["signature", "experimental", "all"], {"default": "signature"}),
+                "category": (list(SHEET_CATEGORIES), {"default": "signature"}),
                 "condition": (condition_names(), {"default": "neutral"}),
                 "strength": ("FLOAT", {"default": 1.0, "min": 0.0, "max": 1.5, "step": 0.05}),
                 "columns": ("INT", {"default": 5, "min": 1, "max": 10}),

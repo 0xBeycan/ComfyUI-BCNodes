@@ -280,6 +280,19 @@ def test_armed_run_records_nodes(mon, hk, bcnodes, tmp_path):
     assert not m.armed_next  # one run only
 
 
+@pytest.mark.parametrize("name", ["wf-1.json", "wf-1.json.tmp"])
+def test_a_measurement_file_that_is_a_link_out_is_refused(mon, tmp_path, name):
+    m = make_monitor(mon, tmp_path / "pm")
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    (elsewhere / "secret.json").write_text('{"prompt": {}, "nodes": {}}', encoding="utf-8")
+    (tmp_path / "pm" / "measurements").mkdir(parents=True)
+    (tmp_path / "pm" / "measurements" / name).symlink_to(elsewhere / "secret.json")
+    with pytest.raises(ValueError, match=f"^Process Monitor: the measurement file .*{name} is a link that leads out of its "
+                                         "folder "):
+        m.measurement("wf-1")
+
+
 def test_node_ram_peak_is_the_working_set_and_memory_peak_stays_apart(mon, hk, bcnodes, tmp_path):
     """ram_start, ram_end and the sampled RAM are the working set; cgroup memory.peak also counts page cache,
     so the node's ram_peak is the working set's peak and memory.peak is ram_peak_raw. Emulate's transient

@@ -156,11 +156,20 @@ class ComfyEnv:
         return weights_info(path)
 
     def _input_path(self, name):
+        """The file a loader's widget names (an input file, an annotated one, or a path loader's path), or None when
+        it is not there. The workflow comes from the browser's request, so a file outside ComfyUI's own folders
+        (libs/files.comfy_roots, as the file system resolves it: check_in_roots) is a ValueError naming it as given,
+        which Emulate shows on the loader's row: it is never opened."""
         import folder_paths
+
+        from ..libs.files import check_in_roots, comfy_roots
 
         if not isinstance(name, str) or not name:
             return None
         path = name if os.path.isabs(name) else folder_paths.get_annotated_filepath(name)
+        roots = comfy_roots()
+        check_in_roots(path, roots, f"{name!r} is outside ComfyUI's folders ({', '.join(roots)}): Emulate reads only "
+                                    "files inside them. Put the file into ComfyUI's input folder to have it measured.")
         return path if os.path.isfile(path) else None
 
     def video_meta(self, name):

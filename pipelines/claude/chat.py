@@ -22,10 +22,11 @@ import re
 import time
 import uuid
 
+from ...libs.files import check_in_folder
 from . import messages
 
 DEFAULT_MAX_TOKENS = 64000  # the streaming default the official SDK guide gives
-_ID = re.compile(r"^[0-9a-f]{32}$")
+_ID = re.compile(r"[0-9a-f]{32}")  # used with fullmatch: `$` would let a trailing newline through
 SETTINGS = ("title", "model", "effort", "max_tokens", "system")
 IMAGE_TYPES = {"image/png": "png", "image/jpeg": "jpeg", "image/webp": "png", "image/gif": "png"}
 
@@ -37,9 +38,15 @@ def chat_dir():
 
 
 def _path(session_id):
-    if not isinstance(session_id, str) or not _ID.match(session_id):
+    """The session's file in chat_dir(). The id comes from the browser's request and names the file, so it is a plain
+    32-hex token; the file, or the temporary file save() writes it through, that is a link leading out of the chat
+    folder is a ValueError naming it, before either is read, written or removed."""
+    if not isinstance(session_id, str) or not _ID.fullmatch(session_id):
         raise ValueError(f"Claude Chat: no session {session_id!r}")
-    return os.path.join(chat_dir(), session_id + ".json")
+    folder = chat_dir()
+    path = os.path.join(folder, session_id + ".json")
+    check_in_folder((path, path + ".tmp"), folder, "Claude Chat: the session file")
+    return path
 
 
 def load(session_id):
@@ -75,7 +82,7 @@ def list_sessions():
     """Every session's summary, the most recently updated first."""
     folder = chat_dir()
     names = [n[:-5] for n in os.listdir(folder) if n.endswith(".json")] if os.path.isdir(folder) else []
-    return sorted((summary(load(n)) for n in names if _ID.match(n)), key=lambda s: s["updated"], reverse=True)
+    return sorted((summary(load(n)) for n in names if _ID.fullmatch(n)), key=lambda s: s["updated"], reverse=True)
 
 
 def _settings(changes):

@@ -3,6 +3,13 @@ fill their dropdowns, the pack's luts/ folder, the look builders, the apply flow
 sheet and the IMAGE / MASK <-> postfx numpy bridge. `postfx` (and cv2, which it brings) is
 imported inside the functions that use it.
 
+postfx loads any existing file a theme or condition name points to, lists any folder a sheet
+category names and reads any file a look's LUT names. A workflow chooses all of them: ComfyUI
+checks a widget's value against its list only when it is typed in (a link, a String primitive
+through Any Switch, brings any string), and passes a JSON literal on a POSTFX_LOOK input through
+as the look. So each name is checked against its list (listed) and a look's LUT where it is read
+(check_lut), before postfx touches a file.
+
 postfx works on float32 numpy frames: each frame is read as float32 (a half-precision one through
 libs/image.float_frame) when its turn comes, and each result is clipped into one preallocated
 output, in the input's dtype when that is half precision, float32 otherwise.
@@ -17,12 +24,14 @@ import uuid
 import numpy as np
 import torch
 
+from ..libs.files import check_in_roots, comfy_roots
 from ..libs.image import float_frame, output_dtype
 from ..libs.resize import is_placeholder
 
 # Users drop their own .cube files here (listed by PostFx LUT). Kept out of
 # git by .gitignore; see luts/README.md.
 LUTS_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "luts")
+SHEET_CATEGORIES = ("signature", "experimental", "all")  # PostFx Signature Sheet's category list
 
 
 def postfx_package():
@@ -42,8 +51,8 @@ def theme_names():
 
 
 def theme_stem(name):
-    """Dropdown label -> theme stem accepted by load_theme. A bare stem (older
-    saved workflows) passes through unchanged."""
+    """Dropdown label -> theme stem accepted by load_theme. The label of a theme
+    without a category is its stem and passes through unchanged."""
     return name.rsplit("/", 1)[-1]
 
 
@@ -81,6 +90,39 @@ def merge_look(base, overrides):
 def _base_look(look):
     """A deep copy of the incoming look, or a neutral look when none is connected."""
     return copy.deepcopy(look) if look is not None else neutral_look()
+
+
+def listed(value, names, what):
+    """`value` when it is one of `names`, the list its widget shows; else a ValueError naming it (`what`: the node and
+    the widget, "PostFx Apply: theme") and the list. A linked value is checked too: ComfyUI checks only a typed one,
+    and postfx loads the file or lists the folder any other name points to."""
+    if value not in names:
+        raise ValueError(f"{what} {value!r} is not in its list ({', '.join(names)}). Pick one of them; a value that "
+                         "comes over a link must be one of them too.")
+    return value
+
+
+def builtin_theme(theme, node):
+    """The built-in theme a `theme` label of theme_names() names, as a look (postfx.load_theme)."""
+    return postfx_package().load_theme(theme_stem(listed(theme, theme_names(), f"{node}: theme")))
+
+
+def check_lut(path, what):
+    """`path`, the .cube file a look names (`what`: the node and where the path comes from), when a LUT is read from
+    there: a .cube file of luts/ that lut_files() lists (a link the host put there followed, as the lut dropdown
+    follows it), or a file inside luts/, ComfyUI's own folders (libs/files.comfy_roots) or postfx's themes (the LUTs
+    of its own themes, luts/punch_overlay), as the file system resolves it (check_in_roots). Else a ValueError naming
+    it as given, before the file is touched; a path that is not a string (a file number opens a descriptor) too."""
+    if not isinstance(path, str):
+        raise ValueError(f"{what} {path!r} is not a path: a look names its .cube file by its path.")
+    if os.path.abspath(path) in {os.path.join(LUTS_DIR, name) for name in lut_files()}:
+        return path
+    from postfx.theme import THEMES_DIR
+
+    roots = [*comfy_roots(), LUTS_DIR, THEMES_DIR]
+    return check_in_roots(path, roots, f"{what} {path!r} is outside the folders a LUT is read from ({', '.join(roots)}). "
+                                       "Put the .cube file into the pack's luts/ folder (PostFx LUT's lut list shows "
+                                       "it) or under ComfyUI's folder, and name it there.")
 
 
 # --- Tensor <-> numpy bridge ----------------------------------------------
@@ -122,10 +164,15 @@ def mask_frames(mask, count, hw):
 def apply_look(image, theme, condition, strength, seed, batch_seed, look, mask):
     """IMAGE batch -> (IMAGE,) with the look (or the built-in theme) applied per frame,
     blended through the mask when one is set (core's mask semantics: a mask that selects
-    nothing applies the look nowhere)."""
+    nothing applies the look nowhere). The theme and condition are of their lists (listed), and
+    the look's LUT, which postfx.process opens, is checked first (check_lut): the look may be an
+    API prompt's literal."""
     postfx = postfx_package()
-    look_cfg = look if look is not None else postfx.resolve_theme(theme_stem(theme))
-    cond_cfg = postfx.get_condition(condition)
+    look_cfg = look if look is not None else builtin_theme(theme, "PostFx Apply")
+    lut = look_cfg.get("lut") if isinstance(look_cfg, dict) else None
+    if isinstance(lut, dict) and lut.get("file"):
+        check_lut(lut["file"], "PostFx Apply: the look's LUT")
+    cond_cfg = postfx.get_condition(listed(condition, condition_names(), "PostFx Apply: condition"))
 
     count, h, w = image.shape[:3]
     # LoadImage's stand-in for "no mask" (a zero 64x64 mask on an image of another size, for an image without
@@ -182,12 +229,15 @@ def custom_look(temp, tint, exposure, contrast, vibrance, saturation,
 
 
 def lut_look(lut, intensity, lut_path, look):
-    """-> (look,): the base look with a .cube LUT from lut_path or luts/ attached."""
+    """-> (look,): the base look with a .cube LUT from lut_path or luts/ attached. lut_path is checked (check_lut)
+    before the file is looked for, so a missing file elsewhere is not told; `lut` is one of the lut list."""
     base = _base_look(look)
 
     path = lut_path.strip()
-    if not path and lut != "none":
-        path = os.path.join(LUTS_DIR, lut)
+    if path:
+        check_lut(path, "PostFx LUT: lut_path")
+    elif lut != "none":
+        path = os.path.join(LUTS_DIR, listed(lut, ["none", *lut_files()], "PostFx LUT: lut"))
 
     if path:
         if not os.path.isfile(path):
@@ -202,6 +252,8 @@ def signature_sheet(image, category, condition, strength, columns):
     postfx = postfx_package()
     from postfx.sheet import build_contact_sheet
 
+    listed(category, SHEET_CATEGORIES, "PostFx Signature Sheet: category")
+    listed(condition, condition_names(), "PostFx Signature Sheet: condition")
     src = np_frame(image, 0)  # first frame is the sample
     # PNG: the sheet compares grades side by side, and postfx saves by the extension (a .jpg would be a q92 4:2:0 JPEG)
     tmp = os.path.join(tempfile.gettempdir(), f"postfx_sheet_{uuid.uuid4().hex}.png")

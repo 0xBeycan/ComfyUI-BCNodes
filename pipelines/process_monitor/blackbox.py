@@ -157,9 +157,14 @@ class RunLog:
 
 def run_path(runs_dir, t, prompt_id):
     """The run file of a prompt in `runs_dir`: the time, then the prompt id's first 8 characters with any but a
-    letter, digit, `-` or `_` as `_` (ComfyUI takes the id from the client's request, and it names a file)."""
+    letter, digit, `-` or `_` as `_` (ComfyUI takes the id from the client's request, and it names a file). A link
+    of that name that leads out of `runs_dir` is a ValueError naming it, before the file is opened."""
+    from ...libs.files import check_in_folder  # here, not at the top: this module loads at the pack's import
+
     stamp = time.strftime("%Y%m%d-%H%M%S", time.localtime(t)) + f"-{int(t * 1000) % 1000:03d}"
-    return os.path.join(runs_dir, f"{stamp}-{re.sub(r'[^A-Za-z0-9_-]', '_', prompt_id[:8])}.jsonl")
+    path = os.path.join(runs_dir, f"{stamp}-{re.sub(r'[^A-Za-z0-9_-]', '_', prompt_id[:8])}.jsonl")
+    check_in_folder((path,), runs_dir, "Process Monitor: the run file")
+    return path
 
 
 def run_files(runs_dir):

@@ -219,10 +219,15 @@ def workflow_id(extra_data):
 
 def _measurement_path(directory, workflow):
     """The calibration file of a workflow id, or None for an id that is not a plain token: the id comes
-    from the client and names a file."""
+    from the client and names a file. The file, or the temporary file it is written through, that is a
+    link leading out of `directory` is a ValueError naming it, before either is read or written."""
+    from ...libs.files import check_in_folder  # here, not at the top: this module loads at the pack's import
+
     if not isinstance(workflow, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,80}", workflow):
         return None
-    return os.path.join(directory, f"{workflow}.json")
+    path = os.path.join(directory, f"{workflow}.json")
+    check_in_folder((path, path + ".tmp"), directory, "Process Monitor: the measurement file")
+    return path
 
 
 class Run:

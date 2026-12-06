@@ -10,6 +10,7 @@ import urllib.parse
 from typing import List, TypedDict, Union
 
 from ..libs.download import SERVICE_NAMES, read_tokens, service_of, user_file
+from ..libs.files import inside
 
 MODEL_EXTS = (".safetensors", ".sft", ".ckpt", ".pt", ".pth", ".bin", ".gguf", ".onnx", ".pkl", ".msgpack", ".yaml", ".json")
 
@@ -109,8 +110,7 @@ def resolve_entry(entry) -> ResolvedEntry:
     # The final file must land in dest_dir itself. Compared against dest_dir's
     # realpath rather than models/, so a models/ subfolder symlinked to another volume
     # (common on pods) still works.
-    real_dir = os.path.realpath(dest_dir)
-    if os.path.commonpath([os.path.realpath(os.path.join(dest_dir, filename)), real_dir]) != real_dir:
+    if not inside(os.path.join(dest_dir, filename), dest_dir):
         raise ValueError(f"file must stay under models/{rel_dir}: {filename}")
     legacy = bool(entry.get("token"))  # older lines carried one flag; the host said which token
     return {

@@ -7,7 +7,8 @@ stand-in for the "core" LM backend (no ComfyUI, no weights):
   - the model file: each model folder (the file in it, then below it, links followed), then below each
     text_encoders folder, first hit wins; else a download into the first model folder; no url: an error
     naming the file and the folder to put it in;
-  - the LoRA: "None" and strength 0 give none; the name resolved in the LoRA folders in order; the spec's
+  - the LoRA: "None" and strength 0 give none; a name the folders do not list (a linked path elsewhere) is
+    refused before any file is read; the name resolved in the LoRA folders in order; the spec's
     key (path, mtimes of the weights and the config, size, strength), stamped before the files are read,
     and strength; its build runs check_base before it returns the plan's tensors;
   - sampling: the model's defaults for the mode, the config's fields over them, mtp off without an MTP
@@ -539,6 +540,31 @@ def test_lora_stamped_before_the_read(pipe, tmp_path, monkeypatch, name, weights
 def test_missing_lora_names_the_folders(pipe, tmp_path):
     with pytest.raises(FileNotFoundError, match=f"LoRA gone.safetensors is not in {tmp_path}"):
         pipe.lora_spec("gone.safetensors", 1.0, [str(tmp_path)], "Qwen LM")
+
+
+def test_a_lora_not_in_the_list_is_never_read(pipe, backend, folders, tmp_path, monkeypatch):
+    """A lora that comes over a link (Any Switch) is not checked against the list by ComfyUI: a path elsewhere (`..`
+    steps, an absolute file or PEFT folder) is refused before read_lora opens it or its config file, for Qwen LM's run
+    and LM Loader's prepare alike; one of the list (lora_choices) is read."""
+    a = folders[0]
+    save_lora(os.path.join(a, "loras", "x.safetensors"))
+    elsewhere = tmp_path / "elsewhere"
+    save_lora(str(elsewhere / "y.safetensors"))
+    save_lora(str(elsewhere / "peft" / "adapter_model.safetensors"))
+    (elsewhere / "peft" / "adapter_config.json").write_text(json.dumps({"r": 2, "lora_alpha": 4}))
+    read_lora = pipe.read_lora
+    monkeypatch.setattr(pipe, "read_lora", lambda path: pytest.fail(f"read {path}"))
+    roots = pipe.lora_roots(pipe.lm_family("qwen_lm"), (str(a), str(folders[1])))
+    for name in (os.path.join("..", "..", "elsewhere", "y.safetensors"), str(elsewhere / "y.safetensors"),
+                 str(elsewhere / "peft"), os.path.join("..", "loras", "x.safetensors")):
+        match = "^" + re.escape(f"LoRA {name} is not in {', '.join(roots)}; pick another")
+        for call in (lambda: pipe.run(request(pipe, folders, lora=name)),
+                     lambda: prepared(pipe, folders, spec=lm_spec(pipe, lora=name))):
+            with pytest.raises(FileNotFoundError, match=match):
+                call()
+    monkeypatch.setattr(pipe, "read_lora", read_lora)
+    pipe.run(request(pipe, folders, lora="x.safetensors"))
+    assert backend.loaded[1].key[0] == os.path.join(a, "loras", "x.safetensors")
 
 
 def test_run_hands_the_lora_to_the_backend(pipe, backend, folders):

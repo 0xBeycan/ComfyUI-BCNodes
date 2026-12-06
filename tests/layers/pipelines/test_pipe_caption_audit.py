@@ -1,9 +1,14 @@
 """Caption Audit's fingerprint (pipelines/caption_audit/audit.py dir_fingerprint), no ComfyUI: it follows every
 file the audit reads, as caption_audit's scan_dir reads them: the captions and images of `directory`, the images
 of `images_dir`, dot-files left out, and with `recursive` the subfolders but not the dot-folders.
+
+run_audit reads a caption only inside the allowed roots, as the file system resolves it: a caption that is a link
+leading out of them stops the audit, naming it, before any caption is read. resolve_dir refuses a folder outside them.
+Both name the path as given, never where a link leads.
 """
 
 import os
+import re
 
 import pytest
 
@@ -62,3 +67,42 @@ def test_recursive_reads_the_subfolders(audit, dataset):
     (dataset / "sub" / "e.png").write_bytes(b"png")
     assert audit.dir_fingerprint(str(dataset)) == flat
     assert audit.dir_fingerprint(str(dataset), recursive=True) != deep
+
+
+# --- the captions the audit reads stay inside the allowed roots ----------------------------------------
+
+
+def test_a_caption_that_is_a_link_out_of_the_roots_stops_the_audit(audit, tmp_path, monkeypatch):
+    root, elsewhere = tmp_path / "root", tmp_path / "elsewhere"
+    dataset = root / "set"
+    (dataset / "sub").mkdir(parents=True)
+    elsewhere.mkdir()
+    (elsewhere / "private.txt").write_text("ohwx private words", encoding="utf-8")
+    (dataset / "a.txt").write_text("ohwx woman, red scarf", encoding="utf-8")
+    (root / "shared.txt").write_text("ohwx woman, studio", encoding="utf-8")
+    os.symlink(root / "shared.txt", dataset / "b.txt")  # a link that stays inside the roots is read
+    os.symlink(elsewhere / "private.txt", dataset / "sub" / "c.txt")
+    monkeypatch.setenv(audit.ROOTS_ENV, str(root))
+    directory = audit.resolve_dir(str(dataset))
+    assert audit.run_audit(directory, audit.build_args(directory, trigger="ohwx"))["summary"]  # flat: sub/ not read
+    caption = os.path.join(directory, "sub", "c.txt")
+    with pytest.raises(ValueError, match="^" + re.escape(f"{caption} is a link that leads out of the folders this node "
+                                                         "may read (")) as refused:
+        audit.run_audit(directory, audit.build_args(directory, trigger="ohwx", recursive=True))
+    assert "private" not in str(refused.value)  # never where the link leads
+    monkeypatch.setenv(audit.ROOTS_ENV, os.pathsep.join((str(root), str(elsewhere))))  # the root opened by the host
+    assert audit.run_audit(directory, audit.build_args(directory, trigger="ohwx", recursive=True))["summary"]
+
+
+def test_a_folder_outside_the_roots_is_named_as_given(audit, tmp_path, monkeypatch):
+    root, hidden = tmp_path / "root", tmp_path / "hidden_target"
+    root.mkdir()
+    hidden.mkdir()
+    os.symlink(hidden, root / "link_out")
+    monkeypatch.setenv(audit.ROOTS_ENV, str(root))
+    for given in (str(root / "link_out"), str(root / ".." / "hidden_target")):
+        with pytest.raises(ValueError, match="^" + re.escape(f"{given} is outside the folders this node may read (")
+                           ) as refused:
+            audit.resolve_dir(given)
+        assert "hidden_target" not in str(refused.value).replace(given, "")
+    assert audit.resolve_dir(f"  {root / 'sub' / '..'} ") == os.path.realpath(root)

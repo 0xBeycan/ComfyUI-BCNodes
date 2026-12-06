@@ -1,6 +1,7 @@
 """The black box (pipelines/process_monitor/blackbox.py) and the settings file: the writer and its
 reader, rotation, crash detection from a log without an end record, the oom_kill confirmation, the
-macOS "fell into swap" note, and the Last run report.
+macOS "fell into swap" note, and the Last run report. A run file is named inside the runs folder: a
+client's prompt id brings no path, and a link there that leads out is refused.
 """
 
 import json
@@ -269,3 +270,14 @@ def test_a_client_prompt_id_names_a_file_inside_the_runs_folder(bb, tmp_path, pr
     path = bb.run_path(str(tmp_path), 0.0, prompt_id)
     assert os.path.dirname(path) == str(tmp_path) and os.path.basename(path).endswith(".jsonl")
     assert "/" not in os.path.basename(path) and "\\" not in os.path.basename(path) and ".." not in os.path.basename(path)
+
+
+def test_a_run_file_that_is_a_link_out_of_the_runs_folder_is_refused(bb, tmp_path):
+    runs, elsewhere = tmp_path / "runs", tmp_path / "elsewhere"
+    runs.mkdir()
+    elsewhere.mkdir()
+    path = bb.run_path(str(runs), 0.0, "p-1")
+    os.symlink(elsewhere / "planted.jsonl", path)
+    with pytest.raises(ValueError, match="^Process Monitor: the run file .* is a link that leads out of its folder "):
+        bb.run_path(str(runs), 0.0, "p-1")
+    assert os.listdir(elsewhere) == []

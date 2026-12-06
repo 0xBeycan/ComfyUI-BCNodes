@@ -209,9 +209,13 @@ def _fetch(url, path, on_progress, interrupt):
     file changed since comes whole. A .part that does not fit (another URL, a changed file, longer than the file, a
     range the server starts elsewhere) is downloaded again from the start, with a console line. A .part without a
     record (one an older pack left, or whose record could not be written) is resumed unchecked, with a console
-    line: only the 416 size and the 206 start below guard it."""
+    line: only the 416 size and the 206 start below guard it. A .part or record that is a link leading out of the
+    file's folder is a ValueError naming it, before anything is fetched, read or written."""
+    from .files import check_in_folder  # here, not at the top: this module loads at the pack's import
+
     os.makedirs(os.path.dirname(path), exist_ok=True)
     part, meta = path + ".part", path + ".part.meta"
+    check_in_folder((part, meta), os.path.dirname(path), "The download's file")
     request_url, headers = _auth(url)  # url itself stays token-free: it goes into every message below
 
     have = os.path.getsize(part) if os.path.isfile(part) else 0

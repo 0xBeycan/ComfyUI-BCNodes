@@ -17,7 +17,7 @@ import os
 import re
 from pathlib import Path
 
-from ..libs.files import check_in_output, inside, latest_counter
+from ..libs.files import check_in_folder, check_in_output, inside, latest_counter
 from ..libs.image_write import write_image
 from ..libs.prompt_links import widget_value
 
@@ -272,13 +272,7 @@ def save_job(save_job_data, prompt, filename_prefix, positive_text_opt, negative
         if positive_text_opt is None and negative_text_opt is None:
             entry.update(prompt_texts(prompt))
 
-    path = os.path.join(folder, filename)
-    # written beside it and moved over it in one step: an interrupted write leaves the old file
-    temp = f"{path}.tmp"
-    for target in (path, temp):  # a link there that leads out of the folder (save_batch: inside the output directory)
-        if not inside(target, folder):
-            raise ValueError(f"Save Image: the job file {target} is a link to {os.path.realpath(target)}, outside its "
-                             f"folder {folder}; a node writes only inside ComfyUI's output directory. Remove the link.")
+    path, temp = job_file(folder, filename)
     existing = job_entries(path, timestamp)
     existing[timestamp.strftime("%c")] = entry
     try:
@@ -288,6 +282,16 @@ def save_job(save_job_data, prompt, filename_prefix, positive_text_opt, negative
     finally:
         if os.path.exists(temp):
             os.remove(temp)
+
+
+def job_file(folder, filename):
+    """(the job file `filename` in `folder`, the temp file it is written through: beside it and moved over it in one
+    step, so an interrupted write leaves the old file). A ValueError, before either is read or written, when one is a
+    link that leads out of the folder (save_batch: inside the output directory)."""
+    path = os.path.join(folder, filename)
+    temp = f"{path}.tmp"
+    check_in_folder((path, temp), folder, "Save Image: the job file")
+    return path, temp
 
 
 _NOT_JSON = object()
@@ -338,7 +342,7 @@ def save_batch(frames, output_dir, resolution, timestamp, filename_prefix, filen
     os.makedirs(folder, exist_ok=True)
     counter = latest_counter(folder, filename, counter_digits, counter_position, output_ext, delimiter)
     if save_job_data != "disabled" and not job_data_per_image:
-        job_entries(os.path.join(folder, "jobs.json"), timestamp)  # a jobs.json it cannot add to stops before any image
+        job_entries(job_file(folder, "jobs.json")[0], timestamp)  # a jobs.json it cannot add to stops before any image
 
     results = []
     for img in frames:

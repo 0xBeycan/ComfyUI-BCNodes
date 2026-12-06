@@ -13,7 +13,7 @@
 - a key with several path steps keeps every step; `..` is no step of the grammar: a folder or image that
   ends up outside the output directory stops the save, naming it, before anything is written; read as the
   file system resolves it, so a link in the output directory that leads out (a folder, an image name, a
-  job file) stops it too;
+  job file) stops it too, jobs.json before it is read or any image written;
 - jobs.json that is not valid JSON is kept under another name (a console line names it), one that holds
   other JSON (null too) stops the save naming the file, before any image is written; the file is replaced
   in one step;
@@ -311,9 +311,24 @@ def test_a_job_file_that_is_a_link_out_stops(si, tmp_path, per_image, name):
     output.mkdir()
     elsewhere.mkdir()
     os.symlink(elsewhere / "planted.json", output / name)
-    with pytest.raises(ValueError, match=f"^Save Image: the job file .*{name} is a link to .*planted.json, outside its folder"):
+    with pytest.raises(ValueError, match=f"^Save Image: the job file .*{name} is a link that leads out of its folder"):
         save(si, output, save_job_data="basic, prompt", per_image=per_image)
     assert list(elsewhere.iterdir()) == []
+
+
+@pytest.mark.parametrize("text", ["not json", '{"secret": 1}'])
+def test_a_jobs_json_that_is_a_link_out_stops_before_it_is_read_or_any_image_written(si, tmp_path, text):
+    # save_batch reads jobs.json before the first image (a file it cannot add to stops the save there): through a link
+    # that leads out it would read the file outside, and keep one that is not JSON by renaming the link
+    output, elsewhere = tmp_path / "output", tmp_path / "elsewhere"
+    output.mkdir()
+    elsewhere.mkdir()
+    (elsewhere / "secret.json").write_text(text, encoding="utf-8")
+    os.symlink(elsewhere / "secret.json", output / "jobs.json")
+    with pytest.raises(ValueError, match="^Save Image: the job file .*jobs.json is a link that leads out of its folder"):
+        save(si, output, save_job_data="basic, prompt")
+    assert os.listdir(output) == ["jobs.json"] and os.path.islink(output / "jobs.json")
+    assert os.listdir(elsewhere) == ["secret.json"] and (elsewhere / "secret.json").read_text(encoding="utf-8") == text
 
 
 def test_a_link_that_stays_inside_is_written_through(si, tmp_path):

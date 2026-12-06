@@ -3,7 +3,8 @@ directory:
 
   - sessions: created with the defaults (Opus 5.5, high, 64000, no system prompt) or the given settings, listed
     newest first, loaded, changed, deleted; an unknown setting, a value outside its range and an id that is not a
-    32-hex token are errors (no path from an id);
+    32-hex token (one with a trailing newline too) are errors (no path from an id); a session file or its temp file
+    that is a link leading out of the chat folder is refused before it is read or written;
   - a turn: the events streamed (answer and thinking pieces), the request (the history plus the new message, the
     top-level cache_control, adaptive thinking with the summary, the effort and max_tokens, the system prompt only
     when set, the fallback except on Haiku 5.5, no tools), the turn saved (the user message, the assistant's blocks
@@ -16,6 +17,7 @@ directory:
 
 import base64
 import io
+import os
 import sys
 import types
 
@@ -128,6 +130,33 @@ def test_bad_settings_are_errors(chat, changes, message):
 def test_session_ids_are_plain_tokens(chat, bad):
     with pytest.raises(ValueError, match="no session"):
         chat.load(bad)
+
+
+def test_an_id_with_a_trailing_newline_is_no_token(chat):
+    sid = chat.create()["id"]
+    folder = chat.chat_dir()
+    os.rename(os.path.join(folder, sid + ".json"), os.path.join(folder, sid + "\n.json"))
+    with pytest.raises(ValueError, match="no session"):
+        chat.load(sid + "\n")
+    assert chat.list_sessions() == []
+
+
+@pytest.mark.parametrize("name", ["{}.json", "{}.json.tmp"])
+def test_a_session_file_that_is_a_link_out_is_refused(chat, tmp_path, name):
+    sid = chat.create()["id"]
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    (elsewhere / "secret.json").write_text(f'{{"id": "{sid}", "secret": 1}}', encoding="utf-8")
+    link = os.path.join(chat.chat_dir(), name.format(sid))
+    if os.path.exists(link):
+        os.remove(link)
+    os.symlink(elsewhere / "secret.json", link)
+    for call in (lambda: chat.load(sid), lambda: chat.update(sid, {"title": "x"}), lambda: chat.delete(sid)):
+        with pytest.raises(ValueError, match=f"^Claude Chat: the session file .*{sid}.json.* is a link that leads out of its "
+                                             "folder"):
+            call()
+    assert os.path.islink(link) and os.listdir(elsewhere) == ["secret.json"]
+    assert (elsewhere / "secret.json").read_text(encoding="utf-8") == f'{{"id": "{sid}", "secret": 1}}'
 
 
 # --- a turn -------------------------------------------------------------------------------------------------

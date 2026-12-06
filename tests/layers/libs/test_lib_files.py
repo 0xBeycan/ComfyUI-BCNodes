@@ -7,9 +7,19 @@ the file name (another series) is not counted.
 
 inside: a path is inside a folder as the file system resolves both (links followed, `..` resolved): an
 absolute path elsewhere, `..` steps and a link that lead out are outside; a folder that is itself a link
-holds what lies under its target."""
+holds what lies under its target. A UNC path on another share than the folder (Windows) is outside before
+anything resolves it: resolving opens it, and opening a share signs in to its host.
+
+check_in_roots: a path inside any of the roots passes as it is; one outside them is the caller's message, which
+names the path as given: nothing in an error tells where a link outside the roots leads. check_in_output and
+check_in_folder (a link in the folder that leads out, the first of several) say the same, in their own words.
+
+comfy_roots: ComfyUI's root, input, output, temp and user folders, each resolved, a folder two of them share
+named once."""
 
 import os
+import re
+import sys
 
 import pytest
 
@@ -93,3 +103,73 @@ def test_inside_reads_both_paths_as_the_file_system_resolves_them(files, tmp_pat
         assert not files.inside(path, str(base)), path
     assert files.inside(j(tmp_path, "output_link", "set", "x.png"), str(base))
     assert files.inside(j(base, "set", "x.png"), str(tmp_path / "output_link"))
+
+
+def test_comfy_roots_are_comfyuis_folders_resolved_once(files, comfy_stubs, monkeypatch, tmp_path):
+    fp = sys.modules["folder_paths"]
+    moved = tmp_path / "moved"  # a folder a command-line flag put outside ComfyUI's root
+    moved.mkdir()
+    os.symlink(moved, tmp_path / "moved_link")
+    monkeypatch.setattr(fp, "get_input_directory", lambda: str(tmp_path / "moved_link"), raising=False)
+    monkeypatch.setattr(fp, "get_output_directory", lambda: str(moved))  # the same real folder: named once
+    real = os.path.realpath
+    assert files.comfy_roots() == [real(comfy_stubs), real(moved), real(os.path.join(comfy_stubs, "temp")),
+                                   real(os.path.join(comfy_stubs, "user"))]
+
+
+def test_check_in_folder_names_the_first_file_that_is_a_link_out(files, tmp_path):
+    folder, elsewhere = tmp_path / "folder", tmp_path / "elsewhere"
+    folder.mkdir()
+    elsewhere.mkdir()
+    (folder / "real.json").write_text("{}", encoding="utf-8")
+    os.symlink(folder / "real.json", folder / "in_link.json")  # stays inside
+    os.symlink(elsewhere / "planted", folder / "out.json.tmp")  # leads out, to a file not there yet
+    files.check_in_folder((str(folder / "real.json"), str(folder / "in_link.json"), str(folder / "new.json")),
+                          str(folder), "Node: the file")
+    with pytest.raises(ValueError, match="^" + re.escape(f"Node: the file {folder / 'out.json.tmp'} is a link that "
+                                                         f"leads out of its folder {folder}. Remove the link.") + "$"):
+        files.check_in_folder((str(folder / "real.json"), str(folder / "out.json.tmp")), str(folder), "Node: the file")
+
+
+def test_check_in_roots_names_the_path_as_given_never_where_it_leads(files, tmp_path):
+    root, hidden = tmp_path / "root", tmp_path / "hidden_target"
+    (root / "sub").mkdir(parents=True)
+    hidden.mkdir()
+    os.symlink(hidden, root / "link_out")
+    path = str(root / "sub" / "x.cube")
+    assert files.check_in_roots(path, [str(tmp_path / "other"), str(root)], "never raised") == path
+    for path in (str(root / "link_out" / "x.cube"), str(root / ".." / "elsewhere" / "x.cube"), "/"):
+        with pytest.raises(ValueError) as refused:
+            files.check_in_roots(path, [str(tmp_path / "other"), str(root)], f"Node: {path} is outside")
+        assert str(refused.value) == f"Node: {path} is outside"
+    linked = str(root / "link_out" / "x.png")
+    with pytest.raises(ValueError, match="^" + re.escape(f"Node: {linked} is outside ComfyUI's output directory "
+                                                         f"({root});")) as refused:
+        files.check_in_output(linked, str(root), "Node")
+    assert "hidden_target" not in str(refused.value)
+
+
+def test_inside_never_resolves_a_path_on_another_share(files, monkeypatch):
+    """Windows' realpath opens the path, and opening \\\\host\\share connects to that host and signs in with the
+    user's credentials: a UNC path on another share than the folder is outside before it is resolved. A path on a
+    drive letter, or on the folder's own share, is resolved as before. Windows' path module (ntpath), its realpath
+    recording what it resolves."""
+    import ntpath
+    import types
+
+    resolved = []
+
+    def realpath(path, **kwargs):
+        resolved.append(path)
+        return ntpath.abspath(path)
+
+    path_module = types.SimpleNamespace(realpath=realpath, abspath=ntpath.abspath, splitdrive=ntpath.splitdrive,
+                                        normcase=ntpath.normcase, commonpath=ntpath.commonpath)
+    monkeypatch.setattr(files, "os", types.SimpleNamespace(path=path_module))
+    base = "C:\\ComfyUI"
+    for path in ("\\\\host\\share\\x.cube", "//host/share/x.cube", "\\\\?\\UNC\\host\\share\\x.cube",
+                 "\\\\.\\pipe\\x"):
+        assert not files.inside(path, base), path
+    assert resolved == [base] * 4  # the folder only: no share was opened
+    assert files.inside("C:\\ComfyUI\\input\\x.cube", base) and not files.inside("C:\\x.cube", base)
+    assert files.inside("\\\\host\\share\\comfy\\x", "\\\\host\\share\\comfy")  # the folder's own share

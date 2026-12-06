@@ -18,6 +18,8 @@ PostFx Theme (signature/01_portra_400) → PostFx LUT (my_look.cube) → PostFx 
 - **Condition** scales only the texture (grain, chroma noise, halation) for the shooting situation and leaves colour alone. postfx's conditions: `neutral`, `day_outdoor`, `overcast`, `indoor_evening`, `neon_night`, `night_flash`.
 - **Strength** blends the whole effect with the original: `0` is the original, `1` the full look, above `1` past it.
 
+A widget that names a postfx file or folder takes only a value of its list: `theme`, `condition`, Signature Sheet's `category` and PostFx LUT's `lut`, a value that comes over a link included (ComfyUI checks a value against its list only when it is typed in, and postfx loads any file, or lists any folder, a name points to). Another value stops the node, naming the widget and its list, before anything is loaded.
+
 ## `BC_PostFxApply` — PostFx Apply
 
 `image` (`IMAGE`) + optional `look` (`POSTFX_LOOK`) and `mask` (`MASK`) → `image` (`IMAGE`). Applies a theme, a condition and a strength to every frame of the batch.
@@ -56,9 +58,9 @@ Optional `look` (`POSTFX_LOOK`) → `look` (`POSTFX_LOOK`). Builds a look from c
 
 ## `BC_PostFxLut` — PostFx LUT
 
-`lut` (`none` + the `.cube` files in [`luts/`](../luts/), default `none`), `intensity` (`0..1`, default `1`: the LUT blended with its input, `0` = off), optional `lut_path` (`STRING`, a path to a `.cube` file; overrides `lut`) and `look` (`POSTFX_LOOK`) → `look` (`POSTFX_LOOK`).
+`lut` (`none` + the `.cube` files in [`luts/`](../luts/), default `none`), `intensity` (`0..1`, default `1`: the LUT blended with its input, `0` = off), optional `lut_path` (`STRING`, a path to a `.cube` file inside `luts/` or ComfyUI's folders; overrides `lut`) and `look` (`POSTFX_LOOK`) → `look` (`POSTFX_LOOK`).
 
-Attaches a 3D `.cube` LUT to a look: standalone by default (on a neutral look), layered on top of a connected `look`, e.g. a theme. A LUT applies mid-pipeline, in display (sRGB) space, so a theme's grade runs before it and grain / vignette / sharpen finish on top. Only 3D LUTs are supported. `lut` at `none` with an empty `lut_path` passes the look on unchanged (a neutral look when none is connected); a file that does not exist stops the run (`LUT file not found`). Drop `.cube` files into `luts/` (ignored by git) to see them in the `lut` dropdown; see [`luts/README.md`](../luts/README.md).
+Attaches a 3D `.cube` LUT to a look: standalone by default (on a neutral look), layered on top of a connected `look`, e.g. a theme. A LUT applies mid-pipeline, in display (sRGB) space, so a theme's grade runs before it and grain / vignette / sharpen finish on top. Only 3D LUTs are supported. `lut` at `none` with an empty `lut_path` passes the look on unchanged (a neutral look when none is connected); a file that does not exist stops the run (`LUT file not found`). A LUT is read only from a `.cube` file the `lut` list shows (a link placed in `luts/` included) or a file inside `luts/`, ComfyUI's own folders (its root, `input/`, `output/`, `temp/`, `user/`) or postfx's own themes, as the file system resolves it. `lut_path` elsewhere, or through a link that leads out of them, stops the node naming the path as given and the folders, before the file is looked for. A look can reach PostFx Apply from anywhere (an API prompt may give the `look` input a literal), so PostFx Apply checks its LUT the same way before it reads it. Drop `.cube` files into `luts/` (ignored by git) to see them in the `lut` dropdown; see [`luts/README.md`](../luts/README.md).
 
 ## `BC_PostFxSignatureSheet` — PostFx Signature Sheet
 

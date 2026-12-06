@@ -8,13 +8,15 @@ The download (urllib's opener replaced by a stand-in server, 4-byte chunks): the
 chunk and the next call resumes with Range and If-Range; a .part is downloaded again from the start, with a console
 line, when the file changed upstream (If-Range answered whole), a 416 names another size, a 206 starts elsewhere or
 the .part came from another URL; a 416 of the .part's own size renames it; a .part without a record (an older pack's)
-is resumed unchecked, with a console line.
+is resumed unchecked, with a console line. A .part or a record that is a link leading out of the file's folder stops
+the download, naming it, before anything is fetched, read or written.
 
 One writer per file: a second call for a file another thread is writing (the downloader's job, a node's own
 download) waits for it, its interrupt check ending the wait, and then finds the file there and fetches nothing.
 """
 
 import os
+import re
 import stat
 import sys
 import threading
@@ -207,6 +209,23 @@ def test_a_part_without_a_record_is_resumed_unchecked_and_says_so(dl, remote, tm
         dl.download_file(URL, path)
     assert open(path, "rb").read() == b"0123456789" and remote.requests == [{"range": "bytes=4-", "if_range": None}]
     assert "has no record" in caplog.text and "m.safetensors" in caplog.text
+
+
+@pytest.mark.parametrize("suffix", [".part", ".part.meta"])
+@pytest.mark.parametrize("planted", [b"", None])  # a link to a file there, a link to none yet
+def test_a_part_or_its_record_that_is_a_link_out_stops_before_anything_is_fetched(dl, remote, tmp_path, suffix, planted):
+    folder, elsewhere = tmp_path / "models", tmp_path / "elsewhere"
+    folder.mkdir()
+    elsewhere.mkdir()
+    if planted is not None:
+        (elsewhere / "planted").write_bytes(planted)
+    path = str(folder / "m.safetensors")
+    os.symlink(elsewhere / "planted", path + suffix)
+    with pytest.raises(ValueError, match=f"m.safetensors{re.escape(suffix)} is a link that leads out of its folder"):
+        dl.download_file(URL, path)
+    assert remote.requests == [] and os.listdir(folder) == ["m.safetensors" + suffix]
+    assert os.listdir(elsewhere) == ([] if planted is None else ["planted"])
+    assert planted is None or (elsewhere / "planted").read_bytes() == planted
 
 
 # --- one writer per file ---------------------------------------------------------------------------------

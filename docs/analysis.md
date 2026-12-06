@@ -23,13 +23,13 @@ The node runs again when a widget changes or when the dataset changes: it finger
 | `table_rows` | `12` | Rows in the card's term table — the only input that changes the card's size, so the node never resizes between runs. |
 | `images_dir` *(optional)* | — | Where the images live when captions are kept apart. With no images anywhere the audit runs in caption-only mode. |
 
-`directory` and `images_dir` are widget values, and a widget value comes out of the workflow JSON — a graph you downloaded could otherwise point the node at any folder on the machine and read the caption text back out through `report_text` / `report_json`. So both paths are resolved with `realpath` and must land inside the ComfyUI tree (the ComfyUI root, `input/`, `output/`, `user/`). Datasets normally live somewhere else, and the way to allow one is the **`BC_CAPTION_ROOTS`** environment variable — `:`-separated roots on Linux and macOS, `;`-separated on Windows — read from the environment ComfyUI starts in, never from the graph:
+`directory` and `images_dir` are widget values, and a widget value comes out of the workflow JSON — a graph you downloaded could otherwise point the node at any folder on the machine and read the caption text back out through `report_text` / `report_json`. So both paths are resolved with `realpath` and must land inside the ComfyUI tree (the ComfyUI root, `input/`, `output/`, `temp/`, `user/`). Datasets normally live somewhere else, and the way to allow one is the **`BC_CAPTION_ROOTS`** environment variable — `:`-separated roots on Linux and macOS, `;`-separated on Windows — read from the environment ComfyUI starts in, never from the graph:
 
 ```bash
 BC_CAPTION_ROOTS=/path/to/datasets python main.py
 ```
 
-A path outside those roots is refused on the error card with the roots listed, the same as a missing folder.
+A path outside those roots is refused on the error card with the roots listed, the same as a missing folder. So is a caption the audit would read that is a link to a file outside them, named on the card, before any caption is read.
 
 Outputs: `report_image` (the card), `report_text` (the complete terminal report), `report_json` (identical to `caption-audit --format json`), `critical` and `warning` counts. `critical` exists to stop a workflow: wire it into a compare node ahead of the training branch. If the audit cannot run (missing folder, no `.txt` files, thresholds out of order, no `caption-audit` package) the node renders an error card and returns `critical = 1` instead of raising — a set that could not be checked has not been cleared. The console gets one warning line with the reason; an unexpected error (a bug in the pack or in caption-audit) its traceback.
 

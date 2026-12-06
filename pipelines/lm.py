@@ -360,10 +360,13 @@ def lora_roots(family, model_folders):
 
 
 def lora_choices(family_key, model_folders):
-    """The lora widget's list: NO_LORA, then every LoRA of the LoRA folders (libs/lm_lora.list_loras),
-    sorted, a name in two folders once."""
-    roots = lora_roots(registry.get(LM_FAMILY, family_key), model_folders)
-    return [NO_LORA] + sorted({name for root in roots for name in list_loras(root)})
+    """The lora widget's list: NO_LORA, then every LoRA of the LoRA folders (_loras)."""
+    return [NO_LORA] + _loras(lora_roots(registry.get(LM_FAMILY, family_key), model_folders))
+
+
+def _loras(roots):
+    """Every LoRA of the LoRA folders `roots` (libs/lm_lora.list_loras), sorted, a name in two folders once."""
+    return sorted({name for root in roots for name in list_loras(root)})
 
 
 def model_path(precision, model_folders, text_encoder_folders):
@@ -396,10 +399,13 @@ def _find_under(folder, name):
 def lora_spec(name, strength, roots, node):
     """The LoraSpec of the LoRA `name` (a path relative to one of `roots`, the first that holds it), None
     for NO_LORA or strength 0. Its key changes when the weights file or its config file (a PEFT folder's
-    adapter_config.json, a single file's <stem>.json) changes, so the backend re-plans an edited LoRA."""
+    adapter_config.json, a single file's <stem>.json) changes, so the backend re-plans an edited LoRA.
+    `name` is one of the LoRAs the folders list (_loras), the lora widget's list, before any file is read: a
+    name that comes over a link is not checked against the list by ComfyUI, and a path elsewhere would be read."""
     if name == NO_LORA or strength == 0:
         return None
-    path = next((os.path.abspath(p) for p in (os.path.join(root, name) for root in roots) if os.path.exists(p)), None)
+    path = (next((os.path.abspath(p) for p in (os.path.join(root, name) for root in roots) if os.path.exists(p)), None)
+            if name in _loras(roots) else None)
     if path is None:
         raise FileNotFoundError(f"LoRA {name} is not in {', '.join(roots)}; pick another, or put it back")
     # The weights and every file read_lora may take the config from, stamped before the read: a file replaced
