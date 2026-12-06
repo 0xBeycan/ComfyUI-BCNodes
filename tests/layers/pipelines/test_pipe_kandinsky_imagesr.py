@@ -16,7 +16,8 @@ _infer_tiles, tile_batch_size 1) on the same stand-ins:
   - refused before any model is loaded: an image that is not RGB, a device without CUDA; an image holding NaN is
     refused naming it;
   - attention "sage": Patch Sage Attention's override with its defaults (mode auto, qk_quant auto, nan_guard on, the
-    Triton cache in user/BCNodes), handed to the transformer in transformer_options, each call through its
+    Triton cache: TRITON_CACHE_DIR when set, else user/BCNodes/triton_cache), handed to the transformer in
+    transformer_options, each call through its
     apply_model, its run started before the first image and ended after the last, an error included.
 """
 
@@ -271,12 +272,17 @@ def test_sage_run_ends_after_an_error(bcnodes, monkeypatch):
     assert stand.calls[0] == "start_run" and stand.calls[-1] == "end_run"
 
 
-def test_sage_is_patch_sage_attentions_defaults(bcnodes, monkeypatch):
+@pytest.mark.parametrize("env", [None, "/workspace/triton"])
+def test_sage_is_patch_sage_attentions_defaults(bcnodes, monkeypatch, env):
+    if env is None:
+        monkeypatch.delenv("TRITON_CACHE_DIR", raising=False)
+    else:
+        monkeypatch.setenv("TRITON_CACHE_DIR", env)
     sage = bcnodes["libs.sage_attention"]
     asked = []
     monkeypatch.setattr(sage, "checked", lambda *args: asked.append(args) or types.SimpleNamespace(kwargs={}))
     override = bcnodes["pipelines.kandinsky_imagesr"]._sage(torch.device("cuda"))
-    triton_cache = bcnodes["libs.download"].user_file("triton_cache")
+    triton_cache = env or bcnodes["libs.download"].user_file("triton_cache")  # triton_cache on, as the node's default
     assert asked == [("auto", "auto", torch.device("cuda"), triton_cache)]
     assert isinstance(override, sage.SageOverride) and override.previous is None and override.nan_guard
     assert not override.stats.verbose

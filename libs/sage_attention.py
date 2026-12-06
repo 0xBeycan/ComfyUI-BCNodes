@@ -24,8 +24,9 @@ the call; the checks, the per_warp switch, nan_guard (the LSE's sum too) and the
 call's.
 
 Triton code in a kernel's calls (per_thread's quantization, the Triton kernel) compiles into the
-node's cache folder: `kernel_call` sets TRITON_CACHE_DIR for its call only and puts it back after,
-so no other code's Triton kernels move there.
+node's cache folder (`triton_cache_folder`: TRITON_CACHE_DIR when it is set, else ComfyUI's
+user/BCNodes/triton_cache): `kernel_call` sets TRITON_CACHE_DIR for its call only and puts it back
+after, so no other code's Triton kernels move to the user folder.
 
 Kernel facts come from the official code, thu-ml/SageAttention 2.2.0 (`sageattention`) and its
 `sageattn3` 1.0.0: the compute capabilities each kernel is built for (setup.py), the arguments of
@@ -253,11 +254,20 @@ def probe(active, device):
     return None
 
 
+def triton_cache_folder():
+    """The folder the kernels' Triton code compiles into with triton_cache on (Patch Sage Attention, Kandinsky Image
+    Upscale): TRITON_CACHE_DIR's, as Triton reads it, when it is set; else ComfyUI's user/BCNodes/triton_cache. An
+    empty TRITON_CACHE_DIR names no folder."""
+    from .download import user_file
+
+    return os.environ.get(TRITON_CACHE_ENV) or user_file("triton_cache")
+
+
 def kernel_call(active, q, k, v, layout, scale, return_lse=False):
     """The kernel on q, k, v already in `layout` ("HND" or "NHD"); with return_lse its (o, lse). When
     its calls run Triton code, TRITON_CACHE_DIR is active.triton_cache for this call only and is put
-    back after it (Triton reads it at each compile), so only this node's Triton kernels compile into
-    that folder."""
+    back after it (Triton reads it at each compile), so no other Triton kernels compile into that
+    folder unless TRITON_CACHE_DIR already named it."""
     if active.triton_cache is None or not active.uses_triton:
         return _kernel(active, q, k, v, layout, scale, return_lse)
     before = os.environ.get(TRITON_CACHE_ENV)

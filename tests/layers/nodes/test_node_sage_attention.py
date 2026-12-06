@@ -3,7 +3,8 @@ never changed; "disabled" leaves the clone unpatched; a kernel that cannot run s
 libs/sage_attention.failure_message, checked once per session; a resolved kernel puts a SageOverride
 on the clone's transformer_options, chained to the override the model already had, and the two run
 callbacks on the clone only, with nan_guard the APPLY_MODEL wrapper too; the Triton cache folder the
-check gets (triton_cache on: ComfyUI's user folder; off: none, Triton's own); a ComfyUI without the
+check gets (triton_cache on: TRITON_CACHE_DIR when set, else ComfyUI's user folder; off: none, Triton's
+own); a ComfyUI without the
 per-model attention override is an error naming the version.
 
 The patcher is a stand-in with ModelPatcher's clone semantics for model_options, callbacks and
@@ -119,6 +120,7 @@ def test_a_kernel_that_cannot_run_stops_the_workflow_once_checked_per_session(no
 
 
 def test_a_resolved_kernel_patches_the_clone_only(node, sa, comfy_api, comfy_stubs, monkeypatch, caplog):
+    monkeypatch.delenv("TRITON_CACHE_DIR", raising=False)
     seen = []
     monkeypatch.setattr(sa, "resolve", lambda mode, quant, device, cache: seen.append((mode, quant, device, cache)) or stand_in(sa))
     earlier = object()
@@ -159,9 +161,15 @@ def test_nan_guard_puts_the_check_per_model_call_on_the_clone(node, sa, comfy_ap
     assert again.wrappers == {"apply_model": {sa.WRAPPER_KEY: [second.apply_model]}} and second.previous is override
 
 
-def test_the_triton_cache_folder_the_check_gets(node, sa, comfy_api, comfy_stubs, monkeypatch):
+@pytest.mark.parametrize("env", [None, "/workspace/triton"])
+def test_the_triton_cache_folder_the_check_gets(node, sa, comfy_api, comfy_stubs, monkeypatch, env):
+    """On: TRITON_CACHE_DIR when it is set, else ComfyUI's user/BCNodes/triton_cache; off: none, Triton's own."""
+    if env is None:
+        monkeypatch.delenv("TRITON_CACHE_DIR", raising=False)
+    else:
+        monkeypatch.setenv("TRITON_CACHE_DIR", env)
     seen = []
     monkeypatch.setattr(sa, "resolve", lambda mode, quant, device, cache: seen.append(cache) or stand_in(sa))
     node.patch(Patcher(), "auto", "auto", True, "once", True)
     node.patch(Patcher(), "auto", "auto", True, "once", False)  # off: Triton's own folder
-    assert seen == [os.path.join(comfy_stubs, "user", "BCNodes", "triton_cache"), None]
+    assert seen == [env or os.path.join(comfy_stubs, "user", "BCNodes", "triton_cache"), None]

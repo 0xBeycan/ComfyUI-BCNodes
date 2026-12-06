@@ -20,7 +20,8 @@ latents wait on ComfyUI's intermediate device (1 MiB per tile). The blend runs o
 itself when the output is float32, else into one float32 frame of the output's size that is then rounded into it.
 
 attention "comfyui" runs core's attention as ComfyUI was started; "sage" the pack's SageAttention kernel as Patch
-Sage Attention applies it with its defaults (mode auto, qk_quant auto, nan_guard on, the pack's Triton cache): a
+Sage Attention applies it with its defaults (mode auto, qk_quant auto, nan_guard on, triton_cache on: TRITON_CACHE_DIR
+when set, else user/BCNodes/triton_cache, libs/sage_attention.triton_cache_folder): a
 libs/sage_attention.SageOverride as the transformer's optimized_attention_override, its nan_guard sums checked once
 per transformer call (SageOverride.apply_model), its kernel line and call counts logged at the run's start and end.
 """
@@ -99,10 +100,9 @@ def _check_device(device):
 def _sage(device):
     """Patch Sage Attention's override with its defaults; RuntimeError, with how to fix it, when the kernel cannot
     run here."""
-    from ..libs.download import user_file
-    from ..libs.sage_attention import SageOverride, checked
+    from ..libs.sage_attention import SageOverride, checked, triton_cache_folder
 
-    return SageOverride(checked("auto", "auto", device, user_file("triton_cache")), None, nan_guard=True, verbose=False)
+    return SageOverride(checked("auto", "auto", device, triton_cache_folder()), None, nan_guard=True, verbose=False)
 
 
 def _padded(frame, lq_tile, i):

@@ -3,8 +3,8 @@ contract, every reason a call goes to the original attention, the kernel error a
 chain to an override the model already had, the once / verbose logs, the per-run summary, and
 `resolve` / `probe` up to the GPU (the package, its version, the compute capability, the test call), and
 the check the node makes once per session with the error it stops with (`checked`, `failure_message`);
-nan_guard's one check per model call (`apply_model`) and the Triton cache folder set for the kernel's
-own calls only (`kernel_call`); LSE calls (`attend_with_lse`): the output and its LSE against a
+nan_guard's one check per model call (`apply_model`) and the Triton cache folder (`triton_cache_folder`:
+TRITON_CACHE_DIR when set, else ComfyUI's user folder) set for the kernel's own calls only (`kernel_call`); LSE calls (`attend_with_lse`): the output and its LSE against a
 hand-written reference, key groups combined by their LSE equal to one call, and the same reasons,
 checks and counts as a plain call.
 
@@ -613,6 +613,17 @@ def test_which_calls_run_triton_code_and_the_kernel_line(sa):
     triton = sa.KERNELS["sageattn_qk_int8_pv_fp16_triton"]
     assert dataclasses.replace(a, kernel=triton, kwargs=triton.arguments(None)).uses_triton
     assert not dataclasses.replace(a, triton_cache=None).describe().endswith("/cache")
+
+
+@pytest.mark.parametrize("env", ["/workspace/triton", None, ""])
+def test_the_triton_cache_folder_is_triton_cache_dir_when_set_else_the_user_folder(sa, comfy_stubs, monkeypatch, env):
+    """triton_cache on, for Patch Sage Attention and Kandinsky Image Upscale: the folder TRITON_CACHE_DIR names, as
+    Triton reads it, when it is set; unset or empty (no folder), ComfyUI's user/BCNodes/triton_cache."""
+    if env is None:
+        monkeypatch.delenv("TRITON_CACHE_DIR", raising=False)
+    else:
+        monkeypatch.setenv("TRITON_CACHE_DIR", env)
+    assert sa.triton_cache_folder() == (env or os.path.join(comfy_stubs, "user", "BCNodes", "triton_cache"))
 
 
 def test_resolve_carries_the_triton_cache_into_the_test_call(sa, fake_gpu, monkeypatch):
