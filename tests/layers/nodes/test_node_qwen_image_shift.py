@@ -172,7 +172,10 @@ def test_refine_widgets_missing_take_their_defaults(node, comfy_api):
 
 
 def test_none_model(node):
-    assert run(node, None) is None
+    """No MODEL (the node before gave none) stops the node naming the input: its output is used, and None there
+    would fail the next node."""
+    with pytest.raises(ValueError, match=r"^Qwen Image Shift: the model input got no MODEL: it is not connected, or the node feeding it gave none\.$"):
+        run(node, None)
 
 
 def test_fixed_is_aura_flows_model_sampling_and_no_wrapper(node, comfy_api):

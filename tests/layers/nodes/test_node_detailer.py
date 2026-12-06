@@ -84,13 +84,23 @@ def test_face_detailer_widgets_reach_the_flow_by_name(bcnodes, mod, monkeypatch)
 
 
 def test_empty_image_and_no_mask(mod):
-    for out in (mod.Detailer().detail(None, None, None, None, [], [], **WIDGETS, region_size=640, region_crop_size=1280,
-                                      max_region_size=384),
+    """An empty batch gives empty outputs; None on image or on the Detailer's mask (the node before gave none) stops the
+    node naming the input; an empty mask details nothing."""
+    for name, args in (("image", (None, torch.zeros(0, 8, 8))), ("mask", (torch.rand(1, 8, 8, 3), None))):
+        kind = name.upper()
+        with pytest.raises(ValueError, match=rf"^Detailer: the {name} input got no {kind}: it is not connected, or the node feeding it gave none\.$"):
+            mod.Detailer().detail(*args, None, None, [], [], **WIDGETS, region_size=640, region_crop_size=1280, max_region_size=384)
+    with pytest.raises(ValueError, match=r"^Face Detailer: the image input got no IMAGE: it is not connected, or the node feeding it gave none\.$"):
+        mod.FaceDetailer().detail(None, None, None, [], [], **WIDGETS, face_size=640, face_crop_size=1280, max_face_height=384,
+                                  eye_size=320, eye_crop_size=640, eye_denoise=0.35, sam3_model="s", threshold=0.5, face=True,
+                                  eyes=True)
+    for out in (mod.Detailer().detail(torch.zeros(0, 8, 8, 3), torch.zeros(0, 8, 8), None, None, [], [], **WIDGETS,
+                                      region_size=640, region_crop_size=1280, max_region_size=384),
                 mod.FaceDetailer().detail(torch.zeros(0, 8, 8, 3), None, None, [], [], **WIDGETS, face_size=640, face_crop_size=1280,
                                           max_face_height=384, eye_size=320, eye_crop_size=640, eye_denoise=0.35, sam3_model="s",
                                           threshold=0.5, face=True, eyes=True)):
         assert out[0].shape == (0, 64, 64, 3) and out[1].shape == (0, 64, 64)
     image = torch.rand(2, 16, 16, 3)
-    out, changed = mod.Detailer().detail(image, None, None, None, [], [], **WIDGETS, region_size=640, region_crop_size=1280,
-                                         max_region_size=384)
+    out, changed = mod.Detailer().detail(image, torch.zeros(0, 16, 16), None, None, [], [], **WIDGETS, region_size=640,
+                                         region_crop_size=1280, max_region_size=384)
     assert torch.equal(out, image) and out is not image and changed.shape == (2, 16, 16) and not bool(changed.any())

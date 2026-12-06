@@ -10,6 +10,8 @@ a clone whose diffusion model takes reference latents by that method by default 
 nodes, such as ReferenceLatent) and, with kv_cache, the cached reference pass (models/krea2/edit.py).
 """
 
+from .common import require_input
+
 
 class TextEncodeKrea2OstrisEdit:
     @classmethod
@@ -73,9 +75,7 @@ class Krea2OstrisEditModelPatch:
                    "with ai-toolkit's kv_cache option.")
 
     def patch(self, model, kv_cache):
-        # as the pack's other MODEL nodes: nothing to patch
-        if model is None:
-            return (model,)
+        require_input(model, "Krea 2 Ostris Edit Model Patch", "model", "MODEL")
         from comfy.model_base import Krea2
 
         from ..models.krea2.edit import put_on

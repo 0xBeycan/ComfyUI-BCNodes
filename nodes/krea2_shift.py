@@ -7,6 +7,8 @@ held at mu 0 outside a run; the OUTER_SAMPLE wrapper shifts each run's schedule.
 ModelSamplingAuraFlow, whose shift is not mu. A Krea 2 Shift already on the model is replaced.
 """
 
+from .common import require_input
+
 
 class Krea2Shift:
     @classmethod
@@ -39,9 +41,7 @@ class Krea2Shift:
                    "of 1.15 is mu, a flow shift of 3.16, not ModelSamplingAuraFlow's 1.15.")
 
     def patch(self, model, mode, mu):
-        # as the pack's other MODEL nodes: nothing to patch
-        if model is None:
-            return (model,)
+        require_input(model, "Krea 2 Shift", "model", "MODEL")
         from ..models.krea2.shift import put_on
 
         patched = model.clone()

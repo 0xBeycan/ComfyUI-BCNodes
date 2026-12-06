@@ -126,9 +126,7 @@ class Krea2ControlApply:
                    "then gets the control image's tokens beside the noisy ones, cond and uncond alike.")
 
     def apply(self, model, control_latent, strength):
-        # as the pack's other MODEL nodes: nothing to patch
-        if model is None:
-            return (model,)
+        require_input(model, "Krea 2 Control Apply", "model", "MODEL")
         from ..models.krea2.control import on_model, set_control
 
         if on_model(model) is None:

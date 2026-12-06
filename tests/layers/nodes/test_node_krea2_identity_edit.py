@@ -40,8 +40,11 @@ def test_the_grounded_encode_has_the_originals_inputs(mod, krea2edit_original):
     assert mod.Krea2EditGroundedEncode.RETURN_TYPES == ("CONDITIONING",)
 
 
-def test_no_model_passes_through(mod):
-    assert mod.Krea2EditModelPatch().patch(None) == (None,)
+def test_no_model_stops(mod):
+    """No MODEL (the node before gave none) stops the node naming the input: its output is used, and None there
+    would fail the next node."""
+    with pytest.raises(ValueError, match=r"^Krea 2 Edit Model Patch: the model input got no MODEL: it is not connected, or the node feeding it gave none\.$"):
+        mod.Krea2EditModelPatch().patch(None)
 
 
 def test_the_inputs_reach_the_pipeline(mod, bcnodes, monkeypatch):

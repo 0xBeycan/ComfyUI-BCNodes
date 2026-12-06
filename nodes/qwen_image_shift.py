@@ -33,6 +33,8 @@ the model is replaced (its model_sampling would be overwritten anyway).
 import logging
 import math
 
+from .common import require_input
+
 WRAPPER_KEY = "bcnodes_qwen_image_shift"
 PREFIX = "[BCNodes] Qwen Image Shift:"
 REFINE_THRESHOLD = 10816  # tokens: 1328 x 1328 (the largest official size) upscaled 1.25x, 1664 x 1664
@@ -154,9 +156,7 @@ class QwenImageShift:
 
     def patch(self, model, mode, shift, multiplier, shift_terminal, terminal, base_seq_len, max_seq_len,
               base_shift, max_shift, refine_threshold=REFINE_THRESHOLD, refine_rate=REFINE_RATE):
-        # as the pack's other MODEL nodes: nothing to patch
-        if model is None:
-            return (model,)
+        require_input(model, "Qwen Image Shift", "model", "MODEL")
         dynamic = None
         if mode == "dynamic":
             if max_seq_len == base_seq_len:

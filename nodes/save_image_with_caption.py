@@ -13,6 +13,8 @@ web/js/save_image_with_caption.js) and ComfyUI's own (%year% ... %second%, %widt
 PIL inside tensor_to_pil_u8.
 """
 
+from .common import require_input
+
 
 class SaveImageWithCaption:
     @classmethod
@@ -63,7 +65,7 @@ class SaveImageWithCaption:
         from ..pipelines.save_image import caption_extension, caption_folder, save_with_captions
 
         extension = caption_extension(caption_file_extension) if caption is not None else None
-        if images is None or len(images) == 0:
+        if len(require_input(images, "Save Image With Caption", "images", "IMAGE")) == 0:
             return ("",)
         folder = caption_folder(output_folder, folder_paths.get_output_directory())
         # makes the folder; prefix sub/ folders stay inside it

@@ -84,7 +84,9 @@ def test_config_only_the_edited_and_linked_fields(mod):
 def test_patcher_calls_the_one_dype(mod, bcnodes, monkeypatch):
     seen = []
     monkeypatch.setattr(bcnodes["models.common.dype"], "patch", lambda *a: seen.append(a) or "patched")
-    assert mod.DyPEPatcher().patch(None, "enable", 1.0) == (None,) and not seen
+    with pytest.raises(ValueError, match=r"^DyPE Patcher: the model input got no MODEL: it is not connected, or the node feeding it gave none\.$"):
+        mod.DyPEPatcher().patch(None, "enable", 1.0)
+    assert not seen
     config = {"model": "Z-Image", "values": {"method": "ntk"}}
     assert mod.DyPEPatcher().patch("model", "enable", 0.7, config) == ("patched",)
     assert seen == [("model", "enable", 0.7, config)]

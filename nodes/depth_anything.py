@@ -5,6 +5,8 @@
 
 import torch
 
+from .common import require_input
+
 
 class DepthAnythingV2:
     """IMAGE in -> a grayscale depth map, near = white, far = black (the ControlNet depth
@@ -52,7 +54,7 @@ class DepthAnythingV2:
         if (width is None) != (height is None):
             raise ValueError("Depth Anything: connect both width and height, or neither "
                              "(neither gives a depth map with the short side `resolution`).")
-        if image is None or image.shape[0] == 0:
+        if require_input(image, "Depth Anything", "image", "IMAGE").shape[0] == 0:
             return (torch.zeros((0, 64, 64, 3)),)
         size = None if width is None or height is None else (int(height), int(width))
         return (estimate(image, model, resolution, size),)

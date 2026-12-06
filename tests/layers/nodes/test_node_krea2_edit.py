@@ -109,6 +109,7 @@ def test_kv_cache_adds_two_wrappers_on_one_cache(mod, bcnodes):
 
 def test_none_and_other_models(mod):
     node = mod.Krea2OstrisEditModelPatch()
-    assert node.patch(None, True) == (None,)
+    with pytest.raises(ValueError, match=r"^Krea 2 Ostris Edit Model Patch: the model input got no MODEL: it is not connected, or the node feeding it gave none\.$"):
+        node.patch(None, True)
     with pytest.raises(ValueError, match="the model is Flux, not Krea 2"):
         node.patch(Patcher(Flux()), False)

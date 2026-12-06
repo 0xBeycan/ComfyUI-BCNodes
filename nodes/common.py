@@ -63,6 +63,16 @@ def require_input(value, node, name, kind):
     return value
 
 
+def blocked_output(node, name, kind, output):
+    """What an output that passes on the optional input `name` returns when nothing is on it: core's ExecutionBlocker
+    with a message. Unlinked it does nothing; the node a linked one feeds stops with the message and never runs. Not
+    an error of the node itself: the link state is not part of its cache key, so a cached output must hold the
+    blocker (as Cond Pipe Unpack's)."""
+    from comfy_execution.graph import ExecutionBlocker
+
+    return ExecutionBlocker(f"{node}: no {kind} on the {name} input. Connect {name}, or unlink {node}'s {output} output.")
+
+
 DEVICES = ["cpu", "gpu"]
 
 

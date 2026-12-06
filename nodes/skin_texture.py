@@ -5,7 +5,7 @@
 
 import torch
 
-from .common import LINK_INPUTS, drop_unwanted, heavy_wanted, wants
+from .common import LINK_INPUTS, drop_unwanted, heavy_wanted, require_input, wants
 
 
 class SkinTexture:
@@ -56,7 +56,7 @@ class SkinTexture:
             prompt_graph=None, unique_id=None):
         from ..pipelines import skin_texture
 
-        if image is None or image.shape[0] == 0:
+        if require_input(image, "Skin Texture", "image", "IMAGE").shape[0] == 0:
             return (torch.zeros((0, 64, 64, 3)), torch.zeros((0, 64, 64)))
         wanted = heavy_wanted(type(self), prompt_graph, unique_id)
         return drop_unwanted(type(self), skin_texture.run(image, sam3_model, texture, detail, pore_scale, feather, seed, threshold,

@@ -14,6 +14,8 @@ When the kernel cannot run here (checked once per session), the node stops the w
 reason and, for a missing or broken SageAttention 2.2, how to install it.
 """
 
+from .common import require_input
+
 
 class PatchSageAttention:
     @classmethod
@@ -67,9 +69,7 @@ class PatchSageAttention:
                    "cannot run here at all, the workflow stops with the reason and how to install it.")
 
     def patch(self, model, mode, qk_quant, nan_guard, log_level, triton_cache=True):
-        # as the pack's other MODEL nodes: nothing to patch
-        if model is None:
-            return (model,)
+        require_input(model, "Patch Sage Attention", "model", "MODEL")
         patched = model.clone()
         if mode == "disabled":
             return (patched,)

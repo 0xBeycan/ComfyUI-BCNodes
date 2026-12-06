@@ -35,7 +35,9 @@ nodes/common.py               AnyType, FlexibleOptionalInputType, slot_index, co
                               register_link_stamp, stamps_last, heavy_wanted, linked_heavy, wants, drop_unwanted,
                               drop_unlinked_heavy),
                               edited_fields (a config node's edited and linked fields: LM Config, DyPE Config),
-                              require_input (None on an input the node needs: an error naming it)
+                              require_input (None on an input the node needs: an error naming it) and blocked_output
+                              (an output passing on an optional input that is not connected: core's ExecutionBlocker
+                              with a message)
 nodes/<domain>.py             one per domain (49); social_specs.json is the user-editable platform table
 nodes/lm.py                   Qwen LM, LM Config, LM Loader (family, model, precision, LoRA, keep -> a BC_LM value, an
                               LMSpec; loads nothing);

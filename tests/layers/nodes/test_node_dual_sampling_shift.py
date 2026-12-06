@@ -288,7 +288,10 @@ def test_widgets_and_registration(mod):
 
 
 def test_none_model(node):
-    assert node.patch(None, 3.0, 2.0) == (None,)
+    """No MODEL (the node before gave none) stops the node naming the input: its output is used, and None there
+    would fail the next node."""
+    with pytest.raises(ValueError, match=r"^Dual Sampling Shift: the model input got no MODEL: it is not connected, or the node feeding it gave none\.$"):
+        node.patch(None, 3.0, 2.0)
 
 
 @pytest.mark.parametrize("multiplier, mixin", [(1.0, CONST), (1000, CONST), (1.0, VELOCITY)])

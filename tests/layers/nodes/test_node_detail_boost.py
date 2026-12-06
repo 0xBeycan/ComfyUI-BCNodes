@@ -97,7 +97,10 @@ def test_step_range_error(node, comfy_api):
 
 
 def test_none_model(node):
-    assert run(node, None) is None
+    """No MODEL (the node before gave none) stops the node naming the input: its output is used, and None there
+    would fail the next node."""
+    with pytest.raises(ValueError, match=r"^Detail Boost: the model input got no MODEL: it is not connected, or the node feeding it gave none\.$"):
+        run(node, None)
 
 
 class EPS:

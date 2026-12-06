@@ -169,7 +169,10 @@ def test_widgets_and_defaults(node):
 
 
 def test_none_model(node):
-    assert node.patch(None, "auto", 1.15) == (None,)
+    """No MODEL (the node before gave none) stops the node naming the input: its output is used, and None there
+    would fail the next node."""
+    with pytest.raises(ValueError, match=r"^Krea 2 Shift: the model input got no MODEL: it is not connected, or the node feeding it gave none\.$"):
+        node.patch(None, "auto", 1.15)
 
 
 @pytest.mark.parametrize("own, kept", [({"shift": 1.15}, None), ({"shift": 1.15, "noise_scale": 0.5}, 0.5)])

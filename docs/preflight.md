@@ -81,7 +81,7 @@ The default replaces a missing value or one outside the list. A boolean also rea
 | `report_json` | The full report: the observation, the caption flags, the rules that fired in order, the verdicts, the range drivers, the engine version, the record id. |
 | `summary` | The verdicts to read, one line per platform, then the range drivers and `record: <id>`. |
 | `record_id` | The prediction's id in the store; empty when logging is off or the store cannot be written (the verdicts still come out). |
-| `image` | The `image` input. |
+| `image` | The `image` input; with none connected, the node this output feeds stops with a message. |
 
 An observation that did not come from Observe (written by hand, cut short) is read the same way: a key missing or outside the schema takes its default from the table above and joins `meta.coerced`. An `{"error": ...}` observation, or one without `meta`, gives `UNKNOWN`.
 

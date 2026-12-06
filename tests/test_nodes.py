@@ -1,4 +1,5 @@
-"""Every node survives None / empty input, plus plain spot checks of node outputs.
+"""Every node with None / empty input: an empty input gives an empty output, None (a missing input) an error naming
+the input or a blocked output, never a made-up value; plus plain spot checks of node outputs.
 
 Runs without ComfyUI: the few ComfyUI modules the nodes touch lazily are
 stubbed. Needs torch and numpy.
@@ -33,6 +34,29 @@ def main():
     blank = torch.zeros((1, 64, 64))
     empty_mask = torch.zeros((0, 8, 8))
 
+    # comfy_execution.graph.ExecutionBlocker as a stand-in: the message it was made with
+    import types
+
+    class ExecutionBlocker:
+        def __init__(self, message):
+            self.message = message
+
+    graph = types.ModuleType("comfy_execution.graph")
+    graph.ExecutionBlocker = ExecutionBlocker
+    sys.modules["comfy_execution"] = types.ModuleType("comfy_execution")
+    sys.modules["comfy_execution.graph"] = graph
+
+    def blocked(value, start):
+        return isinstance(value, ExecutionBlocker) and value.message.startswith(start)
+
+    def names_input(fn, message):
+        """fn() raises a ValueError whose message is `message`."""
+        try:
+            fn()
+        except ValueError as e:
+            return str(e) == message
+        return False
+
     lb = m["logic"].LogicBoolean()
     check("LogicBoolean 0.0", lambda: lb.return_boolean(0.0) == (False, 0, 0, 0.0) or _fail())
     check("LogicBoolean default", lambda: lb.return_boolean() == (True, 1, 1, 1.0) or _fail())
@@ -42,30 +66,33 @@ def main():
     check("IsMaskEmpty empty tensor", lambda: ime.is_empty(empty_mask) == (True,) or _fail())
 
     mfh = m["mask"].MaskFillHoles()
-    check("MaskFillHoles None", lambda: torch.equal(mfh.fill_region(None)[0], blank) or _fail())
+    check("MaskFillHoles None -> ValueError naming masks",
+          lambda: names_input(lambda: mfh.fill_region(None), "Mask Fill Holes: the masks input got no MASK: it is not connected, or the node feeding it gave none.") or _fail())
     check("MaskFillHoles empty tensor", lambda: torch.equal(mfh.fill_region(empty_mask)[0], blank) or _fail())
-    check("MaskFillHoles nothing wired", lambda: torch.equal(mfh.fill_region()[0], blank) or _fail())
+    check("MaskFillHoles nothing wired -> ValueError", lambda: _raises(ValueError, lambda: mfh.fill_region()))
 
     mg = m["mask"].MaskGrow()
-    check("MaskGrow None", lambda: torch.equal(mg.mask_grow(True, 4, 4, mask=None)[0], blank) or _fail())
+    check("MaskGrow None -> ValueError naming mask",
+          lambda: names_input(lambda: mg.mask_grow(True, 4, 4, mask=None), "MaskGrow: the mask input got no MASK: it is not connected, or the node feeding it gave none.") or _fail())
     check("MaskGrow empty tensor", lambda: torch.equal(mg.mask_grow(False, -2, 0, mask=empty_mask)[0], blank) or _fail())
-    check("MaskGrow nothing wired", lambda: torch.equal(mg.mask_grow(True, 4, 4)[0], blank) or _fail())
+    check("MaskGrow nothing wired -> ValueError", lambda: _raises(ValueError, lambda: mg.mask_grow(True, 4, 4)))
 
     dmi = m["mask"].DrawMaskOnImage()
     img = torch.rand(2, 8, 8, 3)
-    check("DrawMaskOnImage no mask -> image unchanged", lambda: dmi.apply(img, None, "255, 0, 0")[0] is img or _fail())
+    check("DrawMaskOnImage None mask -> ValueError naming mask",
+          lambda: names_input(lambda: dmi.apply(img, None, "255, 0, 0"), "Draw Mask On Image: the mask input got no MASK: it is not connected, or the node feeding it gave none.") or _fail())
     check("DrawMaskOnImage empty mask -> image unchanged", lambda: dmi.apply(img, empty_mask, "255, 0, 0")[0] is img or _fail())
     check("DrawMaskOnImage empty image batch", lambda: dmi.apply(torch.zeros((0, 8, 8, 3)), blank, "0, 0, 0")[0].shape == (0, 8, 8, 3) or _fail())
     check("DrawMaskOnImage None image -> ValueError", lambda: _raises(ValueError, lambda: dmi.apply(None, blank, "0, 0, 0")))
     check("DrawMaskOnImage full mask, opaque red -> red", lambda: torch.equal(dmi.apply(img, torch.ones(1, 8, 8), "255, 0, 0")[0], torch.tensor([1.0, 0.0, 0.0]).expand(2, 8, 8, 3)) or _fail())
 
     bm = m["mask"].BlockifyMask()
-    check("BlockifyMask None", lambda: torch.equal(bm.process(None, 32)[0], blank) or _fail())
+    check("BlockifyMask None -> ValueError", lambda: _raises(ValueError, lambda: bm.process(None, 32)))
     check("BlockifyMask empty tensor", lambda: torch.equal(bm.process(empty_mask, 32)[0], blank) or _fail())
     check("BlockifyMask zero mask stays zero", lambda: torch.equal(bm.process(torch.zeros(2, 16, 16), 8)[0], torch.zeros(2, 16, 16)) or _fail())
 
     rmb = m["mask"].RepeatMaskBatch()
-    check("RepeatMaskBatch None", lambda: torch.equal(rmb.repeat(None, 3)[0], blank) or _fail())
+    check("RepeatMaskBatch None -> ValueError", lambda: _raises(ValueError, lambda: rmb.repeat(None, 3)))
     check("RepeatMaskBatch empty tensor", lambda: torch.equal(rmb.repeat(empty_mask, 3)[0], blank) or _fail())
     check("RepeatMaskBatch 2 masks x 3 -> 6, in batch order", lambda: (lambda x: torch.equal(rmb.repeat(x, 3)[0], torch.cat([x, x, x])))(torch.rand(2, 4, 4)) or _fail())
 
@@ -94,8 +121,11 @@ def main():
           lambda: (lambda r: r[0].shape == (2, 32, 64, 3) and r[2] == [96, 48] and (r[3], r[4]) == (64, 32))(isr.scale(image=image, **scale_kw)) or _fail())
     check("ImageScale mask size mismatch -> ValueError",
           lambda: _raises(ValueError, lambda: isr.scale(image=image, mask=torch.ones(1, 10, 10), **scale_kw)))
-    check("ImageScale mask only -> IMAGE None, mask (1, 32, 64)",
-          lambda: (lambda r: r[0] is None and r[1].shape == (1, 32, 64))(isr.scale(mask=torch.ones(1, 48, 96), **scale_kw)) or _fail())
+    check("ImageScale mask only -> IMAGE blocked (naming image), mask (1, 32, 64)",
+          lambda: (lambda r: blocked(r[0], "Image Scale By Aspect Ratio: no IMAGE on the image input.") and r[1].shape == (1, 32, 64))(
+              isr.scale(mask=torch.ones(1, 48, 96), **scale_kw)) or _fail())
+    check("ImageScale empty image batch + mask -> IMAGE (0, 32, 64, 3), never None",
+          lambda: isr.scale(image=torch.zeros(0, 48, 96, 3), mask=torch.ones(1, 48, 96), **scale_kw)[0].shape == (0, 32, 64, 3) or _fail())
 
     jil = m["lists"].JoinImageLists()
     check("JoinImageLists no inputs", lambda: jil.join_lists() == ([], []) or _fail())
@@ -103,9 +133,12 @@ def main():
     check("JoinImageLists empty lists", lambda: jil.join_lists(In1=[], In2=[]) == ([], [0, 0]) or _fail())
 
     me = m["math_expression"].MathExpression()
-    check("MathExpression empty expression", lambda: me.run("")["result"] == (0, 0.0) or _fail())
-    check("MathExpression whitespace expression", lambda: me.run(" \n ")["result"] == (0, 0.0) or _fail())
-    check("MathExpression None expression", lambda: me.run(None)["result"] == (0, 0.0) or _fail())
+    check("MathExpression empty expression -> both outputs blocked, no value shown",
+          lambda: (lambda r: r["ui"]["value"] == [] and all(blocked(x, "Math Expression: the expression is empty.") for x in r["result"]))(me.run(""))
+          or _fail())
+    check("MathExpression whitespace expression -> blocked",
+          lambda: all(blocked(x, "Math Expression") for x in me.run(" \n ")["result"]) or _fail())
+    check("MathExpression None expression -> blocked", lambda: all(blocked(x, "Math Expression") for x in me.run(None)["result"]) or _fail())
     check("MathExpression unconnected input -> ValueError", lambda: _raises(ValueError, lambda: me.run("a + 1")))
 
     pl = m["prompt_list"].PromptList()
@@ -119,8 +152,8 @@ def main():
     check("AspectPromptList two sections", lambda: apl.make_list("[8x16]\na\n[24x8]\nb") == (["a", "b"], ["a", "b"], [8, 24], [16, 8]) or _fail())
 
     sw = m["any_switch"].AnySwitch()
-    check("AnySwitch no inputs", lambda: sw.switch() == (None,) or _fail())
-    check("AnySwitch all None", lambda: sw.switch(any_01=None, any_02=None) == (None,) or _fail())
+    check("AnySwitch no inputs -> None", lambda: sw.switch() == (None,) or _fail())
+    check("AnySwitch all None -> None", lambda: sw.switch(any_01=None, any_02=None) == (None,) or _fail())
     check("AnySwitch skips None", lambda: sw.switch(any_01=None, any_02=0, any_03=5) == (0,) or _fail())
 
     ss = m["select_switch"].SelectSwitch()
@@ -134,11 +167,12 @@ def main():
 
     bn = m["birefnet"].BiRefNetRemoveBackground()
     check("BiRefNet empty batch (no model load)", lambda: bn.remove_background(torch.zeros((0, 8, 8, 3)), "BiRefNet_lite")[1].shape == (0, 64, 64) or _fail())
-    check("BiRefNet None image", lambda: bn.remove_background(None, "BiRefNet_lite")[0].shape == (0, 64, 64, 4) or _fail())
-    check("BiRefNet None image -> 3 outputs, MASK_IMAGE (0,64,64,3)", lambda: bn.remove_background(None, "BiRefNet_lite")[2].shape == (0, 64, 64, 3) or _fail())
+    check("BiRefNet empty batch -> 3 outputs, MASK_IMAGE (0,64,64,3)", lambda: bn.remove_background(torch.zeros((0, 8, 8, 3)), "BiRefNet_lite")[2].shape == (0, 64, 64, 3) or _fail())
+    check("BiRefNet None image -> ValueError naming image",
+          lambda: names_input(lambda: bn.remove_background(None, "BiRefNet_lite"), "BiRefNet Remove Background: the image input got no IMAGE: it is not connected, or the node feeding it gave none.") or _fail())
     da = m["depth_anything"].DepthAnythingV2()
     check("DepthAnythingV2 empty batch (no model load)", lambda: da.estimate_depth(torch.zeros((0, 8, 8, 3)), 518)[0].shape == (0, 64, 64, 3) or _fail())
-    check("DepthAnythingV2 None image", lambda: da.estimate_depth(None, 518)[0].shape == (0, 64, 64, 3) or _fail())
+    check("DepthAnythingV2 None image -> ValueError", lambda: _raises(ValueError, lambda: da.estimate_depth(None, 518)))
 
     ku = m["kandinsky"].KandinskyImageUpscale()
     ku_inputs = ku.INPUT_TYPES()["required"]
@@ -178,7 +212,7 @@ def main():
     check("BiRefNet finish MASK_IMAGE is the matte on 3 channels", lambda: torch.equal(finish(rgb, matte)[2][..., 1], matte) or _fail())
 
     sd = m["seed"].Seed()
-    check("Seed None -> 0", lambda: sd.main(None) == (0,) or _fail())
+    check("Seed None -> ValueError", lambda: _raises(ValueError, lambda: sd.main(None)))
     check("Seed 0 stays 0", lambda: sd.main(0) == (0,) or _fail())
     check("Seed -1 -> concrete, never -1", lambda: (lambda s: s != -1 and 0 <= s <= 2 ** 53 - 1)(sd.main(-1)[0]) or _fail())
     check("Seed -1 with no prompt/workflow", lambda: sd.main(-1, prompt=None, extra_pnginfo=None, unique_id="5")[0] >= 0 or _fail())
@@ -217,8 +251,10 @@ def main():
                                                                          1.0, True)[0], 6)[0])["error"].startswith("ValueError")
           or _fail())
     pfr = m["preflight"].PreFlightReport()
-    check("PreFlightReport empty observations -> UNKNOWN, nothing logged, image passed on",
-          lambda: (lambda r: json.loads(r[0])["unknown"] is True and r[2] == "" and r[3] is None)(pfr.report("", "", False)) or _fail())
+    check("PreFlightReport empty observations -> UNKNOWN, nothing logged, no image: the image output blocked",
+          lambda: (lambda r: json.loads(r[0])["unknown"] is True and r[2] == "" and blocked(r[3], "PreFlight Report: no IMAGE on the image input."))(
+              pfr.report("", "", False)) or _fail())
+    check("PreFlightReport image passed on as it is", lambda: (lambda x: pfr.report("", "", False, image=x)[3] is x)(torch.zeros(1, 8, 8, 3)) or _fail())
     check("PreFlightOutcome INPUT_TYPES with no store", lambda: m["preflight"].PreFlightOutcome.INPUT_TYPES()["required"]["record"][0] == ["no records yet"] or _fail())
     check("PreFlightOutcome nothing selected", lambda: "no record selected" in m["preflight"].PreFlightOutcome().log("no records yet", "x", "clean", "")[0] or _fail())
     check("PreFlightCalibrate no store", lambda: "Store is empty" in m["preflight"].PreFlightCalibrate().calibrate()[0] or _fail())
@@ -294,7 +330,7 @@ def main():
         return False
 
     m["libs.sage_wheels"].fetch_manifest = lambda timeout=20: {"wheels": []}  # no network here
-    check("PatchSageAttention no model -> None", lambda: psa.patch(None, "auto", "auto", True, "once") == (None,) or _fail())
+    check("PatchSageAttention no model -> ValueError", lambda: _raises(ValueError, lambda: psa.patch(None, "auto", "auto", True, "once")))
     check("PatchSageAttention disabled -> an unpatched clone", lambda: unpatched_clone(psa.patch(model, "disabled", "auto", True, "once")[0]) or _fail())
     check("PatchSageAttention without sageattention -> stops with the reason and the environment",
           lambda: stops_with("[BCNodes] Patch Sage Attention: auto (sageattn_qk_int8_pv_fp16_cuda): sageattention is not "
@@ -643,19 +679,21 @@ def main():
           lambda: (os.path.isfile(os.path.join(tmp, "output", "001.jpg")) and r["ui"]["images"][0]["subfolder"] == "") or _fail())
     r = node.save_images(pixels[:1], **dict(save_kw, counter_digits=0, counter_position="first", save_job_data="disabled", save_metadata=False))
     check("SaveImage counter 0 -> plain name, overwrite", lambda: os.path.isfile(os.path.join(tmp, "output", "base_v1", "shot-euler-7.0.png")) or _fail())
-    check("SaveImage None / empty batch -> no files, no raise",
-          lambda: (node.save_images(None, **save_kw) == {"ui": {"images": []}} and node.save_images(torch.zeros(0, 8, 8, 3), **save_kw) == {"ui": {"images": []}}) or _fail())
     check("SaveImage a folder outside output (../) -> ValueError naming it, nothing written",
           lambda: _raises(ValueError, lambda: node.save_images(pixels[:1], **dict(save_kw, foldername_keys="../escaped")))
           and not os.path.exists(os.path.join(tmp, "escaped")))
+    check("SaveImage empty batch -> no files, no raise",
+          lambda: node.save_images(torch.zeros(0, 8, 8, 3), **save_kw) == {"ui": {"images": []}} or _fail())
+    check("SaveImage None -> ValueError", lambda: _raises(ValueError, lambda: node.save_images(None, **save_kw)))
     check("SaveImage output_ext combo has the base formats, .webp default",
           lambda: (lambda spec: set(m["libs.image_write"].BASE_EXTENSIONS) <= set(spec[0]) and spec[1]["default"] == ".webp")(si.SaveImage.INPUT_TYPES()["required"]["output_ext"]) or _fail())
 
     # --- Save Image With Caption --------------------------------------------
     swc = m["save_image_with_caption"].SaveImageWithCaption()
-    check("SaveImageWithCaption None / empty batch -> '' and no files, no raise",
-          lambda: (swc.save_images(None, "nothing", "output") == ("",) and swc.save_images(torch.zeros(0, 8, 8, 3), "nothing", "output", caption="c") == ("",)
+    check("SaveImageWithCaption empty batch -> '' and no files, no raise",
+          lambda: (swc.save_images(torch.zeros(0, 8, 8, 3), "nothing", "output", caption="c") == ("",)
                    and not any(f.startswith("nothing") for f in os.listdir(os.path.join(tmp, "output")))) or _fail())
+    check("SaveImageWithCaption None -> ValueError", lambda: _raises(ValueError, lambda: swc.save_images(None, "nothing", "output")))
 
     # --- Image Quality Gate -------------------------------------------------
     iqg = m["image_quality_gate"].ImageQualityGate()
@@ -682,7 +720,8 @@ def main():
     ones = torch.ones(1, 64, 80)
     check("SkinTexture: the default checkpoint is offered even with no checkpoints on disk",
           lambda: default_sam3 in node.INPUT_TYPES()["required"]["sam3_model"][0] or _fail())
-    check("SkinTexture None -> empty", lambda: node.run(None, **kw)[0].shape == (0, 64, 64, 3) or _fail())
+    check("SkinTexture None -> ValueError", lambda: _raises(ValueError, lambda: node.run(None, **kw)))
+    check("SkinTexture empty batch -> empty", lambda: node.run(torch.zeros(0, 64, 80, 3), **kw)[0].shape == (0, 64, 64, 3) or _fail())
     r = node.run(src, mask=ones, **kw)
     check("SkinTexture: mask path skips SAM 3, same shape, in [0, 1], changed",
           lambda: (r[0].shape == src.shape and r[0].min() >= 0 and r[0].max() <= 1 and not torch.equal(r[0], src) and torch.equal(r[1], ones)) or _fail())
@@ -735,9 +774,13 @@ def main():
     sampling.update(region_size=640, region_crop_size=1280, max_region_size=384)
     check("FaceDetailer: the default checkpoint is offered even with no checkpoints on disk",
           lambda: default_sam3 in dt.FaceDetailer.INPUT_TYPES()["required"]["sam3_model"][0] or _fail())
-    check("Detailer None -> empty", lambda: dt.Detailer().detail(None, None, None, None, [], [], **sampling)[0].shape == (0, 64, 64, 3) or _fail())
-    check("FaceDetailer None -> empty",
-          lambda: dt.FaceDetailer().detail(None, None, None, [], [], **face_kw)[1].shape == (0, 64, 64) or _fail())
+    check("Detailer None image -> ValueError", lambda: _raises(ValueError, lambda: dt.Detailer().detail(None, torch.zeros(0, 8, 8), None, None, [], [], **sampling)))
+    check("Detailer None mask -> ValueError naming mask",
+          lambda: names_input(lambda: dt.Detailer().detail(pic, None, None, None, [], [], **sampling), "Detailer: the mask input got no MASK: it is not connected, or the node feeding it gave none.") or _fail())
+    check("Detailer empty batch -> empty", lambda: dt.Detailer().detail(torch.zeros(0, 8, 8, 3), torch.zeros(0, 8, 8), None, None, [], [], **sampling)[0].shape == (0, 64, 64, 3) or _fail())
+    check("FaceDetailer None -> ValueError", lambda: _raises(ValueError, lambda: dt.FaceDetailer().detail(None, None, None, [], [], **face_kw)))
+    check("FaceDetailer empty batch -> empty",
+          lambda: dt.FaceDetailer().detail(torch.zeros(0, 8, 8, 3), None, None, [], [], **face_kw)[1].shape == (0, 64, 64) or _fail())
     check("Detailer empty mask -> the input, nothing changed",
           lambda: (lambda o: torch.equal(o[0], pic) and not bool(o[1].any()))(dt.Detailer().detail(pic, torch.zeros(0, 24, 32), None, None, [], [], **sampling))
           or _fail())

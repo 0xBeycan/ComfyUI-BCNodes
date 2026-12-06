@@ -58,7 +58,10 @@ def test_widgets_and_defaults(node):
 
 
 def test_none_model(node):
-    assert node.patch(None, 3.0, 0.0, 1.0) == (None,)
+    """No MODEL (the node before gave none) stops the node naming the input: its output is used, and None there
+    would fail the next node."""
+    with pytest.raises(ValueError, match=r"^Krea 2 Projector Scale: the model input got no MODEL: it is not connected, or the node feeding it gave none\.$"):
+        node.patch(None, 3.0, 0.0, 1.0)
 
 
 @pytest.mark.parametrize("strength", [1.0, 3.0])

@@ -8,13 +8,13 @@ Half-precision input (float16 or bfloat16, e.g. BCVideoNodes' Load Video): Mask 
 
 ## `BC_MaskFillHoles` — Mask Fill Holes
 
-`masks` (`MASK`, optional) → `MASKS`. Fills every fully enclosed hole of each mask in the batch: the mask is quantised to 8 bit, and the background regions that cannot reach the border in 4-connected steps (OpenCV connected components) become foreground. A hole closed only by diagonal steps is filled; a gap touching the border is not enclosed and stays open. Output is hard `0/1`, shape `(B, H, W)`, in a half-precision input's dtype and `float32` otherwise. A missing mask (`None`, an empty tensor, or nothing wired) returns `torch.zeros((1, 64, 64))`.
+`masks` (`MASK`, optional) → `MASKS`. Fills every fully enclosed hole of each mask in the batch: the mask is quantised to 8 bit, and the background regions that cannot reach the border in 4-connected steps (OpenCV connected components) become foreground. A hole closed only by diagonal steps is filled; a gap touching the border is not enclosed and stays open. Output is hard `0/1`, shape `(B, H, W)`, in a half-precision input's dtype and `float32` otherwise. An empty mask returns `torch.zeros((1, 64, 64))`; no mask (nothing wired, or `None` from the node before) stops the node with an error naming the input.
 
 ## `BC_MaskGrow` — MaskGrow
 
 `mask` (`MASK`, optional), widgets `invert_mask` (default `False`), `grow` (`-999..999`, default `4`), `blur` (`0..999`, default `4`) → `mask`.
 
-Optional inversion, then `|grow|` iterations of grey dilation (positive) or erosion (negative) with a cross-shaped 3×3 kernel on the 8-bit mask (OpenCV), then a Gaussian blur of radius `blur` (PIL). Frames are written into one preallocated output. A missing mask returns `torch.zeros((1, 64, 64))`.
+Optional inversion, then `|grow|` iterations of grey dilation (positive) or erosion (negative) with a cross-shaped 3×3 kernel on the 8-bit mask (OpenCV), then a Gaussian blur of radius `blur` (PIL). Frames are written into one preallocated output. An empty mask returns `torch.zeros((1, 64, 64))`; no mask (nothing wired, or `None` from the node before) stops the node with an error naming the input.
 
 ## `BC_DrawMaskOnImage` — Draw Mask On Image
 
@@ -22,17 +22,17 @@ Optional inversion, then `|grow|` iterations of grey dilation (positive) or eros
 
 Each frame is blended towards `color` by `m = mask × alpha`: `rgb × (1 − m) + color × m`; an RGBA frame keeps the larger of its own alpha and `m`. `color` is 1 (grey), 3 (RGB) or 4 (RGBA) comma-separated values on one scale for the whole colour, as Image Resize's `pad_color` reads it — 0–1 when every value, the alpha included, is at most 1, otherwise all 0–255 (`255, 1, 0` is red, `255, 0, 0, 0.5` an almost transparent red); a value below 0 or above 255 is an error — or `#rgb` / `#rgba` / `#rrggbb` / `#rrggbbaa`; the alpha is the opacity, `1` when absent. A mask of another size is scaled to the image (nearest), fewer masks than frames repeat in order, extra masks are ignored.
 
-Frames are blended one at a time on `device` into one preallocated output; the inputs are never copied. A missing or empty mask returns the image unchanged, an empty image batch passes through. A colour in another form, and an image that is neither RGB nor RGBA, raise with what to fix.
+Frames are blended one at a time on `device` into one preallocated output; the inputs are never copied. An empty mask returns the image unchanged, an empty image batch passes through; no mask (`None` from the node before) stops the node with an error naming the input. A colour in another form, and an image that is neither RGB nor RGBA, raise with what to fix.
 
 ## `BC_BlockifyMask` — Blockify Mask
 
 `masks` (`MASK`), `block_size` (`8..512`, default `32`), `device` (`cpu` / `gpu`, optional) → `mask`.
 
-Per mask: the bounding box of its pixels above `0` is cut into `side // block_size` blocks per axis (at least one) of equal size, the last row / column of blocks taking the remainder; a block is `1` when any of its pixels is above `0`, everything else is `0`. Integer counts per frame into one preallocated output, returned on the CPU. A missing or empty mask returns `torch.zeros((1, 64, 64))`.
+Per mask: the bounding box of its pixels above `0` is cut into `side // block_size` blocks per axis (at least one) of equal size, the last row / column of blocks taking the remainder; a block is `1` when any of its pixels is above `0`, everything else is `0`. Integer counts per frame into one preallocated output, returned on the CPU. An empty mask returns `torch.zeros((1, 64, 64))`; no mask (`None` from the node before) stops the node with an error naming the input.
 
 ## `BC_RepeatMaskBatch` — Repeat Mask Batch
 
-`mask` (`MASK`), `amount` (`1..4096`, default `1`) → `mask`. The whole batch repeated `amount` times in order (`m0 m1 m0 m1 …`), as ComfyUI's Repeat Image Batch does for images: one allocation, and `amount = 1` passes the input on without a copy. A missing or empty mask returns `torch.zeros((1, 64, 64))`.
+`mask` (`MASK`), `amount` (`1..4096`, default `1`) → `mask`. The whole batch repeated `amount` times in order (`m0 m1 m0 m1 …`), as ComfyUI's Repeat Image Batch does for images: one allocation, and `amount = 1` passes the input on without a copy. An empty mask returns `torch.zeros((1, 64, 64))`; no mask (`None` from the node before) stops the node with an error naming the input.
 
 ## `BC_BiRefNetRemoveBackground` — BiRefNet Remove Background
 

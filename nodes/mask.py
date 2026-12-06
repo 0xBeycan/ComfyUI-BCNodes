@@ -8,14 +8,15 @@
 
 Fill Holes and Grow work on 8-bit quantised masks and return (B, H, W). Every output keeps a half-
 precision input's dtype (float16 / bfloat16, read a frame at a time as float32 levels: libs/image.py)
-and is float32 otherwise. A missing or empty mask returns a blank (1, 64, 64) mask instead of raising
-(Draw Mask On Image returns the image unchanged). The mask operations are in libs/mask.py, which
-imports cv2 and PIL inside the functions that use them.
+and is float32 otherwise. No mask (nothing connected, or a node before it that gave none) stops the
+node with an error naming the input; an empty mask returns a blank (1, 64, 64) mask (Draw Mask On
+Image returns the image unchanged). The mask operations are in libs/mask.py, which imports cv2 and
+PIL inside the functions that use them.
 """
 
 import torch
 
-from .common import DEVICES, compute_device
+from .common import DEVICES, compute_device, require_input
 
 EMPTY_MASK_SHAPE = (1, 64, 64)
 
@@ -53,7 +54,7 @@ class MaskFillHoles:
     def fill_region(self, masks=None):
         from ..libs.mask import fill_holes
 
-        frames = _frames(masks)
+        frames = _frames(require_input(masks, "Mask Fill Holes", "masks", "MASK"))
         if frames is None:
             return (_empty_mask(),)
 
@@ -86,7 +87,7 @@ class MaskGrow:
     def mask_grow(self, invert_mask, grow, blur, mask=None):
         from ..libs.mask import grow_and_blur
 
-        frames = _frames(mask)
+        frames = _frames(require_input(mask, "MaskGrow", "mask", "MASK"))
         if frames is None:
             return (_empty_mask(),)
 
@@ -125,7 +126,7 @@ class DrawMaskOnImage:
 
         if not isinstance(image, torch.Tensor) or image.ndim != 4:
             raise ValueError("Draw Mask On Image: connect an image batch (B, H, W, C)")
-        frames = _frames(mask)
+        frames = _frames(require_input(mask, "Draw Mask On Image", "mask", "MASK"))
         if frames is None or image.shape[0] == 0:
             return (image,)
         return (draw_mask_on_image(image, frames, color, compute_device(device)),)
@@ -158,7 +159,7 @@ class BlockifyMask:
     def process(self, masks, block_size, device="cpu"):
         from ..libs.mask import blockify
 
-        frames = _frames(masks)
+        frames = _frames(require_input(masks, "Blockify Mask", "masks", "MASK"))
         if frames is None:
             return (_empty_mask(),)
         return (blockify(frames, block_size, compute_device(device)),)
@@ -183,7 +184,7 @@ class RepeatMaskBatch:
     SEARCH_ALIASES = ["BCNodes", "repeat mask batch", "duplicate mask", "repeat masks", "clone mask"]
 
     def repeat(self, mask, amount):
-        frames = _frames(mask)
+        frames = _frames(require_input(mask, "Repeat Mask Batch", "mask", "MASK"))
         if frames is None:
             return (_empty_mask(),)
         return (frames if amount == 1 else frames.repeat((amount, 1, 1)),)

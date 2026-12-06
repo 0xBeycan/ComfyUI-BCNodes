@@ -20,6 +20,8 @@ JXL Pillow plugins are imported only when a file of that type is written.
 import logging
 from datetime import datetime
 
+from .common import require_input
+
 JOB_DATA_OPTIONS = ["disabled", "prompt", "basic, prompt", "basic, sampler, prompt", "basic, models, sampler, prompt"]
 
 
@@ -96,7 +98,7 @@ class SaveImage:
         from ..libs.image import tensor_to_pil_u8
         from ..pipelines.save_image import save_batch
 
-        if images is None or len(images) == 0:
+        if len(require_input(images, "Save Image", "images", "IMAGE")) == 0:
             return {"ui": {"images": []}}
         if counter_digits == 0 and len(images) > 1:
             raise ValueError(f"Save Image: counter_digits 0 writes one fixed name, so the {len(images)} images of this "

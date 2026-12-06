@@ -134,10 +134,11 @@ def test_apply(mod, samples, frames):
     assert KEY not in loaded.model_options["transformer_options"]
 
 
-def test_apply_needs_the_loader_and_passes_none(mod):
+def test_apply_needs_the_loader_and_a_model(mod):
     with pytest.raises(ValueError, match="the model has no Krea 2 control LoRA"):
         mod.Krea2ControlApply().apply(Patcher(), {"samples": torch.ones(1, 16, 3, 4)}, 1.0)
-    assert mod.Krea2ControlApply().apply(None, {"samples": torch.ones(1, 16, 3, 4)}, 1.0) == (None,)
+    with pytest.raises(ValueError, match=r"^Krea 2 Control Apply: the model input got no MODEL: it is not connected, or the node feeding it gave none\.$"):
+        mod.Krea2ControlApply().apply(None, {"samples": torch.ones(1, 16, 3, 4)}, 1.0)
 
 
 def test_loader_needs_a_model(mod):

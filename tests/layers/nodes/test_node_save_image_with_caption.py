@@ -172,5 +172,7 @@ def test_a_caption_extension_that_is_not_plain_text_is_refused_before_any_write(
 
 def test_an_empty_batch_writes_nothing(node, output, calls):
     assert node.save_images(torch.zeros(0, 4, 4, 3), "shot", "output", caption="c") == ("",)
-    assert node.save_images(None, "shot", "output") == ("",)
+    assert files(output) == [] and calls == []
+    with pytest.raises(ValueError, match=r"^Save Image With Caption: the images input got no IMAGE: it is not connected, or the node feeding it gave none\.$"):
+        node.save_images(None, "shot", "output")  # None: the node before gave nothing
     assert files(output) == [] and calls == []

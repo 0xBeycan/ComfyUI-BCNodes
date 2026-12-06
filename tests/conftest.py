@@ -40,6 +40,27 @@ def bcnodes(comfy_stubs):
     return _harness.load_package()
 
 
+class ExecutionBlocker:
+    """Stands in for comfy_execution.graph.ExecutionBlocker: the message it was made with."""
+
+    def __init__(self, message):
+        self.message = message
+
+
+@pytest.fixture
+def execution_blocker(monkeypatch):
+    """comfy_execution.graph holding the ExecutionBlocker stand-in, in sys.modules for the test (the blocked outputs of
+    Cond Pipe Unpack, PreFlight Report, Image Scale By Aspect Ratio, Math Expression); returns the stand-in class."""
+    import sys
+    import types
+
+    graph = types.ModuleType("comfy_execution.graph")
+    graph.ExecutionBlocker = ExecutionBlocker
+    monkeypatch.setitem(sys.modules, "comfy_execution", types.ModuleType("comfy_execution"))
+    monkeypatch.setitem(sys.modules, "comfy_execution.graph", graph)
+    return ExecutionBlocker
+
+
 @pytest.fixture
 def krea2edit_original(bcnodes, monkeypatch):
     """tests/_krea2edit_original.py, the original Krea 2 Edit nodes (a test-only oracle), loaded under stand-ins for

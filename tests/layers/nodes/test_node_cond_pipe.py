@@ -5,27 +5,13 @@ copied); an input left unlinked on Pack comes out as ComfyUI's ExecutionBlocker,
 the slot and what to do; a pipe with every slot filled holds no blocker.
 """
 
-import sys
-import types
-
 import pytest
 
 SLOTS = ("positive", "negative", "cn_positive", "cn_negative")
 
 
-class ExecutionBlocker:
-    """Stands in for comfy_execution.graph.ExecutionBlocker: the message it was made with."""
-
-    def __init__(self, message):
-        self.message = message
-
-
 @pytest.fixture
-def cond_pipe(bcnodes, monkeypatch):
-    graph = types.ModuleType("comfy_execution.graph")
-    graph.ExecutionBlocker = ExecutionBlocker
-    monkeypatch.setitem(sys.modules, "comfy_execution", types.ModuleType("comfy_execution"))
-    monkeypatch.setitem(sys.modules, "comfy_execution.graph", graph)
+def cond_pipe(bcnodes, execution_blocker):
     return bcnodes["cond_pipe"]
 
 
@@ -55,20 +41,20 @@ def test_every_slot_comes_out_as_the_object_that_went_in(cond_pipe):
 
 
 @pytest.mark.parametrize("empty", SLOTS)
-def test_an_unlinked_input_comes_out_as_a_blocker_naming_it(cond_pipe, empty):
+def test_an_unlinked_input_comes_out_as_a_blocker_naming_it(cond_pipe, execution_blocker, empty):
     conds = conditionings()
     del conds[empty]
     out = round_trip(cond_pipe, **conds)
     for name, value in zip(SLOTS, out):
         if name == empty:
-            assert isinstance(value, ExecutionBlocker)
+            assert isinstance(value, execution_blocker)
             assert value.message == (f"Cond Pipe Unpack: the pipe holds no {empty}. Link {empty} on Cond Pipe Pack, "
                                      f"or unlink Cond Pipe Unpack's {empty} output.")
         else:
             assert value is conds[name]
 
 
-def test_pack_with_no_inputs_gives_four_blockers(cond_pipe):
+def test_pack_with_no_inputs_gives_four_blockers(cond_pipe, execution_blocker):
     out = round_trip(cond_pipe)
-    assert [type(value) for value in out] == [ExecutionBlocker] * 4
+    assert [type(value) for value in out] == [execution_blocker] * 4
     assert [value.message.split(".")[0] for value in out] == [f"Cond Pipe Unpack: the pipe holds no {name}" for name in SLOTS]

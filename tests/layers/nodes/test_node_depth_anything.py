@@ -2,8 +2,8 @@
 stand-in (no weights): the surface (resolution first as before, then the appended optional
 `model` widget defaulting to v2-small and the optional width / height sockets), the output at the
 short side `resolution` with the depth on all three channels, exactly width x height when both
-are connected, an error when only one is, and None / an empty batch returning an empty IMAGE
-without loading the model."""
+are connected, an error when only one is, an empty batch returning an empty IMAGE without loading
+the model, and None (the node before gave nothing) an error naming the input."""
 
 import pytest
 import torch
@@ -78,11 +78,12 @@ def test_one_side_connected_is_an_error(width, height, node, inference, monkeypa
         node().estimate_depth(torch.rand((1, 8, 8, 3)), 56, "v2-small", width, height)
 
 
-@pytest.mark.parametrize("image", [None, torch.zeros((0, 16, 16, 3))])
-def test_empty_guard(image, node, inference, monkeypatch):
+def test_empty_guard(node, inference, monkeypatch):
     def fail():
         raise AssertionError("the guard loaded the model")
 
     monkeypatch.setattr(inference, "load", fail, raising=True)
-    (depth,) = node().estimate_depth(image, 518)
+    (depth,) = node().estimate_depth(torch.zeros((0, 16, 16, 3)), 518)
     assert depth.shape == (0, 64, 64, 3)
+    with pytest.raises(ValueError, match=r"^Depth Anything: the image input got no IMAGE: it is not connected, or the node feeding it gave none\.$"):
+        node().estimate_depth(None, 518)

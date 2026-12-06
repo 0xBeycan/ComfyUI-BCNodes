@@ -14,7 +14,8 @@ directory and models_dir in tmp_path) and a recording stand-in for the "core" LM
     error and an interrupt too; an error comes back as {"error": ...}, which Report fails closed on;
     ComfyUI's interrupt is raised;
   - Report: the prediction logged and its id injected into the JSON and the summary, the image passed
-    through, nothing written with logging off, a store failure survived; the record list sent to the
+    through (with none connected, the image output blocked with a message naming the input), nothing
+    written with logging off, a store failure survived; the record list sent to the
     browsers (bcnodes.preflight.records) only when a prediction was logged;
   - Outcome: the record list from the store, newest first; any record label validates; override; no
     selection, an id with no prediction and a bad value as status strings; IS_CHANGED differs on every call;
@@ -43,7 +44,7 @@ IMAGE_BLOCK = "<|vision_start|><|image_pad|><|vision_end|>"
 
 
 @pytest.fixture
-def pf(bcnodes):
+def pf(bcnodes, execution_blocker):
     return bcnodes["preflight"]
 
 
@@ -308,6 +309,16 @@ def test_report_logs_and_injects_record_id(pf, store, sent):
         assert len(f.read().strip().splitlines()) == 1   # exactly one line
     [(event, data)] = sent
     assert event == "bcnodes.preflight.records" and data == pf.records_payload() and data["records"][0].startswith(rid + " ")
+
+
+def test_report_without_an_image_blocks_its_image_output(pf, store, execution_blocker):
+    """No image connected: the image output is core's ExecutionBlocker, so a node it feeds stops with the message
+    and never gets None; the report itself is made."""
+    report_json, _, _, img = pf.PreFlightReport().report(obs_json(), "", False)
+    assert json.loads(report_json)["verdicts"]
+    assert isinstance(img, execution_blocker)
+    assert img.message == ("PreFlight Report: no IMAGE on the image input. Connect image, or unlink PreFlight Report's "
+                           "image output.")
 
 
 def test_report_logging_off_writes_nothing(pf, store, sent):

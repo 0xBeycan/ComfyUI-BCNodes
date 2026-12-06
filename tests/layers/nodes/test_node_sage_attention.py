@@ -100,8 +100,11 @@ def test_disabled_returns_an_unpatched_clone(node):
     assert out.callbacks == {} and out.wrappers == {}
 
 
-def test_no_model_passes_through(node):
-    assert node.patch(None, "auto", "auto", True, "once") == (None,)
+def test_no_model_stops(node):
+    """No MODEL (the node before gave none) stops the node naming the input: its output is used, and None there
+    would fail the next node."""
+    with pytest.raises(ValueError, match=r"^Patch Sage Attention: the model input got no MODEL: it is not connected, or the node feeding it gave none\.$"):
+        node.patch(None, "auto", "auto", True, "once")
 
 
 def test_a_kernel_that_cannot_run_stops_the_workflow_once_checked_per_session(node, sa, comfy_api, monkeypatch):
