@@ -36,21 +36,6 @@ def main():
     blank = torch.zeros((1, 64, 64))
     empty_mask = torch.zeros((0, 8, 8))
 
-    # comfy_execution.graph.ExecutionBlocker as a stand-in: the message it was made with
-    import types
-
-    class ExecutionBlocker:
-        def __init__(self, message):
-            self.message = message
-
-    graph = types.ModuleType("comfy_execution.graph")
-    graph.ExecutionBlocker = ExecutionBlocker
-    sys.modules["comfy_execution"] = types.ModuleType("comfy_execution")
-    sys.modules["comfy_execution.graph"] = graph
-
-    def blocked(value, start):
-        return isinstance(value, ExecutionBlocker) and value.message.startswith(start)
-
     def names_input(fn, message):
         """fn() raises a ValueError whose message is `message`."""
         try:
@@ -132,12 +117,9 @@ def main():
     check("JoinImageLists empty lists", lambda: jil.join_lists(In1=[], In2=[]) == ([], [0, 0]) or _fail())
 
     me = m["math_expression"].MathExpression()
-    check("MathExpression empty expression -> both outputs blocked, no value shown",
-          lambda: (lambda r: r["ui"]["value"] == [] and all(blocked(x, "Math Expression: the expression is empty.") for x in r["result"]))(me.run(""))
-          or _fail())
-    check("MathExpression whitespace expression -> blocked",
-          lambda: all(blocked(x, "Math Expression") for x in me.run(" \n ")["result"]) or _fail())
-    check("MathExpression None expression -> blocked", lambda: all(blocked(x, "Math Expression") for x in me.run(None)["result"]) or _fail())
+    check("MathExpression empty expression", lambda: me.run("")["result"] == (0, 0.0) or _fail())
+    check("MathExpression whitespace expression", lambda: me.run(" \n ")["result"] == (0, 0.0) or _fail())
+    check("MathExpression None expression", lambda: me.run(None)["result"] == (0, 0.0) or _fail())
     check("MathExpression unconnected input -> ValueError", lambda: _raises(ValueError, lambda: me.run("a + 1")))
 
     pl = m["prompt_list"].PromptList()

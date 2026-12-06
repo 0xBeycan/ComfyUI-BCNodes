@@ -410,17 +410,6 @@ async def basic_nodes():
     check("ImageScale: a mask alone gives None on IMAGE: the Any Switch after it takes its next input",
           out and out["8"]["value"] == [8004] and not errors, f"{errors}")
 
-    # A number from an empty expression: blocked, so the node it feeds stops with the message (core's
-    # ExecutionBlocker) and an unlinked one does nothing.
-    server = Server()
-    await run({"1": N("BC_MathExpression", expression=" "), "2": N("BC_MathExpression", expression="1", a=["1", 1])},
-              "blocked-MathExpression", {"client_id": "test"}, server)
-    errors = [(data.get("node_id"), data.get("exception_message", "")) for event, data in server.events
-              if event == "execution_error"]
-    check("MathExpression: nothing to give on a linked output: the node it feeds stops with the message",
-          errors == [("2", "Execution Blocked: Math Expression: the expression is empty. Write one, or unlink Math "
-                           "Expression's INT and FLOAT outputs.")], f"{errors}")
-
     # Select Switch: canvas-only option slots, a selected name no static list holds, and lazy
     # option inputs: only the selected branch (node 3) runs, node 2 never does.
     def select_prompt(selected):
@@ -461,7 +450,7 @@ async def basic_nodes():
     }, "math")
     check("MathExpression: iif / compare / bool / pow / floor / latent size", out and out["4"]["value"] == [25 + 3 + 128 - 64])
     check("MathExpression: round / sqrt / int / min / abs / pow / ceil", out and out["5"]["value"] == [224 + 1 + 1 + 4 + 8 + 1])
-    check("MathExpression: empty expression, nothing linked: runs, no value shown", out and out["6"]["value"] == [])
+    check("MathExpression: empty expression is 0", out and out["6"]["value"] == [0])
 
     # Prompt List: two list outputs fan out, the third is a single string.
     out, _ = await run({

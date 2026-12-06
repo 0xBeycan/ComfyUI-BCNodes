@@ -8,8 +8,6 @@ node types and functions is walked; anything else is a ValueError.
     a.width / a.height   size of an IMAGE or LATENT input
     Loader.width         a widget of another node, by node title or type
     iif(a > b, a, b)     comparisons yield 1 / 0
-
-An empty expression gives no result: the node a linked output feeds stops with a message.
 """
 
 from .common import ANY
@@ -88,12 +86,6 @@ class MathExpression:
     def run(self, expression, prompt=None, extra_pnginfo=None, a=None, b=None, c=None):
         from ..libs.math_expression import evaluate
 
-        if not (expression or "").strip():  # nothing to compute: no number is made up for the outputs
-            from comfy_execution.graph import ExecutionBlocker
-
-            blocked = ExecutionBlocker("Math Expression: the expression is empty. Write one, or unlink Math "
-                                       "Expression's INT and FLOAT outputs.")
-            return {"ui": {"value": []}, "result": (blocked, blocked)}
         result = evaluate(expression, {"a": a, "b": b, "c": c}, _size_of, lambda owner, attr: _widget_value(extra_pnginfo, prompt, owner, attr))
         return {"ui": {"value": [result]}, "result": (int(result), float(result))}
 
