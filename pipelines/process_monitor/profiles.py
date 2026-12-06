@@ -316,7 +316,7 @@ def _scale_by_aspect_ratio(c):
     multiple = c.widget("round_to_multiple", "None")
     if multiple != "None":
         w, h = round_up_to_multiple(w, int(multiple)), round_up_to_multiple(h, int(multiple))
-    # without an image the image output is blocked (no tensor); without a mask the mask is zeros, one per frame, in the
+    # without an image the image output is None; without a mask the mask is zeros, one per frame, in the
     # image's dtype; each output in its input's dtype (fitted through 8-bit PIL)
     out = {1: mask(m["n"] if m else img["n"], h, w, dtype_name(m or img))}
     if img:

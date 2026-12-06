@@ -20,7 +20,7 @@ Image Scale By Aspect Ratio, Image Resize, VAE DeGrid, Pose Detection and Skin T
 
 The aspect ratio fixes the shape, `scale_to_side` and `scale_to_length` fix the size (fractions truncated), then both sides are rounded **up** to `round_to_multiple`. `letterbox` fits the whole image inside and pads with `background_color`, `crop` centre-crops to the target ratio, `fill` stretches. Images and masks are resampled in float32 with the chosen PIL filter (one PIL float image per channel), never through 8 bit, so settings that change nothing return the input's values and a soft mask keeps its fine values; the result is clipped to [0, 1], as lanczos and bicubic overshoot at hard edges.
 
-Two things worth knowing: no output is ever `None` — the `MASK` with no mask wired, or ComfyUI's 64×64 placeholder mask, is `torch.zeros((B, H, W))`; the `IMAGE` of an empty batch is an empty batch of the output size, and with no image wired (a mask alone) the node the `IMAGE` output feeds stops with a message — and a mask that does not match the image size, or no image and no mask at all, raises.
+Two things worth knowing: the `MASK` output is never `None` — with no mask wired, or ComfyUI's 64×64 placeholder mask, it is `torch.zeros((B, H, W))`; the `IMAGE` of an empty batch is an empty batch of the output size, and with no image wired (a mask alone) the `IMAGE` output is `None` — and a mask that does not match the image size, or no image and no mask at all, raises.
 
 ## `BC_ImageResize` — Image Resize
 

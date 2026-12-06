@@ -18,7 +18,7 @@ aiohttp are imported inside the functions.
 import itertools
 import os
 
-from .common import blocked_output, lm_folders
+from .common import lm_folders
 
 CATEGORY = "BCNodes/preflight"
 RECORDS_ROUTE = "/bcnodes/preflight/records"
@@ -130,8 +130,7 @@ class PreFlightReport:
                                                           "Outcome)."}),
             },
             "optional": {
-                "image": ("IMAGE", {"tooltip": "Optional pass-through so this node can sit inline in a workflow. Not "
-                                               "connected: the node the image output feeds stops with a message."}),
+                "image": ("IMAGE", {"tooltip": "Optional pass-through so this node can sit inline in a workflow."}),
             },
         }
 
@@ -153,8 +152,7 @@ class PreFlightReport:
         report_json, summary, record_id = report(observations_json, caption, log_prediction, store_path())
         if record_id:
             send_records()
-        return (report_json, summary, record_id,
-                image if image is not None else blocked_output("PreFlight Report", "image", "IMAGE", "image"))
+        return (report_json, summary, record_id, image)
 
 
 # A new value on every call, so a repeated queue with identical inputs still writes (ComfyUI's cache would

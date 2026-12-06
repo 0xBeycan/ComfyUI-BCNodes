@@ -8,10 +8,11 @@
 
 Fill Holes and Grow work on 8-bit quantised masks and return (B, H, W). Every output keeps a half-
 precision input's dtype (float16 / bfloat16, read a frame at a time as float32 levels: libs/image.py)
-and is float32 otherwise. No mask (nothing connected, or a node before it that gave none) stops the
-node with an error naming the input; an empty mask returns a blank (1, 64, 64) mask (Draw Mask On
-Image returns the image unchanged). The mask operations are in libs/mask.py, which imports cv2 and
-PIL inside the functions that use them.
+and is float32 otherwise. Mask Fill Holes and MaskGrow take their mask as an optional input: without
+one (nothing connected, or None from the node before) they return a blank (1, 64, 64) mask. On the
+other nodes the mask is required, and None from the node before stops the node with an error naming
+the input. An empty mask returns the blank mask (Draw Mask On Image returns the image unchanged). The
+mask operations are in libs/mask.py, which imports cv2 and PIL inside the functions that use them.
 """
 
 import torch
@@ -54,7 +55,7 @@ class MaskFillHoles:
     def fill_region(self, masks=None):
         from ..libs.mask import fill_holes
 
-        frames = _frames(require_input(masks, "Mask Fill Holes", "masks", "MASK"))
+        frames = _frames(masks)
         if frames is None:
             return (_empty_mask(),)
 
@@ -87,7 +88,7 @@ class MaskGrow:
     def mask_grow(self, invert_mask, grow, blur, mask=None):
         from ..libs.mask import grow_and_blur
 
-        frames = _frames(require_input(mask, "MaskGrow", "mask", "MASK"))
+        frames = _frames(mask)
         if frames is None:
             return (_empty_mask(),)
 

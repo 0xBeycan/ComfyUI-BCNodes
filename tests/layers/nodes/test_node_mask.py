@@ -2,8 +2,11 @@
 Image Batch does for images (`x.repeat((amount, 1, 1, 1))`, written out for (B, H, W)); a (H, W)
 mask counts as one frame; amount 1 hands the input on without a copy.
 
-Every mask node: no mask (nothing connected, or None from the node before) stops it with an error
-naming the input; an empty mask gives the blank (1, 64, 64) mask (Draw Mask On Image: the image).
+A mask node whose mask input is required (Draw Mask On Image, Blockify Mask, Repeat Mask Batch): None
+from the node before stops it with an error naming the input. Mask Fill Holes and MaskGrow declare their
+mask optional and keep v2.1.1's documented behaviour without one: no mask (nothing connected, or None)
+gives the blank (1, 64, 64) mask. Every mask node: an empty mask gives the blank mask (Draw Mask On
+Image: the image).
 """
 
 import pytest
@@ -11,19 +14,28 @@ import torch
 
 IMAGE = torch.rand(1, 8, 8, 3)
 # node class, display name, its mask input, the call with that input given as `mask`
-CALLS = (
+OPTIONAL = (
     ("MaskFillHoles", "Mask Fill Holes", "masks", lambda node, mask: node.fill_region(mask)),
     ("MaskGrow", "MaskGrow", "mask", lambda node, mask: node.mask_grow(False, 2, 1, mask=mask)),
+)
+REQUIRED = (
     ("DrawMaskOnImage", "Draw Mask On Image", "mask", lambda node, mask: node.apply(IMAGE, mask, "255, 0, 0")),
     ("BlockifyMask", "Blockify Mask", "masks", lambda node, mask: node.process(mask, 8)),
     ("RepeatMaskBatch", "Repeat Mask Batch", "mask", lambda node, mask: node.repeat(mask, 2)),
 )
+CALLS = OPTIONAL + REQUIRED
 
 
-@pytest.mark.parametrize("cls, display, name, call", CALLS, ids=[c[0] for c in CALLS])
-def test_no_mask_stops_naming_the_input(bcnodes, cls, display, name, call):
+@pytest.mark.parametrize("cls, display, name, call", REQUIRED, ids=[c[0] for c in REQUIRED])
+def test_no_mask_on_a_required_input_stops_naming_it(bcnodes, cls, display, name, call):
     with pytest.raises(ValueError, match=rf"^{display}: the {name} input got no MASK: it is not connected, or the node feeding it gave none\.$"):
         call(getattr(bcnodes["mask"], cls)(), None)
+
+
+@pytest.mark.parametrize("cls, display, name, call", OPTIONAL, ids=[c[0] for c in OPTIONAL])
+def test_no_mask_on_an_optional_input_gives_the_blank_mask(bcnodes, cls, display, name, call):
+    (out,) = call(getattr(bcnodes["mask"], cls)(), None)
+    assert torch.equal(out, torch.zeros(1, 64, 64)) and out.dtype == torch.float32
 
 
 @pytest.mark.parametrize("cls, display, name, call", CALLS, ids=[c[0] for c in CALLS])
@@ -35,13 +47,11 @@ def test_an_empty_mask_gives_the_blank_mask(bcnodes, cls, display, name, call):
         assert torch.equal(out, torch.zeros(1, 64, 64))
 
 
-def test_the_optional_mask_inputs_stop_when_nothing_is_connected(bcnodes):
+def test_the_optional_mask_inputs_give_the_blank_mask_when_nothing_is_connected(bcnodes):
     """Mask Fill Holes and MaskGrow declare their mask optional: called without it, as ComfyUI calls a node whose
-    optional input is not linked, they stop too."""
-    with pytest.raises(ValueError, match="^Mask Fill Holes: the masks input got no MASK"):
-        bcnodes["mask"].MaskFillHoles().fill_region()
-    with pytest.raises(ValueError, match="^MaskGrow: the mask input got no MASK"):
-        bcnodes["mask"].MaskGrow().mask_grow(False, 2, 1)
+    optional input is not linked, each gives the blank (1, 64, 64) mask, as v2.1.1 documented."""
+    assert torch.equal(bcnodes["mask"].MaskFillHoles().fill_region()[0], torch.zeros(1, 64, 64))
+    assert torch.equal(bcnodes["mask"].MaskGrow().mask_grow(False, 2, 1)[0], torch.zeros(1, 64, 64))
 
 
 def test_repeat_is_the_batch_in_order(bcnodes):

@@ -6,8 +6,8 @@
 Image Scale By Aspect Ratio: five outputs, with integer-truncation size arithmetic and round-up
 to the multiple. The MASK output is never None — with no usable mask it is a zero mask of the
 output size — and the two failure cases raise instead of returning `(None, None, None, 0, 0)`.
-The IMAGE output is never None either: an empty batch gives an empty batch of the output size, and
-with no image connected (a mask alone) it is blocked: the node it feeds stops with a message.
+An empty image batch gives an empty batch of the output size; with a mask alone (the image is
+optional) the IMAGE output is None.
 Frames are fitted in float32 (PIL float images, one per channel), never through 8 bit. PIL is
 imported inside the functions.
 
@@ -17,7 +17,7 @@ one preallocated output (libs/resize.py).
 
 import torch
 
-from .common import DEVICES, LINK_INPUTS, blocked_output, compute_device, drop_unwanted, heavy_wanted, wants
+from .common import DEVICES, LINK_INPUTS, compute_device, drop_unwanted, heavy_wanted, wants
 
 RATIOS = ["original", "custom", "1:1", "3:2", "4:3", "16:9", "2:3", "3:4", "9:16"]
 FITS = ["letterbox", "crop", "fill"]
@@ -135,9 +135,8 @@ class ImageScaleByAspectRatio:
 
         # each output in its input's dtype when that is half precision, float32 otherwise; fitted frame by
         # frame (in float32) into it
-        if image is None:  # a mask alone: no image to give
-            out_images = blocked_output("Image Scale By Aspect Ratio", "image", "IMAGE", "image")
-        else:  # every frame, none of an empty batch
+        out_images = None  # a mask alone: no image to give
+        if image is not None:  # every frame, none of an empty batch
             count = len(frames) if wants(wanted, "image") else 0  # 0 frames: not fitted
             # the colour is read only where a letterbox fills with it (crop and fill take any text there)
             fills = ([c / 255.0 for c in ImageColor.getrgb(background_color)[:3]] if fit == "letterbox" and count
