@@ -18,18 +18,28 @@ and passes, so cancelling the queue still stops the run.
 
 import json
 import logging
+from typing import TypedDict
 
 import numpy as np
 import torch
 
 from . import prompts
 
+
+class Greedy(TypedDict):
+    """GREEDY's fields: LM Config fields (pipelines/lm.LMConfigValues, which the node builds from it), typed as
+    there."""
+    do_sample: bool
+    repetition_penalty: float
+    presence_penalty: float
+
+
 SEED = 42
 MAX_NEW_TOKENS = 300
 # Pure greedy, the same tokens run to run: core takes the most likely token at each step with do_sample off and
 # applies no penalty then; the penalties are given their off values too, so the run stays plain greedy whatever
 # the model's defaults carry (Qwen3.5's presence_penalty is 1.5). The fields of an LM Config's edited set.
-GREEDY = {"do_sample": False, "repetition_penalty": 1.0, "presence_penalty": 0.0}
+GREEDY: Greedy = {"do_sample": False, "repetition_penalty": 1.0, "presence_penalty": 0.0}
 RETRY_INSTRUCTION = ("Your previous response was not valid JSON. Return ONLY "
                      "the JSON object, nothing else.")
 
@@ -137,7 +147,7 @@ def observe(image, max_frames, lm, generator):
     try:
         frames = sample_frames(image, max_frames)
         observations, raw = observe_from_generate(generator(frames), len(frames), lm)
-    except Exception as exc:  # noqa: BLE001  fail closed: Report gives UNKNOWN for this run
+    except Exception as exc:  # fail closed: Report gives UNKNOWN for this run
         logging.exception("[BCNodes] PreFlight Observe: the observation failed; Report gives UNKNOWN for this run")
         observations = {"error": "%s: %s" % (type(exc).__name__, exc)}
     return json.dumps(observations, ensure_ascii=False), raw

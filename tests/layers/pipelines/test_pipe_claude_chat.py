@@ -22,8 +22,8 @@ import types
 import pytest
 
 anthropic = pytest.importorskip("anthropic")
-import anthropic.types.beta as bt  # noqa: E402
-import httpx2  # noqa: E402
+import anthropic.types.beta as bt
+import httpx2
 
 
 @pytest.fixture
@@ -232,9 +232,8 @@ def test_refusal_error_cancel_and_empty_save_nothing(chat, client, messages, mon
 
 
 def test_thinking_before_the_last_fallback_is_left_out(chat, client):
-    fallback = bt.BetaFallbackBlock.model_construct(type="fallback", from_=types.SimpleNamespace(model="a"),
-                                                    to=types.SimpleNamespace(model="b"))
-    fallback.to_dict = lambda exclude_none=True: {"type": "fallback", "from": {"model": "a"}, "to": {"model": "b"}}
+    fallback = bt.BetaFallbackBlock.model_validate({"type": "fallback", "from": {"model": "a"}, "to": {"model": "b"},
+                                                    "trigger": {"type": "refusal"}})  # as the API sends it
     client.message = final([thinking_block("before"), text_block("partial "), fallback, thinking_block("after", "s2"),
                             text_block("rest")], model="claude-opus-4-8")
     session = chat.create()

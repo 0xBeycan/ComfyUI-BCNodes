@@ -31,7 +31,7 @@ def _shapes(path, node):
     try:
         with safe_open(path, framework="pt") as f:
             return {key: tuple(f.get_slice(key).get_shape()) for key in f.keys()}
-    except Exception as e:  # noqa: BLE001 - any unreadable file is the same error for the user
+    except Exception as e:  # any unreadable file is the same error for the user
         raise ValueError(f"{node}: {path} is not a readable safetensors file ({e}). Delete it: the node "
                          "downloads the official file again.") from e
 

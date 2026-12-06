@@ -13,11 +13,11 @@ import pytest
 
 torch = pytest.importorskip("torch")
 pytest.importorskip("safetensors")
-from safetensors.torch import load_file, save_file  # noqa: E402
+from safetensors.torch import load_file, save_file
 
-from safetensors import safe_open  # noqa: E402
+from safetensors import safe_open
 
-from _pose_fakes import Module  # noqa: E402
+from _pose_fakes import Module
 
 checkpoint = Module("models.pose.checkpoint")
 pytestmark = pytest.mark.usefixtures("bcnodes")

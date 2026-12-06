@@ -38,9 +38,8 @@ def load_comfy(comfy_dir):
     saved_argv, sys.argv = sys.argv, sys.argv[:1]  # comfy.cli_args parses argv at import
     sys.path.insert(0, comfy_dir)
     try:
-        import comfy.model_management  # noqa: F401
-        import comfy.sd  # noqa: F401
-        import comfy.utils  # noqa: F401
+        for name in ("comfy.model_management", "comfy.sd", "comfy.utils"):  # loaded here, with argv cleared
+            importlib.import_module(name)
         import comfy_extras.nodes_seedvr as nodes_seedvr
     finally:
         sys.argv = saved_argv

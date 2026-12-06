@@ -29,7 +29,7 @@ replaced by DyPE Config's edited or linked field when one is given; a DyPE Confi
 import logging
 import threading
 from dataclasses import dataclass, replace
-from typing import Optional, Protocol, TypedDict
+from typing import Optional, Protocol, TypedDict, runtime_checkable
 
 import torch
 
@@ -38,8 +38,17 @@ from . import registry
 
 MODES = ("enable", "disable")
 WRAPPER_KEY = "bcnodes_dype"
-_CALLS = threading.local()  # per thread (multi-GPU: a thread a device): {id(wrapper): the sizes of the calls in progress}
 PREFIX = "[BCNodes] DyPE:"
+
+
+class _Calls(threading.local):
+    """Per thread (multi-GPU: a thread a device): `sizes`, {id(wrapper): the sizes of the calls in progress}."""
+
+    def __init__(self):
+        self.sizes: dict[int, list] = {}
+
+
+_CALLS = _Calls()
 
 
 class ConfigValues(TypedDict, total=False):
@@ -68,13 +77,14 @@ class Settings:
     yarn_alt_scaling: bool = False    # yarn: each image axis stretched to its own length (a model whose defaults have it)
 
 
+@runtime_checkable  # registry.get checks a DYPE entry against it
 class Adapter(Protocol):
     """An entry of the dype family: one model's DyPE."""
     name: str
     attribute: str       # the rotary embedder attribute of the diffusion model (and of a ControlNet that has its own)
     latent_scale: int    # px per latent cell
-    defaults: dict       # method, base_resolution, dype_scale for this model, and yarn_alt_scaling for a model whose
-                         # yarn has that option
+    defaults: ConfigValues  # method, base_resolution, dype_scale for this model, and yarn_alt_scaling for a model
+                            # whose yarn has that option
 
     def matches(self, model) -> bool:
         """Whether the ModelPatcher `model` is this adapter's model."""
@@ -114,9 +124,22 @@ def clamp_start(start_sigma):
 
 def settings(entry, start_sigma, values):
     """The Settings of `entry`'s model, with DyPE Config's values (ConfigValues) over the automatic ones. start_sigma
-    is clamped (clamp_start); None stays None: each run's first sigma."""
-    merged = {**entry.defaults, "dype_exponent": None, **(values or {})}
-    return Settings(start_sigma=None if start_sigma is None else clamp_start(start_sigma), **merged)
+    is clamped (clamp_start); None stays None: each run's first sigma. dype_exponent is DyPE Config's only (None: from
+    the scale), whatever the adapter's defaults hold. TypeError for a key that is not a ConfigValues field, in the
+    defaults or in `values`, and for an automatic value the defaults miss."""
+    values = values or {}
+    merged: ConfigValues = {**entry.defaults, **values}
+    fields = ConfigValues.__annotations__
+    unknown = [key for key in merged if key not in fields]
+    if unknown:
+        raise TypeError(f"{PREFIX} unknown value(s) {', '.join(unknown)}; the values are {', '.join(fields)}")
+    missing = [key for key in ("method", "base_resolution", "dype_scale") if key not in merged]
+    if missing:
+        raise TypeError(f"{PREFIX} the {entry.name} adapter's defaults miss {', '.join(missing)}")
+    return Settings(method=merged["method"], base_resolution=merged["base_resolution"], dype_scale=merged["dype_scale"],
+                    dype_exponent=values.get("dype_exponent"),
+                    start_sigma=None if start_sigma is None else clamp_start(start_sigma),
+                    yarn_alt_scaling=merged.get("yarn_alt_scaling", False))
 
 
 class Wrapper:
@@ -142,12 +165,17 @@ class Wrapper:
 
     def sizes(self):
         """This thread's stack of call sizes (a size, or None: not known)."""
-        return _CALLS.__dict__.setdefault(id(self), [])
+        return _CALLS.sizes.setdefault(id(self), [])
 
     def current(self):
-        """The size of the call in progress on this thread; the step's latent when nothing sized it."""
+        """The size of the call in progress on this thread; the step's latent when nothing sized it. RuntimeError
+        outside a step (a StepEmbedder exists only inside one)."""
         sizes = self.sizes()
-        return (sizes[-1] if sizes else None) or self.step[1]
+        if sizes and sizes[-1] is not None:
+            return sizes[-1]
+        if self.step is None:
+            raise RuntimeError(f"{PREFIX} a rotary embedder call outside a sampling step, where no size is known.")
+        return self.step[1]
 
     def __call__(self, executor, model, conds, x_in, timestep, model_options):
         height, width = self.size(x_in)

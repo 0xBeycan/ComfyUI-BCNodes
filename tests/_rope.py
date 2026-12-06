@@ -21,8 +21,10 @@ def rotation(cos, sin):
     return out.reshape(*out.shape[:-1], 2, 2).to(torch.float32)
 
 
-@pytest.fixture
-def mm(monkeypatch, comfy_stubs):
+# The fixture `mm` under another function name: a test imports mm_fixture to register it and takes `mm` as an
+# argument, which then shadows no imported name.
+@pytest.fixture(name="mm")
+def mm_fixture(monkeypatch, comfy_stubs):
     module = sys.modules["comfy.model_management"]
     monkeypatch.setattr(module, "supports_fp64", lambda device: True, raising=False)
     return module

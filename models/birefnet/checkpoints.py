@@ -2,7 +2,7 @@
 
 from dataclasses import dataclass
 
-from ..common.registry import MATTING, register
+from ..common.registry import MATTING, get, register
 
 
 @dataclass(frozen=True)
@@ -34,3 +34,12 @@ CHECKPOINTS = (
 
 for _checkpoint in CHECKPOINTS:
     register(MATTING, _checkpoint.name, _checkpoint)
+
+
+def checkpoint(name: str) -> BiRefNetCheckpoint:
+    """The matting entry `name` (the registry's matting family takes any object; its entries are these rows);
+    KeyError(name) for an unknown name, TypeError for an entry that is not a BiRefNetCheckpoint."""
+    entry = get(MATTING, name)
+    if not isinstance(entry, BiRefNetCheckpoint):
+        raise TypeError(f"matting model {name!r} is a {type(entry).__name__}, not a BiRefNet checkpoint")
+    return entry

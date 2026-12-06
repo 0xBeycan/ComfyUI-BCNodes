@@ -522,7 +522,7 @@ class _Packed(torch.Tensor):
         return t
 
     @classmethod
-    def __torch_dispatch__(cls, func, types, args=(), kwargs=None):
+    def __torch_dispatch__(cls, func, types, args=(), kwargs=None):  # ty: ignore[incompatible-method-override]  # torch's documented classmethod form; ty binds Tensor's plain C function (_disabled_torch_dispatch_impl) as a method
         raise NotImplementedError(func)
 
 

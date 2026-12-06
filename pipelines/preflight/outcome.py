@@ -53,7 +53,7 @@ def record_labels(store, limit=RECORD_LIMIT):
     when there is none, or when the store cannot be read (logged)."""
     try:
         labels = [format_record_label(r) for r in feedback.recent_predictions(store, limit=limit)]
-    except Exception as exc:  # noqa: BLE001  the node definition must load whatever the store holds
+    except Exception as exc:  # the node definition must load whatever the store holds
         logging.warning("[BCNodes] PreFlight Outcome: the feedback store %s cannot be read (%s); the record list "
                         "is empty", store, exc)
         labels = []
@@ -68,5 +68,5 @@ def log(record, platform, result, record_id_override, store):
     try:
         feedback.log_outcome(record_id, platform, result, path=store)
         return "logged: %s %s=%s" % (record_id, platform, result)
-    except Exception as exc:  # noqa: BLE001  never raise into the graph
+    except Exception as exc:  # never raise into the graph
         return "error: %s" % exc

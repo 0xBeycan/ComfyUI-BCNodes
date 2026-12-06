@@ -26,7 +26,7 @@ def main():
         try:
             fn()
             print("PASS", name)
-        except Exception as e:  # noqa: BLE001
+        except Exception as e:
             failures.append(name)
             print("FAIL", name, "->", repr(e))
 
@@ -482,7 +482,8 @@ def main():
     check("PostFxApply all-black mask is ignored",
           lambda: torch.equal(pfa.apply(img, default_theme, "neutral", 1.0, 0, "fixed", mask=torch.zeros(1, 32, 40))[0],
                               pfa.apply(img, default_theme, "neutral", 1.0, 0, "fixed")[0]) or _fail())
-    half = torch.zeros(1, 32, 40); half[:, :, 20:] = 1.0
+    half = torch.zeros(1, 32, 40)
+    half[:, :, 20:] = 1.0
     check("PostFxApply half mask: left = source, right = effect",
           lambda: (lambda r, full: torch.allclose(r[:, :, :20], img[:, :, :20]) and torch.allclose(r[:, :, 20:], full[:, :, 20:]))(
               pfa.apply(img, default_theme, "neutral", 1.0, 0, "fixed", mask=half)[0], pfa.apply(img, default_theme, "neutral", 1.0, 0, "fixed")[0]) or _fail())
@@ -678,7 +679,8 @@ def main():
           lambda: (r[0].shape == src.shape and r[0].min() >= 0 and r[0].max() <= 1 and not torch.equal(r[0], src) and torch.equal(r[1], ones)) or _fail())
     check("SkinTexture: texture 0 + detail 0 = the input", lambda: torch.allclose(node.run(src, mask=ones, **dict(kw, texture=0.0, detail=0.0))[0], src, atol=2e-3) or _fail())
     check("SkinTexture: zero mask = the input", lambda: torch.allclose(node.run(src, mask=torch.zeros(1, 64, 80), **kw)[0], src, atol=1e-6) or _fail())
-    half = torch.zeros(1, 64, 80); half[:, :, 40:] = 1
+    half = torch.zeros(1, 64, 80)
+    half[:, :, 40:] = 1
     check("SkinTexture: texture stays inside the mask",
           lambda: (lambda o: torch.allclose(o[:, :, :40], src[:, :, :40], atol=1e-6) and not torch.allclose(o[:, :, 40:], src[:, :, 40:], atol=1e-3))(node.run(src, mask=half, **kw)[0]) or _fail())
     check("SkinTexture: exclude_mask carves the mask", lambda: torch.equal(node.run(src, mask=ones, exclude_mask=half, **kw)[1], 1 - half) or _fail())

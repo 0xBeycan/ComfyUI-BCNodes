@@ -10,8 +10,8 @@ unloaded.
 Nothing here imports ComfyUI at module level: the cache class is found when the hook is resolved.
 """
 
-import asyncio
 import functools
+import inspect
 import logging
 
 _ORIGINAL = "__bcnodes_drop_stale_original__"
@@ -96,7 +96,7 @@ def drop_stale_hook():
         return None, f"ComfyUI's output cache cannot be imported ({e})"
     fn = LRUCache.__dict__.get("set_prompt")
     fn = getattr(fn, _ORIGINAL, fn)
-    if fn is None or not asyncio.iscoroutinefunction(fn):
+    if fn is None or not inspect.iscoroutinefunction(fn):
         return None, "comfy_execution.caching.LRUCache has no set_prompt coroutine"
     return DropStale(LRUCache), None
 

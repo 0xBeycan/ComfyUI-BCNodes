@@ -495,7 +495,8 @@ def test_control_chain_cut_once_for_positive_and_negative(det):
     first = FakeControl(hint(100, 100))
     second = FakeControl(hint(100, 100), extra=[torch.ones(1, 1, 100, 100), torch.tensor([[[[1.0]]]])])
     second.set_previous_controlnet(first)
-    positive = [[torch.zeros(1), {"control": second, "other": 1}]]
+    meta = {"control": second, "other": 1}
+    positive = [[torch.zeros(1), meta]]
     negative = [[torch.zeros(1), {"control": second}], [torch.zeros(1), {}]]
     done = {}
     pos = det.cond.crop_conditioning(positive, crop, 100, 100, done)
@@ -506,7 +507,7 @@ def test_control_chain_cut_once_for_positive_and_negative(det):
     assert cut.extra_concat_orig[1].shape[-2:] == (1, 1)
     assert cut.previous_controlnet is not first and cut.previous_controlnet.cond_hint_original.shape[-2:] == (20, 20)
     # the input is untouched; an entry without a ControlNet keeps its dict
-    assert positive[0][1]["control"] is second and second.cond_hint_original.shape[-2:] == (100, 100)
+    assert positive[0][1] is meta and meta["control"] is second and second.cond_hint_original.shape[-2:] == (100, 100)
     assert second.previous_controlnet is first and neg[1][1] is negative[1][1]
 
 

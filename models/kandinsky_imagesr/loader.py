@@ -28,13 +28,21 @@ class _Loaded:
 
 
 def _drop_dit():
-    held = {os.path.basename(_Loaded.dit_path): module_bytes(_Loaded.dit.model)} if _Loaded.dit is not None else {}
+    held = {}
+    if _Loaded.dit is not None:
+        if _Loaded.dit_path is None:  # dit() sets both, this function clears both
+            raise RuntimeError("Kandinsky ImageSR: a transformer is held without its file path")
+        held = {os.path.basename(_Loaded.dit_path): module_bytes(_Loaded.dit.model)}
     _Loaded.dit_path, _Loaded.dit = None, None
     return held
 
 
 def _drop_vae():
-    held = {os.path.basename(_Loaded.vae_path): module_bytes(_Loaded.vae.first_stage_model)} if _Loaded.vae is not None else {}
+    held = {}
+    if _Loaded.vae is not None:
+        if _Loaded.vae_path is None:  # vae() sets both, this function clears both
+            raise RuntimeError("Kandinsky ImageSR: a VAE is held without its file path")
+        held = {os.path.basename(_Loaded.vae_path): module_bytes(_Loaded.vae.first_stage_model)}
     _Loaded.vae_path, _Loaded.vae = None, None
     return held
 

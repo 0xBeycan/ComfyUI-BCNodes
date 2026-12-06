@@ -53,7 +53,8 @@ class Append:
     def __init__(self, kv):
         self.kv = kv
 
-    def __call__(self, q, k, v, pe=None, attn_mask=None, extra_options=None):
+    # extra_options is required: the cache is per block (its block_index), and core's Krea 2 attention always passes it
+    def __call__(self, q, k, v, pe=None, attn_mask=None, *, extra_options: dict):
         q, k = _roped(q, k, pe)
         ref_k, ref_v = self.kv[extra_options["block_index"]]
         return {"q": q, "k": torch.cat((k, ref_k.to(k.dtype)), dim=2), "v": torch.cat((v, ref_v.to(v.dtype)), dim=2),

@@ -215,14 +215,23 @@ def _hook_classes():
             strength = 1.0 if entry.row.scheduled else entry.row.strength * entry.weight
             super().__init__(entry.module, copy.copy(entry.adapter), multiplier=strength)
             self.offset = entry.offset
-            self.out_dim = 1 if self.adapter.is_conv else -1
+            # the module's kind: the value core's __init__ above wrote into adapter.is_conv from this same call, read
+            # here from the module because core's WeightAdapterBase does not declare is_conv
+            self.out_dim = 1 if get_module_type_info(entry.module)["is_conv"] else -1
 
         def _slice(self, out):
             return out.narrow(self.out_dim, self.offset[1], self.offset[2])
 
+        def _module_forward(self, x, *args, **kwargs):
+            """The forward inject replaced (the module's, or an earlier hook's on a module with several adapters);
+            eject clears it."""
+            if self.original_forward is None:
+                raise RuntimeError(f"bypass LoRA: the hook on a {type(self.module).__name__} ran after its eject.")
+            return self.original_forward(x, *args, **kwargs)
+
         def _bypass_forward(self, x, *args, **kwargs):
             if self.entry.row.scheduled:
-                out = self.original_forward(x, *args, **kwargs)
+                out = self._module_forward(x, *args, **kwargs)
                 strength = self.bypass.strength(self.entry)
                 if not _zero(strength):
                     part = out if self.offset is None else self._slice(out)
@@ -230,7 +239,7 @@ def _hook_classes():
                 return out
             if self.offset is None:
                 return super()._bypass_forward(x, *args, **kwargs)
-            out = self.original_forward(x, *args, **kwargs)
+            out = self._module_forward(x, *args, **kwargs)
             part = self._slice(out)
             if type(self.adapter).bypass_forward is WeightAdapterBase.bypass_forward:
                 part.copy_(self.adapter.g(part + self.adapter.h(x, part)))
@@ -239,7 +248,7 @@ def _hook_classes():
             return out
 
         def _sliced_forward(self, x, *args, **kwargs):
-            return self._slice(self.original_forward(x, *args, **kwargs))
+            return self._slice(self._module_forward(x, *args, **kwargs))
 
     conv = {1: F.conv1d, 2: F.conv2d, 3: F.conv3d}
 
@@ -266,6 +275,8 @@ def _hook_classes():
             self.tensor, self.original_forward = None, None
 
         def _forward(self, x, *args, **kwargs):
+            if self.original_forward is None or self.tensor is None:
+                raise RuntimeError(f"bypass LoRA: the difference on a {type(self.module).__name__} ran after its eject.")
             out = self.original_forward(x, *args, **kwargs)
             strength = self.bypass.strength(self.entry)
             if _zero(strength):

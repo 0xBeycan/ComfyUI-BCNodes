@@ -19,7 +19,7 @@ import torch
 
 class Patcher:
     def __init__(self):
-        self.model_options = {"transformer_options": {}}
+        self.model_options: dict[str, object] = {"transformer_options": {}}  # as core's: wrappers and options of any kind
         self.wrappers = {}
 
     def clone(self):

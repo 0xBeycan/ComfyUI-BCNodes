@@ -595,10 +595,10 @@ node --test "tests/web/*.test.mjs"                    # web/js modules under sta
   of core models built on the meta device, the base-model and tied-head checks) and `lm_nodes` (the
   catalog route, the Qwen-LM folder, LM Config -> Qwen LM through `validate_prompt` +
   `PromptExecutor` with a stand-in backend).
-- `tests/_krea2edit_original.py` is lbouaraba/comfyui-krea2edit v2.0.0's code, verbatim (Apache-2.0): the
-  oracle the Krea 2 Edit tests compare the port against (the `krea2edit_original` fixture in
-  `tests/conftest.py` loads it under stand-ins; `tests/test_runtime.py`'s `krea2_identity_edit` on core). Never
-  edited, never imported by the pack.
+- `tests/_krea2edit_original.py` is lbouaraba/comfyui-krea2edit v2.0.0's code (Apache-2.0), with lint fixes that
+  change no behaviour: the oracle the Krea 2 Edit tests compare the port against (the `krea2edit_original` fixture in
+  `tests/conftest.py` loads it under stand-ins; `tests/test_runtime.py`'s `krea2_identity_edit` on core). It passes
+  the same gate as the pack's code; never imported by the pack.
 - `tests/parity_seedvr2_video.py` compares the SeedVR2 nodes with ComfyUI's own and needs a GPU
   for the VAE; it is not part of the suite.
 - `tests/compare_sage_attention.py` measures Patch Sage Attention's kernels against torch SDPA on a

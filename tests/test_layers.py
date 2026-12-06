@@ -3,9 +3,10 @@ to its right, plus the lazy-import rule, checked statically.
 
 Every .py file of the four layers and the root __init__.py is parsed with ast, never imported,
 so modules the import gate never reaches cold are covered too. Every Import/ImportFrom in a file
-counts, wherever it sits; one with a function or lambda around it is lazy, any other is
-module-level. The vendored BiRefNet code lives in models/birefnet/arch/; a root birefnet/ must not
-come back, and the walk fails if it does.
+counts, wherever it sits; one with a function or lambda around it is lazy, one in the body of an
+`if TYPE_CHECKING:` never runs (it is for the type checker: the layer rule holds for it, the
+import-time rule does not), any other is module-level. The vendored BiRefNet code lives in
+models/birefnet/arch/; a root birefnet/ must not come back, and the walk fails if it does.
 
     python -m pytest tests/test_layers.py
 """
@@ -32,22 +33,35 @@ def _module_of(rel):
     return ".".join(parts[:-1] if parts[-1] == "__init__" else parts)
 
 
-def _files():
-    """(path relative to the repo, dotted module name) of every file the rule covers."""
+def _files(root=PKG_DIR):
+    """(path relative to `root`, dotted module name) of every file the rule covers."""
     found = [("__init__.py", "")]
     for top in LAYERS + VENDORED:
-        for dirpath, dirnames, filenames in os.walk(os.path.join(PKG_DIR, top)):
+        for dirpath, dirnames, filenames in os.walk(os.path.join(root, top)):
             dirnames[:] = sorted(d for d in dirnames if d != "__pycache__")
             for f in sorted(filenames):
                 if f.endswith(".py"):
-                    rel = os.path.relpath(os.path.join(dirpath, f), PKG_DIR).replace(os.sep, "/")
+                    rel = os.path.relpath(os.path.join(dirpath, f), root).replace(os.sep, "/")
                     found.append((rel, _module_of(rel)))
     return found
 
 
-def _imports(rel):
-    """(node, lazy, inside a try) for every Import/ImportFrom of the file."""
-    with open(os.path.join(PKG_DIR, rel), encoding="utf-8") as f:
+def _type_checking_body(parent, child):
+    """Whether `child` is a statement in the body of `parent`, an `if TYPE_CHECKING:` or an
+    `if typing.TYPE_CHECKING:`. That body never runs; its else branch does, and so does an if with
+    any other test."""
+    if not isinstance(parent, ast.If) or not any(s is child for s in parent.body):
+        return False
+    test = parent.test
+    return (isinstance(test, ast.Name) and test.id == "TYPE_CHECKING") or (
+        isinstance(test, ast.Attribute) and test.attr == "TYPE_CHECKING"
+        and isinstance(test.value, ast.Name) and test.value.id == "typing")
+
+
+def _imports(rel, root=PKG_DIR):
+    """(node, lazy, inside a try, checker only) for every Import/ImportFrom of the file: lazy with a
+    function or lambda around it, checker only inside the body of an `if TYPE_CHECKING:`."""
+    with open(os.path.join(root, rel), encoding="utf-8") as f:
         tree = ast.parse(f.read(), filename=rel)
     parents = {child: node for node in ast.walk(tree) for child in ast.iter_child_nodes(node)}
     tries = (ast.Try, ast.TryStar) if hasattr(ast, "TryStar") else (ast.Try,)
@@ -58,10 +72,11 @@ def _imports(rel):
                 chain.append(p)
                 p = parents.get(p)
             lazy = any(isinstance(a, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)) for a in chain)
-            yield node, lazy, any(isinstance(a, tries) for a in chain)
+            checker_only = any(_type_checking_body(a, child) for child, a in zip([node] + chain, chain))
+            yield node, lazy, any(isinstance(a, tries) for a in chain), checker_only
 
 
-def _targets(rel, module, node):
+def _targets(rel, module, node, root=PKG_DIR):
     """The pack modules a relative import reaches ("" = the root package). `from <dots><module>
     import names` reaches <base>.<module>; with no module, each name that is a file or package
     under <base> is a target, any other name reaches <base>. None: above the package root."""
@@ -76,7 +91,7 @@ def _targets(rel, module, node):
         return [".".join(base + node.module.split("."))]
     targets = []
     for alias in node.names:
-        path = os.path.join(PKG_DIR, *base, alias.name)
+        path = os.path.join(root, *base, alias.name)
         sub = os.path.isfile(path + ".py") or os.path.isfile(os.path.join(path, "__init__.py"))
         targets.append(".".join(base + [alias.name] if sub else base))
     return targets
@@ -115,19 +130,19 @@ def _allowed(src, tgt):
     return False
 
 
-def _scan():
-    """{kind: {violation key: ["path:line", ...]}} over every file."""
+def _scan(root=PKG_DIR):
+    """{kind: {violation key: ["path:line", ...]}} over every file of the pack at `root`."""
     found = {"edge": {}, "absolute": {}, "module-level": {}}
 
     def add(kind, key, rel, node):
         found[kind].setdefault(key, []).append(f"{rel}:{node.lineno}")
 
-    for rel, module in _files():
+    for rel, module in _files(root):
         if _layer(module) == "vendored":
             found["edge"].setdefault((module.split(".")[0], OUTSIDE), []).append(rel)
-        for node, lazy, in_try in _imports(rel):
+        for node, lazy, in_try, checker_only in _imports(rel, root):
             if isinstance(node, ast.ImportFrom) and node.level:
-                for target in _targets(rel, module, node) or ["<above the package root>"]:
+                for target in _targets(rel, module, node, root) or ["<above the package root>"]:
                     if not _allowed(module, target):
                         add("edge", (module, target), rel, node)
                 continue
@@ -138,7 +153,7 @@ def _scan():
                         rel == "nodes/image_comparer.py" and lazy and isinstance(node, ast.ImportFrom)
                         and name == "nodes" and [a.name for a in node.names] == ["PreviewImage"]):
                     add("absolute", (module, name), rel, node)  # ComfyUI's nodes.PreviewImage is the one exception
-                if not lazy and not (
+                if not lazy and not checker_only and not (
                         top in sys.stdlib_module_names or top in ("torch", "numpy")
                         or (rel == "nodes/downloader.py" and in_try and top in ("server", "aiohttp"))):
                     add("module-level", (module, name), rel, node)
@@ -169,6 +184,49 @@ def test_no_absolute_import_of_a_pack_name():
 def test_module_level_imports_are_stdlib_torch_numpy_or_relative():
     found = _scan()["module-level"]
     assert not found, "module-level imports that must move inside the function using them:\n" + _report(found)
+
+
+def _scan_probe(tmp_path, source):
+    """_scan over a pack at tmp_path holding one module, libs/probe.py, with `source`."""
+    (tmp_path / "libs").mkdir()
+    for rel, text in (("__init__.py", ""), ("libs/__init__.py", ""), ("libs/probe.py", source)):
+        (tmp_path / rel).write_text(text, encoding="utf-8")
+    return _scan(tmp_path)
+
+
+def test_type_checking_imports_are_not_module_level_but_keep_the_layer_rule(tmp_path):
+    found = _scan_probe(tmp_path, """\
+import typing
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from PIL import Image
+    from ..pipelines import save_image
+if typing.TYPE_CHECKING:
+    import scipy
+""")
+    level, edges = found["module-level"], found["edge"]
+    assert not level, "imports for the type checker counted as module-level:\n" + _report(level)
+    assert edges == {("libs.probe", "pipelines"): ["libs/probe.py:6"]}, \
+        "a forbidden edge for the type checker not reported as one:\n" + _report(edges)
+
+
+def test_module_level_imports_beside_type_checking_are_caught(tmp_path):
+    found = _scan_probe(tmp_path, """\
+from typing import TYPE_CHECKING
+
+import yaml
+
+if TYPE_CHECKING:
+    pass
+else:
+    import cv2
+if not TYPE_CHECKING:
+    import av
+""")["module-level"]
+    assert found == {("libs.probe", "yaml"): ["libs/probe.py:3"], ("libs.probe", "cv2"): ["libs/probe.py:8"],
+                     ("libs.probe", "av"): ["libs/probe.py:10"]}, \
+        "module-level imports that run, not all reported:\n" + _report(found)
 
 
 def test_every_layer_directory_is_a_package():

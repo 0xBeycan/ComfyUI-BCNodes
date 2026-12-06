@@ -86,7 +86,7 @@ def test_pad_to_min_tile_repeats_the_edges(tiling):
 def test_boundary_aware_window(tiling):
     w = hann(8)
     assert torch.allclose(w, torch.tensor([0, 0.1464466, 0.5, 0.8535534, 1, 0.8535534, 0.5, 0.1464466]), atol=1e-6)
-    window = lambda **flags: tiling.boundary_aware_window(8, 8, device="cpu", **{  # noqa: E731
+    window = lambda **flags: tiling.boundary_aware_window(8, 8, device="cpu", **{
         "top": False, "bottom": False, "left": False, "right": False, **flags})
     assert torch.allclose(window(), w[:, None] * w[None, :], atol=1e-7)
     held = w.clone()

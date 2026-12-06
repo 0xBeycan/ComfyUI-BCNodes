@@ -67,6 +67,10 @@ def bind_package(execute_init):
         spec = importlib.util.spec_from_file_location(
             PKG_NAME, os.path.join(PKG_DIR, "__init__.py"), submodule_search_locations=[PKG_DIR]
         )
+        # A .py path always gets a spec with a source loader, a missing file too (exec_module then raises
+        # FileNotFoundError); None is the answer for a suffix no loader takes, which this path never has.
+        if spec is None or spec.loader is None:
+            raise ImportError(f"cannot load {os.path.join(PKG_DIR, '__init__.py')}")
         module = importlib.util.module_from_spec(spec)
         sys.modules[PKG_NAME] = module
         spec.loader.exec_module(module)
@@ -113,8 +117,8 @@ def time_module(module):
 
 
 def main():
-    import numpy  # noqa: F401
-    import torch  # noqa: F401
+    import numpy  # noqa: F401  (imported for its effect: the package is timed with numpy loaded, as under ComfyUI)
+    import torch  # noqa: F401  (imported for its effect: the package is timed with torch loaded, as under ComfyUI)
 
     failures = []
 

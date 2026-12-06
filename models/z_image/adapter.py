@@ -5,7 +5,12 @@ RoPE length of an image axis in diffusion_model.axes_lens. Lumina 2, Ming-Image 
 other model configs and are not taken. Z-Image's ControlNets in core are model patches running inside the model
 (they take its embedder's rotations): none carries an embedder of its own."""
 
+from typing import TYPE_CHECKING
+
 from .dype import DyPERope
+
+if TYPE_CHECKING:  # the registry fill imports this module; models/common/dype.py loads at the first DyPE use
+    from ..common.dype import ConfigValues
 
 
 class ZImageDyPE:
@@ -13,7 +18,7 @@ class ZImageDyPE:
     attribute = "rope_embedder"  # the diffusion model's rotary embedder, replaced during a step
     latent_scale = 8             # px per latent cell
     # no yarn_alt_scaling: Z-Image's yarn has no alternative scaling (the original's Z-Image embedder ignores it)
-    defaults = {"method": "vision_yarn", "base_resolution": 1024, "dype_scale": 2.0}
+    defaults: "ConfigValues" = {"method": "vision_yarn", "base_resolution": 1024, "dype_scale": 2.0}
 
     def matches(self, model):
         """Whether the ModelPatcher `model` is a Z-Image model."""

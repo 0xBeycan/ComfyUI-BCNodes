@@ -97,8 +97,10 @@ def transient_growth(make, run, sizes):
     return (t1 - t0) / (c1 - c0)
 
 
-@pytest.fixture
-def stubbed(bcnodes, monkeypatch):
+# The fixture `stubbed` under another function name: test_pipe_seedvr2_compact.py imports stubbed_fixture to register
+# it and takes `stubbed` as an argument, which then shadows no imported name.
+@pytest.fixture(name="stubbed")
+def stubbed_fixture(bcnodes, monkeypatch):
     for name in ("pipelines.seedvr2.encode", "pipelines.seedvr2.decode"):
         monkeypatch.setattr(bcnodes[name], "make_room_for_vae", lambda vae, needed: None)
     return bcnodes

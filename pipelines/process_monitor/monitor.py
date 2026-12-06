@@ -40,6 +40,7 @@ from dataclasses import asdict
 from functools import lru_cache, partial
 from itertools import accumulate, chain, repeat, starmap, takewhile
 from operator import is_not, methodcaller
+from typing import Optional, TypedDict
 
 from ...libs import memory_sources
 from ...libs.tensor_census import Covered, census, sized, storage_bytes
@@ -96,6 +97,8 @@ def _filename(quoted):
 def _entry(text):
     """(filename, line, name) of a frame's repr: <frame at 0x.., file '/x.py', line 12, code fn>."""
     match = _FRAME_REPR.fullmatch(text)
+    if match is None:  # CPython's frame_repr always has this form
+        raise ValueError(f"not a frame repr: {text!r}")
     return _filename(match[1]), int(match[2]), match[3]
 
 
@@ -243,6 +246,15 @@ class Run:
         self.pending = {}  # node id -> seconds of its PENDING execute calls
 
 
+class NodeToken(TypedDict):
+    """What node_start hands node_end for a node of an armed run: the run, the node's start record, the RAM peak
+    window opened at its start (None where the kernel gives none) and ComfyUI's loaded models then."""
+    run: Run
+    record: dict
+    window: Optional[memory_sources.PeakWindow]
+    models: list[dict]
+
+
 class Monitor:
     def __init__(self, directory, probe, platform=sys.platform):
         self.directory = directory
@@ -384,8 +396,15 @@ class Monitor:
         if live:
             self.probe.push(self._live(sample))
 
+    def _ram_source(self):
+        """The RAM source start() opened. The sampler and the hook, the only readers here, run after start(), and
+        stop() keeps the source."""
+        if self.ram is None:
+            raise RuntimeError("Process Monitor: RAM read before start() opened the RAM source")
+        return self.ram
+
     def _read(self):
-        out = dict(self.ram.read())
+        out = dict(self._ram_source().read())
         if self.gpu is not None:
             out.update(self.gpu.read())
         return out
@@ -470,10 +489,11 @@ class Monitor:
         if self.gpu is not None:
             self.gpu.reset_peak()
         if log is not None:
+            ram = self._ram_source()
             log.write({"type": "start", "v": blackbox.FORMAT, "session": self.session, "prompt_id": prompt_id,
                        "workflow_id": run.workflow_id, "t": run.t0, "pid": os.getpid(), "platform": self.platform,
-                       "ram_source": self.ram.describe(), "ram_limit": self.ram.limit, "oom_kills": self.ram.oom_kills(),
-                       "container": self.ram.identity(),
+                       "ram_source": ram.describe(), "ram_limit": ram.limit, "oom_kills": ram.oom_kills(),
+                       "container": ram.identity(),
                        "models_loaded": None if models is None else [{"name": m["name"], "bytes": m["bytes"]} for m in models],
                        "armed": armed, "threshold": self.settings.threshold})
         return run
@@ -481,6 +501,8 @@ class Monitor:
     def _end_run(self, status):
         """On the sampler thread or the execution thread only: _fold_vram_peak is a CUDA call."""
         run, self.run = self.run, None
+        if run is None:  # every caller checks under the lock that a run is open
+            raise RuntimeError("Process Monitor: _end_run called with no run open")
         hook_s = (self.hook.seconds if self.hook else 0.0) - run.hook_s0 - run.snapshot_s  # the census ran inside the hook
         seconds = time.time() - run.t0
         monitor = {"hook_s": round(hook_s, 4), "sampler_s": round(run.sampler_s, 4), "snapshot_s": round(run.snapshot_s, 4),
@@ -531,7 +553,7 @@ class Monitor:
 
     # -- the hook's recorder ---------------------------------------------------------------------
 
-    def node_start(self, call):
+    def node_start(self, call) -> Optional[NodeToken]:
         run = self._ensure_run(call.prompt_id, call.extra_data)
         node = call.dynprompt.get_node(call.current_item)
         run.node, run.class_type = call.current_item, node["class_type"]
@@ -543,7 +565,7 @@ class Monitor:
         if run.armed and not run.cached_listed:
             run.cached_listed = True
             run.log.write({"type": "cached", "t": time.time(), "nodes": cached_nodes(call.dynprompt, call.caches.outputs)})
-        ram = self.ram.read()["ram"]
+        ram = self._ram_source().read()["ram"]
         record = {"type": "node", "t": time.time(), "node": call.current_item,
                   "display": call.dynprompt.get_display_node_id(call.current_item), "class_type": node["class_type"],
                   "ram": ram, "cache": output_cache_bytes(call.caches.outputs),
@@ -558,15 +580,16 @@ class Monitor:
             self._fold_vram_peak(run)  # the reset below starts the node's peak: the run's keeps what came before
             self.gpu.reset_peak()
         run.node_peak = ram or 0
-        return {"run": run, "record": record, "window": self.ram.open_peak_window(), "models": loaded_models()}
+        return {"run": run, "record": record, "window": self._ram_source().open_peak_window(), "models": loaded_models()}
 
-    def node_end(self, token, call, result, seconds):
+    def node_end(self, token: Optional[NodeToken], call, result, seconds):
         """After every node; token is node_start's (None when it measures nothing)."""
         run = self.run if token is None else token["run"]
         if run is not None and run.census_due is not None:
             self._census(run, f"when node {call.current_item} ended")
         if token is None:
             return
+        run = token["run"]  # the run _ensure_run returned to node_start: never None
         start, window = token["record"], token["window"]
         state = getattr(result[0], "name", "FAILURE") if result else "FAILURE"
         uid = call.current_item
@@ -588,7 +611,7 @@ class Monitor:
                 window.close()
             run.log.write(record)
             return
-        ram_end = self.ram.read()["ram"]
+        ram_end = self._ram_source().read()["ram"]
         # ram_start, ram_end and the sampled ram are the working set; memory.peak also counts page cache
         # (files read meanwhile), so it is kept apart as ram_peak_raw
         record.update(state="executed" if state == "SUCCESS" else "failed", seconds=round(seconds, 4), ram_end=ram_end,

@@ -25,12 +25,12 @@ class DeformableConv2d(nn.Module):
         self.offset_conv = nn.Conv2d(in_channels, 2 * kernel_size[0] * kernel_size[1], kernel_size=kernel_size,
                                      stride=stride, padding=self.padding, bias=True)
         nn.init.constant_(self.offset_conv.weight, 0.0)
-        nn.init.constant_(self.offset_conv.bias, 0.0)
+        nn.init.constant_(self.offset_conv.bias, 0.0)  # ty: ignore[invalid-argument-type]  bias=True: never None
 
         self.modulator_conv = nn.Conv2d(in_channels, 1 * kernel_size[0] * kernel_size[1], kernel_size=kernel_size,
                                         stride=stride, padding=self.padding, bias=True)
         nn.init.constant_(self.modulator_conv.weight, 0.0)
-        nn.init.constant_(self.modulator_conv.bias, 0.0)
+        nn.init.constant_(self.modulator_conv.bias, 0.0)  # ty: ignore[invalid-argument-type]  bias=True: never None
 
         self.regular_conv = nn.Conv2d(in_channels, out_channels=out_channels, kernel_size=kernel_size,
                                       stride=stride, padding=self.padding, bias=bias)
@@ -45,7 +45,7 @@ class DeformableConv2d(nn.Module):
             offset=offset,
             weight=self.regular_conv.weight,
             bias=self.regular_conv.bias,
-            padding=self.padding,
+            padding=self.padding,  # ty: ignore[invalid-argument-type]  deform_conv2d takes an int too (its _pair)
             mask=modulator,
             stride=self.stride,
         )

@@ -77,9 +77,13 @@ def test_disable_noise_is_cores_zero_noise(bcnodes, calls):
 
 
 def test_zero_out_is_cores(bcnodes):
-    negative = [[torch.ones(1, 3, 4), {"pooled_output": torch.ones(2), "conditioning_lyrics": torch.ones(3), "other": 5}]]
+    cond, pooled = torch.ones(1, 3, 4), torch.ones(2)
+    meta = {"pooled_output": pooled, "conditioning_lyrics": torch.ones(3), "other": 5}
+    negative = [[cond, meta]]
     out = bcnodes["libs.sampling"].zero_out(negative)
     assert not out[0][0].any() and not out[0][1]["pooled_output"].any() and not out[0][1]["conditioning_lyrics"].any()
     assert out[0][1]["other"] == 5 and out[0][0].shape == (1, 3, 4)
-    assert negative[0][1]["pooled_output"].all() and negative[0][0].all()  # the input is not changed
+    # the input is not changed: the same entry, dict and tensors, still ones
+    assert negative[0][0] is cond and negative[0][1] is meta and meta["pooled_output"] is pooled
+    assert pooled.all() and cond.all()
 

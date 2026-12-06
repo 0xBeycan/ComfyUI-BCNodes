@@ -8,6 +8,7 @@ the API — the same happens here: a seed is drawn, written back into the
 prompt and the workflow metadata, and returned. -1 is never passed on.
 """
 
+import logging
 import random
 
 MAX_SEED = 0xFFFFFFFFFFFFFFFF
@@ -83,7 +84,7 @@ class Seed:
         seed = int(seed) if seed is not None else 0
         if seed == RANDOM:
             drawn = new_random_seed()
-            print(f"[BCNodes] Seed: -1 received from the API, using random seed {drawn}")
+            logging.info("[BCNodes] Seed: -1 received from the API, using random seed %d", drawn)
             _record(drawn, RANDOM, prompt, extra_pnginfo, unique_id)
             seed = drawn
         return (seed,)

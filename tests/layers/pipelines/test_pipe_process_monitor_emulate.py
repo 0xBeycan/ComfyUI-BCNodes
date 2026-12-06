@@ -69,6 +69,7 @@ class Env:
         return self.models.get(name)
 
     def weights(self, path):
+        assert self.weights_fn is not None, f"the estimate read {path}: give this Env a weights reader (weights=)"
         return self.weights_fn(path)
 
     def video_meta(self, name):

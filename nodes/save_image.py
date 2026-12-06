@@ -85,7 +85,7 @@ class SaveImage:
                     one_counter_per_folder, image_preview, output_ext, quality, named_keys,
                     positive_text_opt=None, negative_text_opt=None, prompt=None, extra_pnginfo=None):
         import folder_paths
-        from PIL import Image  # unused here: a missing Pillow must fail before the empty-batch guard
+        from PIL import Image  # noqa: F401 - unused here: a missing Pillow must fail before the empty-batch guard
 
         from ..libs.image import tensor_to_pil_u8
         from ..pipelines.save_image import save_batch

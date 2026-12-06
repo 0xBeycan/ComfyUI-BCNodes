@@ -20,7 +20,9 @@ import os
 import sys
 import tempfile
 import types
+import unittest.mock
 import uuid
+from typing import TypedDict
 
 PACK = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 COMFY = os.environ.get("COMFYUI_DIR") or os.path.join(os.path.dirname(PACK), "ComfyUI")
@@ -34,12 +36,17 @@ sys.argv = ["comfy", "--cpu", "--disable-metadata"]
 os.chdir(COMFY)
 sys.path.insert(0, COMFY)
 
-import comfy.options  # noqa: E402
+import comfy.options
 
 comfy.options.enable_args_parsing()  # as main.py does: without it ComfyUI ignores sys.argv and --cpu never applies
 
-import execution  # noqa: E402
-import nodes  # noqa: E402
+import execution
+import nodes
+
+# ComfyUI's registry of node classes, read and written here as it is at run time: core's classes and every custom
+# node's, which load_custom_node adds (the pack's, and this file's test nodes). ty types nodes.NODE_CLASS_MAPPINGS from
+# its literal in nodes.py, core's own classes only. The same dict, never rebound by core.
+NODE_CLASS_MAPPINGS: dict[str, type] = nodes.NODE_CLASS_MAPPINGS  # ty: ignore[invalid-assignment]  # ty sees core's literal only, not the classes added at load
 
 
 class Server:
@@ -83,7 +90,7 @@ async def setup():
     folder_paths.set_user_directory(os.path.join(scratch, "user"))
     await nodes.init_extra_nodes(init_custom_nodes=False, init_api_nodes=False)
     assert await nodes.load_custom_node(PACK), "pack failed to load"
-    print("loaded:", ", ".join(sorted(k for k in nodes.NODE_CLASS_MAPPINGS if k.startswith("BC_"))))
+    print("loaded:", ", ".join(sorted(k for k in NODE_CLASS_MAPPINGS if k.startswith("BC_"))))
 
 
 def executed_nodes(server):
@@ -196,12 +203,11 @@ async def unused_submit(ex, prompt, via_server=True, edit_after=None):
     cache or "evicted")."""
     import server
 
-    json_data = {"prompt": copy.deepcopy(prompt), "client_id": "test"}
+    run = copy.deepcopy(prompt)
     if via_server:
-        json_data = server.PromptServer.instance.trigger_on_prompt(json_data)
+        run = server.PromptServer.instance.trigger_on_prompt({"prompt": run, "client_id": "test"})["prompt"]
     if edit_after:
-        edit_after(json_data["prompt"])
-    run = json_data["prompt"]
+        edit_after(run)
     prompt_id = str(uuid.uuid4())
     valid = await execution.validate_prompt(prompt_id, run, None)
     assert valid[0], valid[1]
@@ -218,7 +224,7 @@ def pack_common():
     """The pack's nodes/common.py, as ComfyUI loaded it."""
     import importlib
 
-    return importlib.import_module(nodes.NODE_CLASS_MAPPINGS["BC_ImageResize"].__module__.rsplit(".", 1)[0] + ".common")
+    return importlib.import_module(NODE_CLASS_MAPPINGS["BC_ImageResize"].__module__.rsplit(".", 1)[0] + ".common")
 
 
 def unused_executor(kind):
@@ -465,7 +471,7 @@ async def basic_nodes():
     prompt = {"1": N("BC_Seed", seed=-1), "2": N("PreviewAny", source=["1", 0])}
     out, _ = await run(prompt, "seed-random", {"extra_pnginfo": {"workflow": workflow}})
     drawn = int(out["2"]["text"][0]) if out else None
-    check("Seed: -1 -> concrete seed downstream", out is not None and drawn != -1 and 0 <= drawn <= 2 ** 53 - 1)
+    check("Seed: -1 -> concrete seed downstream", drawn is not None and drawn != -1 and 0 <= drawn <= 2 ** 53 - 1)
     check("Seed: prompt input rewritten for metadata", out is not None and prompt["1"]["inputs"]["seed"] == drawn)
     check("Seed: workflow widgets_values rewritten for metadata", out is not None and workflow["nodes"][0]["widgets_values"] == [drawn])
     out, _ = await run({"1": N("BC_Seed", seed=123456789), "2": N("PreviewAny", source=["1", 0])}, "seed-fixed")
@@ -600,7 +606,7 @@ async def basic_nodes():
     check("MathExpression: 'b > a' -> LogicBoolean -> consumer, all cached on the second queue", out is not None and executed == [], f"{executed}")
     out, executed = await run_twice({"1": N("BC_MathExpression", expression="randomint(0, 10)"), "2": N("PreviewAny", source=["1", 0])}, "cache-math-random")
     check("MathExpression: randomint() re-runs itself and its consumer", out is not None and executed == ["1", "2"], f"{executed}")
-    math_node = nodes.NODE_CLASS_MAPPINGS["BC_MathExpression"]
+    math_node = NODE_CLASS_MAPPINGS["BC_MathExpression"]
     check("MathExpression: IS_CHANGED is the expression when deterministic", math_node.IS_CHANGED(expression="b > a", a=None, b=None, c=None, prompt={}, extra_pnginfo=None) == "b > a")
     check("MathExpression: IS_CHANGED is NaN for Title.widget", math.isnan(math_node.IS_CHANGED(expression="Loader.width", prompt={}, extra_pnginfo=None)))
     check("MathExpression: IS_CHANGED is NaN for randomchoice()", math.isnan(math_node.IS_CHANGED(expression="randomchoice(1, 2)")))
@@ -610,7 +616,7 @@ async def basic_nodes():
     # input's size; every node is deterministic, so a second queue runs nothing.
     postfx_chain = {
         "1": N("EmptyImage", width=32, height=24, batch_size=2, color=8355711),
-        "2": N("BC_PostFxTheme", theme=nodes.NODE_CLASS_MAPPINGS["BC_PostFxTheme"].INPUT_TYPES()["required"]["theme"][1]["default"]),
+        "2": N("BC_PostFxTheme", theme=NODE_CLASS_MAPPINGS["BC_PostFxTheme"].INPUT_TYPES()["required"]["theme"][1]["default"]),
         "3": N("BC_PostFxLut", lut="none", intensity=1.0, look=["2", 0]),
         "4": N("BC_PostFxCustomLook", temp=0.2, tint=0.0, exposure=0.5, contrast=0.3, vibrance=0.0, saturation=1.0, grain=0.02, grain_size=1.5,
                vignette=0.3, halation=0.0, clarity=0.0, look=["3", 0]),
@@ -650,7 +656,7 @@ async def basic_nodes():
 
     # Social Media Export: an output node that writes under output/; the input
     # passes through and the report names every file.
-    sme_inputs = nodes.NODE_CLASS_MAPPINGS["BC_SocialMediaExport"].INPUT_TYPES()["required"]
+    sme_inputs = NODE_CLASS_MAPPINGS["BC_SocialMediaExport"].INPUT_TYPES()["required"]
     platforms = {name: name == "instagram_feed" for name, spec in sme_inputs.items() if spec[0] == "BOOLEAN" and name != "allow_upscale"}
     out, executed = await run_twice({
         "1": N("EmptyImage", width=160, height=90, batch_size=1, color=8355711),
@@ -740,7 +746,7 @@ async def basic_nodes():
     out, executed = await run_twice({
         "1": N("EmptyImage", width=96, height=64, batch_size=1, color=10329501),
         "2": N("SolidMask", value=1.0, width=96, height=64),
-        "3": N("BC_SkinTexture", image=["1", 0], sam3_model=nodes.NODE_CLASS_MAPPINGS["BC_SkinTexture"].INPUT_TYPES()["required"]["sam3_model"][1]["default"],
+        "3": N("BC_SkinTexture", image=["1", 0], sam3_model=NODE_CLASS_MAPPINGS["BC_SkinTexture"].INPUT_TYPES()["required"]["sam3_model"][1]["default"],
                texture=0.5, detail=0.6, pore_scale=1.0, feather=4, seed=1, threshold=0.5, mask=["2", 0]),
         "4": N("BC_MathExpression", expression="a.width", a=["3", 0]),
         "5": N("BC_IsMaskEmpty", mask=["3", 1]),
@@ -772,7 +778,7 @@ async def basic_nodes():
     check("FrequencyMerge: another size stops the run", out is None)
 
     # SeedVR2 Framing Downscale needs SAM 3 to run; its downscale_factor validates into SeedVR2 Resize.
-    framing = nodes.NODE_CLASS_MAPPINGS["BC_SeedVR2FramingDownscale"].INPUT_TYPES()["required"]
+    framing = NODE_CLASS_MAPPINGS["BC_SeedVR2FramingDownscale"].INPUT_TYPES()["required"]
     framing_prompt = {
         "1": N("EmptyImage", width=96, height=64, batch_size=1, color=0),
         "2": N("BC_SeedVR2FramingDownscale", image=["1", 0], **{k: v[1]["default"] for k, v in framing.items() if k != "image"}),
@@ -787,9 +793,7 @@ async def basic_nodes():
     # sub-input chunking_mode.frames_per_chunk. The card is a 5090's 31.36 GiB: a 1088x1920 clip gets 41
     # frames per chunk (11 latent frames), so Split clamps a temporal_overlap of 100 to 10 latent frames.
     import comfy.model_management as mm
-    real_total = mm.get_total_memory
-    mm.get_total_memory = lambda dev=None, torch_total_too=False: int(31.36 * 2 ** 30)
-    try:
+    with unittest.mock.patch.object(mm, "get_total_memory", lambda dev=None, torch_total_too=False: int(31.36 * 2 ** 30)):
         out, _ = await run({
             "1": N("EmptyHunyuanLatentVideo", width=1920, height=1088, length=81, batch_size=1),
             "2": N("BC_SeedVR2ChunkSize", latent=["1", 0], safety_margin=0.64),
@@ -798,8 +802,6 @@ async def basic_nodes():
             "4": N("PreviewAny", source=["2", 0]),
             "5": N("PreviewAny", source=["3", 1]),
         }, "seedvr2-chunk-size")
-    finally:
-        mm.get_total_memory = real_total
     check("SeedVR2ChunkSize: 41 frames on a 31.36 GiB card, linked into Split SeedVR2 Latent's manual frames_per_chunk",
           out is not None and out["4"]["text"] == ["41"] and out["5"]["text"] == ["10"], f"{out and (out.get('4'), out.get('5'))}")
 
@@ -862,8 +864,8 @@ async def cond_pipe():
                 p[str(i + 21)] = N("BCTest_KeepCond", conditioning=["11", i], name=name)
         return p
 
-    nodes.NODE_CLASS_MAPPINGS["BCTest_MakeCond"] = MakeCond
-    nodes.NODE_CLASS_MAPPINGS["BCTest_KeepCond"] = KeepCond
+    NODE_CLASS_MAPPINGS["BCTest_MakeCond"] = MakeCond
+    NODE_CLASS_MAPPINGS["BCTest_KeepCond"] = KeepCond
     try:
         out, valid = await run(prompt(slots, slots), "cond-pipe")
         check("CondPipe: Pack -> Unpack validates and executes", out is not None, f"{valid[1]}")
@@ -882,7 +884,7 @@ async def cond_pipe():
         check("CondPipe: the keeper of the empty slot never runs, the others do", sorted(kept) == ["negative", "positive"],
               f"{sorted(kept)}")
     finally:
-        del nodes.NODE_CLASS_MAPPINGS["BCTest_MakeCond"], nodes.NODE_CLASS_MAPPINGS["BCTest_KeepCond"]
+        del NODE_CLASS_MAPPINGS["BCTest_MakeCond"], NODE_CLASS_MAPPINGS["BCTest_KeepCond"]
 
 
 def pack_module(suffix):
@@ -974,7 +976,7 @@ async def lora_key_fix():
 
     patcher = comfy.sd.load_diffusion_model(unet)
     key_map = comfy.lora.model_lora_keys_unet(patcher.model, {})
-    node_class = nodes.NODE_CLASS_MAPPINGS["BC_LoraLoaderKeyFix"]
+    node_class = NODE_CLASS_MAPPINGS["BC_LoraLoaderKeyFix"]
     fix_keys = importlib.import_module(node_class.__module__.rsplit(".", 2)[0] + ".libs.lora_keys").fix_keys
 
     def not_loaded(lora):
@@ -1036,7 +1038,7 @@ async def lora_key_fix():
     check("PowerLoraLoader: core loads every key of the clean LoRA as it is, nothing to rename",
           not_loaded(comfy.lora_convert.convert_lora(dict(clean))) == [] and fix_keys(comfy.lora_convert.convert_lora(dict(clean)), key_map).renamed == {})
     before, _ = comfy.sd.load_lora_for_models(patcher, None, comfy.utils.load_torch_file(clean_path, safe_load=True), 0.5, 0)
-    power = nodes.NODE_CLASS_MAPPINGS["BC_PowerLoraLoader"]()
+    power = NODE_CLASS_MAPPINGS["BC_PowerLoraLoader"]()
     (after,), printed = logged(lambda: power.load_loras(model=patcher, lora_1={"on": True, "lora": "clean.safetensors", "strength": 0.5}))
     check("PowerLoraLoader: a LoRA with nothing to rename gives the patches of the code before the key fix, no metadata, no line",
           len(before.patches) == 4 and same(before.patches, after.patches) and "lora_metadata" not in after.attachments
@@ -1135,12 +1137,8 @@ async def quantized_lora():
     import comfy.model_management
     import torch
 
-    real_device = comfy.model_management.get_torch_device
-    comfy.model_management.get_torch_device = lambda: torch.device("cpu")
-    try:
+    with unittest.mock.patch.object(comfy.model_management, "get_torch_device", lambda: torch.device("cpu")):
         quantized_lora_checks()
-    finally:
-        comfy.model_management.get_torch_device = real_device
 
 
 def quantized_lora_checks():
@@ -1213,7 +1211,7 @@ def quantized_lora_checks():
     dropped = [line for line in printed if line.startswith("[BypassLoRA] Adapter key not in model state_dict")]
     check("QuantizedLoraLoader: core's bypass loader drops the three q / k / v slice keys", len(dropped) == 3, f"{printed}")
 
-    loader = nodes.NODE_CLASS_MAPPINGS["BC_QuantizedLoraLoader"]()
+    loader = NODE_CLASS_MAPPINGS["BC_QuantizedLoraLoader"]()
     (one,), printed = logged(lambda: loader.load(patcher, "zimage_qkv.safetensors", 0.7))
     check("QuantizedLoraLoader: four adapters beside their weights, three on qkv slices, the .diff merged",
           set(one.patches) == {"diffusion_model.layers.0.attention_norm1.weight"}
@@ -1245,7 +1243,7 @@ def quantized_lora_checks():
           torch.allclose(injected(two, qkv), two_qkv, atol=1e-5) and torch.allclose(injected(two, out), one_out, atol=1e-5)
           and base_back() and torch.allclose(injected(one, qkv), one_qkv, atol=1e-5) and base_back())
 
-    power = nodes.NODE_CLASS_MAPPINGS["BC_QuantizedPowerLoraLoader"]()
+    power = NODE_CLASS_MAPPINGS["BC_QuantizedPowerLoraLoader"]()
     (rows,), printed = logged(lambda: power.load_loras(model=patcher, lora_1={"on": True, "lora": "zimage_qkv.safetensors", "strength": 0.7},
                                                        lora_2={"on": True, "lora": "zimage_q.safetensors", "strength": 0.5}))
     check("QuantizedPowerLoraLoader: two rows give the chained loaders' outputs, no console line for clean rows",
@@ -1308,7 +1306,7 @@ def quantized_lora_checks():
         """An adapter with its own bypass forward that changes the module's input, as GLoRA does: f(x + a) + b."""
 
         def __init__(self, a, b):
-            self.loaded_keys, self.weights, self.a, self.b = set(), (), a, b
+            self.loaded_keys, self.weights, self.a, self.b = set(), [], a, b
 
         def bypass_forward(self, org_forward, x, *args, **kwargs):
             return org_forward(x + self.a, *args, **kwargs) + self.b
@@ -1343,12 +1341,10 @@ async def scheduled_lora():
     import comfy.model_management
     import torch
 
-    real_device = comfy.model_management.get_torch_device
-    comfy.model_management.get_torch_device = lambda: torch.device("cpu")
     try:
-        await scheduled_lora_checks()
+        with unittest.mock.patch.object(comfy.model_management, "get_torch_device", lambda: torch.device("cpu")):
+            await scheduled_lora_checks()
     finally:
-        comfy.model_management.get_torch_device = real_device
         drop_test_nodes()
 
 
@@ -1384,7 +1380,7 @@ async def scheduled_lora_checks():
     save_file(lora, os.path.join(root, "loras", "zimage_sched.safetensors"))
     norm = {**lora, "diffusion_model.layers.0.attention_norm1.diff": torch.randn(dim, generator=generator) * 0.1}
 
-    pkg = nodes.NODE_CLASS_MAPPINGS["BC_ScheduledLoraLoader"].__module__.rsplit(".", 2)[0]
+    pkg = NODE_CLASS_MAPPINGS["BC_ScheduledLoraLoader"].__module__.rsplit(".", 2)[0]
     lib, fix_keys = importlib.import_module(pkg + ".libs.bypass_lora"), importlib.import_module(pkg + ".libs.lora_keys").fix_keys
     key_map = comfy.lora.model_lora_keys_unet(patcher.model, {})
 
@@ -1544,7 +1540,7 @@ async def scheduled_lora_checks():
     check("ScheduledLoraLoader: a constant strength beside the weights gives the LoRA merged by Lora Loader (Key Fix)",
           torch.allclose(kept["constant"], kept["merged"], atol=1e-4), f"{gap}")
     check("ScheduledLoraStack: one slot gives the loader's latent exactly", torch.equal(kept["stack"], kept["scheduled"]))
-    stack = nodes.NODE_CLASS_MAPPINGS["BC_ScheduledLoraStack"]()
+    stack = NODE_CLASS_MAPPINGS["BC_ScheduledLoraStack"]()
     empty = {**slots, "lora_1": "None"}
     zero = {**slots, "strength_early_1": 0.0}
     check("ScheduledLoraStack: every slot None or at 0 gives the model connected",
@@ -1610,7 +1606,7 @@ async def vae_loader():
         return Keep
 
     test_nodes = {"BCTest_RandLatent": RandLatent, "BCTest_KeepImage": keeper("IMAGE"), "BCTest_KeepLatent2": keeper("LATENT")}
-    nodes.NODE_CLASS_MAPPINGS.update(test_nodes)
+    NODE_CLASS_MAPPINGS.update(test_nodes)
     lines = Lines()
     root_logger = logging.getLogger()
     level = root_logger.level
@@ -1642,7 +1638,7 @@ async def vae_loader():
         root_logger.removeHandler(lines)
         root_logger.setLevel(level)
         for key in test_nodes:
-            del nodes.NODE_CLASS_MAPPINGS[key]
+            del NODE_CLASS_MAPPINGS[key]
 
     check("VAELoader: the prompt validates and runs", out is not None)
     if out is None:
@@ -1726,7 +1722,7 @@ async def latent_upscale():
             return {}
 
     test_nodes = {"BCTest_VideoLatent": VideoLatent, "BCTest_KeepLatentDict": KeepLatent}
-    nodes.NODE_CLASS_MAPPINGS.update(test_nodes)
+    NODE_CLASS_MAPPINGS.update(test_nodes)
     try:
         out, _ = await run({
             "1": N("BCTest_VideoLatent"),
@@ -1738,7 +1734,7 @@ async def latent_upscale():
         }, "latent-upscale")
     finally:
         for key in test_nodes:
-            del nodes.NODE_CLASS_MAPPINGS[key]
+            del NODE_CLASS_MAPPINGS[key]
         loader.unload()
 
     check("LatentUpscale: the prompt validates and runs", out is not None)
@@ -1774,7 +1770,7 @@ def pack_models_managed():
     import torch
     from safetensors.torch import save_file
 
-    pkg = nodes.NODE_CLASS_MAPPINGS["BC_Detailer"].__module__.rsplit(".", 2)[0]
+    pkg = NODE_CLASS_MAPPINGS["BC_Detailer"].__module__.rsplit(".", 2)[0]
     root = tempfile.mkdtemp(prefix="bcnodes_managed_")
     device = mm.get_torch_device()
 
@@ -1924,8 +1920,8 @@ def tiny_wan(name):
             kept.append(samples["samples"].clone())
             return {}
 
-    nodes.NODE_CLASS_MAPPINGS["BCTest_WanCond"] = WanCond
-    nodes.NODE_CLASS_MAPPINGS["BCTest_KeepLatent"] = KeepLatent
+    NODE_CLASS_MAPPINGS["BCTest_WanCond"] = WanCond
+    NODE_CLASS_MAPPINGS["BCTest_KeepLatent"] = KeepLatent
     return kept
 
 
@@ -1953,7 +1949,7 @@ async def sage_attention():
     import torch
     import torch.nn.functional as F
 
-    node_class = nodes.NODE_CLASS_MAPPINGS["BC_PatchSageAttention"]
+    node_class = NODE_CLASS_MAPPINGS["BC_PatchSageAttention"]
     lib = importlib.import_module(node_class.__module__.rsplit(".", 2)[0] + ".libs.sage_attention")
 
     def kernel(q, k, v, tensor_layout="HND", is_causal=False, sm_scale=None, **kwargs):
@@ -2055,7 +2051,7 @@ async def sage_attention():
         declined, declined_lines, _ = await sample("auto", stand_in(other))
         real, real_lines, real_errors = await sample("auto")
     finally:
-        del nodes.NODE_CLASS_MAPPINGS["BCTest_WanCond"], nodes.NODE_CLASS_MAPPINGS["BCTest_KeepLatent"]
+        del NODE_CLASS_MAPPINGS["BCTest_WanCond"], NODE_CLASS_MAPPINGS["BCTest_KeepLatent"]
     check("PatchSageAttention: mode disabled samples, no console line", base is not None and base_lines == [], f"{base_lines}")
     check("PatchSageAttention: kernel path: the run's start names the kernel, its end counts 4 kernel calls",
           ran_lines == [("INFO", "stand-in [] on CPU (sm_00), sageattention test, nan_guard on"),
@@ -2091,7 +2087,7 @@ async def detail_boost():
 
     import torch
 
-    node_class = nodes.NODE_CLASS_MAPPINGS["BC_DetailBoost"]
+    node_class = NODE_CLASS_MAPPINGS["BC_DetailBoost"]
     lib = importlib.import_module(node_class.__module__.rsplit(".", 2)[0] + ".libs.detail_boost")
     kept = tiny_wan("tiny_boost_wan.safetensors")
     seen = []  # (sigma the model got, the run's schedule) per model call
@@ -2117,7 +2113,7 @@ async def detail_boost():
             patched.set_model_unet_function_wrapper(record)
             return (patched,)
 
-    nodes.NODE_CLASS_MAPPINGS["BCTest_RecordSigma"] = RecordSigma
+    NODE_CLASS_MAPPINGS["BCTest_RecordSigma"] = RecordSigma
 
     def prompt(weight):
         boost = {} if weight is None else {
@@ -2147,7 +2143,7 @@ async def detail_boost():
         on, on_calls, on_inputs = await sample(1.0)
     finally:
         for key in ("BCTest_WanCond", "BCTest_KeepLatent", "BCTest_RecordSigma"):
-            del nodes.NODE_CLASS_MAPPINGS[key]
+            del NODE_CLASS_MAPPINGS[key]
 
     schedule = base_calls[0][1] if base_calls else []
     per_step = len(base_calls) // 20 or 1  # cond and uncond in one batch, or one call each
@@ -2196,8 +2192,8 @@ async def qwen_image_shift():
 
     from _diffusers_sigmas import ATOL, DIFFUSERS
 
-    shift_node = nodes.NODE_CLASS_MAPPINGS["BC_QwenImageShift"]()
-    aura_node = nodes.NODE_CLASS_MAPPINGS["ModelSamplingAuraFlow"]()
+    shift_node = NODE_CLASS_MAPPINGS["BC_QwenImageShift"]()
+    aura_node = NODE_CLASS_MAPPINGS["ModelSamplingAuraFlow"]()
     kept = tiny_wan("tiny_shift_wan.safetensors")
     seen = []  # (sigma the model got, the run's schedule, model_sampling's shift) per model call
     models = []  # the model each RecordRun got
@@ -2264,7 +2260,7 @@ async def qwen_image_shift():
             patched.set_model_unet_function_wrapper(record)
             return (patched,)
 
-    nodes.NODE_CLASS_MAPPINGS["BCTest_RecordRun"] = RecordRun
+    NODE_CLASS_MAPPINGS["BCTest_RecordRun"] = RecordRun
 
     def one_pass(shift_node_inputs):
         return {
@@ -2332,7 +2328,7 @@ async def qwen_image_shift():
         _, split_calls, split_lines = await sample(split, "qwen-shift-split")
     finally:
         for key in ("BCTest_WanCond", "BCTest_KeepLatent", "BCTest_RecordRun"):
-            del nodes.NODE_CLASS_MAPPINGS[key]
+            del NODE_CLASS_MAPPINGS[key]
 
     lightning = DIFFUSERS["lightning_1328x1328_8"][5]
     schedule = ours_calls[0][1] if ours_calls else []
@@ -2457,7 +2453,7 @@ async def krea2_stages():
             images[key] = value
             return {}
 
-    nodes.NODE_CLASS_MAPPINGS["BCTest_KreaKeepImage"] = KeepImage
+    NODE_CLASS_MAPPINGS["BCTest_KreaKeepImage"] = KeepImage
 
     class RecordRun:
         """A test-only node: records each model call's sigma, the run's schedule and model_sampling's shift."""
@@ -2481,7 +2477,7 @@ async def krea2_stages():
             patched.set_model_unet_function_wrapper(record)
             return (patched,)
 
-    nodes.NODE_CLASS_MAPPINGS["BCTest_KreaRecordRun"] = RecordRun
+    NODE_CLASS_MAPPINGS["BCTest_KreaRecordRun"] = RecordRun
 
     def prompt(final_width, vae=False):
         graph = {
@@ -2527,7 +2523,7 @@ async def krea2_stages():
         stage_model = models[0].model if models else None
     finally:
         for key in ("BCTest_WanCond", "BCTest_KeepLatent", "BCTest_KreaRecordRun", "BCTest_KreaKeepImage"):
-            del nodes.NODE_CLASS_MAPPINGS[key]
+            del NODE_CLASS_MAPPINGS[key]
 
     raw = 0.5 + 0.65 * (24 * 32 - 256) / (6400 - 256)  # 512x384: 768 tokens
     grid = torch.linspace(1, 0, 9)
@@ -2723,7 +2719,7 @@ async def krea2_edit():
             return {"required": {"model": ("MODEL",)}}
 
         def patch(self, model):
-            def mask(q, k, v, pe=None, attn_mask=None, extra_options=None):
+            def mask(q, k, v, pe, attn_mask, extra_options):  # core's model passes all three
                 refs = sum(extra_options.get("reference_image_num_tokens", []))
                 length = k.shape[2]
                 m = torch.zeros(length, length, dtype=q.dtype, device=q.device)
@@ -2752,9 +2748,9 @@ async def krea2_edit():
 
     test_nodes = {"BCTest_KreaCond": Cond, "BCTest_KreaRefLatent": RefLatent, "BCTest_KreaIsolate": Isolate,
                   "BCTest_KreaKeep": Keep}
-    nodes.NODE_CLASS_MAPPINGS.update(test_nodes)
+    NODE_CLASS_MAPPINGS.update(test_nodes)
     edit = importlib.import_module(
-        nodes.NODE_CLASS_MAPPINGS["BC_Krea2OstrisEditModelPatch"].__module__.rsplit(".", 2)[0] + ".models.krea2.edit")
+        NODE_CLASS_MAPPINGS["BC_Krea2OstrisEditModelPatch"].__module__.rsplit(".", 2)[0] + ".models.krea2.edit")
     precompute, passes = edit.precompute, []
 
     def counted(*args, **kwargs):
@@ -2795,7 +2791,7 @@ async def krea2_edit():
     finally:
         edit.precompute = precompute
         for key in test_nodes:
-            del nodes.NODE_CLASS_MAPPINGS[key]
+            del NODE_CLASS_MAPPINGS[key]
 
     def diff(a, b):
         return float((kept[a] - kept[b]).abs().max()) if a in kept and b in kept else float("nan")
@@ -2921,7 +2917,7 @@ async def krea2_control():
 
     test_nodes = {"BCTest_KreaCond": Cond, "BCTest_KreaImages": Images, "BCTest_KreaRecord": Record,
                   "BCTest_KreaKeep": Keep}
-    nodes.NODE_CLASS_MAPPINGS.update(test_nodes)
+    NODE_CLASS_MAPPINGS.update(test_nodes)
 
     def sampler(model, latent, seed=0):
         return N("KSampler", model=model, seed=seed, steps=3, cfg=1.0, sampler_name="euler", scheduler="simple",
@@ -2986,7 +2982,7 @@ async def krea2_control():
         out_no_loader, no_loader_errors = await failing(no_loader, "krea2-control-no-loader")
     finally:
         for key in test_nodes:
-            del nodes.NODE_CLASS_MAPPINGS[key]
+            del NODE_CLASS_MAPPINGS[key]
 
     # the documented mechanism by hand on core's model
     reference = krea2_control_reference("tiny_krea2_control.safetensors", control_sd, 0.7, 0.8)
@@ -3169,13 +3165,16 @@ async def krea2_sampler():
                     "optional": {"samples": ("LATENT",), "image": ("IMAGE",)}}
 
         def keep(self, key, samples=None, image=None):
-            kept[key] = (samples["samples"] if samples is not None else image).clone()
+            tensor = samples["samples"] if samples is not None else image
+            if tensor is None:
+                raise ValueError(f"BCTest_KSKeep {key!r}: link samples or image")
+            kept[key] = tensor.clone()
             return {}
 
     test_nodes = {"BCTest_KSClip": Clip, "BCTest_KSImages": Images, "BCTest_KSKeep": Keep, "BCTest_KSUnet": Unet}
-    nodes.NODE_CLASS_MAPPINGS.update(test_nodes)
+    NODE_CLASS_MAPPINGS.update(test_nodes)
 
-    def fake_estimate(rgb, model, resolution, size=None):
+    def fake_estimate(rgb, model, resolution, size):  # the sampler always asks for a size
         h, w = size
         ramp = torch.linspace(0.0, 1.0, w).view(1, 1, w, 1).expand(rgb.shape[0], h, w, 3)
         return (ramp * float(rgb.mean())).contiguous()
@@ -3183,7 +3182,7 @@ async def krea2_sampler():
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     from _pose_fakes import FakeDetector, FakePose
 
-    pkg = nodes.NODE_CLASS_MAPPINGS["BC_Krea2Sampler"].__module__.rsplit(".", 2)[0]
+    pkg = NODE_CLASS_MAPPINGS["BC_Krea2Sampler"].__module__.rsplit(".", 2)[0]
     depth_pipe, pose_pipe, pose_loader = (importlib.import_module(f"{pkg}.{name}") for name in (
         "pipelines.depth_anything", "pipelines.pose", "models.pose.loader"))
     saved = (depth_pipe.estimate, pose_pipe._to_device, pose_loader.load_pose_models)
@@ -3298,8 +3297,8 @@ async def krea2_sampler():
         if "node_latent" not in kept or "chain_latent" not in kept:
             return False
         if tolerance is None:
-            return (torch.equal(kept["node_latent"], kept["chain_latent"])
-                    and torch.equal(kept["node_image"], kept.get("chain_image")))
+            return (torch.equal(kept["node_latent"], kept["chain_latent"]) and "node_image" in kept
+                    and "chain_image" in kept and torch.equal(kept["node_image"], kept["chain_image"]))
         # the latent only: the VAE decodes in the device's half type (float16 on MPS), where the latents' float32
         # rounding becomes a few half steps; the decode and DeGrid are the same code, bit-identical in the cases above
         return torch.allclose(kept["node_latent"], kept["chain_latent"], atol=tolerance)
@@ -3332,7 +3331,7 @@ async def krea2_sampler():
         else:
             comfy.model_management.LORA_COMPUTE_DTYPES[device] = lora_dtype
         for key in test_nodes:
-            del nodes.NODE_CLASS_MAPPINGS[key]
+            del NODE_CLASS_MAPPINGS[key]
         depth_pipe.estimate, pose_pipe._to_device, pose_loader.load_pose_models = saved
         folder_paths.folder_names_and_paths["loras"][0].remove(loras)
 
@@ -3381,7 +3380,7 @@ async def krea2_projector():
     from safetensors.torch import save_file
 
     width = tiny_krea2("tiny_krea2_projector.safetensors")
-    path = folder_paths.get_full_path("diffusion_models", "tiny_krea2_projector.safetensors")
+    path = folder_paths.get_full_path_or_raise("diffusion_models", "tiny_krea2_projector.safetensors")
     state = comfy.utils.load_torch_file(path)
     own = state["txtfusion.projector.weight"]
     root = tempfile.mkdtemp(prefix="bcnodes_krea2_projector_")
@@ -3445,7 +3444,7 @@ async def krea2_projector():
             kept[key] = samples["samples"].clone()
             return {}
 
-    nodes.NODE_CLASS_MAPPINGS.update({"BCTest_PJUnet": Unet, "BCTest_PJCond": Cond, "BCTest_PJKeep": Keep})
+    NODE_CLASS_MAPPINGS.update({"BCTest_PJUnet": Unet, "BCTest_PJCond": Cond, "BCTest_PJKeep": Keep})
 
     def sampled(key, unet, chain):
         """Unet -> `chain` (node id -> node, each taking the model of the one before it; the first: ["1", 0]) ->
@@ -3567,15 +3566,18 @@ async def krea2_identity_edit():
     from comfy_kitchen.tensor import TensorWiseINT8Layout
     from safetensors.torch import save_file
 
-    spec = importlib.util.spec_from_file_location("krea2edit_original", os.path.join(PACK, "tests", "_krea2edit_original.py"))
+    oracle = os.path.join(PACK, "tests", "_krea2edit_original.py")
+    spec = importlib.util.spec_from_file_location("krea2edit_original", oracle)
+    if spec is None or spec.loader is None:  # a .py path always gets a source loader; None means a broken checkout
+        raise ImportError(f"cannot load {oracle}")
     orig = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(orig)
     aligned, beside, bag = orig.REF_POSITIONS
 
     width = tiny_krea2("tiny_krea2_identity_edit.safetensors")
-    path = folder_paths.get_full_path("diffusion_models", "tiny_krea2_identity_edit.safetensors")
+    path = folder_paths.get_full_path_or_raise("diffusion_models", "tiny_krea2_identity_edit.safetensors")
     base = comfy.sd.load_diffusion_model(path, model_options={"dtype": torch.float32})
-    patch = nodes.NODE_CLASS_MAPPINGS["BC_Krea2EditModelPatch"]().patch
+    patch = NODE_CLASS_MAPPINGS["BC_Krea2EditModelPatch"]().patch
     process = comfy.latent_formats.Wan21().process_in
     g = torch.Generator().manual_seed(7)
     context, t = torch.randn(1, 8, width, generator=g), torch.tensor([0.6])
@@ -3655,6 +3657,7 @@ async def krea2_identity_edit():
         one = got if one is None else one
         ok, detail = close(got, call(base, *args, src, **kw))
         check(f"Krea 2 Edit Model Patch, {label}: core's forward with the patch equals the original's forward", ok, detail)
+    assert one is not None  # the first case's output (cases is not empty)
     plain = call(base, noisy, t, context)
     check("Krea 2 Edit Model Patch: the reference counts (the output without the patch differs)",
           float((one - plain).abs().max()) > 1e-2 * float(plain.abs().max()))
@@ -3662,17 +3665,17 @@ async def krea2_identity_edit():
     def estimate(patcher, refs=()):
         """core's estimate for a run on noisy with a positive and a negative (`refs` as ReferenceLatent gives them):
         prepare_sampling as a sampler calls it, load_models_gpu recording what it is asked. -> (full, minimum)."""
-        asked, load = {}, mm.load_models_gpu
-        mm.load_models_gpu = lambda models, memory_required=0, minimum_memory_required=None, **kw: asked.update(
-            full=memory_required, minimum=minimum_memory_required)
-        try:
+        asked = {}
+
+        def record(models, memory_required=0, minimum_memory_required=None, **kw):
+            asked.update(full=memory_required, minimum=minimum_memory_required)
+
+        with unittest.mock.patch.object(mm, "load_models_gpu", record):
             extra = {"reference_latents": list(refs)} if refs else {}
             conds = {k: comfy.sampler_helpers.convert_cond([[context, dict(extra)]]) for k in ("positive", "negative")}
             model_options = comfy.model_patcher.create_model_options_clone(patcher.model_options)
             comfy.sampler_helpers.prepare_model_patcher(patcher, conds, model_options)
             comfy.sampler_helpers.prepare_sampling(patcher, noisy.shape, conds, model_options)
-        finally:
-            mm.load_models_gpu = load
         return asked["full"], asked["minimum"]
 
     no_refs = estimate(base)
@@ -3813,7 +3816,7 @@ async def krea2_identity_edit():
             return {}
 
     test_nodes = {"BCTest_K2ECond": Cond, "BCTest_K2ELatent": Latent, "BCTest_K2ERecord": Record, "BCTest_K2EKeep": Keep}
-    nodes.NODE_CLASS_MAPPINGS.update(test_nodes)
+    NODE_CLASS_MAPPINGS.update(test_nodes)
 
     def sampler(positive):
         return N("KSampler", model=["10", 0], seed=0, steps=3, cfg=1.0, sampler_name="euler", scheduler="simple",
@@ -3843,7 +3846,7 @@ async def krea2_identity_edit():
         errors = [data.get("exception_message", "") for event, data in server.events if event == "execution_error"]
     finally:
         for key in test_nodes:
-            del nodes.NODE_CLASS_MAPPINGS[key]
+            del NODE_CLASS_MAPPINGS[key]
 
     reference = krea2_control_reference("tiny_krea2_identity_edit.safetensors", control_sd, 0.7, 0.8)
     wide = reference.first
@@ -3880,7 +3883,7 @@ async def krea2_identity_edit():
     tokenizer = Krea2Tokenizer()
     clip = types.SimpleNamespace(tokenize=lambda text, **kw: tokenizer.tokenize_with_weights(text, **kw),
                                  encode_from_tokens_scheduled=lambda tokens: tokens)
-    encode = nodes.NODE_CLASS_MAPPINGS["BC_Krea2EditGroundedEncode"]().encode
+    encode = NODE_CLASS_MAPPINGS["BC_Krea2EditGroundedEncode"]().encode
     original = orig.Krea2EditGroundedEncode().encode
     big, small = torch.rand(1, 1000, 501, 4, generator=g), torch.rand(1, 300, 200, 3, generator=g)
 
@@ -4014,10 +4017,13 @@ def dype_test_nodes(patcher, caption, vae, kept, control=None, patch=None, image
             return {"required": {"tag": ("STRING", {"default": ""})}, "optional": {"latent": ("LATENT",), "image": ("IMAGE",)}}
 
         def keep(self, tag, latent=None, image=None):
-            kept[tag] = (latent["samples"] if latent is not None else image).clone()
+            tensor = latent["samples"] if latent is not None else image
+            if tensor is None:
+                raise ValueError(f"BCTest_DKeep {tag!r}: link latent or image")
+            kept[tag] = tensor.clone()
             return {}
 
-    nodes.NODE_CLASS_MAPPINGS.update({
+    NODE_CLASS_MAPPINGS.update({
         "BCTest_DModel": maker("Model", "MODEL", patcher), "BCTest_DCond": maker("Cond", "CONDITIONING", [[caption, {}]]),
         "BCTest_DVAE": maker("VAE", "VAE", vae), "BCTest_DKeep": Keep, "BCTest_DControl": maker("Control", "CONTROL_NET", control),
         "BCTest_DPatch": maker("Patch", "MODEL_PATCH", patch), "BCTest_DImage": maker("Image", "IMAGE", image)})
@@ -4026,7 +4032,7 @@ def dype_test_nodes(patcher, caption, vae, kept, control=None, patch=None, image
 
 def drop_test_nodes():
     for key in TEST_NODES:
-        nodes.NODE_CLASS_MAPPINGS.pop(key, None)
+        NODE_CLASS_MAPPINGS.pop(key, None)
 
 
 def ksampler_node(model, latent, seed, denoise, positive=("2", 0), negative=("2", 0)):
@@ -4078,7 +4084,7 @@ async def dype_run_start():
             raise Stop("stopped at the second pass's first model call")
 
     hook = qwen.model.diffusion_model.register_forward_pre_hook(stop_at_the_second_pass, with_kwargs=True)
-    shift = nodes.NODE_CLASS_MAPPINGS["BC_QwenImageShift"]()
+    shift = NODE_CLASS_MAPPINGS["BC_QwenImageShift"]()
     try:
         for label, mode, terminal in (("dynamic", "dynamic", True), ("fixed 3, no terminal", "fixed", False),
                                       ("fixed 3, terminal", "fixed", True)):
@@ -4300,7 +4306,7 @@ async def dual_sampler_start_modes():
     import comfy.samplers
     import torch
 
-    pkg = nodes.NODE_CLASS_MAPPINGS["BC_DualSampler"].__module__.rsplit(".", 2)[0]
+    pkg = NODE_CLASS_MAPPINGS["BC_DualSampler"].__module__.rsplit(".", 2)[0]
     cut_schedule = importlib.import_module(pkg + ".libs.start_sigma").cut_schedule
     patcher = tiny_zimage()
     sampling = patcher.get_model_object("model_sampling")
@@ -4310,7 +4316,7 @@ async def dual_sampler_start_modes():
     caption = torch.randn(1, 8, 32, generator=torch.Generator().manual_seed(1))
     kept = {}
     base = dype_test_nodes(patcher, caption, StandInVAE(frames=False), kept)
-    nodes.NODE_CLASS_MAPPINGS["BCTest_DSigmas"] = maker("Sigmas", "SIGMAS", cut)
+    NODE_CLASS_MAPPINGS["BCTest_DSigmas"] = maker("Sigmas", "SIGMAS", cut)
     lines, root_logger = Lines(), logging.getLogger()
     level = root_logger.level
     root_logger.addHandler(lines)
@@ -4370,7 +4376,7 @@ async def dual_sampler_start_modes():
             raise Stop("stopped at the second pass's first model call")
 
     hook = qwen.model.diffusion_model.register_forward_pre_hook(stop_at_the_second_pass, with_kwargs=True)
-    shifted = nodes.NODE_CLASS_MAPPINGS["BC_QwenImageShift"]().patch(qwen, "dynamic", 3.0, 1.0, True, 0.02, 256, 8192, 0.5, 0.9)[0]
+    shifted = NODE_CLASS_MAPPINGS["BC_QwenImageShift"]().patch(qwen, "dynamic", 3.0, 1.0, True, 0.02, 256, 8192, 0.5, 0.9)[0]
     lines = Lines()
     root_logger.addHandler(lines)
     root_logger.setLevel(logging.INFO)
@@ -4414,12 +4420,13 @@ class RopeLog:
 
         import comfy.ldm.flux.layers
 
-        pkg = nodes.NODE_CLASS_MAPPINGS["BC_DyPEPatcher"].__module__.rsplit(".", 2)[0]
+        pkg = NODE_CLASS_MAPPINGS["BC_DyPEPatcher"].__module__.rsplit(".", 2)[0]
         self.classes = {"core": comfy.ldm.flux.layers.EmbedND, "dype": importlib.import_module(f"{pkg}.libs.dype.embed").DyPEEmbedND}
         self.held = {kind: cls.forward for kind, cls in self.classes.items()}
         self.open = []    # the kind lists of the forwards in progress
         self.calls = []   # (module label, width in cells, kinds)
         self.hooks = []
+        self.patches = []  # the logged forwards in place, while on
 
     def __enter__(self):
         for kind, cls in self.classes.items():
@@ -4427,12 +4434,14 @@ class RopeLog:
                 for kinds in self.open:
                     kinds.add(_kind)
                 return _forward(this, *args, **kwargs)
-            cls.forward = logged
+            self.patches.append(unittest.mock.patch.object(cls, "forward", logged))
+            self.patches[-1].start()
         return self
 
     def __exit__(self, *exc):
-        for kind, cls in self.classes.items():
-            cls.forward = self.held[kind]
+        for patch in self.patches:
+            patch.stop()
+        self.patches.clear()
         for hook in self.hooks:
             hook.remove()
 
@@ -4631,7 +4640,7 @@ def detailer_zimage_patch():
     import comfy.ops
     import torch
 
-    pkg = nodes.NODE_CLASS_MAPPINGS["BC_Detailer"].__module__.rsplit(".", 2)[0]
+    pkg = NODE_CLASS_MAPPINGS["BC_Detailer"].__module__.rsplit(".", 2)[0]
     cond = importlib.import_module(f"{pkg}.pipelines.detailer.conditioning")
     crop = importlib.import_module(f"{pkg}.pipelines.detailer.region").Crop(32, 16, 96, 80, 512, 512)
 
@@ -4654,7 +4663,7 @@ def detailer_zimage_patch():
     model = comfy.model_patcher.ModelPatcher(base, torch.device("cpu"), torch.device("cpu"))
     image, mask, vae = torch.rand(1, 96, 128, 3), torch.zeros(1, 96, 128), VAE()
     mask[:, 20:60, 40:90] = 1.0
-    patched = nodes.NODE_CLASS_MAPPINGS["ZImageFunControlnet"]().diffsynth_controlnet(
+    patched = NODE_CLASS_MAPPINGS["ZImageFunControlnet"]().diffsynth_controlnet(
         model, types.SimpleNamespace(model=control), vae, image=image, strength=0.8, inpaint_image=image, mask=mask, end_percent=0.5)[0]
     lists = patched.model_options["transformer_options"]["patches"]
     patch = lists["double_block"][0]
@@ -4690,7 +4699,8 @@ def detailer_zimage_patch():
 def detailer_qwen_fun_controlnet():
     """The detailer's cut of a ControlNet in the conditioning (pipelines/detailer/conditioning.crop_conditioning)
     on Qwen-Image's Fun ControlNet as core's Apply ControlNet (ControlNetApplyAdvanced) puts it there: a
-    QwenFunControlNet configured as core's loader configures it (load_controlnet_qwen_fun), no weights, and a
+    QwenFunControlNet configured as core's loader configures it (load_controlnet_qwen_fun), its control model
+    an empty torch module (no weights) that core wraps in its patcher as it wraps a loaded one, and a
     stand-in VAE that records what it is given and stops get_control before the control model would run.
     Each link is copied through core's own copy(), so the copy keeps its class and settings and drops the
     hint core cached for another latent size; the hint is cut to the crop, and core scales the cut to the
@@ -4702,7 +4712,7 @@ def detailer_qwen_fun_controlnet():
     import comfy.utils
     import torch
 
-    pkg = nodes.NODE_CLASS_MAPPINGS["BC_Detailer"].__module__.rsplit(".", 2)[0]
+    pkg = NODE_CLASS_MAPPINGS["BC_Detailer"].__module__.rsplit(".", 2)[0]
     cond = importlib.import_module(f"{pkg}.pipelines.detailer.conditioning")
     crop = importlib.import_module(f"{pkg}.pipelines.detailer.region").Crop(32, 16, 96, 80, 512, 512)
 
@@ -4721,9 +4731,8 @@ def detailer_qwen_fun_controlnet():
             return 8
 
     vae = VAE()
-    control = comfy.controlnet.QwenFunControlNet(None, compression_ratio=1, latent_format=comfy.latent_formats.Wan21(), concat_mask=False,
-                                                 load_device=torch.device("cpu"), extra_conds=[])
-    control.control_model_wrapped = None  # no weights: copy() only passes it on
+    control = comfy.controlnet.QwenFunControlNet(torch.nn.Module(), compression_ratio=1, latent_format=comfy.latent_formats.Wan21(),
+                                                 concat_mask=False, load_device=torch.device("cpu"), extra_conds=[])
     image = torch.rand(1, 96, 128, 3)
     positive, negative = nodes.ControlNetApplyAdvanced().apply_controlnet([[torch.zeros(1, 2, 4), {}]], [[torch.zeros(1, 2, 4), {}]],
                                                                           control, image, 1.0, 0.0, 1.0, vae=vae)
@@ -4772,8 +4781,9 @@ def detailer_model(blocks=0, shift=3.0):
     base = torch.nn.Module()
     settings = types.SimpleNamespace(sampling_settings={"multiplier": 1.0, "shift": shift})
     base.model_sampling = comfy.model_sampling.ModelSamplingDiscreteFlow(settings)
-    base.diffusion_model = torch.nn.Module()
-    base.diffusion_model.transformer_blocks = torch.nn.ModuleList(torch.nn.Identity() for _ in range(blocks))
+    diffusion_model = torch.nn.Module()
+    diffusion_model.transformer_blocks = torch.nn.ModuleList(torch.nn.Identity() for _ in range(blocks))
+    base.diffusion_model = diffusion_model
     return comfy.model_patcher.ModelPatcher(base, torch.device("cpu"), torch.device("cpu"))
 
 
@@ -4794,7 +4804,7 @@ def detailer_qwen21_patch():
     import comfy.patcher_extension
     import torch
 
-    pkg = nodes.NODE_CLASS_MAPPINGS["BC_Detailer"].__module__.rsplit(".", 2)[0]
+    pkg = NODE_CLASS_MAPPINGS["BC_Detailer"].__module__.rsplit(".", 2)[0]
     cond = importlib.import_module(f"{pkg}.pipelines.detailer.conditioning")
     crop = importlib.import_module(f"{pkg}.pipelines.detailer.region").Crop(32, 16, 96, 80, 512, 512)
 
@@ -4814,7 +4824,7 @@ def detailer_qwen21_patch():
     model = detailer_model(blocks=4, shift=0.69)  # Qwen-Image 2.1's sampling settings (comfy/supported_models.py QwenImage21)
     image, mask, vae = torch.rand(1, 96, 128, 3), torch.zeros(1, 96, 128), VAE()
     mask[:, 20:60, 40:90] = 1.0
-    patched = nodes.NODE_CLASS_MAPPINGS["ZImageFunControlnet"]().diffsynth_controlnet(
+    patched = NODE_CLASS_MAPPINGS["ZImageFunControlnet"]().diffsynth_controlnet(
         model, types.SimpleNamespace(model=control), vae, image=image, strength=0.8, inpaint_image=image, mask=mask, end_percent=0.5)[0]
     kind = comfy.patcher_extension.WrappersMP.DIFFUSION_MODEL
     wrappers = list(patched.wrappers[kind][None])
@@ -4853,7 +4863,8 @@ def detailer_qwen21_patch():
 
 def detailer_controlnet_kinds():
     """The detailer's cut (pipelines/detailer/conditioning.crop_conditioning) of every ControlBase class of core's
-    comfy/controlnet.py, each built without weights and applied by core's Apply ControlNet with a strength, a
+    comfy/controlnet.py, each built without weights (the three ControlNet kinds on an empty torch module, which
+    core wraps in its patcher as it wraps a loaded one) and applied by core's Apply ControlNet with a strength, a
     step range and a mask as an extra concat (as Apply ControlNet Inpainting hands one on): each copy, made by
     core's own copy(), keeps its class and settings, with its hint and its mask cut to the crop; the ControlNet
     connected keeps its own. Core has no other ControlBase class."""
@@ -4863,7 +4874,7 @@ def detailer_controlnet_kinds():
     import comfy.latent_formats
     import torch
 
-    pkg = nodes.NODE_CLASS_MAPPINGS["BC_Detailer"].__module__.rsplit(".", 2)[0]
+    pkg = NODE_CLASS_MAPPINGS["BC_Detailer"].__module__.rsplit(".", 2)[0]
     cond = importlib.import_module(f"{pkg}.pipelines.detailer.conditioning")
     crop = importlib.import_module(f"{pkg}.pipelines.detailer.region").Crop(32, 16, 96, 80, 512, 512)
 
@@ -4871,13 +4882,13 @@ def detailer_controlnet_kinds():
         return {s for k in c.__subclasses__() for s in {k, *subclasses(k)}}
 
     cpu = torch.device("cpu")
-    made = [cn.ControlNet(None, load_device=cpu),
-            cn.QwenFunControlNet(None, compression_ratio=1, latent_format=comfy.latent_formats.Wan21(), load_device=cpu, extra_conds=[]),
-            cn.ControlNetSD35(None, compression_ratio=1, latent_format=comfy.latent_formats.SD3(), concat_mask=True, load_device=cpu),
+    made = [cn.ControlNet(torch.nn.Module(), load_device=cpu),
+            cn.QwenFunControlNet(torch.nn.Module(), compression_ratio=1, latent_format=comfy.latent_formats.Wan21(), load_device=cpu,
+                                 extra_conds=[]),
+            cn.ControlNetSD35(torch.nn.Module(), compression_ratio=1, latent_format=comfy.latent_formats.SD3(), concat_mask=True,
+                              load_device=cpu),
             cn.ControlLora({"input_hint_block.0.weight": torch.zeros(16, 3, 3, 3)}),
             cn.T2IAdapter(None, 3, 8, "nearest-exact", device=cpu)]
-    for c in made:
-        c.control_model_wrapped = None  # no weights: copy() only passes it on
     found = {k for k in subclasses(cn.ControlBase) if k.__module__ == "comfy.controlnet"}
     check("Detailer ControlNets: core's comfy/controlnet.py has these five ControlBase classes and no other",
           found == {type(c) for c in made}, f"{sorted(k.__name__ for k in found)}")
@@ -4916,10 +4927,10 @@ def detailer_model_patch_kinds():
     import comfy.patcher_extension
     import torch
 
-    pkg = nodes.NODE_CLASS_MAPPINGS["BC_Detailer"].__module__.rsplit(".", 2)[0]
+    pkg = NODE_CLASS_MAPPINGS["BC_Detailer"].__module__.rsplit(".", 2)[0]
     cond = importlib.import_module(f"{pkg}.pipelines.detailer.conditioning")
     crop = importlib.import_module(f"{pkg}.pipelines.detailer.region").Crop(32, 16, 96, 80, 512, 512)
-    extras = sys.modules[nodes.NODE_CLASS_MAPPINGS["QwenImageDiffsynthControlnet"].__module__]
+    extras = sys.modules[NODE_CLASS_MAPPINGS["QwenImageDiffsynthControlnet"].__module__]
 
     class VAE:
         """Qwen-Image's VAE as the patches see it: 8x, a (B, 16, 1, h, w) latent."""
@@ -4941,7 +4952,7 @@ def detailer_model_patch_kinds():
     # DiffSynth: the mask scaled onto the latent as it is (same aspect here), the hint encoded when applied
     diffsynth = types.SimpleNamespace(model=types.SimpleNamespace(additional_in_dim=4, process_input_latent_image=lambda x: x,
                                                                   control_block=lambda img, hint, index: torch.zeros_like(img)))
-    patched = nodes.NODE_CLASS_MAPPINGS["QwenImageDiffsynthControlnet"]().diffsynth_controlnet(detailer_model(), diffsynth, vae, image, 0.8,
+    patched = NODE_CLASS_MAPPINGS["QwenImageDiffsynthControlnet"]().diffsynth_controlnet(detailer_model(), diffsynth, vae, image, 0.8,
                                                                                                 mask=mask, end_percent=0.5)[0]
     patch = patched.model_options["transformer_options"]["patches"]["double_block"][0]
     out = cond.crop_model(patched, crop, 128, 96)
@@ -4975,7 +4986,7 @@ def detailer_model_patch_kinds():
     import comfy.ldm.anima.lllite as lllite
 
     anima = types.SimpleNamespace(model=types.SimpleNamespace(cond_in_channels=4))  # an inpaint LLLite: hint and mask
-    patched = nodes.NODE_CLASS_MAPPINGS["AnimaLLLiteApply"]().apply_patch(detailer_model(), anima, image, 0.8, 0.0, 0.5, mask=mask)[0]
+    patched = NODE_CLASS_MAPPINGS["AnimaLLLiteApply"]().apply_patch(detailer_model(), anima, image, 0.8, 0.0, 0.5, mask=mask)[0]
     lists = patched.model_options["transformer_options"]["patches"]
     patch = lists["post_input"][0]
     out = cond.crop_model(patched, crop, 128, 96)
@@ -4991,7 +5002,7 @@ def detailer_model_patch_kinds():
               for n in ("attn1_patch", "attn2_patch", "mlp_patch")) and cut_lists["attn1_patch"][0].targets is lists["attn1_patch"][0].targets)
 
     # MiniMax H3's Fun ControlNet: a wrapper and a block patch per injection layer
-    minimax = nodes.NODE_CLASS_MAPPINGS["MiniMaxH3FunControlNetApply"]
+    minimax = NODE_CLASS_MAPPINGS["MiniMaxH3FunControlNetApply"]
     patched = minimax.execute(detailer_model(), types.SimpleNamespace(model=types.SimpleNamespace(injection_layers=(0, 5))), vae, 0.8, 0.0, 0.5,
                               control_video=video, mask=mask, source_video=video).args[0]
     kind = comfy.patcher_extension.WrappersMP.DIFFUSION_MODEL
@@ -5036,7 +5047,7 @@ def detailer_model_record():
     import comfy.model_management as mm
     import torch
 
-    pkg = nodes.NODE_CLASS_MAPPINGS["BC_Detailer"].__module__.rsplit(".", 2)[0]
+    pkg = NODE_CLASS_MAPPINGS["BC_Detailer"].__module__.rsplit(".", 2)[0]
     core = importlib.import_module(f"{pkg}.pipelines.detailer.core")
     cond = importlib.import_module(f"{pkg}.pipelines.detailer.conditioning")
     crop = importlib.import_module(f"{pkg}.pipelines.detailer.region").Crop(32, 16, 96, 80, 512, 512)
@@ -5076,7 +5087,7 @@ def detailer_model_record():
     s = core.Settings(vae=VAE(), positive=[[torch.zeros(1, 2, 4), {}]], negative=[[torch.zeros(1, 2, 4), {}]], seed=0, steps=1,
                       cfg=1.0, sampler_name="euler", scheduler="simple", denoise=0.5, size=64, crop_size=128)
     diffsynth = types.SimpleNamespace(model=types.SimpleNamespace(additional_in_dim=4, process_input_latent_image=lambda x: x))
-    patched = nodes.NODE_CLASS_MAPPINGS["QwenImageDiffsynthControlnet"]().diffsynth_controlnet(detailer_model(), diffsynth, VAE(),
+    patched = NODE_CLASS_MAPPINGS["QwenImageDiffsynthControlnet"]().diffsynth_controlnet(detailer_model(), diffsynth, VAE(),
                                                                                                 image, 0.8)[0]
     for label, connected in (("a model without a model-patch ControlNet (the run's Differential Diffusion clone)", detailer_model()),
                              ("a model with core's DiffSynth ControlNet (the crop's own Differential Diffusion clone)", patched)):
@@ -5093,7 +5104,26 @@ def detailer_model_record():
           not below and tracked is None, f"{below} {tracked}")
 
 
-KANDINSKY_TINY = {
+class KandinskyConfig(TypedDict):
+    """A Kandinsky ImageSR transformer config: the keys of the official transformer_config.json
+    (models/kandinsky_imagesr/config.py OFFICIAL_CONFIG)."""
+
+    attention_type: str
+    axes_dims: list[int]
+    baked_latent_size: int
+    baked_visual_modulation: bool
+    baked_timesteps: list[float]
+    ff_dim: int
+    in_visual_dim: int
+    model_dim: int
+    num_visual_blocks: int
+    out_visual_dim: int
+    patch_size: list[int]
+    time_dim: int
+    visual_cond: bool
+
+
+KANDINSKY_TINY: KandinskyConfig = {
     "attention_type": "regular", "axes_dims": [8, 12, 12], "baked_latent_size": 8, "baked_visual_modulation": True,
     "baked_timesteps": [0.005, 0.01, 0.015, 0.02, 0.025, 0.035, 0.05, 0.07, 0.086, 0.1, 0.118, 0.134, 0.15, 0.17, 0.18,
                         0.1885, 0.207, 0.21, 0.2255, 0.244, 0.27, 0.278, 0.3, 0.312, 0.346, 0.38],
@@ -5241,7 +5271,7 @@ def kandinsky_imagesr():
     from comfy_kitchen.tensor import TensorWiseINT8Layout
     from safetensors.torch import save_file
 
-    pkg = nodes.NODE_CLASS_MAPPINGS["BC_KandinskyImageUpscale"].__module__.rsplit(".", 2)[0]
+    pkg = NODE_CLASS_MAPPINGS["BC_KandinskyImageUpscale"].__module__.rsplit(".", 2)[0]
     loader, config_module, net = (importlib.import_module(f"{pkg}.models.kandinsky_imagesr.{name}")
                                   for name in ("loader", "config", "net"))
     root = tempfile.mkdtemp(prefix="bcnodes_kandinsky_")
@@ -5383,7 +5413,7 @@ def lm_core():
     import comfy.text_encoders.qwen3vl as qwen3vl
     import torch
 
-    pkg = nodes.NODE_CLASS_MAPPINGS["BC_ImageResize"].__module__.rsplit(".", 2)[0]
+    pkg = NODE_CLASS_MAPPINGS["BC_ImageResize"].__module__.rsplit(".", 2)[0]
 
     def pack(name):
         return importlib.import_module(f"{pkg}.{name}")
@@ -5627,7 +5657,7 @@ async def lm_nodes():
     import folder_paths
     import server as comfy_server
 
-    pkg = nodes.NODE_CLASS_MAPPINGS["BC_QwenLM"].__module__.rsplit(".", 2)[0]
+    pkg = NODE_CLASS_MAPPINGS["BC_QwenLM"].__module__.rsplit(".", 2)[0]
     registry = importlib.import_module(f"{pkg}.models.common.registry")
     handler = next((r.handler for r in comfy_server.PromptServer.instance.routes
                     if r.method == "GET" and r.path == "/bcnodes/lm/catalog"), None)
@@ -5727,7 +5757,7 @@ async def claude_nodes():
     check("Claude: the token route stores the Anthropic key and answers only that one is stored",
           body.get("tokens", {}).get("anthropic") is True and "sk-ant-runtime" not in json.dumps(body), f"{body}")
 
-    pkg = nodes.NODE_CLASS_MAPPINGS["BC_Claude"].__module__.rsplit(".", 2)[0]
+    pkg = NODE_CLASS_MAPPINGS["BC_Claude"].__module__.rsplit(".", 2)[0]
     claude = importlib.import_module(f"{pkg}.pipelines.claude.messages")
     calls = []
     final = types.SimpleNamespace(
@@ -5801,7 +5831,7 @@ async def claude_chat_routes():
     from aiohttp import web
     from aiohttp.test_utils import TestClient, TestServer
 
-    pkg = nodes.NODE_CLASS_MAPPINGS["BC_Claude"].__module__.rsplit(".", 2)[0]
+    pkg = NODE_CLASS_MAPPINGS["BC_Claude"].__module__.rsplit(".", 2)[0]
     messages = importlib.import_module(f"{pkg}.pipelines.claude.messages")
     calls = []
 
@@ -5891,7 +5921,7 @@ async def preflight_nodes():
     import folder_paths
     import server as comfy_server
 
-    pkg = nodes.NODE_CLASS_MAPPINGS["BC_PreFlightObserve"].__module__.rsplit(".", 2)[0]
+    pkg = NODE_CLASS_MAPPINGS["BC_PreFlightObserve"].__module__.rsplit(".", 2)[0]
     registry = importlib.import_module(f"{pkg}.models.common.registry")
     observe = importlib.import_module(f"{pkg}.pipelines.preflight.observe")
     store = os.path.join(folder_paths.get_user_directory(), "BCNodes", "preflight", "feedback.jsonl")
@@ -5979,7 +6009,7 @@ async def preflight_nodes():
         params = generated[0][3] if generated else None
         check("PreFlight: the backend gets the 3 frames then the prompt (no system turn, thinking off), greedy, seed 42, "
               "300 tokens, and unloads once (the loader's keep_model_loaded off)",
-              len(generated) == 1 and generated[0][2].shape[0] == 3
+              len(generated) == 1 and params is not None and generated[0][2].shape[0] == 3
               and generated[0][1] == ("<|im_start|>user\n" + "<|vision_start|><|image_pad|><|vision_end|>" * 3
                                       + observe.prompts.OBSERVATION_PROMPT
                                       + "<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n")

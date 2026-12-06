@@ -99,7 +99,7 @@ def runs(bcnodes, monkeypatch):
 
     def ksampler(model, seed, steps, cfg, sampler, scheduler, positive, negative, latent, denoise=1.0, sigmas=None,
                  disable_noise=False):
-        assert seed == 11 and denoise == 1.0 and steps == len(sigmas) - 1
+        assert sigmas is not None and seed == 11 and denoise == 1.0 and steps == len(sigmas) - 1  # every stage gives its schedule
         seen.append(types.SimpleNamespace(model=model.name, cfg=cfg, sampler=sampler, scheduler=scheduler,
                                           positive=positive, negative=negative, shape=tuple(latent["samples"].shape),
                                           sigmas=sigmas, disable_noise=disable_noise, latent=latent))

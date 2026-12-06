@@ -106,13 +106,16 @@ def metrics(out, ref):
     return cos, err.max().item(), err.mean().item(), nonfinite
 
 
-def time_ms(fn):
-    fn()
+def time_ms(fn, *args, **kwargs):
+    """ms per fn(*args, **kwargs) call, after one warm-up call. The callers hand their tensors in as arguments,
+    not through a closure, only for ruff: a closure reading a name its scope deletes later is F821 (undefined
+    name) to ruff, though each one here runs before the del."""
+    fn(*args, **kwargs)
     torch.cuda.synchronize()
     start, end = torch.cuda.Event(enable_timing=True), torch.cuda.Event(enable_timing=True)
     start.record()
     for _ in range(ITERS):
-        fn()
+        fn(*args, **kwargs)
     end.record()
     torch.cuda.synchronize()
     return start.elapsed_time(end) / ITERS
@@ -194,7 +197,7 @@ def main():
         for offset in (False, True):
             q, k, v = make_inputs(b, h, n, hnd, offset, device)
             ref = reference(q, k, v, h, hnd)
-            sdpa_ms = time_ms(lambda: comfy_sdpa(q, k, v, h, skip_reshape=hnd))
+            sdpa_ms = time_ms(comfy_sdpa, q, k, v, h, skip_reshape=hnd)
             out_rows = [["sdpa bf16 (ComfyUI default)", *fmt(metrics(comfy_sdpa(q, k, v, h, skip_reshape=hnd), ref)),
                          f"{sdpa_ms:.2f}", "1.00x", ""]]
             for label, active, _ in rows:
@@ -202,7 +205,7 @@ def main():
                     out = sa.attend(active, q, k, v, h, hnd, False, None)
                     m = metrics(out, ref)
                     del out
-                    ms = time_ms(lambda: sa.attend(active, q, k, v, h, hnd, False, None))
+                    ms = time_ms(sa.attend, active, q, k, v, h, hnd, False, None)
                 except Exception as e:  # a kernel that fails on this GPU is a row, not the end of the report
                     out_rows.append([label, "-", "-", "-", "-", "-", "-", f"error: {type(e).__name__}: {str(e)[:100]}"])
                     worst.setdefault(label, []).append(None)
@@ -279,11 +282,11 @@ def fallback_checks(sa, auto, device):
     in_call = sa.SageOverride(dataclasses.replace(auto, call=poisoned), None, True, False)
     runs = []
 
-    def executor():
+    def executor(q, k, v):  # apply_model hands its arguments on, to the rerun too
         runs.append(1)
         return torch.stack([in_call(comfy_sdpa, q, k, v, h, skip_reshape=True) for _ in range(3)])
 
-    out = in_call.apply_model(executor)
+    out = in_call.apply_model(executor, q, k, v)
     check("a NaN inside a model call: the model call runs again, each NaN call on the original attention",
           len(runs) == 2 and in_call.stats.reruns == 1 and in_call.stats.fallbacks == {"non-finite output": 3}
           and bool(torch.isfinite(out).all()), f"{len(runs)} {in_call.stats.fallbacks}")
@@ -306,9 +309,9 @@ def fallback_checks(sa, auto, device):
     for (name, b, h, n), hnd in [(QWEN[0], True), (QWEN[-1], True), (WAN[-1], False)]:
         q, k, v = make_inputs(b, h, n, hnd, False, device)
         on, off = (sa.SageOverride(auto, None, guard, False) for guard in (True, False))
-        ms_on = time_ms(lambda: on(comfy_sdpa, q, k, v, h, skip_reshape=hnd))
-        ms_off = time_ms(lambda: off(comfy_sdpa, q, k, v, h, skip_reshape=hnd))
-        ms_in = time_ms(lambda: model_call(on, comfy_sdpa, q, k, v, h, skip_reshape=hnd)) / MODEL_CALL
+        ms_on = time_ms(on, comfy_sdpa, q, k, v, h, skip_reshape=hnd)
+        ms_off = time_ms(off, comfy_sdpa, q, k, v, h, skip_reshape=hnd)
+        ms_in = time_ms(model_call, on, comfy_sdpa, q, k, v, h, skip_reshape=hnd) / MODEL_CALL
         rows.append([name, f"{ms_off:.2f}", f"{ms_on:.2f}", f"{ms_on - ms_off:+.2f}", f"{ms_in:.2f}", f"{ms_in - ms_off:+.2f}"])
         del q, k, v
         torch.cuda.empty_cache()
@@ -337,11 +340,12 @@ def combine_groups(parts):
     """Key groups' LSE calls combined in float32: `parts` (out (B, N, H, D), lse (B, H, N), the bias added
     to that lse) -> (B, N, H*D), each group's output weighted by exp(its lse - the logsumexp of all)."""
     lses = [lse + bias for _, lse, bias in parts]
-    total = torch.stack(lses).logsumexp(dim=0)
-    out = None
-    for (group_out, _, _), lse in zip(parts, lses):
-        weighted = group_out.float() * torch.exp(lse - total).transpose(1, 2).unsqueeze(-1)
-        out = weighted if out is None else out.add_(weighted)
+    total = torch.stack(lses).logsumexp(dim=0)  # torch.stack refuses an empty `parts`
+    weighted = (group_out.float() * torch.exp(lse - total).transpose(1, 2).unsqueeze(-1)
+                for (group_out, _, _), lse in zip(parts, lses))
+    out = next(weighted)
+    for group in weighted:  # one group's weighted output at a time, added in place
+        out.add_(group)
     return out.flatten(-2)
 
 
@@ -368,14 +372,14 @@ def lse_check(sa, rows, device):
             ref = reference(q, k, v, h, False)
             ref_biased = reference(q, k, v, h, False, bias)
             mask = bias.to(dtype)
-            sdpa_ms = time_ms(lambda: comfy_sdpa(q, k, v, h, mask))
+            sdpa_ms = time_ms(comfy_sdpa, q, k, v, h, mask)
             cos, max_abs, mean_abs, _ = metrics(comfy_sdpa(q, k, v, h, mask), ref_biased)
             out_rows = [[f"masked sdpa {dtype_name} (one call)", "-", "-", f"{cos:.6f}", f"{max_abs:.4f}", f"{mean_abs:.6f}",
                          "-", "-", "-", f"{sdpa_ms:.2f}", "-", "1.00x", ""]]
             for label, active in kernels:
                 override = sa.SageOverride(active, None, False, False)
 
-                def split():
+                def split(q, k, v):
                     parts = []
                     for start, stop, value in LSE_GROUPS:
                         got = override.attend_with_lse(q, k[:, start:stop], v[:, start:stop], h)
@@ -391,15 +395,15 @@ def lse_check(sa, rows, device):
                         continue
                     lse_err = (full[1] - ref_lse).abs()
                     del full
-                    combined = split()
+                    combined = split(q, k, v)
                     if isinstance(combined, str):
                         out_rows.append([label] + ["-"] * 11 + [f"a group not taken: {combined}"])
                         continue
                     s_cos, s_max, s_mean, s_bad = metrics(combined, ref_biased)
                     del combined
                     p_cos, p_max, p_mean, _ = metrics(sa.attend(active, q, k, v, h, False, False, None), ref)
-                    split_ms = time_ms(split)
-                    plain_ms = time_ms(lambda: sa.attend(active, q, k, v, h, False, False, None))
+                    split_ms = time_ms(split, q, k, v)
+                    plain_ms = time_ms(sa.attend, active, q, k, v, h, False, False, None)
                 except Exception as e:  # a kernel that fails on this GPU is a row, not the end of the report
                     out_rows.append([label] + ["-"] * 11 + [f"error: {type(e).__name__}: {str(e)[:100]}"])
                     continue

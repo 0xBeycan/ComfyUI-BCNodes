@@ -152,7 +152,7 @@ def read_lora(path):
         with safe_open(weights, framework="pt", device="cpu") as f:
             metadata = dict(f.metadata() or {})
             tensors = {}
-            for key in f.keys():  # noqa: SIM118 (a safe_open handle is not iterable)
+            for key in f.keys():  # a safe_open handle is not iterable
                 part = _parse(key)
                 # a base weight is a copy of the model's own (an embedding's: 1 G values on a 9B model): not read
                 tensors[key] = None if part and part[1] == BASE else f.get_tensor(key)

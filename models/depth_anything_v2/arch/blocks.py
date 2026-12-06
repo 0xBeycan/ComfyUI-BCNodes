@@ -116,7 +116,7 @@ class FeatureFusionBlock(nn.Module):
         else:
             modifier = {"size": size}
 
-        output = nn.functional.interpolate(output, **modifier, mode="bilinear", align_corners=self.align_corners)
+        output = nn.functional.interpolate(output, **modifier, mode="bilinear", align_corners=self.align_corners)  # ty: ignore[invalid-argument-type]  modifier holds scale_factor or size only
 
         output = self.out_conv(output)
 

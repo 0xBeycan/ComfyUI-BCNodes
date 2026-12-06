@@ -7,9 +7,9 @@ import pytest
 torch = pytest.importorskip("torch")
 pytest.importorskip("cv2")
 
-from test_model_pose_checkpoint import checkpoint, conv_cfg, save, tiny_vitpose  # noqa: E402
+from test_model_pose_checkpoint import checkpoint, conv_cfg, save, tiny_vitpose
 
-from _pose_fakes import Module, wrappers  # noqa: E402
+from _pose_fakes import Module, wrappers
 
 pytestmark = pytest.mark.usefixtures("bcnodes")
 

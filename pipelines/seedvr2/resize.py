@@ -127,5 +127,7 @@ def resize(image, upscale_factor, downscale_factor, max_resolution, emulate_bf16
                 out_reference = torch.empty((t,) + tuple(reference.shape[1:]), dtype=torch.float16)
             out_reference[start:start + reference.shape[0]] = reference
     if extra and want_image:
+        if out_image is None:  # t >= 1 (require_image_batch), so the loop made it
+            raise RuntimeError("BC_SeedVR2Resize: no frame was resized")
         out_image[t:] = out_image[t - 1]
     return (out_image, out_reference)

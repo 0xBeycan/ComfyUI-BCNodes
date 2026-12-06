@@ -54,7 +54,7 @@ class DepthAnythingV2:
                              "(neither gives a depth map with the short side `resolution`).")
         if image is None or image.shape[0] == 0:
             return (torch.zeros((0, 64, 64, 3)),)
-        size = None if width is None else (int(height), int(width))
+        size = None if width is None or height is None else (int(height), int(width))
         return (estimate(image, model, resolution, size),)
 
 

@@ -27,7 +27,8 @@ import types
 import pytest
 import torch
 
-from _rope import core_rope, mm, rotation  # noqa: F401  (mm: a fixture)
+from _rope import core_rope, rotation
+from _rope import mm_fixture  # noqa: F401  (registers the fixture `mm`)
 
 THETA, AXES, BASE_LEN = 10000.0, (16, 56, 56), 83
 

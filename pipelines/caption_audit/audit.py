@@ -8,7 +8,7 @@ import os
 def _ca():
     try:
         import caption_audit
-        import caption_audit.cli  # noqa: F401  (submodule, not re-exported)
+        import caption_audit.cli  # submodule, not re-exported
     except ImportError as exc:
         raise ImportError("Caption Audit needs the `caption-audit` package: pip install 'caption-audit>=1.3'") from exc
     return caption_audit

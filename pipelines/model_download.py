@@ -125,12 +125,13 @@ def entries_key(items):
 
 def describe(entries) -> List[Union[DescribedItem, DescribedError]]:
     """Resolves every entry; bad ones come back with an "error" instead of a path."""
-    items = []
+    items: List[Union[DescribedItem, DescribedError]] = []
     for entry in entries:
+        item: Union[DescribedItem, DescribedError]
         try:
-            item = resolve_entry(entry)
-            item["exists"] = os.path.isfile(item["path"])
-            item["size"] = os.path.getsize(item["path"]) if item["exists"] else 0
+            resolved = resolve_entry(entry)
+            exists = os.path.isfile(resolved["path"])
+            item = DescribedItem(**resolved, exists=exists, size=os.path.getsize(resolved["path"]) if exists else 0)
         except ValueError as e:
             item = {"url": (entry.get("url") or "").strip(), "dir": (entry.get("dir") or "").strip(), "filename": "", "path": "",
                     "exists": False, "size": 0, "service": None, "hf": bool(entry.get("hf")), "civitai": bool(entry.get("civitai")), "error": str(e)}

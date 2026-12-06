@@ -101,6 +101,8 @@ def encode(pixels, vae, tile_size, overlap):
             progress = Progress("SeedVR2 VAE Encode", 1, len(slices), n, device)
             progress.begin_tile()
             encode_tile(0, height, 0, width, sink, progress)
+            if result is None:  # sink runs once per slice, and there is always one
+                raise RuntimeError("BC_SeedVR2VAEEncode: the encoder returned no latent slice")
             z = result[:, :, :sum(offsets)]
         else:
             ranges, ramp = tile_plan(height, width, (tile_h, tile_w), (ov_h, ov_w), device)
@@ -119,9 +121,11 @@ def encode(pixels, vae, tile_size, overlap):
                     th, tw = tile.shape[3], tile.shape[4]
                     if weight is None:
                         weight = tile_weight(y0, y1, x0, x1, height, width, th, tw, edge_h, edge_w, ramp, device)
-                    if result is None:
+                    if result is None:  # the first slice of the first tile: the sums start
                         result = torch.zeros((1, LATENT_CHANNELS, target_t, target_h, target_w), dtype=torch.float32)
                         count = torch.zeros((1, 1, 1, target_h, target_w), dtype=torch.float32)
+                    elif count is None:  # made with result, above
+                        raise RuntimeError("BC_SeedVR2VAEEncode: the latent sum has no weight sum")
                     t0 = sum(offsets)
                     tile = tile[:, :, : max(0, target_t - t0)]
                     tile.mul_(weight)  # tiled_vae: the fade is applied in the tile's own dtype
@@ -131,6 +135,8 @@ def encode(pixels, vae, tile_size, overlap):
                     offsets.append(tile.shape[2])
 
                 encode_tile(y0, y1, x0, x1, sink, progress)
+            if result is None or count is None:  # sink runs once per slice, and there is always one
+                raise RuntimeError("BC_SeedVR2VAEEncode: the encoder returned no latent slice")
             z = result.div_(count.clamp(min=1e-6))
             for t0 in range(0, z.shape[2], FRAMES_PER_CHUNK):  # tiled_vae: normalised, returned in the input dtype
                 chunk = z[:, :, t0:t0 + FRAMES_PER_CHUNK]

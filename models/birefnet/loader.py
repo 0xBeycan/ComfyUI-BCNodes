@@ -6,8 +6,7 @@ runs it stays loaded until ComfyUI needs the room."""
 import torch
 
 from ...libs.tensor_census import module_bytes
-from ..common import registry
-from ..common.registry import MATTING
+from .checkpoints import checkpoint
 from .weights import weights_path
 
 
@@ -40,7 +39,7 @@ def load(name):
         if unload():
             mm.soft_empty_cache()
 
-        ckpt = registry.get(MATTING, name)
+        ckpt = checkpoint(name)
         path = weights_path(name)
         model = BiRefNet(ckpt.backbone)
         model.load_state_dict(load_file(path), strict=True)

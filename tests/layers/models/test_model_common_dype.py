@@ -2,7 +2,9 @@
 
 - dype_exponent from the scale: 2.0 at 4x and above, 1.0 from 2x, 0.5 below;
 - the settings: the adapter's values (yarn_alt_scaling where the model's yarn has it, off otherwise) and dype_exponent from the scale, each replaced by a DyPE Config field it holds;
-  start_sigma clamped to [0.001, 1]; the console names yarn_alt_scaling as on only for a model whose yarn has it;
+  start_sigma clamped to [0.001, 1]; the console names yarn_alt_scaling as on only for a model whose yarn has it; a key
+  that is not a DyPE Config field (in the adapter's defaults or DyPE Config's values) or a missing automatic value is a
+  TypeError naming it, and dype_exponent comes from DyPE Config only, never from the adapter's defaults;
 - patch: disable returns the model itself; any other mode than enable is an error; a model no adapter takes is an error naming the supported models, and so
   is a DyPE Config set for another model; a clone carries one CALC_COND_BATCH wrapper and one APPLY_MODEL wrapper
   under its key (a second patch replaces the first's), the model's other wrappers and its object patches
@@ -84,7 +86,7 @@ def dype(bcnodes, monkeypatch, comfy_stubs):
     monkeypatch.setitem(sys.modules, "comfy.supported_models", models)
     registry = bcnodes["models.common.registry"]
     families = dict(registry._FAMILIES)
-    registry._FAMILIES["dype"] = {"Test": Adapter(), **registry._FAMILIES.get("dype", {})}
+    registry._FAMILIES[registry.DYPE] = {"Test": Adapter(), **registry._FAMILIES.get(registry.DYPE, {})}
     yield bcnodes["models.common.dype"]
     registry._FAMILIES.clear()
     registry._FAMILIES.update(families)
@@ -107,21 +109,40 @@ def test_the_settings(dype):
     assert dype.settings(Adapter(), 0.0, None).start_sigma == 0.001
 
 
+def test_the_settings_refuse_a_key_that_is_not_a_field(dype):
+    with pytest.raises(TypeError, match="dype_scael"):
+        dype.settings(Adapter(), 1.0, {"dype_scael": 3.0})
+    adapter = Adapter()
+    adapter.defaults = {**Adapter.defaults, "start_sigma": 0.5}
+    with pytest.raises(TypeError, match="start_sigma"):
+        dype.settings(adapter, 1.0, {})
+    adapter.defaults = {"method": "vision_yarn", "base_resolution": 1024}
+    with pytest.raises(TypeError, match="dype_scale"):
+        dype.settings(adapter, 1.0, {})
+
+
+def test_dype_exponent_comes_from_dype_config_only(dype):
+    adapter = Adapter()
+    adapter.defaults = {**Adapter.defaults, "dype_exponent": 3.0}
+    assert dype.settings(adapter, 1.0, {}).dype_exponent is None  # from the scale
+    assert dype.settings(adapter, 1.0, {"dype_exponent": 0.5}).dype_exponent == 0.5
+
+
 def test_every_adapter_has_every_automatic_value(dype, bcnodes):
     registry = bcnodes["models.common.registry"]
     fields = {"method", "base_resolution", "dype_scale"}
-    for name in registry.names("dype"):
-        assert set(registry.get("dype", name).defaults) - {"yarn_alt_scaling"} == fields, name
-    assert "yarn_alt_scaling" in registry.get("dype", "Qwen-Image").defaults
-    assert "yarn_alt_scaling" not in registry.get("dype", "Z-Image").defaults
-    assert dype.settings(registry.get("dype", "Z-Image"), 1.0, {}).yarn_alt_scaling is False
+    for name in registry.names(registry.DYPE):
+        assert set(registry.get(registry.DYPE, name).defaults) - {"yarn_alt_scaling"} == fields, name
+    assert "yarn_alt_scaling" in registry.get(registry.DYPE, "Qwen-Image").defaults
+    assert "yarn_alt_scaling" not in registry.get(registry.DYPE, "Z-Image").defaults
+    assert dype.settings(registry.get(registry.DYPE, "Z-Image"), 1.0, {}).yarn_alt_scaling is False
 
 
 def test_the_console_names_yarn_alt_scaling_only_where_it_acts(dype, bcnodes, caplog):
     registry = bcnodes["models.common.registry"]
     for name, note in (("Test", "yarn (yarn_alt_scaling),"), ("Z-Image", "yarn (yarn_alt_scaling not used: Z-Image's yarn "
                                                                         "has no such option),")):
-        entry = registry.get("dype", name)
+        entry = registry.get(registry.DYPE, name)
         caplog.clear()
         with caplog.at_level("INFO"):
             dype.Wrapper(entry, dype.settings(entry, 1.0, {"method": "yarn", "yarn_alt_scaling": True})).report(
@@ -186,7 +207,10 @@ class ControlModel(torch.nn.Module):
         self.rope_embedder = Own(name)
 
     def forward(self, x=None, base_model=None):
-        return (self.rope_embedder if self.own else base_model.rope_embedder)(None)
+        if self.own:
+            return self.rope_embedder(None)
+        assert base_model is not None, "a control model without an embedder of its own reads base_model's"
+        return base_model.rope_embedder(None)
 
 
 def control(name, own, previous=None, clones=()):
@@ -238,6 +262,7 @@ def step(dype, mode, size, calls=None, sigma=0.5, cfg=None, conds=None, model=No
     options = options if options is not None else {"transformer_options": {}}
     held = [(m, m.rope_embedder) for m in (model.diffusion_model, *watched)]
     out = w(ex, model, conds, x_in, t, options)
+    assert ex.args is not None, "the wrapper never called the step"
     assert ex.args[0] is model and ex.args[1] is conds and ex.args[2] is x_in and ex.args[3] is t and ex.args[4] is options
     assert all(m.rope_embedder is rope for m, rope in held)  # put back
     return out

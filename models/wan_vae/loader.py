@@ -69,7 +69,7 @@ def packed_vae_class(base):
             # packed channels whole; decode / decode_tiled unpack the result
             import comfy.utils
 
-            decode_fn = lambda a: self.first_stage_model.decode(a.to(self.vae_dtype).to(self.device)).to(dtype=self.vae_output_dtype())  # noqa: E731
+            decode_fn = lambda a: self.first_stage_model.decode(a.to(self.vae_dtype).to(self.device)).to(dtype=self.vae_output_dtype())
             return self.process_output(comfy.utils.tiled_scale_multidim(
                 samples, decode_fn, tile=(tile_t, tile_x, tile_y), overlap=overlap, upscale_amount=self.upscale_ratio,
                 out_channels=self.conv_out_channels, index_formulas=self.upscale_index_formula, output_device=self.output_device))

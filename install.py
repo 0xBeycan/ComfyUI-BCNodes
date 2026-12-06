@@ -39,6 +39,10 @@ def say(line):
 def load_wheels():
     path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "libs", "sage_wheels.py")
     spec = importlib.util.spec_from_file_location("bcnodes_sage_wheels", path)
+    # A .py path always gets a spec with a source loader, a missing file too (exec_module then raises
+    # FileNotFoundError); None is the answer for a suffix no loader takes, which this path never has.
+    if spec is None or spec.loader is None:
+        raise ImportError(f"no source loader for {path}")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module

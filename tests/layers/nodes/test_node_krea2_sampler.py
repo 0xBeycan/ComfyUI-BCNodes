@@ -51,8 +51,10 @@ class VAE:
         return 8
 
 
-@pytest.fixture
-def sampler(bcnodes, monkeypatch, comfy_stubs):
+# The fixture `sampler` under another function name: test_node_unused_outputs.py imports sampler_fixture to register
+# it and takes `sampler` as an argument, which then shadows no imported name.
+@pytest.fixture(name="sampler")
+def sampler_fixture(bcnodes, monkeypatch, comfy_stubs):
     """The node module with its layers recorded in `calls` (each call's arguments, in order, by name)."""
     calls = {name: [] for name in ("put_on", "kv_cache", "lora_path", "lora_patches", "put_patches", "add_lora",
                                    "add_bypass", "add_bypass_lora", "estimate", "apply_depth", "pose_models",

@@ -66,7 +66,7 @@ class Settings:
     position_a: str
     boost: float
     boost_a: float
-    mask: torch.Tensor = None
+    mask: torch.Tensor | None = None
 
 
 def centre_crop(height, width, target_h, target_w):

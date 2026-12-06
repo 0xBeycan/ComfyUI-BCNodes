@@ -18,7 +18,10 @@ from __future__ import annotations
 import functools
 import io
 import json
-from typing import Dict, Optional, Tuple, TypedDict
+from typing import TYPE_CHECKING, Dict, Optional, Tuple, TypedDict
+
+if TYPE_CHECKING:  # the annotations only: at run time PIL is imported inside each function that uses it
+    from PIL import Image
 
 
 @functools.lru_cache(maxsize=None)
@@ -84,20 +87,24 @@ class OverflowCropError(ValueError):
 # Spec loading
 # --------------------------------------------------------------------------- #
 
-def load_specs(path: str) -> Dict[str, dict]:
+def load_specs(path: str) -> Dict[str, PlatformSpec]:
     """Read and parse the specs JSON fresh from disk. No caching, so a user can
-    edit ``social_specs.json`` and have it picked up on the next execution."""
+    edit ``social_specs.json`` and have it picked up on the next execution.
+    The file's '_'-prefixed keys (_comment, _schema) are notes, not platforms
+    (a string, a dict of strings): they are left out here, so every value is a
+    PlatformSpec as the file gives it."""
     with open(path, "r", encoding="utf-8") as fh:
-        return json.load(fh)
+        specs = json.load(fh)
+    return {k: v for k, v in specs.items() if not k.startswith("_")}
 
 
-def platform_names(specs: Dict[str, dict]) -> list:
+def platform_names(specs: Dict[str, PlatformSpec]) -> list:
     """Return the list of selectable platform keys, excluding '_'-prefixed
     metadata/comment keys."""
     return [k for k in specs.keys() if not k.startswith("_")]
 
 
-def get_spec(specs: Dict[str, dict], platform: str) -> PlatformSpec:
+def get_spec(specs: Dict[str, PlatformSpec], platform: str) -> PlatformSpec:
     """Fetch a platform spec, raising UnknownPlatformError (listing valid keys)
     if it is missing or is a metadata key."""
     if platform.startswith("_") or platform not in specs:
@@ -192,7 +199,7 @@ def pad_composite(img: Image.Image, box_w: int, box_h: int, allow_upscale: bool 
     cover = max(box_w / img.width, box_h / img.height)
     bg = img.resize(
         (max(1, round(img.width * cover)), max(1, round(img.height * cover))),
-        Image.LANCZOS,
+        Image.Resampling.LANCZOS,
     )
     left = (bg.width - box_w) // 2
     top = (bg.height - box_h) // 2
@@ -206,7 +213,7 @@ def pad_composite(img: Image.Image, box_w: int, box_h: int, allow_upscale: bool 
         fit = min(fit, 1.0)
     fw = max(1, round(img.width * fit))
     fh = max(1, round(img.height * fit))
-    fg = img.resize((fw, fh), Image.LANCZOS)
+    fg = img.resize((fw, fh), Image.Resampling.LANCZOS)
     bg.paste(fg, ((box_w - fw) // 2, (box_h - fh) // 2))
     return bg
 
@@ -248,7 +255,7 @@ def render(
         if overflow_strategy == "pad":
             bw, bh = pad_box(w, h, spec, allow_upscale)
             result = pad_composite(img, bw, bh, allow_upscale)
-            meta = {
+            meta: RenderMeta = {
                 "platform": platform,
                 "input": (w, h),
                 "crop": (w, h),          # nothing cropped
@@ -267,9 +274,9 @@ def render(
     if cw < w or ch < h:
         result = img.crop((ox, oy, ox + cw, oy + ch))
     if (ow, oh) != result.size:
-        result = result.resize((ow, oh), Image.LANCZOS)
+        result = result.resize((ow, oh), Image.Resampling.LANCZOS)
 
-    meta = {
+    meta: RenderMeta = {
         "platform": platform,
         "input": (w, h),
         "crop": (cw, ch),
@@ -355,14 +362,16 @@ def _encode_once(rgb: Image.Image, ext: str, q: int, chroma_444: bool, progressi
 
     icc = _srgb_icc()
     buf = io.BytesIO()
+    # The format's encoder options, of mixed types (ints, bools, the ICC bytes); the
+    # format itself is save's own argument.
+    params: Dict[str, object]
     if ext == "jpg":
         # optimize/progressive JPEG must buffer a full scan; with the default
         # MAXBLOCK libjpeg raises "Suspension not allowed here" on large or
         # incompressible frames (fails to a real file too, not just BytesIO).
         # Raising MAXBLOCK to cover this frame is Pillow's documented remedy.
-        ImageFile.MAXBLOCK = max(ImageFile.MAXBLOCK, 3 * rgb.width * rgb.height)
+        ImageFile.MAXBLOCK = max(ImageFile.MAXBLOCK, 3 * rgb.width * rgb.height)  # ty: ignore[invalid-assignment]  (Pillow's unannotated `MAXBLOCK = 65536` is a plain int it documents raising; ty reads it as Literal[65536])
         params = dict(
-            format="JPEG",
             quality=int(q),
             optimize=True,
             progressive=bool(progressive),
@@ -371,17 +380,17 @@ def _encode_once(rgb: Image.Image, ext: str, q: int, chroma_444: bool, progressi
             params["subsampling"] = 0     # mandatory for true 4:4:4
         if icc:
             params["icc_profile"] = icc
-        rgb.save(buf, **params)
+        rgb.save(buf, format="JPEG", **params)
     elif ext == "webp":
-        params = dict(format="WEBP", quality=int(q), method=6)
+        params = dict(quality=int(q), method=6)
         if icc:
             params["icc_profile"] = icc
-        rgb.save(buf, **params)
+        rgb.save(buf, format="WEBP", **params)
     elif ext == "png":
-        params = dict(format="PNG", optimize=True)
+        params = dict(optimize=True)
         if icc:
             params["icc_profile"] = icc
-        rgb.save(buf, **params)
+        rgb.save(buf, format="PNG", **params)
     else:  # pragma: no cover - guarded by encode()
         raise ValueError(f"Unsupported format: {ext}")
     return buf.getvalue()
@@ -413,7 +422,7 @@ REPORT_HEADER = (
 
 def format_report_line(
     index: int,
-    meta: dict,
+    meta: RenderMeta,
     quality: int,
     size_bytes: int,
     ext: str,

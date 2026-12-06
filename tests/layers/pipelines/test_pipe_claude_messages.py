@@ -25,7 +25,7 @@ import types
 import pytest
 
 anthropic = pytest.importorskip("anthropic")
-import httpx2  # noqa: E402  (the SDK's HTTP library, installed with it)
+import httpx2  # the SDK's HTTP library, installed with it
 
 
 @pytest.fixture

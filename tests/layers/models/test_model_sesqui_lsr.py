@@ -6,7 +6,6 @@ memory asked for at every call, float32 on the compute device; unload drops it a
 comfy.utils and comfy.model_management are stand-ins.
 """
 
-import os
 import sys
 import types
 

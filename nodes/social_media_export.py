@@ -17,6 +17,10 @@ to 8 bits through libs/image.tensor_to_u8.
 """
 
 import os
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:  # the annotation only: at run time the pipeline is imported inside the methods that use it
+    from ..pipelines.social_export import PlatformSpec
 
 _SPECS_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "social_specs.json")
 
@@ -39,7 +43,7 @@ def _pretty(name: str) -> str:
     return name.replace("_", " ").title()
 
 
-def _platform_tooltip(name: str, spec: dict) -> str:
+def _platform_tooltip(name: str, spec: "PlatformSpec") -> str:
     """Short, plain-language description of what this platform's export targets."""
     lo, hi = spec.get("ar_min"), spec.get("ar_max")
     mw, mh = spec.get("max_w"), spec.get("max_h")

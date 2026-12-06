@@ -142,7 +142,7 @@ def test_latent_references_are_fitted_and_placed_as_the_original(ie, orig):
     scene, person = torch.randn(1, 16, 12, 16, generator=g), torch.randn(1, 16, 1, 7, 9, generator=g)
     x = torch.randn(2, 16, 9, 13, generator=g)  # odd: the target pads to 10 x 14 (5 x 7 tokens)
     run = Executor()
-    keep = lambda args: args  # noqa: E731  (a post_input patch of the caller's)
+    keep = lambda args: args  # a post_input patch of the caller's
     options = {"patches": {"post_input": [keep]}, "other": 1}
     edit = ie.Edit(settings(ie, [ie.Reference(scene), ie.Reference(person)], position=BESIDE))
     out = edit(run, x, torch.ones(2), torch.zeros(2, 3, 8), None, None, options, ref_latents_method="index_timestep_zero",
@@ -261,7 +261,7 @@ def test_prepare_puts_the_models_own_estimate_back(ie):
     with pytest.raises(RuntimeError, match="load failed"):
         prepare(ie, [(12, 16)])(fails, model, (1, 16, 12, 16), {})
     assert "memory_required" not in real.__dict__
-    other = lambda input_shape, cond_shapes={}: len(cond_shapes.get("ref_latents", []))  # noqa: E731
+    other = lambda input_shape, cond_shapes={}: len(cond_shapes.get("ref_latents", []))
     real.memory_required = other  # another pack's override, in place before the run
     assert prepare(ie, [(12, 16), (6, 9)])(estimate, model, (1, 16, 12, 16), {})[:2] == (2, 2)
     assert real.memory_required is other

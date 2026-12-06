@@ -138,7 +138,14 @@ def test_a_prompt_queued_during_comfyuis_free_stops_the_clear_before_the_held_st
     called = []
     probe = Probe(hooks=[("BCNodes ours", lambda: called.append(1) or {})])
     done = probe.free_done
-    probe.free_done = lambda: done() and not setattr(probe, "busy_message", "0 prompt(s) running and 1 queued: wait")
+
+    def free_done():  # ComfyUI's free ends with a prompt queued meanwhile
+        if not done():
+            return False
+        probe.busy_message = "0 prompt(s) running and 1 queued: wait"
+        return True
+
+    probe.free_done = free_done
     with pytest.raises(cl.Busy, match="the clear stopped after it"):
         full_clear(cl, probe).run()
     assert probe.requested == 1 and called == [] and probe.held is False
@@ -219,7 +226,15 @@ def test_release_pack_models_unloads_every_lm_backend(cl, bcnodes, monkeypatch):
     monkeypatch.setattr(core, "_path", "/models/Qwen-LM/Qwen3.5-9B_int8_convrot.safetensors")
     monkeypatch.setattr(core, "_base", types.SimpleNamespace(cond_stage_model=linear(300), patcher=patcher))  # comfy.sd.CLIP
 
-    class Other:  # a second LM backend
+    class Other:  # a second LM backend (the registry hands out only an LMBackend: every member of it)
+        name = "other"
+
+        def load(self, path, lora):
+            pytest.fail("the full clear loads no LM")
+
+        def generate(self, handle, prompt, images, params):
+            pytest.fail("the full clear generates nothing")
+
         def unload(self):
             return {"other.safetensors": 5}
 
@@ -228,6 +243,31 @@ def test_release_pack_models_unloads_every_lm_backend(cl, bcnodes, monkeypatch):
     assert unloaded == [patcher] and core._base is None  # through core, then dropped
     monkeypatch.delitem(registry._FAMILIES[registry.LM_BACKEND], "other")
     assert cl.release_pack_models() == {}
+
+
+@pytest.mark.parametrize("module, slot, path", [
+    ("models.wan_latent_upscale.loader", "patcher", "path"),
+    ("models.kandinsky_imagesr.loader", "dit", "dit_path"),
+    ("models.kandinsky_imagesr.loader", "vae", "vae_path"),
+    ("models.sesqui_lsr.loader", "patcher", "path"),
+])
+def test_release_pack_models_refuses_a_model_held_without_its_path(cl, bcnodes, monkeypatch, module, slot, path):
+    """A slot's load sets its model and its file path together: a model held without the path is an error, never
+    {} (nothing freed) with the model dropped unmeasured."""
+    loaded = bcnodes[module]._Loaded
+    monkeypatch.setattr(loaded, slot, types.SimpleNamespace(model=linear(10), first_stage_model=linear(10)))
+    monkeypatch.setattr(loaded, path, None)
+    with pytest.raises(RuntimeError, match="held without its file path"):
+        cl.release_pack_models()
+
+
+def test_release_pack_models_refuses_an_lm_held_without_its_path(cl, bcnodes, monkeypatch):
+    registry = bcnodes["models.common.registry"]
+    core = registry.get(registry.LM_BACKEND, "core")
+    monkeypatch.setattr(core, "_base", types.SimpleNamespace(cond_stage_model=linear(10), patcher=object()))
+    monkeypatch.setattr(core, "_path", None)
+    with pytest.raises(RuntimeError, match="held without its file path"):
+        cl.release_pack_models()
 
 
 def test_pack_models_calls_every_hook_and_reports_a_failing_one(cl):

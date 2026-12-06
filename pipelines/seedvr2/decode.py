@@ -103,17 +103,17 @@ def decode(samples, vae, tile_size, overlap, keep=None):
     with mm.cuda_device_context(device):
         model.device = device
         if single_tile:
-            filled = [0]
+            filled = 0
 
             def sink(decoded):
-                finish(decoded, filled[0])
-                filled[0] += decoded.shape[2]
-                return filled[0]
+                nonlocal filled
+                finish(decoded, filled)
+                filled += decoded.shape[2]
+                return filled
 
             progress = Progress("SeedVR2 VAE Decode", 1, n_slices, t_pixel, device)
             progress.begin_tile()
             decode_tile(z, sink, progress)
-            filled = filled[0]
         else:
             # tiled_vae(encode=False): tiles on the latent grid, blended on the pixel grid with
             # fades `ov_lat * 8` wide, normalised by the summed weights, cast to the VAE dtype.
@@ -136,7 +136,7 @@ def decode(samples, vae, tile_size, overlap, keep=None):
                 weight = None
                 offsets = []
 
-                def sink(decoded, ys=ys, xs=xs, y0=y0, y1=y1, x0=x0, x1=x1, offsets=offsets):
+                def sink(decoded, ys=ys, xs=xs, y0=y0, y1=y1, x0=x0, x1=x1, offsets=offsets, out=out):
                     nonlocal weight
                     th, tw = decoded.shape[3], decoded.shape[4]
                     if weight is None:
@@ -160,6 +160,6 @@ def decode(samples, vae, tile_size, overlap, keep=None):
             for t0 in range(0, out_t, FRAMES_PER_CHUNK):
                 chunk = out[:, t0:t0 + FRAMES_PER_CHUNK].to(device, torch.float32).movedim(-1, 1).div_(count)
                 finish(chunk.to(vae.vae_dtype), t0)
-    if filled != t_pixel:
+    if out is None or filled != t_pixel:  # out is None only when no frame was decoded (filled 0)
         raise RuntimeError(f"BC_SeedVR2VAEDecode: decoder produced {filled} frames, expected {t_pixel}")
     return (out.reshape(-1, out.shape[-3], out.shape[-2], out.shape[-1]),)

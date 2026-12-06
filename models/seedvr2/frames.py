@@ -17,7 +17,7 @@ def side_resize(frames, resolution, max_resolution):
         h, w = resized.shape[-2:]
         if max(h, w) > max_resolution:
             scale = max_resolution / max(h, w)
-            resized = TVF.resize(resized, (round(h * scale), round(w * scale)), InterpolationMode.BICUBIC, antialias=True)
+            resized = TVF.resize(resized, [round(h * scale), round(w * scale)], InterpolationMode.BICUBIC, antialias=True)
     return torch.clamp(resized, 0.0, 1.0)
 
 
@@ -46,6 +46,6 @@ def resize_reference(frame_hwc, height, width):
     from torchvision.transforms import functional as TVF
 
     chw = frame_hwc.to(torch.float32).permute(2, 0, 1)[None]
-    resized = TVF.resize(chw, size=(height, width), interpolation=InterpolationMode.BICUBIC,
+    resized = TVF.resize(chw, size=[height, width], interpolation=InterpolationMode.BICUBIC,
                          antialias=not chw.device.type == "mps")
     return resized[0].permute(1, 2, 0)

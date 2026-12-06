@@ -18,7 +18,11 @@ class _Loaded:
 def unload():
     """Drops the cached model (it loads again on its node's next run): {its file name: bytes of its
     weights}, {} when none was held."""
-    held = {os.path.basename(_Loaded.path): module_bytes(_Loaded.patcher.model)} if _Loaded.patcher is not None else {}
+    held = {}
+    if _Loaded.patcher is not None:
+        if _Loaded.path is None:  # load sets both, this function clears both
+            raise RuntimeError("Wan 2.1 latent upscaler: a model is held without its file path")
+        held = {os.path.basename(_Loaded.path): module_bytes(_Loaded.patcher.model)}
     _Loaded.path, _Loaded.patcher = None, None
     return held
 

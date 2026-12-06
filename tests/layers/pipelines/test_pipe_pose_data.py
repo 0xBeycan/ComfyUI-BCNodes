@@ -11,9 +11,10 @@ import pytest
 torch = pytest.importorskip("torch")
 pytest.importorskip("cv2")
 
-from _pose_fakes import B, H, W, RecordingPose, ScriptedDetector, no_device, pose  # noqa: E402,F401
+from _pose_fakes import B, H, W, RecordingPose, ScriptedDetector, pose
+from _pose_fakes import no_device  # noqa: F401  (registers the autouse fixture `no_device`)
 
-from _pose_fakes import Names  # noqa: E402
+from _pose_fakes import Names
 
 data = Names({name: ("libs.pose.data", name) for name in ("Detection", "PoseData", "PoseMeta")})
 

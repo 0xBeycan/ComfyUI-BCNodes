@@ -5,8 +5,7 @@ import torch
 import torch.nn.functional as F
 
 from ...libs.image import float_frame
-from ..common import registry
-from ..common.registry import MATTING
+from .checkpoints import checkpoint
 from .loader import load
 
 IMAGENET_MEAN = (0.485, 0.456, 0.406)
@@ -18,7 +17,7 @@ def matte(model, rgb):
     """`rgb` is (B, H, W, 3) in 0..1 on any device (a half frame read through libs/image.float_frame);
     yields each frame's matte (H, W) float32 in 0..1 on the CPU, in order."""
     net, device, dtype = load(model)
-    res = registry.get(MATTING, model).res
+    res = checkpoint(model).res
     mean = torch.tensor(IMAGENET_MEAN, device=device).view(1, 3, 1, 1)
     std = torch.tensor(IMAGENET_STD, device=device).view(1, 3, 1, 1)
     for img in rgb:

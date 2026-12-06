@@ -10,6 +10,7 @@ the caption next to it under the same name, never over an existing file).
 """
 
 import json
+import logging
 import os
 import re
 from pathlib import Path
@@ -120,7 +121,8 @@ def custom_name(keys, prefix, delimiter, prompt, resolution, timestamp, named_ke
                             node, node_key = split
                             scope = prompt[node] if node in prompt else prompt
                             if node not in prompt:
-                                print(f"[BCNodes] Save Image: node #{node} not in the prompt, looking for `{node_key}` in every node")
+                                logging.warning("[BCNodes] Save Image: node #%s not in the prompt, looking for `%s` in "
+                                                "every node", node, node_key)
                             find_keys(scope, wanted_keys(node_key), found)
                         else:
                             value = strip_model_extension(key)  # string.string: a literal
@@ -217,7 +219,7 @@ def save_job(save_job_data, prompt, filename_prefix, positive_text_opt, negative
             try:
                 existing = json.load(fh)
             except json.JSONDecodeError:
-                print(f"[BCNodes] Save Image: {path} is not valid JSON, starting it over")
+                logging.warning("[BCNodes] Save Image: %s is not valid JSON, starting it over", path)
     existing[timestamp.strftime("%c")] = entry
     with open(path, "w", encoding="utf-8") as fh:
         json.dump(existing, fh, indent=4)

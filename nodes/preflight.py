@@ -59,13 +59,13 @@ def observe_generator(lm):
     frames then user_text(extra_instruction) as the user turn, no system turn, no prefill. The model stays
     loaded between the calls of one observation; Observe unloads it afterwards when the spec's
     keep_model_loaded is off."""
-    from ..pipelines.lm import generate, lm_family, prepare
+    from ..pipelines.lm import LMConfigValues, generate, lm_family, prepare
     from ..pipelines.preflight import observe as flow
 
     def generator(frames):
         model_folders, text_encoder_folders = lm_folders(lm_family(lm.family).folder)
         prepared = prepare(lm, node=NODE_DISPLAY_NAME_MAPPINGS["BC_PreFlightObserve"], thinking=False,
-                           max_new_tokens=flow.MAX_NEW_TOKENS, seed=flow.SEED, config=dict(flow.GREEDY),
+                           max_new_tokens=flow.MAX_NEW_TOKENS, seed=flow.SEED, config=LMConfigValues(**flow.GREEDY),
                            model_folders=model_folders, text_encoder_folders=text_encoder_folders)
         return lambda extra_instruction: generate(prepared, "", flow.user_text(extra_instruction), "", frames).text
 

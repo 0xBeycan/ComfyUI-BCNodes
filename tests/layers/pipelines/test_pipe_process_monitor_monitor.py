@@ -890,7 +890,7 @@ def test_a_run_start_on_the_sampler_frees_no_model_of_the_execution_thread(mon, 
     """The start record lists ComfyUI's loaded models; reading them takes a strong reference to each
     patcher (LoadedModel holds a weak one). The sampler starts runs (one per tick here) while the
     execution thread loads patchers and drops them: none is freed on the sampler thread."""
-    import comfy.model_management as mm
+    mm = sys.modules["comfy.model_management"]  # the harness stub, its current_loaded_models a plain list (mon)
 
     freed = []
 

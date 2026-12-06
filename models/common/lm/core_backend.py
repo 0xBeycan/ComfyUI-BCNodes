@@ -97,7 +97,7 @@ def official_encoder(hf):
             encoder.pre_tokenizer = pre_tokenizers.Sequence([
                 pre_tokenizers.Split(Regex(regex), "isolated"),
                 pre_tokenizers.ByteLevel(add_prefix_space=False, use_regex=False)])
-        except Exception as e:  # noqa: BLE001 (any failure here is the documented degrade, said once)
+        except Exception as e:  # any failure here is the documented degrade, said once
             from importlib.metadata import PackageNotFoundError, version
 
             def installed(name):
@@ -227,23 +227,25 @@ class CoreBackend:
         """The CLIP of the file at `path` (with `lora` applied: a clone of it); the base is kept by path, the
         clone by lora.key. Another file unloads everything held first; another LoRA, or none, drops the
         clone."""
-        if self._base is None or self._path != path:
-            self._load_base(path)
+        base = self._base
+        if base is None or self._path != path:
+            base = self._load_base(path)
         if lora is None:
             self._lora_key, self._lora = None, None
-            return self._base
+            return base
         if self._lora is None or self._lora_key != lora.key:
             import comfy.lora
             import comfy.sd
 
             self._lora_key, self._lora = None, None
-            model = self._base.cond_stage_model
+            model = base.cond_stage_model
             tensors = lora.build(comfy.lora.model_lora_keys_clip(model, {}), weight_shapes(model))
-            self._lora = comfy.sd.load_lora_for_models(None, self._base, tensors, 0, lora.strength)[1]
+            self._lora = comfy.sd.load_lora_for_models(None, base, tensors, 0, lora.strength)[1]
             self._lora_key = lora.key
         return self._lora
 
     def _load_base(self, path):
+        """The CLIP of the file at `path`, now the base held (whatever was held before unloaded first)."""
         import comfy.model_management as mm
         import comfy.sd
 
@@ -252,6 +254,7 @@ class CoreBackend:
         self._base = comfy.sd.load_clip(ckpt_paths=[path], embedding_directory=None,
                                         clip_type=comfy.sd.CLIPType.STABLE_DIFFUSION)
         self._path = path
+        return self._base
 
     def generate(self, handle, prompt: str, images, params: GenerateParams) -> str:
         """The decoded new text of `handle` (a CLIP from load) for the raw `prompt`; special tokens such as
@@ -271,6 +274,8 @@ class CoreBackend:
         file loads again on the next run): {file name: bytes of its weights}, {} when none was held."""
         if self._base is None:
             return {}
+        if self._path is None:  # _load_base sets both, this method clears both
+            raise RuntimeError("LM core backend: a model is held without its file path")
         import comfy.model_management as mm
 
         held = {os.path.basename(self._path): module_bytes(self._base.cond_stage_model)}

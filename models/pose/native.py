@@ -44,6 +44,10 @@ class NativeModel:
     def __call__(self, *args, **kwargs):
         return self.forward(*args, **kwargs)
 
+    def forward(self, *args, **kwargs):
+        """The wrapper's own pre-processing, run and decoding: each wrapper (yolo.py, vitpose.py) defines it."""
+        raise NotImplementedError(f"{type(self).__name__} defines no forward")
+
     def run(self, x):
         x = torch.from_numpy(np.ascontiguousarray(x)).to(self.patcher.load_device, self.input_dtype)
         with torch.inference_mode():

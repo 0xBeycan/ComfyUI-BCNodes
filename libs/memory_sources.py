@@ -277,7 +277,7 @@ def glibc():
     """Glibc over this process's C library, or None when it is not glibc (macOS, musl)."""
     try:
         lib = ctypes.CDLL("libc.so.6")
-        lib.malloc_trim  # noqa: B018 (glibc's own: musl has no malloc_trim)
+        lib.malloc_trim  # glibc's own: musl has no malloc_trim
     except (OSError, AttributeError):
         return None
     return Glibc(lib)

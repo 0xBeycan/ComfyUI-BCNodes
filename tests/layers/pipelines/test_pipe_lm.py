@@ -19,10 +19,11 @@ stand-in for the "core" LM backend (no ComfyUI, no weights):
     split) on it: neither unloads; what the backend gets equals run's; one prepare and three generates look
     for the file and read the LoRA once, and every load gets the same path and the same LoraSpec (a backend
     holding its slot by them, as core's, loads and patches once); prepare's errors name what to change;
-    lm_spec checks a loader's values without a file read;
+    lm_spec checks a loader's values without a file read, a backend that is not registered a KeyError;
   - the catalog the widgets and the route show: the user models.yaml of every model folder, in folder
     order; the built-in one with the error when a user models.yaml is broken (a run raises it), precisions
-    built-in first, the route's per-family JSON and its TypedDicts.
+    built-in first, the route's per-family JSON and its TypedDicts; LMConfigValues and the catalog's Sampling
+    with the same fields and types.
 The LoRA formats, the catalog schema and the templates themselves are tested in their own layers.
 """
 
@@ -367,6 +368,15 @@ def test_lm_spec_checks_without_a_file(pipe, folders, monkeypatch):
         pipe.lm_spec("qwen_lm", "Qwen3.8-27B", "W4A8", "y.safetensors", 1.0, True, (a,))
 
 
+def test_lm_spec_names_a_backend_that_is_not_registered(pipe, registry, folders, monkeypatch):
+    """The model's backend (here the family's default, "core") not registered: a KeyError naming it and the
+    registered ones, before the precision is checked; the backend object is not looked at."""
+    monkeypatch.setitem(registry._FAMILIES, registry.LM_BACKEND, {"other": Backend([])})
+    with pytest.raises(KeyError, match=r"LM backend 'core' of the model 'Qwen3.5-9B' is not registered; the "
+                                       r"registered backends are: other"):
+        pipe.lm_spec("qwen_lm", "Qwen3.5-9B", "W4A8", "None", 1.0, True, (str(folders[0]),))
+
+
 # --- the model file ------------------------------------------------------------------------------------------
 
 
@@ -669,3 +679,15 @@ def test_catalog_json(pipe, folders):
     assert (vl["thinking"], vl["mtp"], list(vl["defaults"])) == (False, False, ["thinking_off"])
     assert family["models"]["Qwen3.8-27B"]["precisions"] == ["BF16", "INT8 ConvRot", "W4A8"]
     assert family["loras"] == ["None"]
+
+
+def test_config_values_keep_in_step_with_the_catalog_sampling(pipe, bcnodes):
+    """LMConfigValues (the LM Config value) and the catalog's Sampling have the same fields with the same types,
+    SAMPLING_FIELDS lists them in Sampling's order, and a Sampling's route defaults hold every field in that order."""
+    catalog = bcnodes["models.common.lm.catalog"]
+    fields = {field.name: field.type for field in dataclasses.fields(catalog.Sampling)}
+    assert list(fields) == list(catalog.SAMPLING_FIELDS)
+    assert pipe.LMConfigValues.__annotations__ == fields
+    sampling = catalog.Sampling(**OFF_9B)
+    values = pipe._config_values(sampling)
+    assert values == dataclasses.asdict(sampling) and list(values) == list(fields)

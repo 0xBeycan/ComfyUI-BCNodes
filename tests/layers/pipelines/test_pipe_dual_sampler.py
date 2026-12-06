@@ -139,7 +139,7 @@ class Model:
     def __init__(self, name, sampling=None, wrappers=()):
         self.name = name
         self.sampling = FlowSampling() if sampling is None else sampling
-        self.wrappers = list(wrappers)
+        self.wrappers: list[tuple[str, str, object]] = list(wrappers)  # (wrapper type, key, wrapper)
         self.model = Inner()
 
     def get_model_object(self, key):

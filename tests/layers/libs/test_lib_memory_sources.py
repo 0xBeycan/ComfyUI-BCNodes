@@ -11,7 +11,6 @@ import sys
 import types
 
 import pytest
-import torch
 
 GIB = 1 << 30
 

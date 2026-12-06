@@ -147,7 +147,6 @@ def _apply_base_rules(V, obs, fired):
     ig, tt, x = V["instagram"], V["tiktok"], V["x"]
     garment = obs.get("garment", "regular")
     exposure = obs.get("exposure", "none")
-    exposure_rank = _EXPOSURE_ORDER.get(exposure, 0)
     setting = obs.get("setting", "indoor_other")
     pose = obs.get("pose", "neutral")
     matched = []

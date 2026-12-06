@@ -1,11 +1,14 @@
-"""The vendored pose primitives: `crop` rounds its corners half to even, as Python's round does,
+"""The vendored pose primitives: `crop` rounds its corners half to even, as Python's round does, and
+leaves a crop wholly off the frame black with a warning (Wan's copy raises there, or copies nothing),
 `load_pose_metas_from_kp2ds_seq` leaves its input alone, and the drawing's draw_head off and
 draw_body off hide their parts at every draw threshold, 0 included, and at any threshold above 0
-draw what Wan's rule (the hidden confidences set to 0) draws.
+draw what Wan's rule (the hidden confidences set to 0) draws; a meta without its body or hand
+keypoints is a ValueError.
 
     python -m pytest tests/layers/libs/test_lib_pose_wan.py
 """
 import copy
+import logging
 
 import numpy as np
 import pytest
@@ -13,7 +16,7 @@ import pytest
 pytest.importorskip("torch")
 pytest.importorskip("cv2")
 
-from _pose_fakes import Module  # noqa: E402
+from _pose_fakes import Module
 
 pytestmark = pytest.mark.usefixtures("bcnodes")
 
@@ -42,6 +45,29 @@ def test_crop_rounds_its_corners_half_to_even(model):
         _, _, old, _ = pose2d_utils.crop(image, np.array(center), one_to_one, resolution)
         corners.append(tuple(tuple(int(v) for v in axis) for axis in old))
     assert corners == [expected for _, expected in HALF_CENTERS[model]]
+
+
+# At the 1:1 scale the crop is 192x256 around its centre. Centre x -200 puts it 104 px left of the
+# frame, where Wan's copy raises (a 16 px strip of the frame against an empty crop range); -300 puts it
+# 204 px left, where both ranges are empty and Wan's copy does nothing; 0 puts half of it on the frame.
+@pytest.mark.parametrize("center_x", [-200.0, -300.0])
+def test_a_crop_wholly_off_the_frame_is_black_with_a_warning(center_x, caplog):
+    resolution = RESOLUTIONS["vitpose"]
+    image = np.random.default_rng(15).random((H, W, 3), dtype=np.float32)
+    one_to_one = np.array([resolution[0] / 200.0 * 0.75, resolution[0] / 200.0])
+    with caplog.at_level(logging.WARNING):
+        crop = pose2d_utils.crop(image, np.array([center_x, 80.0]), one_to_one, resolution)[0]
+    assert not crop.any()
+    assert f"lies wholly outside the {W}x{H} frame" in caplog.text
+
+
+def test_a_crop_partly_off_the_frame_copies_its_part_without_a_warning(caplog):
+    resolution = RESOLUTIONS["vitpose"]
+    image = np.random.default_rng(15).random((H, W, 3), dtype=np.float32)
+    one_to_one = np.array([resolution[0] / 200.0 * 0.75, resolution[0] / 200.0])
+    with caplog.at_level(logging.WARNING):
+        crop = pose2d_utils.crop(image, np.array([0.0, 80.0]), one_to_one, resolution)[0]
+    assert np.array_equal(crop[48:208, 96:], image[:, :96]) and not caplog.records
 
 
 @pytest.mark.parametrize("dtype", [np.float32, np.float64])
@@ -118,3 +144,11 @@ def test_above_threshold_0_the_images_are_wans(threshold, seed):
         assert not np.array_equal(draw(meta, threshold, draw_head=False), draw(meta, threshold))
         assert not np.array_equal(draw(meta, threshold, draw_body=False, body_stick_width=0),
                                   draw(meta, threshold, body_stick_width=0))
+
+
+@pytest.mark.parametrize("part", ["kps_body", "kps_body_p", "kps_lhand", "kps_lhand_p", "kps_rhand", "kps_rhand_p"])
+def test_a_meta_without_body_or_hand_keypoints_is_an_error(part):
+    meta = copy.copy(pose_meta(7))
+    setattr(meta, part, None)  # as AAPoseMeta() starts it
+    with pytest.raises(ValueError, match="no body or hand keypoints"):
+        draw(meta, 0.5)

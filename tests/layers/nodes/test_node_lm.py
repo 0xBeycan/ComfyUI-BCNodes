@@ -294,9 +294,9 @@ def test_loader_inputs(lm, fp, bcnodes):
     assert list(spec) == ["required"] and list(req) == LOADER_REQUIRED
     registry = bcnodes["models.common.registry"]
     # the families' names, in registry order; the registry key stays internal
-    names = [registry.get("lm_family", key).name for key in registry.names("lm_family")]
+    names = [registry.get(registry.LM_FAMILY, key).name for key in registry.names(registry.LM_FAMILY)]
     assert req["family"][0] == names == ["Qwen LM"]
-    qwen_name = registry.get("lm_family", lm.QwenLM.FAMILY).name
+    qwen_name = registry.get(registry.LM_FAMILY, lm.QwenLM.FAMILY).name
     assert req["family"][1]["default"] == lm.MODEL_DEFAULTS["family"] == qwen_name
     qwen = lm.QwenLM.INPUT_TYPES()["required"]
     for name in ("model", "precision", "lora_strength"):

@@ -37,7 +37,7 @@ def report(observations_json, caption, log_prediction, store):
         try:
             record_id = feedback.log_prediction(result, caption or "", path=store)
             result["record_id"] = record_id  # injected before the summary is built
-        except Exception as exc:  # noqa: BLE001  a store failure must not break the graph
+        except Exception as exc:  # a store failure must not break the graph
             logging.warning("[BCNodes] PreFlight Report: the feedback store write failed (%s); this prediction is "
                             "not logged", exc)
             record_id = ""

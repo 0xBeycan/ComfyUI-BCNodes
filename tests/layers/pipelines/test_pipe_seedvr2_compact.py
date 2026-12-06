@@ -20,7 +20,8 @@ stand-ins (the stub ones pass the content through), so a wrong reference shows i
 import pytest
 import torch
 
-from test_pipe_seedvr2_memory import VAE, nbytes, peak_bytes, stubbed, transient_growth  # noqa: F401  (stubbed: a fixture)
+from test_pipe_seedvr2_memory import VAE, nbytes, transient_growth
+from test_pipe_seedvr2_memory import stubbed_fixture  # noqa: F401  (registers the fixture `stubbed`)
 
 METHODS = ["lab", "wavelet", "adain", "none"]
 TRANSFERS = {

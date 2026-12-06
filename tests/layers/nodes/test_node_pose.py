@@ -10,7 +10,8 @@ import pytest
 import torch
 
 from _harness import PKG_NAME
-from _pose_fakes import FakeDetector, FakePose, Module, frames, no_device, pose, same  # noqa: F401
+from _pose_fakes import FakeDetector, FakePose, Module, frames, pose, same
+from _pose_fakes import no_device  # noqa: F401  (registers the autouse fixture `no_device`)
 
 DETECTOR_FILE, POSE_FILE = "yolov10x_fp32.safetensors", "vitpose_h_wholebody_fp16.safetensors"
 

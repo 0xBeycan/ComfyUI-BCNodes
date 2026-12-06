@@ -14,6 +14,7 @@
 # no block chunks, no register tokens, interpolate_offset 0.1). The other model sizes, the
 # chunked-block and nested-tensor paths, masks and the training-only forward are dropped.
 # Parameter names are unchanged (mask_token included), so the released weights load strict.
+# get_intermediate_layers' return annotation is the n-tuple it returns (DINOv2's reads as a 1-tuple).
 
 import math
 from functools import partial
@@ -146,7 +147,7 @@ class DinoVisionTransformer(nn.Module):
         n: Sequence,  # the block indices to take
         return_class_token: bool = False,
         norm=True
-    ) -> Tuple[Union[torch.Tensor, Tuple[torch.Tensor]]]:
+    ) -> Tuple[Union[torch.Tensor, Tuple[torch.Tensor, torch.Tensor]], ...]:
         x = self.prepare_tokens(x)
         outputs = []
         for i, blk in enumerate(self.blocks):

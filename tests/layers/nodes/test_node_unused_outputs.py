@@ -28,7 +28,7 @@ import types
 
 import pytest
 import torch
-from test_node_krea2_sampler import sampler  # noqa: F401  (the fixture, for the Krea 2 Sampler case)
+from test_node_krea2_sampler import sampler_fixture  # noqa: F401  (registers the fixture `sampler`, for the Krea 2 Sampler case)
 
 NODE = "7"
 HEAVY = {
@@ -497,7 +497,7 @@ class DecodeVAE:
 
 @pytest.mark.parametrize("linked", [(), ("first_image",), ("second_image",), ("first_image", "second_image")])
 def test_dual_sampler_decodes_only_the_linked_images(bcnodes, common, monkeypatch, linked):
-    cls, flow = bcnodes["dual_sampler"].DualSampler, bcnodes["pipelines.dual_sampler"]
+    cls = bcnodes["dual_sampler"].DualSampler
     sampling = bcnodes["libs.sampling"]
     monkeypatch.setattr(sampling, "ksampler", lambda model, seed, *a: {**a[-2], "samples": a[-2]["samples"] + 1})
     monkeypatch.setattr(sys.modules["comfy.utils"], "common_upscale",

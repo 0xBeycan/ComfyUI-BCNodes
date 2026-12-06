@@ -110,7 +110,7 @@ def encode_image(image, image_format, number):
 
     size = resized_size(*image.size)
     if size != image.size:
-        image = image.resize(size, Image.LANCZOS)
+        image = image.resize(size, Image.Resampling.LANCZOS)
     buf = io.BytesIO()
     if image_format == "jpeg":
         image.convert("RGB").save(buf, format="JPEG", quality=JPEG_QUALITY)

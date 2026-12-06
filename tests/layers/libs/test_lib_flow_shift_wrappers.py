@@ -36,7 +36,8 @@ class FlowSampling:
 
     def __init__(self, model_config=None):
         self.model_config = model_config
-        self.noise_scale = float(model_config.sampling_settings.get("noise_scale", 1.0))
+        settings = model_config.sampling_settings if model_config is not None else {}  # as core: no config, no settings
+        self.noise_scale = float(settings.get("noise_scale", 1.0))
         self.calls = []
 
     def set_parameters(self, shift=1.0, timesteps=1000, multiplier=1000):
