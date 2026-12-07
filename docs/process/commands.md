@@ -52,4 +52,6 @@ files of the nodes the change touches, by name (testmon cannot see the server pr
 import-time gate when it changes an import, an extension's UI tests when it changes `src/`, and
 the lockfile's audit when it changes `uv.lock` or `pnpm-lock.yaml`. A docs-only change runs
 nothing. The full gate runs when `alpha` goes into `main` and wherever CI runs it (`tests.yml`: a
-pull request to `main`, or on demand), never after every change.
+pull request to `main`, or on demand), never after every change. A run on demand follows the same
+rule: one per change that needs CI, with `only_web` when the change touches only the web; the pull
+request into `main` is the one that runs everything.
