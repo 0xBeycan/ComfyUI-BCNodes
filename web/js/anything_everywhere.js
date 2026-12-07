@@ -57,11 +57,6 @@ function allGraphs() {
 	return graphs;
 }
 
-function linkOf(graph, id) {
-	if (id == null) return null;
-	return graph.links?.get?.(id) ?? graph.links?.[id] ?? null;
-}
-
 function propertyValue(node, name) {
 	return String(node.properties?.[name] ?? "").trim();
 }
@@ -80,7 +75,8 @@ function compile(pattern) {
 // ---------------------------------------------------------------------------
 
 const isUE = (node) => node?.type === NODE_TYPE;
-const isEmptySlot = (input) => input.link == null && (!input.type || input.type === "*");
+const isEmptySlot = (node, slot) =>
+	!node.isInputConnected(slot) && (!node.inputs[slot].type || node.inputs[slot].type === "*");
 
 function linkType(graph, link) {
 	if (!link) return "*";
@@ -120,20 +116,21 @@ function nextSlotName(node) {
 function fixInputs(node) {
 	if (!node.graph || app.configuringGraph) return;
 	const graph = node.graph;
-	for (const input of node.inputs) {
-		if (input.link == null) {
+	node.inputs.forEach((input, slot) => {
+		const link = node.getInputLink(slot);
+		if (!link) {
 			styleSlot(input, "*");
 		} else {
-			const type = input.type && input.type !== "*" ? input.type : linkType(graph, linkOf(graph, input.link));
+			const type = input.type && input.type !== "*" ? input.type : linkType(graph, link);
 			styleSlot(input, type);
 		}
-	}
+	});
 	for (;;) {
-		const empties = node.inputs.map((input, i) => (isEmptySlot(input) ? i : -1)).filter((i) => i >= 0);
+		const empties = node.inputs.map((input, i) => (isEmptySlot(node, i) ? i : -1)).filter((i) => i >= 0);
 		if (empties.length <= 1) break;
 		node.removeInput(empties[0]);
 	}
-	if (!node.inputs.some(isEmptySlot)) node.addInput(nextSlotName(node), "*", { label: EMPTY_LABEL });
+	if (!node.inputs.some((_, i) => isEmptySlot(node, i))) node.addInput(nextSlotName(node), "*", { label: EMPTY_LABEL });
 	node.setDirtyCanvas?.(true, true);
 }
 
@@ -154,8 +151,7 @@ function collectSources(root) {
 		const titleRe = compile(propertyValue(node, "title_regex"));
 		const inputRe = compile(propertyValue(node, "input_regex"));
 		node.inputs?.forEach((input, ueSlot) => {
-			if (input.link == null) return;
-			const link = linkOf(root, input.link);
+			const link = node.getInputLink(ueSlot);
 			if (!link) return;
 			const origin = root.getNodeById(link.origin_id);
 			if (!origin) return;
@@ -172,7 +168,7 @@ function collectSources(root) {
 	return out;
 }
 
-const isFreeInput = (input) => input.link == null && !input.widget;
+const isFreeInput = (node, slot) => !node.isInputConnected(slot) && !node.inputs[slot].widget;
 
 // Connections: [{source, node, slot, graph}] — every free input that a source
 // reaches. Recomputed at most every CACHE_MS and whenever a link changes.
@@ -191,7 +187,7 @@ function connections() {
 				for (const node of graph.nodes ?? graph._nodes ?? []) {
 					if (isUE(node) || node.isVirtualNode) continue;
 					node.inputs?.forEach((input, slot) => {
-						if (!isFreeInput(input)) return;
+						if (!isFreeInput(node, slot)) return;
 						const source = srcs.find((s) =>
 							typeMatches(input.type, s.type) &&
 							(!s.titleRe || s.titleRe.test(node.title ?? "")) &&
@@ -284,7 +280,7 @@ function highlightNode(node, ctx) {
 		ring(ctx, x - node.pos[0], y - node.pos[1], 5, { lineWidth: 1, strokeStyle: "black", shadowBlur: 0 });
 	}
 	node.inputs.forEach((input, slot) => {
-		if (fed.has(slot) || !isFreeInput(input)) return;
+		if (fed.has(slot) || !isFreeInput(node, slot)) return;
 		const [x, y] = slotPos(node, slot);
 		ring(ctx, x - node.pos[0], y - node.pos[1], 3, { lineWidth: 1, strokeStyle: "black", shadowColor: "green", shadowBlur: 4 });
 	});
@@ -448,7 +444,9 @@ app.registerExtension({
 			this.properties = this.properties ?? {};
 			this.properties.title_regex = this.properties.title_regex ?? "";
 			this.properties.input_regex = this.properties.input_regex ?? "";
-			for (const input of this.inputs ?? []) if (input.link == null) styleSlot(input, "*");
+			this.inputs?.forEach((input, slot) => {
+				if (!this.isInputConnected(slot)) styleSlot(input, "*");
+			});
 			return r;
 		};
 

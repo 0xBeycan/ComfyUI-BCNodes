@@ -155,11 +155,14 @@ changes no file.
   resolves it; a batch whose every frame needs its own result goes through ComfyUI's list
   mechanism (`OUTPUT_IS_LIST`); a node writes only into ComfyUI's output folder; a node's widgets
   work together (sizes, rounding, divisibility).
-- Frontend: the public API where the targeted frontend offers one; a call it names a one-to-one
-  replacement for moves to it. Where it offers none, the working call stays, with the reason on
-  its line, until the frontend offers one: nothing that works is rewritten or dropped to fit the
-  API. Every extension works in both renderers (classic canvas and Vue nodes). Accepted when its
-  UI test (`tests/ui`) passes in both renderers on the real frontend.
+- Frontend: the public API where the frontend offers one. A call the frontend deprecates with a
+  one-to-one replacement moves to it; one it deprecates with none stays, with its reason on the
+  line, until the frontend offers one; nothing is rewritten to fit the new API. Every extension
+  works in both renderers (classic canvas and Vue nodes). Accepted when the real UI test, in the
+  real ComfyUI, passes in both renderers with no warning or error from the pack's frames
+  (`alwaysRepeatWarnings`), from the document's opening to its end; the only warnings it accepts
+  are the deprecations of those kept calls, each matched to the reason on its line. No stand-in of
+  the frontend or of ComfyUI. The reason is written after `deprecated-kept:` (`tests/ui/fixtures.ts`).
 - Tests run the real thing: web code against ComfyUI's real frontend in a real browser, Python
   against ComfyUI's real modules. A stand-in only for what cannot run on the CPU in the image
   (a GPU, a large model). An expected value comes from the real system, the accepted behaviour or

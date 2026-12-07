@@ -12,10 +12,10 @@ function linkById(graph, id) {
 export function followedType(node, slots) {
 	const graph = node.graph;
 	for (const i of slots) {
-		const link = linkById(graph, node.inputs[i].link);
+		const link = graph ? node.getInputLink(i) : null; // a node not yet in a graph has no links
 		if (link?.type && link.type !== "*") return link.type;
 	}
-	for (const id of node.outputs?.[0]?.links ?? []) {
+	for (const id of node.outputs?.[0]?.links ?? []) { // deprecated-kept: frontend 1.59.15's replacement (getOutputNodes) gives the nodes, not the target slots whose type this reads
 		const link = linkById(graph, id);
 		const target = link ? graph?.getNodeById?.(link.target_id) : null;
 		const type = target?.inputs?.[link?.target_slot]?.type;

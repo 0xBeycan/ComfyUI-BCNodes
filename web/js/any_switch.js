@@ -26,7 +26,7 @@ function stabilize(node) {
 
 	let slots = listSlots(node);
 	for (let k = slots.length - 2; k >= 0 && slots.length > MIN_SLOTS; k--) {
-		if (node.inputs[slots[k]]?.link == null) {
+		if (!node.isInputConnected(slots[k])) {
 			node.removeInput(slots[k]);
 			slots = listSlots(node);
 			changed = true;
@@ -37,7 +37,7 @@ function stabilize(node) {
 		changed = true;
 	}
 	slots = listSlots(node);
-	if (node.inputs[slots[slots.length - 1]].link != null) {
+	if (node.isInputConnected(slots[slots.length - 1])) {
 		node.addInput(slotName(slots.length + 1), "*");
 		changed = true;
 	}

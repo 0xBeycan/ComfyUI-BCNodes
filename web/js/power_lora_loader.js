@@ -228,9 +228,10 @@ let lastPointerEvent = null;
 document.addEventListener("pointerdown", (e) => (lastPointerEvent = e), true);
 
 // What the canvas would offer for a real slot if the node had no getSlotMenuOptions.
-function defaultSlotMenu(slot) {
+function defaultSlotMenu(node, slot) {
 	const options = [];
-	if (slot?.output?.links?.length || slot?.input?.link != null) options.push({ content: "Disconnect Links", slot });
+	const connected = slot?.output ? node.isOutputConnected(slot.slot) : !!slot?.input && node.isInputConnected(slot.slot);
+	if (connected) options.push({ content: "Disconnect Links", slot });
 	const s = slot?.input || slot?.output;
 	if (!s) return options;
 	if (!s.nameLocked && !("link" in s && s.widget)) options.push({ content: "Rename Slot", slot });
@@ -284,7 +285,7 @@ app.registerExtension({
 
 		nodeType.prototype.getSlotMenuOptions = function (slot) {
 			const row = slot?.widget;
-			if (row?.type !== ROW_TYPE) return defaultSlotMenu(slot);
+			if (row?.type !== ROW_TYPE) return defaultSlotMenu(this, slot);
 			new LiteGraph.ContextMenu(rowMenu(this, row), {
 				title: row.value.lora || NONE,
 				event: lastPointerEvent,

@@ -110,11 +110,12 @@ function resolveLinkOrigin(graph, linkId, visitedGraphs = new Set()) {
 			(innerName != null && wrapper.inputs?.find((i) => i.name === innerName)) ||
 			wrapper.inputs?.[link.origin_slot];
 		if (!outerInput) return null;
-		if (outerInput.link == null) {
+		const outerLink = wrapper.getInputLink(wrapper.inputs.indexOf(outerInput));
+		if (!outerLink) {
 			const widget = wrapper.getWidgetFromSlot?.(outerInput);
 			return widget ? { value: widget.value } : null;
 		}
-		return resolveLinkOrigin(wrapper.graph, outerInput.link, visitedGraphs);
+		return resolveLinkOrigin(wrapper.graph, outerLink.id, visitedGraphs);
 	}
 
 	const node = graph.getNodeById?.(link.origin_id);
@@ -141,8 +142,9 @@ function followPassThrough(entry, visited = new Set()) {
 		visited.add(n);
 
 		let next = null;
-		if (n.inputs?.[0]?.link != null) {
-			next = resolveLinkOrigin(n.graph, n.inputs[0].link);
+		const inputLink = n.getInputLink?.(0);
+		if (inputLink) {
+			next = resolveLinkOrigin(n.graph, inputLink.id);
 		} else if (typeof n.findSetter === "function") {
 			// KJNodes GetNode: no input link, the source is its paired SetNode.
 			const setter = n.findSetter(n.graph);
@@ -155,9 +157,9 @@ function followPassThrough(entry, visited = new Set()) {
 }
 
 function resolveInputSource(node, slot) {
-	const linkId = node.inputs?.[slot]?.link;
-	if (linkId == null) return null;
-	return followPassThrough(resolveLinkOrigin(node.graph, linkId), new Set([node]));
+	const link = node.getInputLink(slot);
+	if (!link) return null;
+	return followPassThrough(resolveLinkOrigin(node.graph, link.id), new Set([node]));
 }
 
 function findFileWidget(node) {
@@ -266,7 +268,7 @@ class AutoBypassNode extends LGraphNode {
 
 		const slots = this.targetSlots();
 		for (let k = slots.length - 2; k >= 0; k--) {
-			if (this.inputs[slots[k]]?.link == null) {
+			if (!this.isInputConnected(slots[k])) {
 				this.removeInput(slots[k]);
 				changed = true;
 			}
@@ -274,7 +276,7 @@ class AutoBypassNode extends LGraphNode {
 
 		const remaining = this.targetSlots();
 		const last = this.inputs[remaining[remaining.length - 1]];
-		if (!last || last.link != null) {
+		if (!last || this.isInputConnected(remaining[remaining.length - 1])) {
 			this.addInput(`${TARGET_PREFIX}1`, "*");
 			changed = true;
 		}
@@ -309,7 +311,7 @@ class AutoBypassNode extends LGraphNode {
 	// A PrimitiveNode writes straight into our widget, so the fallback covers it.
 	readMode() {
 		const slot = this.inputs.findIndex((i) => i?.name === MODE_SLOT_NAME);
-		if (slot >= 0 && this.inputs[slot].link != null) {
+		if (slot >= 0 && this.isInputConnected(slot)) {
 			const src = resolveInputSource(this, slot);
 			const value = src?.node ? src.node.widgets?.find((w) => MODES.includes(w.value))?.value : src?.value;
 			if (MODES.includes(value)) return value;
@@ -325,14 +327,14 @@ class AutoBypassNode extends LGraphNode {
 		if (mode === "force_bypass") return { active: false, reason: "mode force_bypass" };
 
 		let note = "";
-		if (this.inputs[FORCE_SLOT]?.link != null) {
+		if (this.isInputConnected(FORCE_SLOT)) {
 			const forceSrc = resolveInputSource(this, FORCE_SLOT);
 			const value = readBooleanWidget(forceSrc?.node);
 			if (value !== null) return { active: value, reason: `force ${value}` };
 			note = "force unresolved, ";
 		}
 
-		if (this.inputs[WATCH_SLOT]?.link == null) {
+		if (!this.isInputConnected(WATCH_SLOT)) {
 			return { active: false, reason: note + "watch not connected" };
 		}
 		const src = resolveInputSource(this, WATCH_SLOT);

@@ -1,5 +1,5 @@
 import { app } from "../../../scripts/app.js";
-import { ComfyWidgets } from "../../../scripts/widgets.js";
+import { ComfyWidgets } from "../../../scripts/widgets.js"; // deprecated-kept: frontend 1.59.15 names no public replacement for its multiline STRING widget
 
 // Show Text — one read-only, growing text box per element of the incoming
 // text (a list gives several boxes). The boxes are re-created from the saved
