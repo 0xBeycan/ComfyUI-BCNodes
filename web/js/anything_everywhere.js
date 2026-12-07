@@ -238,8 +238,10 @@ function apply(result) {
 // phantom links
 // ---------------------------------------------------------------------------
 
+// Where the input's dot is in either renderer: Vue nodes lay their slots out themselves, and getInputPos reads that
+// layout (getConnectionPos, which it replaces, computes the node canvas's).
 function slotPos(node, slot) {
-	return node.getConnectionPos(true, slot);
+	return node.getInputPos(slot);
 }
 
 function ring(ctx, x, y, radius, style) {
@@ -253,7 +255,7 @@ function ring(ctx, x, y, radius, style) {
 	ctx.restore();
 }
 
-// Called inside drawNode, so the context is already at the node's origin.
+// The context is at the node's origin: inside drawNode on the node canvas, on the overlay for Vue nodes.
 function highlightNode(node, ctx) {
 	if (!setting(SETTING_HIGHLIGHT, true)) return;
 	if (isUE(node)) {
@@ -284,6 +286,26 @@ function highlightNode(node, ctx) {
 		const [x, y] = slotPos(node, slot);
 		ring(ctx, x - node.pos[0], y - node.pos[1], 3, { lineWidth: 1, strokeStyle: "black", shadowColor: "green", shadowBlur: 4 });
 	});
+}
+
+// Vue nodes are elements above the node canvas, so what drawNode draws lies under them. The frontend keeps an
+// overlay canvas above them (for the links being dragged) and clears it on every frame before the canvas's
+// onDrawForeground: the markers go there, with the transform the frontend draws on it with.
+function drawOverlayMarkers(canvas) {
+	const ctx = canvas.overlayCtx;
+	const overlay = canvas.overlayCanvas;
+	if (!LiteGraph.vueNodesMode || !ctx || !overlay) return;
+	const scale = overlay.width / (overlay.clientWidth || 1);
+	ctx.save();
+	ctx.setTransform(scale, 0, 0, scale, 0, 0);
+	canvas.ds.toCanvasContext(ctx);
+	for (const node of canvas.visible_nodes) {
+		ctx.save();
+		ctx.translate(node.pos[0], node.pos[1]);
+		highlightNode(node, ctx);
+		ctx.restore();
+	}
+	ctx.restore();
 }
 
 // "#rgb" / "#rrggbb" at 40 % opacity — the phantom look.
@@ -381,12 +403,23 @@ app.registerExtension({
 		const drawNode = LGraphCanvas.prototype.drawNode;
 		LGraphCanvas.prototype.drawNode = function (node, ctx, ...rest) {
 			const r = drawNode.apply(this, [node, ctx, ...rest]);
+			if (LiteGraph.vueNodesMode) return r; // drawOverlayMarkers
 			try {
 				highlightNode(node, ctx);
 			} catch (e) {
 				console.error("[BCNodes] Anything Everywhere:", e);
 			}
 			return r;
+		};
+
+		const onDrawForeground = app.canvas.onDrawForeground;
+		app.canvas.onDrawForeground = function (ctx, area) {
+			onDrawForeground?.call(this, ctx, area);
+			try {
+				drawOverlayMarkers(this);
+			} catch (e) {
+				console.error("[BCNodes] Anything Everywhere:", e);
+			}
 		};
 
 		const drawConnections = LGraphCanvas.prototype.drawConnections;
