@@ -13,6 +13,7 @@ import { api } from "../../../scripts/api.js";
 import { app } from "../../../scripts/app.js";
 import { after } from "./edited_fields.js";
 import { liteGraph } from "./litegraph.js";
+import { isRecord } from "./narrow.js";
 
 // Power Lora Loader and Quantized Power Lora Loader — one row per LoRA, drawn as a single canvas widget:
 //   [●] lora file name ............ [◀ 1.00 ▶]
@@ -39,7 +40,6 @@ type Zone = [from: number, to: number];
 // and its value, not by its class.
 type Row = IBaseWidget & { value: RowValue };
 
-const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null;
 const isStrings = (value: unknown): value is string[] =>
 	Array.isArray(value) && value.every((item: unknown) => typeof item === "string");
 

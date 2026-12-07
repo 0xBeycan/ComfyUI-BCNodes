@@ -8,9 +8,21 @@
 // them as modules.
 
 // src/scripts/app.ts
+// registerExtension also takes an extension whose settings have its own ids. The package types a setting's id as
+// one of the frontend's own (Settings in src/platform/settings/types.ts, a type alias no fill can widen); at run
+// time registerExtension hands each setting to settingStore.addSetting, which registers any id
+// (src/services/extensionService.ts, src/platform/settings/settingStore.ts). ComfyExtension has an index
+// signature, so its settings key is dropped by key remapping, which keeps the named members (Omit would not).
 declare module "*/scripts/app.js" {
-	import type { ComfyApp } from "@comfyorg/comfyui-frontend-types";
-	export const app: ComfyApp;
+	import type { ComfyApp, ComfyExtension } from "@comfyorg/comfyui-frontend-types";
+
+	type FrontendSetting = NonNullable<ComfyExtension["settings"]>[number];
+	type ExtensionSetting = Omit<FrontendSetting, "id"> & { id: string };
+	type ExtensionWithSettings = {
+		[K in keyof ComfyExtension as K extends "settings" ? never : K]: ComfyExtension[K];
+	} & { settings?: ExtensionSetting[] };
+
+	export const app: ComfyApp & { registerExtension(extension: ExtensionWithSettings): void };
 }
 
 // src/scripts/api.ts

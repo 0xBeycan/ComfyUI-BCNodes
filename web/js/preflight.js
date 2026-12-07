@@ -2,6 +2,7 @@ import { app } from "../../../scripts/app.js";
 import { api } from "../../../scripts/api.js";
 import { callJson } from "./bcnodes_api.js";
 import { after, widget } from "./edited_fields.js";
+import { prop } from "./narrow.js";
 // PreFlight Outcome — the frontend half of its record list (nodes/preflight.py).
 //
 // The `record` combo lists the feedback store's predictions, newest first. The list comes from the
@@ -25,7 +26,7 @@ const ROUTE = "/bcnodes/preflight/records";
 const EVENT = "bcnodes.preflight.records";
 // The labels of a records payload ({records: [...]}, nodes/preflight.records_payload), or null when it holds none.
 function labelsOf(data) {
-    const list = typeof data === "object" && data !== null && "records" in data ? data.records : undefined;
+    const list = prop(data, "records");
     return Array.isArray(list) && list.every((label) => typeof label === "string") ? list : null;
 }
 // ---------------------------------------------------------------------------

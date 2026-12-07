@@ -9,6 +9,7 @@ import type {
 import { api } from "../../../scripts/api.js";
 import { app } from "../../../scripts/app.js";
 import { liteGraph } from "./litegraph.js";
+import { isRecord } from "./narrow.js";
 
 // Image Comparer — drawn straight onto the node canvas, so it moves with the
 // node and never lags behind it.
@@ -77,8 +78,6 @@ type Src = { el: HTMLImageElement; w: number; h: number };
 type Side = { src: Src; rect: Box };
 type Pair = { a: Side | null; b: Side | null };
 type Hit = { x: number; y: number; w: number; h: number; action: () => void };
-
-const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null;
 
 function viewUrl(info: unknown): string {
 	// The node writes each as a string; one that is not is left out, as a missing one is.

@@ -1,5 +1,6 @@
 import { app } from "../../../scripts/app.js";
 import { after, afterChange, installEditedFields, see, setEdited, showValues, widget } from "./edited_fields.js";
+import { isRecord } from "./narrow.js";
 // DyPE Config — the frontend half of nodes/dype.py. The backend applies the fields named in the hidden `edited`
 // widget and every field fed by a link; edited_fields.js keeps `edited` and draws the un-edited fields greyed.
 // The un-edited fields show the automatic values of the model selected in `model` (the node definition gives each
@@ -9,7 +10,6 @@ import { after, afterChange, installEditedFields, see, setEdited, showValues, wi
 const CONFIG_TYPE = "BC_DYPE_CONFIG";
 // BC_DyPEConfig's fields in widget order; `edited` lists them in this order. `model` is not one: it is always applied.
 const FIELDS = ["method", "base_resolution", "dype_scale", "dype_exponent", "yarn_alt_scaling"];
-const isRecord = (value) => typeof value === "object" && value !== null;
 const isScalar = (value) => typeof value === "string" || typeof value === "number" || typeof value === "boolean";
 // The entries of an object of the node definition that a widget can show.
 function scalars(value) {

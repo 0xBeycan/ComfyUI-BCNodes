@@ -1,5 +1,6 @@
 import { api } from "../../../scripts/api.js";
 import { app } from "../../../scripts/app.js";
+import { isRecord } from "./narrow.js";
 // Seed — the seed widget plus three buttons:
 //   🎲 Randomize Each Time      sets the widget to -1
 //   🎲 New Fixed Random         writes a concrete random seed into the widget
@@ -15,7 +16,6 @@ const RANDOM = -1;
 const RANDOM_MAX = Number.MAX_SAFE_INTEGER; // 2**53 - 1: exact in JavaScript and in the metadata
 const LAST_LABEL = "♻️ (Use Last Queued Seed)";
 const randomSeed = () => Math.floor(Math.random() * RANDOM_MAX);
-const isRecord = (value) => typeof value === "object" && value !== null;
 // What a widget can hold: any value a prompt's JSON can carry.
 const isWidgetValue = (value) => value == null || ["string", "number", "boolean", "object"].includes(typeof value);
 const seeds = new WeakMap();

@@ -1,6 +1,7 @@
 import type { ComfyApi, IBaseWidget, LGraph, LGraphNode, TWidgetValue } from "@comfyorg/comfyui-frontend-types";
 import { api } from "../../../scripts/api.js";
 import { app } from "../../../scripts/app.js";
+import { isRecord } from "./narrow.js";
 
 // Seed — the seed widget plus three buttons:
 //   🎲 Randomize Each Time      sets the widget to -1
@@ -20,7 +21,6 @@ const LAST_LABEL = "♻️ (Use Last Queued Seed)";
 
 const randomSeed = () => Math.floor(Math.random() * RANDOM_MAX);
 
-const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null;
 // What a widget can hold: any value a prompt's JSON can carry.
 const isWidgetValue = (value: unknown): value is TWidgetValue =>
 	value == null || ["string", "number", "boolean", "object"].includes(typeof value);

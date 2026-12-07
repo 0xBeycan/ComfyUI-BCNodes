@@ -6,7 +6,6 @@ import type {
 	LGraphNode,
 	LLink,
 	Point,
-	Settings,
 	Subgraph,
 } from "@comfyorg/comfyui-frontend-types";
 import { app } from "../../../scripts/app.js";
@@ -453,10 +452,7 @@ app.registerExtension({
 
 	settings: [
 		{
-			// The frontend's types close a setting's id to the frontend's own (Settings in
-			// src/platform/settings/types.ts at v1.59.15, a type alias no fill can widen); at run time it registers any
-			// id an extension gives. No check can make a string one of those keys: the id is asserted.
-			id: SETTING_SHOW_LINKS as keyof Settings,
+			id: SETTING_SHOW_LINKS,
 			category: ["BCNodes", "Anything Everywhere", "Show links"],
 			name: "Show links",
 			tooltip: "When the phantom links from an Anything Everywhere node to the inputs it feeds are drawn",
@@ -472,10 +468,7 @@ app.registerExtension({
 			onChange: () => app.canvas?.setDirty(true, true),
 		},
 		{
-			// The frontend's types close a setting's id to the frontend's own (Settings in
-			// src/platform/settings/types.ts at v1.59.15, a type alias no fill can widen); at run time it registers any
-			// id an extension gives. No check can make a string one of those keys: the id is asserted.
-			id: SETTING_HIGHLIGHT as keyof Settings,
+			id: SETTING_HIGHLIGHT,
 			category: ["BCNodes", "Anything Everywhere", "Highlight"],
 			name: "Highlight connected and connectable inputs",
 			type: "boolean",

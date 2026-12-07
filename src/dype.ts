@@ -7,6 +7,7 @@ import type {
 } from "@comfyorg/comfyui-frontend-types";
 import { app } from "../../../scripts/app.js";
 import { after, afterChange, installEditedFields, see, setEdited, showValues, widget } from "./edited_fields.js";
+import { isRecord } from "./narrow.js";
 
 // DyPE Config — the frontend half of nodes/dype.py. The backend applies the fields named in the hidden `edited`
 // widget and every field fed by a link; edited_fields.js keeps `edited` and draws the un-edited fields greyed.
@@ -21,7 +22,6 @@ const FIELDS = ["method", "base_resolution", "dype_scale", "dype_exponent", "yar
 
 type Scalar = string | number | boolean;
 
-const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null;
 const isScalar = (value: unknown): value is Scalar =>
 	typeof value === "string" || typeof value === "number" || typeof value === "boolean";
 

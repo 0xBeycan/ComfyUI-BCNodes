@@ -15,6 +15,7 @@ import { app } from "../../../scripts/app.js";
 import { callJson } from "./bcnodes_api.js";
 import { after, afterChange, installEditedFields, see, setEdited, showValues, widget } from "./edited_fields.js";
 import { liteGraph } from "./litegraph.js";
+import { isRecord, prop } from "./narrow.js";
 
 // LM nodes (Qwen LM, and any later family node), LM Loader and LM Config — the frontend half of nodes/lm.py.
 // The data comes from GET /bcnodes/lm/catalog, read once (again after a node-definition refresh).
@@ -55,14 +56,10 @@ const FIELDS = ["do_sample", "temperature", "top_k", "top_p", "min_p", "repetiti
 
 type Scalar = string | number | boolean;
 
-const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null;
 const isStrings = (value: unknown): value is string[] =>
 	Array.isArray(value) && value.every((item: unknown) => typeof item === "string");
 const isScalar = (value: unknown): value is Scalar =>
 	typeof value === "string" || typeof value === "number" || typeof value === "boolean";
-
-// A key of a JSON object; undefined on anything else.
-const field = (value: unknown, key: string): unknown => (isRecord(value) ? value[key] : undefined);
 
 // The values of a JSON object; none for anything else.
 const entries = (value: unknown): unknown[] => (isRecord(value) ? Object.values(value) : []);
@@ -84,9 +81,9 @@ function getCatalog(): Promise<unknown> {
 	if (!catalog) {
 		catalog = callJson(ROUTE)
 			.then((data) => {
-				for (const family of entries(field(data, "families"))) {
-					const error = field(family, "error");
-					const name = field(family, "name");
+				for (const family of entries(prop(data, "families"))) {
+					const error = prop(family, "error");
+					const name = prop(family, "name");
 					if (error)
 						console.warn(
 							`[BCNodes] LM catalog, family ${typeof name === "string" ? name : JSON.stringify(name)}: ${typeof error === "string" ? error : JSON.stringify(error)}`,
@@ -124,18 +121,18 @@ function catalogRefreshed(defs: unknown): void {
 // The catalog family of an LM node, or on LM Loader the one named by its family widget; undefined for a node
 // type or a family the catalog does not know.
 function catalogFamily(cat: unknown, node: LGraphNode): unknown {
-	const families = entries(field(cat, "families"));
-	if (node.type === field(cat, "loader_node")) {
+	const families = entries(prop(cat, "families"));
+	if (node.type === prop(cat, "loader_node")) {
 		const name = widget(node, "family")?.value;
-		return families.find((f) => field(f, "name") === name);
+		return families.find((f) => prop(f, "name") === name);
 	}
-	return families.find((f) => field(f, "node") === node.type);
+	return families.find((f) => prop(f, "node") === node.type);
 }
 
 // The catalog entry of the model an LM node has selected; undefined for a node type or a model the
 // catalog does not know.
 function catalogModel(cat: unknown, node: LGraphNode): unknown {
-	const models = field(catalogFamily(cat, node), "models");
+	const models = prop(catalogFamily(cat, node), "models");
 	const name = widget(node, "model")?.value;
 	return isRecord(models) && typeof name === "string" && Object.hasOwn(models, name) ? models[name] : undefined;
 }
@@ -176,11 +173,11 @@ function narrow(w: IBaseWidget | undefined, values: unknown, fit: boolean): void
 function applyModel(node: LGraphNode, cat: unknown, modelChanged = false): void {
 	const model = catalogModel(cat, node);
 	if (!model) return;
-	const fit = modelChanged && !field(catalogFamily(cat, node), "error");
-	narrow(widget(node, "precision"), field(model, "precisions"), fit);
+	const fit = modelChanged && !prop(catalogFamily(cat, node), "error");
+	narrow(widget(node, "precision"), prop(model, "precisions"), fit);
 	const thinking = widget(node, "thinking");
 	if (thinking) {
-		const modelThinks = Boolean(field(model, "thinking"));
+		const modelThinks = Boolean(prop(model, "thinking"));
 		if (fit && !modelThinks && thinking.value) thinking.value = false;
 		// A thinking left on stays enabled, so it can be turned off.
 		thinking.disabled = !modelThinks && !thinking.value;
@@ -193,11 +190,11 @@ function applyModel(node: LGraphNode, cat: unknown, modelChanged = false): void 
 function applyFamily(node: LGraphNode, cat: unknown, familyChanged = false): void {
 	if (widget(node, "family")) {
 		const family = catalogFamily(cat, node);
-		const models = field(family, "models");
+		const models = prop(family, "models");
 		if (!isRecord(models)) return;
-		const fit = familyChanged && !field(family, "error");
+		const fit = familyChanged && !prop(family, "error");
 		narrow(widget(node, "model"), Object.keys(models), fit);
-		narrow(widget(node, "lora"), field(family, "loras"), fit);
+		narrow(widget(node, "lora"), prop(family, "loras"), fit);
 	}
 	applyModel(node, cat, familyChanged);
 }
@@ -206,7 +203,7 @@ function applyFamily(node: LGraphNode, cat: unknown, familyChanged = false): voi
 function refreshLinkedConfig(node: LGraphNode, cat: unknown): void {
 	const slot = node.findInputSlot("config");
 	const config = slot >= 0 && node.graph ? node.getInputNode(slot) : null;
-	if (config && config.type === field(cat, "config_node")) refreshDefaults(config, cat);
+	if (config && config.type === prop(cat, "config_node")) refreshDefaults(config, cat);
 }
 
 // An LM node or LM Loader (a family widget, no thinking, no config input: the calls on the missing ones do
@@ -250,7 +247,7 @@ function installLMNode(nodeType: typeof LGraphNode): void {
 
 // The first LM node the config output is linked to, among the catalog's family nodes.
 function firstLinkedLM(node: LGraphNode, cat: unknown): LGraphNode | null {
-	const types = new Set(entries(field(cat, "families")).map((f) => field(f, "node")));
+	const types = new Set(entries(prop(cat, "families")).map((f) => prop(f, "node")));
 	const slot = node.outputs?.findIndex((o) => o.type === CONFIG_TYPE) ?? -1;
 	if (slot < 0 || !node.graph) return null;
 	return node.getOutputNodes(slot)?.find((n) => types.has(n.type)) ?? null;
@@ -263,8 +260,8 @@ function refreshDefaults(node: LGraphNode, cat: unknown): void {
 	const lm = firstLinkedLM(node, cat);
 	const model = lm && catalogModel(cat, lm);
 	if (!lm || !model) return;
-	const mode = field(model, "thinking") && widget(lm, "thinking")?.value ? "thinking_on" : "thinking_off";
-	const defaults = field(field(model, "defaults"), mode);
+	const mode = prop(model, "thinking") && widget(lm, "thinking")?.value ? "thinking_on" : "thinking_off";
+	const defaults = prop(prop(model, "defaults"), mode);
 	// A number outside the widget's range (a user models.yaml may give temperature 0) is shown at the nearest end.
 	if (defaults) showValues(node, FIELDS, scalars(defaults));
 }

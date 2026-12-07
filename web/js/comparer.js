@@ -1,6 +1,7 @@
 import { api } from "../../../scripts/api.js";
 import { app } from "../../../scripts/app.js";
 import { liteGraph } from "./litegraph.js";
+import { isRecord } from "./narrow.js";
 // Image Comparer — drawn straight onto the node canvas, so it moves with the
 // node and never lags behind it.
 //
@@ -56,7 +57,6 @@ const LOUPE_GAP = 24;
 const VIEWER_BAR_H = 44;
 const MAX_ZOOM = 8;
 const LAYER = 10000;
-const isRecord = (value) => typeof value === "object" && value !== null;
 function viewUrl(info) {
     // The node writes each as a string; one that is not is left out, as a missing one is.
     const get = (key, otherwise) => {

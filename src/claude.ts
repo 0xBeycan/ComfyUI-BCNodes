@@ -1,7 +1,7 @@
-import type { Settings } from "@comfyorg/comfyui-frontend-types";
 import { app } from "../../../scripts/app.js";
 import { callJson } from "./bcnodes_api.js";
 import { growInputs } from "./grow_inputs.js";
+import { prop } from "./narrow.js";
 
 // Claude (nodes/claude.py): the growing image slots (image_1, image_2, ..., grow_inputs.js) and the Anthropic API
 // key in ComfyUI's settings (BCNodes -> Claude). The key goes to the pack's token store
@@ -23,8 +23,7 @@ function button(text: string, onClick: () => void): HTMLButtonElement {
 
 // Whether the route's answer says a key is stored: {tokens: {anthropic: true}}.
 function stored(answer: unknown): boolean {
-	const tokens = typeof answer === "object" && answer !== null && "tokens" in answer ? answer.tokens : undefined;
-	return typeof tokens === "object" && tokens !== null && SERVICE in tokens && !!tokens[SERVICE];
+	return !!prop(prop(answer, "tokens"), SERVICE);
 }
 
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
@@ -69,10 +68,7 @@ app.registerExtension({
 
 	settings: [
 		{
-			// The frontend's types close a setting's id to the frontend's own (Settings in
-			// src/platform/settings/types.ts at v1.59.15, a type alias no fill can widen); at run time it registers any
-			// id an extension gives. No check can make a string one of those keys: the id is asserted.
-			id: "BCNodes.Claude.APIKey" as keyof Settings,
+			id: "BCNodes.Claude.APIKey",
 			category: ["BCNodes", "Claude", "API key"],
 			name: "Anthropic API key (Claude node)",
 			tooltip:

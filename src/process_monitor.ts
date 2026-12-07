@@ -1,4 +1,3 @@
-import type { Settings } from "@comfyorg/comfyui-frontend-types";
 import { app } from "../../../scripts/app.js";
 import { api } from "../../../scripts/api.js";
 import { callJson } from "./bcnodes_api.js";
@@ -898,10 +897,7 @@ app.registerExtension({
 	name: "BCNodes.ProcessMonitor",
 	settings: [
 		{
-			// The frontend's types close a setting's id to the frontend's own (Settings in
-			// src/platform/settings/types.ts at v1.59.15, a type alias no fill can widen); at run time it registers any
-			// id an extension gives. No check can make a string one of those keys: the id is asserted.
-			id: SETTING as keyof Settings,
+			id: SETTING,
 			category: ["BCNodes", "Process Monitor", "Enabled"],
 			name: "Process Monitor (RAM / VRAM bars, black box, per-node measurement)",
 			tooltip:

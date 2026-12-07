@@ -2,6 +2,7 @@ import { api } from "../../../scripts/api.js";
 import { app } from "../../../scripts/app.js";
 import { after } from "./edited_fields.js";
 import { liteGraph } from "./litegraph.js";
+import { isRecord } from "./narrow.js";
 // Power Lora Loader and Quantized Power Lora Loader — one row per LoRA, drawn as a single canvas widget:
 //   [●] lora file name ............ [◀ 1.00 ▶]
 // Click the dot to toggle, the name to pick a file, the arrows to step the
@@ -19,7 +20,6 @@ const NODE_TYPES = new Set(["BC_PowerLoraLoader", "BC_QuantizedPowerLoraLoader"]
 const ROW_TYPE = "BC_LORA_ROW";
 const STEP = 0.05;
 const NONE = "None";
-const isRecord = (value) => typeof value === "object" && value !== null;
 const isStrings = (value) => Array.isArray(value) && value.every((item) => typeof item === "string");
 function isRow(w) {
     const value = w.value;
