@@ -229,7 +229,7 @@ if not TYPE_CHECKING:
         "module-level imports that run, not all reported:\n" + _report(found)
 
 
-# Vendor isolation (AGENTS.md section 3): each external SDK or optional package is imported in one module.
+# Vendor isolation (skills/clean-code): each external SDK or optional package is imported in one module.
 VENDOR_MODULES = {
     "anthropic": "pipelines/claude/messages.py",
     "postfx": "pipelines/postfx.py",

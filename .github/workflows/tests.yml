@@ -1,6 +1,6 @@
 name: Tests
 
-# Every gate of AGENTS.md §6, in full, before alpha goes into main.
+# Every gate of docs/process/commands.md, in full, before alpha goes into main.
 # A release is cut from main and does not run them again: its commit was tested here.
 on:
   pull_request:

@@ -58,20 +58,20 @@ Each node has a section in the page of its menu category, under a heading with i
 - [Workflow](docs/guide/workflow.md) — image comparer, Anything Everywhere, group bypass, the conditioning pipe, Auto Bypass, and the Align buttons in the selection toolbox (not a node)
 - [Unused outputs](docs/guide/unused-outputs.md) — a whole-batch image or mask output that nothing is connected to comes out empty, and its step does not run where it is a step of its own
 - [Process Monitor](docs/guide/process-monitor.md) — not a node: RAM / VRAM live in the top bar, an estimate before a run, per-node measurement, the report of a killed run, the full clear back to the startup memory, and the drop stale outputs setting
-- [Development](docs/development.md) — what the tests need
 
 ## Contributing
 
-**Humans & agents start here**, in this order:
+**Humans & agents start here.**
 
-1. **[`AGENTS.md`](./AGENTS.md)** — the project's rules, the stack, the repo map and the commands
-2. [`docs/memory/context.md`](./docs/memory/context.md) — current working state
-3. [`docs/memory/progress.md`](./docs/memory/progress.md) — what's done / what's next
+1. **[`AGENTS.md`](./AGENTS.md)** — the project's rules.
 
-Everything else is read when a task needs it: [`docs/README.md`](./docs/README.md) maps it.
+Everything else is read when a task needs it: [`docs/README.md`](./docs/README.md) maps it, the
+repo map included (the commands and what the tests need:
+[`docs/process/commands.md`](./docs/process/commands.md); the plan:
+[`docs/product/roadmap.md`](./docs/product/roadmap.md); the recent work: `git log`). Pull requests
+go to `alpha`.
 
-Project structure: `nodes/` (the ComfyUI surface) → `pipelines/` → `models/` → `libs/`, imports
-one way; `web/js/` the frontend; `tests/`. The full map: `AGENTS.md` §5.
+The project's rules live in `AGENTS.md` — nothing is duplicated here, on purpose.
 
 ## Third-party code and license
 

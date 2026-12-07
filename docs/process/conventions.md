@@ -1,8 +1,10 @@
 # Conventions
 
+How things are done in this pack. Code-shape rules live in `skills/clean-code` and the pack's own in
+`skills/comfyui-pack`, testing rules in `skills/write-tests`, security rules in `security.md`.
+
 ## Naming & structure
 
-- Small, single-responsibility files. No god classes.
 - A node's key is `BC_<Name>`, its category a group under `BCNodes/`; a new group is added when a
   new kind of node needs one, and gets its own topic page.
 
@@ -17,7 +19,7 @@
 
 ### Adding a node
 
-1. Its section on its topic page, approved first (`AGENTS.md` §3, The node surface).
+1. Its section on its topic page, approved first (`skills/comfyui-pack`, The node surface).
 2. Its class in `nodes/<domain>.py`: key, display name, category, a literal `INPUT_TYPES`. The
    file holds the surface only; the work goes to a pipeline (or straight to `libs/` or `models/`
    when there is no flow).
@@ -72,11 +74,11 @@ How anyone (agent or human) understands what the running node did and why it fai
 
 ## Testing
 
-The rules are in `AGENTS.md` §3 (Test-first, Root cause, Tests); this is how the suite is built.
+The rules are in `skills/write-tests` and `skills/comfyui-pack` (Tests); this is how the suite is
+built.
 
 - **The runner** — pytest with pytest-testmon, beside the import-time gate and Playwright. Their
-  commands live in `AGENTS.md` §6 and `.github/workflows/tests.yml`; what they need:
-  [Development](../development.md).
+  commands, and what they need: `commands.md`.
 - **Where a case lives:** a case that reads what a client sees (the outputs, the prompt as the
   server ran it, the nodes run or cached, an error, a log line) is an execution test,
   `tests/execution/test_<node or topic>.py`; one that reads inside ComfyUI or replaces one function
@@ -95,12 +97,34 @@ The rules are in `AGENTS.md` §3 (Test-first, Root cause, Tests); this is how th
     (`tests/test_import_time.py`), every node with None / empty inputs
     (`tests/unit/nodes/test_node_empty_inputs.py`), the unused heavy outputs
     (`tests/unit/nodes/test_node_unused_outputs.py`).
-- **Coverage is not measured:** the behaviour users rely on is covered, not a percentage.
+- **The harness:** each test file and helper says in its docstring what it covers.
+  `tests/unit/conftest.py` (the real ComfyUI in process: the pack's binding, its folders, an
+  executor), `tests/execution/conftest.py` (the real server and its client; test-only nodes in
+  `tests/execution/testing_nodes/`), `tests/_harness.py` (how the tests bind the pack),
+  `tests/_prompt.py` (a prompt's nodes) and `tests/conftest.py` (collection; the outputs in
+  `tests/results/`). `tests/_krea2edit_original.py` is a test-only oracle, never imported by the
+  pack.
+- **Outside the suite:** two scripts, each with its usage in its docstring:
+  `tests/parity_seedvr2_video.py` (the SeedVR2 nodes against ComfyUI's own; a GPU for the VAE) and
+  `tests/compare_sage_attention.py` (Patch Sage Attention's kernels against torch SDPA; a CUDA GPU).
 
 ## Commits & branches
 
 - Convention: `<Area>: <what changed>`, a plain sentence; the area is a node, a part or a file
   (`Sage Attention: ...`, `CI: ...`, `Docs: ...`).
-- Branches: `main` (released), `alpha` (work); another branch only when the user asks, named for
-  its job.
-- Commit, push, branch and PR flow: `AGENTS.md` §3 (Git).
+- **The commit message is the project's record** — there is no separate progress log, so parallel
+  work never collides in one. Its body says why the change was made, any dead end worth keeping,
+  the roadmap item it finishes, and the next step when the work leaves one. It names no person and
+  no agent: git records the author.
+- Branches: `main` (released), `alpha` (work), which goes into `main` once its tests have passed;
+  another branch only when the user asks, named for its job. Contributors' pull requests go to
+  `alpha`.
+- Commit, push, branch and PR flow: the user's own instructions.
+- **A release comes last:** it is cut from `main`; everything that names or describes the version
+  is updated and committed before it, and checked against that version just before it is
+  published — never publish and fix the docs after.
+
+## Third-party code
+
+The pack is MIT. Vendored code keeps its LICENSE in its own subdirectory; the folders and their
+licences are listed in `README.md` §Third-party code and license and in `THIRD_PARTY_NOTICES`.

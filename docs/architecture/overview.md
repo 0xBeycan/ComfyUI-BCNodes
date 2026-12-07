@@ -31,7 +31,7 @@ src/         frontend extensions in TypeScript on the frontend's public API, bui
 - Two worlds: the Python package runs inside ComfyUI's process; `web/js/` runs inside ComfyUI's
   frontend. They meet only through the node definitions, the `/bcnodes/*` HTTP routes and the
   `bcnodes.*` events.
-- The four layers import one way (`AGENTS.md` §3, Layers and imports). A node file converts
+- The four layers import one way (`skills/comfyui-pack`, Layers and imports). A node file converts
   ComfyUI's types and makes one pipeline call; three nodes pick a flow and call each branch's
   pipelines themselves: `nodes/preflight.py`, Krea 2 Control (`nodes/krea2_control.py`) and Krea 2
   Sampler (`nodes/krea2_sampler.py`).
