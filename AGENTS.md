@@ -272,7 +272,7 @@ any custom-type input.
 | Python | development on 3.14 | `requires-python` stays at ComfyUI's floor (`>=3.10`); ty checks 3.10 and 3.14 |
 | Dependencies | the four packages in `requirements.txt`; the rest from ComfyUI | `README.md` §Installation; optional packages there too |
 | Frontend | TypeScript in `src/`, built by tsc into `web/js/` (committed), served by ComfyUI | the frontend's public API; its types from `@comfyorg/comfyui-frontend-types` and `src/comfy.d.ts` |
-| Gate | ruff, ty, pytest with pytest-testmon; tsc, oxlint, oxfmt, Playwright | `docs/architecture/stack.md` |
+| Gate | ruff, ty, pytest with pytest-testmon, pip-audit; tsc, oxlint, oxfmt, Playwright, pnpm audit | `docs/architecture/stack.md` |
 | Other versions | a contribution that adds support for them within these rules is accepted | |
 
 Detailed companion: `docs/architecture/stack.md`.
@@ -307,12 +307,14 @@ Run with the Python ComfyUI runs on, from the repo root (what each part needs:
 |---|---|
 | `pip install -r requirements.txt pytest pytest-testmon` | install |
 | `ruff check` | lint (the version `pyproject.toml` pins) |
+| `uvx pip-audit@2.10.1 -r requirements.txt` | the runtime dependencies, resolved as a fresh install resolves them, against the known vulnerabilities; a finding fails |
 | `ty check --extra-search-path "$COMFYUI_DIR" --python-version 3.10` (and `3.14`) | typecheck, from a checkout named `bcnodes` (`pyproject.toml`, `[tool.ty.environment]`) |
 | `python -m pytest -q` | the layer rule and the unit tests; 0 skipped |
 | `python tests/test_import_time.py` | the import-time gate |
 | `python tests/test_nodes.py` | every node with None / empty inputs, plus spot checks |
 | `COMFYUI_DIR=/path/to/ComfyUI python tests/test_runtime.py [section ...]` | nodes through ComfyUI's validate_prompt + PromptExecutor; a SKIP is red |
 | `pnpm install`, `pnpm exec playwright install --with-deps chromium` | the web tooling the lockfile pins (pnpm 12, Node 26) |
+| `pnpm audit` | the lockfile's packages against the known vulnerabilities; a finding fails |
 | `pnpm typecheck` | tsc, `strict`, on `src/` and on the UI tests |
 | `pnpm lint` | oxlint, type-aware, on `src/` and `tests/`; a warning fails |
 | `pnpm format` | oxfmt `--check` on `src/` and `tests/` |

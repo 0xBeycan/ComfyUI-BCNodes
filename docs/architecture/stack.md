@@ -12,6 +12,7 @@ Detailed companion to `AGENTS.md` section 4. Pin versions where they matter.
 | Model files | Hugging Face repositories (`docs/process/conventions.md` §Adding a model) | — | `libs/download.py` (plain HTTP) |
 | Frontend | TypeScript in `src/`, built by tsc into ES modules in `web/js/` (committed), served from `WEB_DIRECTORY` | the public API of the frontend the targeted ComfyUI ships | — |
 | Lint / typecheck | ruff (ComfyUI's rule selection), ty; for the TypeScript tsc (`strict`), oxlint (type-aware), oxfmt | ruff and ty pinned in `pyproject.toml` and `tests.yml`; the TypeScript tools in `package.json` / `pnpm-lock.yaml` | — |
+| Dependency audit | pip-audit on `requirements.txt` (resolved as a fresh install resolves it), `pnpm audit` on the lockfile | pip-audit pinned in `tests.yml`; pnpm's own | — |
 | Frontend types | `@comfyorg/comfyui-frontend-types`, filled in `src/comfy.d.ts` | the newest version not above the frontend the CI image runs (Frontend types, below) | — |
 | Tests | pytest with pytest-testmon; Playwright on ComfyUI's real frontend for `web/js` (`tests/ui`) | pytest and Node pinned in `tests.yml`; Playwright in `package.json`; Node 26 | — |
 | CI | GitHub Actions | `.github/workflows/tests.yml` (the full gate in the published ComfyUI image), `publish.yml` (Comfy registry, on a release) | — |
