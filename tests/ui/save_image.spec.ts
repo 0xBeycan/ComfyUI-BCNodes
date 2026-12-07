@@ -30,6 +30,8 @@ test("Save Image lists its images in the gallery and draws none under the node",
 	const { images } = outputOf(result, save);
 	expect(Array.isArray(images) && images.length, "the saved image is listed for the gallery").toBe(1);
 
+	// An absence: the node draws nothing, so there is no state to wait for; the window covers the frontend's
+	// handling of the run's output.
 	await comfy.page.waitForTimeout(1000);
 	expect(await looks(comfy, save)).toEqual({ ...before, preview: false, images: 0 });
 });

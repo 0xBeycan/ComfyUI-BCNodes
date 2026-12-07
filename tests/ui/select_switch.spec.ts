@@ -46,7 +46,6 @@ async function answer(comfy: Comfy, value: string) {
 	await comfy.page.keyboard.press("Enter");
 	// Closed, its overlay gone, before the next click.
 	await expect(input).toHaveCount(0);
-	await comfy.page.waitForTimeout(300);
 }
 
 async function addOption(comfy: Comfy, id: NodeId, name: string) {

@@ -33,7 +33,7 @@ const linkColour = async (comfy: Comfy, type: string): Promise<Rgb> =>
 
 const key = async (comfy: Comfy, keys: string) => {
 	await comfy.page.keyboard.press(keys);
-	await comfy.page.waitForTimeout(300);
+	await comfy.settle();
 };
 
 test("Anything Everywhere hands its source to every free input of the type", async ({ comfy }) => {

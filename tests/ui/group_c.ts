@@ -26,7 +26,7 @@ export async function typeInto(comfy: Comfy, id: NodeId, name: string, text: str
 	if (paste) await page.keyboard.insertText(text);
 	else await page.keyboard.type(text);
 	await input.press("Enter");
-	await page.waitForTimeout(150);
+	await comfy.settle();
 }
 
 // A click on a node's button, or a toggle widget switched: on the node canvas a click on its row; in Vue nodes a
@@ -40,7 +40,7 @@ export async function press(comfy: Comfy, id: NodeId, name: string) {
 		const rect = await comfy.widgetRect(id, name);
 		await comfy.click({ x: rect.x + rect.w - 30, y: rect.y + rect.h / 2 });
 	}
-	await comfy.page.waitForTimeout(150);
+	await comfy.settle();
 }
 
 export type Shown = { label: string; text: string; disabled: boolean };

@@ -33,16 +33,24 @@ const mode = (comfy: Comfy, id: NodeId) =>
 
 const modes = (comfy: Comfy, ids: NodeId[]) => Promise.all(ids.map((id) => mode(comfy, id)));
 
+// The frontend's title editor (src/components/graph/TitleEditor.vue), once open: the title typed over the old one,
+// Enter, and the editor closed.
+async function typeTitle(comfy: Comfy, title: string) {
+	const input = comfy.page.getByTestId("node-title-input");
+	await expect(input).toBeVisible();
+	await input.press("Control+a");
+	await input.pressSequentially(title);
+	await input.press("Enter");
+	await expect(input).toHaveCount(0);
+}
+
 // A group around a node, made and titled as a user does: select the node, Ctrl+G, type the title in the editor that
 // opens.
 async function groupAround(comfy: Comfy, id: NodeId, title: string) {
 	await select(comfy, id);
 	await comfy.page.keyboard.press("Control+g");
-	await comfy.page.waitForTimeout(400);
-	await comfy.page.keyboard.press("Control+a");
-	await comfy.page.keyboard.type(title);
-	await comfy.page.keyboard.press("Enter");
-	await comfy.page.waitForTimeout(300);
+	await typeTitle(comfy, title);
+	await expect.poll(() => groupTitles(comfy)).toContain(title);
 }
 
 async function clickRow(comfy: Comfy, id: NodeId, name: string) {
@@ -54,7 +62,7 @@ async function menu(comfy: Comfy, id: NodeId, entry: string) {
 	await comfy.click(await comfy.titlePoint(id), "right");
 	await comfy.clickMenu(entry);
 	await comfy.closeMenus();
-	await comfy.page.waitForTimeout(300);
+	await comfy.settle();
 }
 
 const groupTitles = (comfy: Comfy) => comfy.page.evaluate(() => (window.app?.graph.groups ?? []).map((g) => g.title));
@@ -149,21 +157,21 @@ test("Fast Groups Bypasser", async ({ comfy }) => {
 
 	await test.step("a renamed group renames its row, a removed one drops it", async () => {
 		// Renamed in the title editor a double click on the group's title opens.
+		// Under load the two clicks can arrive too far apart for the canvas to count them as one double click: the
+		// double click is made again until the editor opens.
 		const title = await groupTitlePoint(comfy, "Beta");
-		await comfy.page.mouse.dblclick(title.x - 40, title.y);
-		await comfy.page.waitForTimeout(300);
-		await comfy.page.keyboard.press("Control+a");
-		await comfy.page.keyboard.type("Gamma");
-		await comfy.page.keyboard.press("Enter");
-		await comfy.page.waitForTimeout(300);
-		expect(await groupTitles(comfy)).toEqual(["Gamma", "Alpha"]);
+		await expect(async () => {
+			await comfy.page.mouse.dblclick(title.x - 40, title.y);
+			await expect(comfy.page.getByTestId("node-title-input")).toBeVisible({ timeout: 1000 });
+		}).toPass();
+		await typeTitle(comfy, "Gamma");
+		await expect.poll(() => groupTitles(comfy)).toEqual(["Gamma", "Alpha"]);
 		await expect.poll(async () => (await rows(comfy, fgb)).map((r) => r.name)).toEqual(["Alpha", "Gamma"]);
 		// Removed: selected by its title bar, then Delete.
 		await comfy.clickEmptyCanvas();
 		await comfy.click(await groupTitlePoint(comfy, "Gamma"));
 		await comfy.page.keyboard.press("Delete");
-		await comfy.page.waitForTimeout(300);
-		expect(await groupTitles(comfy)).toEqual(["Alpha"]);
+		await expect.poll(() => groupTitles(comfy)).toEqual(["Alpha"]);
 		await expect.poll(async () => (await rows(comfy, fgb)).map((r) => r.name)).toEqual(["Alpha"]);
 	});
 
@@ -184,9 +192,10 @@ test("Fast Groups Bypasser lists the groups inside a subgraph and switches its n
 	// The group and its node become a subgraph: select both (Ctrl+A), Convert to Subgraph.
 	await comfy.clickEmptyCanvas();
 	await comfy.page.keyboard.press("Control+a");
-	await comfy.page.waitForTimeout(300);
 	await comfy.page.getByTestId("convert-to-subgraph-button").click();
-	await comfy.page.waitForTimeout(500);
+	await expect
+		.poll(() => comfy.page.evaluate(() => (window.app?.graph.nodes ?? []).some((n) => n.isSubgraphNode())))
+		.toBe(true);
 	const inner = await comfy.page.evaluate(() => {
 		const node = window.app?.graph.nodes.find((n) => n.isSubgraphNode());
 		if (!node?.isSubgraphNode()) throw new Error("no subgraph node");

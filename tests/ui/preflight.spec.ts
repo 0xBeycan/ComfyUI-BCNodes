@@ -57,6 +57,8 @@ test("PreFlight Outcome lists a prediction as soon as Report logs it", async ({ 
 			if (isRecord(node) && String(node.id) === String(outcome) && Array.isArray(node.widgets_values))
 				node.widgets_values[0] = gone;
 		await openWorkflow(comfy, saved);
+		// An absence: the record does not change, so there is no state to wait for; the window covers the list the
+		// loaded node asks the server for.
 		await comfy.page.waitForTimeout(800);
 		expect(await record(comfy, outcome)).toBe(gone);
 		expect((await comfy.apiPrompt())[outcome]?.inputs.record).toBe(gone);

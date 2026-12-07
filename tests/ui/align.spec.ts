@@ -21,6 +21,7 @@ const boxes = (comfy: Comfy, ids: NodeId[]) => Promise.all(ids.map((id) => box(c
 // Selects the nodes as a user does: a click on the first title, Shift+click on the others.
 async function selectNodes(comfy: Comfy, ids: NodeId[]) {
 	await comfy.clickEmptyCanvas();
+	// The pause keeps the click before from making a double click with the next: it spaces two inputs.
 	await comfy.page.waitForTimeout(600);
 	for (const [i, id] of ids.entries()) {
 		const p = await comfy.titlePoint(id);
@@ -28,7 +29,6 @@ async function selectNodes(comfy: Comfy, ids: NodeId[]) {
 		await comfy.click(p);
 		if (i > 0) await comfy.page.keyboard.up("Shift");
 	}
-	await comfy.page.waitForTimeout(300);
 }
 
 const toolboxButton = (comfy: Comfy, label: string) =>
@@ -36,7 +36,7 @@ const toolboxButton = (comfy: Comfy, label: string) =>
 
 async function press(comfy: Comfy, label: string) {
 	await toolboxButton(comfy, label).click();
-	await comfy.page.waitForTimeout(300);
+	await comfy.settle();
 }
 
 const near = (a: number, b: number) => Math.abs(a - b) < 0.5;
@@ -105,7 +105,7 @@ test("Align", async ({ comfy }) => {
 		expect(await boxes(comfy, [a, b])).not.toEqual(before);
 		await comfy.clickEmptyCanvas();
 		await comfy.undo();
-		expect(await boxes(comfy, [a, b])).toEqual(before);
+		await expect.poll(() => boxes(comfy, [a, b])).toEqual(before);
 	});
 
 	await test.step("three nodes: distribute spaces them evenly between the outer two", async () => {
@@ -124,7 +124,7 @@ test("Align", async ({ comfy }) => {
 			},
 			[a, b, c] as const,
 		);
-		await comfy.page.waitForTimeout(300);
+		await comfy.settle();
 		await selectNodes(comfy, [a, b, c]);
 		await expect(toolboxButton(comfy, "Distribute horizontally")).toBeVisible();
 		const before = await boxes(comfy, [a, b, c]);
@@ -151,8 +151,10 @@ test("Align moves a group with its contents", async ({ comfy }) => {
 	// The group around a, made as a user does: select it, then Ctrl+G.
 	await selectNodes(comfy, [a]);
 	await comfy.page.keyboard.press("Control+g");
-	await comfy.page.waitForTimeout(400);
+	const editor = comfy.page.getByTestId("node-title-input");
+	await expect(editor).toBeVisible();
 	await comfy.page.keyboard.press("Escape");
+	await expect(editor).toHaveCount(0);
 	const group = await comfy.page.evaluate(() => {
 		const g = window.app?.graph.groups[0];
 		if (!g) throw new Error("no group");
@@ -166,7 +168,6 @@ test("Align moves a group with its contents", async ({ comfy }) => {
 	await comfy.page.keyboard.down("Shift");
 	await comfy.click(await comfy.titlePoint(b));
 	await comfy.page.keyboard.up("Shift");
-	await comfy.page.waitForTimeout(300);
 	const target = await box(comfy, b);
 	await press(comfy, "Align bottom");
 

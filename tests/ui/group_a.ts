@@ -110,7 +110,7 @@ export async function setProperty(comfy: Comfy, id: NodeId, name: string, value:
 		},
 		[id, name, value] as const,
 	);
-	await comfy.page.waitForTimeout(300);
+	await comfy.settle();
 }
 
 // A setting set through the frontend's own call, the one its Settings dialog makes.
@@ -124,7 +124,7 @@ export async function setSetting(comfy: Comfy, id: string, value: unknown) {
 		},
 		[id, value] as const,
 	);
-	await comfy.page.waitForTimeout(300);
+	await comfy.settle();
 }
 
 // A point on a group's title bar, near its right end (away from the title text): groups are drawn by the node canvas
@@ -144,8 +144,9 @@ export function groupTitlePoint(comfy: Comfy, title: string): Promise<Point> {
 	}, title);
 }
 
-// Selects a node by a click on its title, after a click on the empty canvas that clears the selection; the pause
-// between the two keeps a click that came just before from making a double click, which opens the node search.
+// Selects a node by a click on its title, after a click on the empty canvas that clears the selection;
+// the pause between the two keeps a click that came just before from making a double click, which opens the node
+// search: it spaces two inputs, it waits for no state.
 export async function select(comfy: Comfy, id: NodeId) {
 	await comfy.clickEmptyCanvas();
 	await comfy.page.waitForTimeout(600);

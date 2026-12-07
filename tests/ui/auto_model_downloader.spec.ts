@@ -194,6 +194,7 @@ test("Auto Model Downloader: a workflow opened with models missing asks once, fo
 		await openWorkflow(comfy, a);
 		await openWorkflow(comfy, b);
 		await expect(dialogs(comfy)).toHaveCount(1);
+		// An absence: no second dialog comes, so there is no state to wait for; the window covers the first-open ask.
 		await comfy.page.waitForTimeout(1000);
 		await expect(dialogs(comfy)).toHaveCount(1);
 		await expect(dialogs(comfy)).toContainText(second);
@@ -221,6 +222,7 @@ test("Auto Model Downloader: a workflow opened with models missing asks once, fo
 		const dismiss = calls.find((c) => c.path === "/bcnodes/downloader/dismiss");
 		expect(isRecord(dismiss?.body) && typeof dismiss.body.key === "string").toBe(true);
 		await openWorkflow(comfy, a);
+		// An absence: no dialog comes, so there is no state to wait for; the window covers the first-open ask.
 		await comfy.page.waitForTimeout(1500);
 		await expect(dialogs(comfy)).toHaveCount(0);
 	});

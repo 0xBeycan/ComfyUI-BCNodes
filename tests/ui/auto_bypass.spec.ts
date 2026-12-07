@@ -36,7 +36,7 @@ const title = (comfy: Comfy, id: NodeId) => comfy.page.evaluate((id) => window.a
 
 const key = async (comfy: Comfy, keys: string) => {
 	await comfy.page.keyboard.press(keys);
-	await comfy.page.waitForTimeout(300);
+	await comfy.settle();
 };
 
 const slot = async (comfy: Comfy, id: NodeId, name: string) => {
@@ -135,6 +135,8 @@ test("Auto Bypass follows the watched source's mode, a reroute and the force inp
 		await key(comfy, "Control+b");
 		await expect.poll(() => status(comfy, bypass)).toBe("OFF (node bypassed) -> 2 targets");
 		await comfy.pickCombo(bypass, "mode", "force_enable");
+		// An absence: the target does not change, so there is no state to wait for; the window covers the
+		// extension's debounced evaluation.
 		await comfy.page.waitForTimeout(800);
 		expect(await mode(comfy, target)).toBe(BYPASS);
 		await select(comfy, bypass);
@@ -149,7 +151,9 @@ test("Auto Bypass sets the nodes inside a subgraph target", async ({ comfy }) =>
 	await comfy.connect(target, 0, bypass, await slot(comfy, bypass, "target_1"));
 	await select(comfy, target);
 	await comfy.page.getByTestId("convert-to-subgraph-button").click();
-	await comfy.page.waitForTimeout(500);
+	await expect
+		.poll(() => comfy.page.evaluate(() => (window.app?.graph.nodes ?? []).some((n) => n.isSubgraphNode())))
+		.toBe(true);
 	const subgraphNode = await comfy.page.evaluate(() => {
 		const node = window.app?.graph.nodes.find((n) => n.isSubgraphNode());
 		if (!node) throw new Error("no subgraph node");
@@ -195,6 +199,5 @@ test("Auto Bypass is titled Auto Bypass from the search box and when an old work
 		app.graph.clear();
 		await app.handleFile(new File([JSON.stringify(graph)], "workflow.json", { type: "application/json" }));
 	});
-	await comfy.page.waitForTimeout(500);
-	expect(await titles()).toEqual(["Auto Bypass"]);
+	await expect.poll(titles).toEqual(["Auto Bypass"]);
 });

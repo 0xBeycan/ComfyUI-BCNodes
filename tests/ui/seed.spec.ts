@@ -33,7 +33,6 @@ async function button(comfy: Comfy, id: NodeId, name: string): Promise<{ label: 
 async function press(comfy: Comfy, id: NodeId, name: string) {
 	const rect = await comfy.widgetRect(id, name);
 	await comfy.click({ x: rect.x + rect.w / 2, y: rect.y + rect.h / 2 });
-	await comfy.page.waitForTimeout(150);
 }
 
 test("Seed", async ({ comfy, page }) => {
@@ -91,7 +90,7 @@ test("Seed", async ({ comfy, page }) => {
 	await test.step("a run at a fixed seed sends that seed", async () => {
 		const run = await queueRun(comfy);
 		expect(run.prompt[seed]).toMatchObject({ inputs: { seed: drawn } });
-		expect(await button(comfy, seed, "use_last_seed")).toEqual({ label: LAST_LABEL, disabled: true });
+		await expect.poll(() => button(comfy, seed, "use_last_seed")).toEqual({ label: LAST_LABEL, disabled: true });
 	});
 	expect(errors).toEqual([]);
 });

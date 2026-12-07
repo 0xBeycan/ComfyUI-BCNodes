@@ -97,19 +97,6 @@ export async function canvasText(comfy: Comfy, rect: Rect): Promise<string[]> {
 	}, rect);
 }
 
-// A widget's rectangle once it stops moving: a node just added, or one whose rows changed, is still being laid out
-// for a while (the Vue renderer mounts its elements after the node is in the graph).
-export async function settledRect(comfy: Comfy, id: NodeId, name: string): Promise<Rect> {
-	let rect = await comfy.widgetRect(id, name);
-	for (let i = 0; i < 30; i++) {
-		await comfy.page.waitForTimeout(100);
-		const next = await comfy.widgetRect(id, name);
-		if (JSON.stringify(next) === JSON.stringify(rect)) return next;
-		rect = next;
-	}
-	return rect;
-}
-
 // A node's rectangle on the page, its title bar included: its element in Vue nodes, its bounds on the node canvas.
 export function nodeRect(comfy: Comfy, id: NodeId): Promise<Rect> {
 	return comfy.page.evaluate((id) => {
@@ -161,7 +148,7 @@ export async function executed(comfy: Comfy, id: NodeId, output: NodeOutput): Pr
 		},
 		[id, output] as const,
 	);
-	await comfy.page.waitForTimeout(300);
+	await comfy.settle();
 }
 
 // What the frontend sent to queue a run: the API prompt and the workflow that goes into the images' metadata.
@@ -192,10 +179,7 @@ async function expect_finished(page: Page, promptId: string): Promise<void> {
 		const history: unknown = await (await page.request.get(`/api/history/${promptId}`)).json();
 		const entry = isRecord(history) ? history[promptId] : undefined;
 		const status = isRecord(entry) ? entry.status : undefined;
-		if (isRecord(status) && status.completed === true) {
-			await page.waitForTimeout(300);
-			return;
-		}
+		if (isRecord(status) && status.completed === true) return;
 		if (isRecord(status) && status.status_str === "error") throw new Error(`the run failed: ${JSON.stringify(status)}`);
 		await page.waitForTimeout(250);
 	}
