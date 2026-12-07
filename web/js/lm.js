@@ -99,11 +99,25 @@ function catalogModel(cat, node) {
 // LM node
 // ---------------------------------------------------------------------------
 
-// The combo w lists `values` (a new array: the node definition's list is shared by every node of the type);
-// with `fit`, a value the list does not hold becomes its first.
+// The list each narrowed combo owns, never the node definition's (every node of the type shares that one). A combo
+// gets its own copy on creation and has it changed in place from then on: the Vue renderer keeps the list a combo
+// had when it drew the node and reads its entries again each time the dropdown opens, so a new list set later (the
+// catalog arriving, a model change) would never reach it.
+const ownLists = new WeakMap();
+
+function ownList(w) {
+	if (!w) return;
+	const list = [...(w.options.values ?? [])];
+	ownLists.set(w, list);
+	w.options.values = list;
+}
+
+// The combo w lists `values`; with `fit`, a value the list does not hold becomes its first.
 function narrow(w, values, fit) {
 	if (!w || !values?.length) return;
-	w.options.values = [...values];
+	if (ownLists.get(w) !== w.options.values) ownList(w);
+	const list = ownLists.get(w);
+	list.splice(0, list.length, ...values);
 	if (fit && !values.includes(w.value)) {
 		w.value = values[0];
 		see(w);
@@ -151,6 +165,8 @@ function installLMNode(nodeType) {
 	const proto = nodeType.prototype;
 	after(proto, "onNodeCreated", function () {
 		const node = this;
+		// The combos narrow() lists, each on a list of its own before the Vue renderer draws the node.
+		for (const name of widget(node, "family") ? ["model", "precision", "lora"] : ["precision"]) ownList(widget(node, name));
 		afterChange(widget(node, "family"), () => withCatalog((cat) => applyFamily(node, cat, true)));
 		afterChange(widget(node, "model"), () =>
 			withCatalog((cat) => {
