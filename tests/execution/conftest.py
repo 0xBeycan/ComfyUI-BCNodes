@@ -226,7 +226,7 @@ def run_twice(comfy_server):
 # --- tests-d: a POST over the server's HTTP API ---
 
 
-@pytest.fixture
+@pytest.fixture(scope="session")
 def post(comfy_server):
     """-> a function: post(path, body) sends `body` as JSON -> (the status, the JSON answer), an error status
     included."""
