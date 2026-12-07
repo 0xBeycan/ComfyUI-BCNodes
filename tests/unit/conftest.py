@@ -6,8 +6,10 @@ ComfyUI module is stood in for. A test sets a condition by replacing one functio
 The pack is bound by tests/_harness.py (tests/ is on sys.path through tests/conftest.py).
 """
 
+import contextlib
 import gc
 import importlib.util
+import logging
 import os
 import sys
 import uuid
@@ -147,3 +149,94 @@ def comfy_runtime(bcnodes, tmp_path_factory):
                 mp.setitem(nodes.NODE_CLASS_MAPPINGS, key, cls)
         yield Runtime(loop, instance)
     loop.close()
+
+
+# --- tests-c: tests/test_runtime.py's sections ported: tiny models, test nodes and helpers ---
+
+
+@pytest.fixture(scope="module")
+def tiny_wan(comfy_runtime):
+    """A tiny Wan 2.1 T2V (one block of 128, random weights) for the module's prompts: tiny_wan(name) saves it as
+    <name> in comfy_runtime's diffusion_models folder and returns the list BCTest_KeepLatent appends each latent it
+    gets to. The test-only nodes BCTest_WanCond (a zero Wan text conditioning, 8 tokens of 4096) and BCTest_KeepLatent
+    (an output node keeping the latent it gets) are registered for the module."""
+    import comfy.ops
+    import folder_paths
+    import nodes
+    import torch
+    from comfy.ldm.wan.model import WanModel
+    from safetensors.torch import save_file
+
+    kept = []
+
+    class WanCond:
+        """A test-only node: a zero Wan text conditioning (8 tokens of 4096)."""
+        RETURN_TYPES = ("CONDITIONING",)
+        FUNCTION = "make"
+        CATEGORY = "testing"
+
+        @classmethod
+        def INPUT_TYPES(cls):
+            return {"required": {}}
+
+        def make(self):
+            return ([[torch.zeros(1, 8, 4096), {}]],)
+
+    class KeepLatent:
+        """A test-only output node: keeps the latent it gets."""
+        RETURN_TYPES = ()
+        FUNCTION = "keep"
+        OUTPUT_NODE = True
+        CATEGORY = "testing"
+
+        @classmethod
+        def INPUT_TYPES(cls):
+            return {"required": {"samples": ("LATENT",)}}
+
+        def keep(self, samples):
+            kept.append(samples["samples"].clone())
+            return {}
+
+    def make(name):
+        folder = folder_paths.get_folder_paths("diffusion_models")[0]
+        os.makedirs(folder, exist_ok=True)
+        net = WanModel(model_type="t2v", dim=128, ffn_dim=256, num_heads=1, num_layers=1,
+                       operations=comfy.ops.disable_weight_init)
+        save_file({key: torch.randn(t.shape) * 0.02 for key, t in net.state_dict().items()}, os.path.join(folder, name))
+        return kept
+
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setitem(nodes.NODE_CLASS_MAPPINGS, "BCTest_WanCond", WanCond)
+        mp.setitem(nodes.NODE_CLASS_MAPPINGS, "BCTest_KeepLatent", KeepLatent)
+        yield make
+
+
+class _Lines(logging.Handler):
+    """The messages logged while it is on the root logger."""
+
+    def __init__(self):
+        super().__init__()
+        self.lines = []
+
+    def emit(self, record):
+        self.lines.append(record.getMessage())
+
+
+@contextlib.contextmanager
+def _log_lines():
+    handler, root = _Lines(), logging.getLogger()
+    level = root.level
+    root.addHandler(handler)
+    root.setLevel(logging.INFO)
+    try:
+        yield handler.lines
+    finally:
+        root.removeHandler(handler)
+        root.setLevel(level)
+
+
+@pytest.fixture(scope="session")
+def log_lines():
+    """`with log_lines() as lines:` -> the list of messages logged meanwhile, INFO and up: caplog for a module-scoped
+    fixture that runs a prompt once for several tests."""
+    return _log_lines
