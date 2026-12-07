@@ -1070,14 +1070,6 @@ function install(nodeType) {
 		return r;
 	};
 
-	const onMouseEnter = nodeType.prototype.onMouseEnter;
-	nodeType.prototype.onMouseEnter = function (event, pos, ...rest) {
-		const r = onMouseEnter?.apply(this, [event, pos, ...rest]);
-		const cmp = this.bcComparer;
-		if (cmp && pos) cmp.hover = cmp.inBox(pos) ? pos[0] : null;
-		return r;
-	};
-
 	const onMouseLeave = nodeType.prototype.onMouseLeave;
 	nodeType.prototype.onMouseLeave = function (...args) {
 		const r = onMouseLeave?.apply(this, args);
