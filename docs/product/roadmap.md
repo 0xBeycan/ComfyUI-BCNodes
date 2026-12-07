@@ -57,7 +57,8 @@ Legend: `[ ]` todo · `[~]` in progress · `[x]` done
 - [ ] The re-review ping on #3277, once this release and ComfyUI-BCVideoNodes' are out:
       ComfyUI-Manager installs each repo's `main`, so the fixes have to be there. The first two
       items, Save Image's and Save Image With Caption's paths, are fixed here; the third ships in
-      ComfyUI-BCVideoNodes' release.
+      ComfyUI-BCVideoNodes' release. The ping also links the packs' upstream fix,
+      Comfy-Org/ComfyUI#16406 (WanAnimateToVideo's character mask rows).
 
 ## Phase 2 — Features
 
