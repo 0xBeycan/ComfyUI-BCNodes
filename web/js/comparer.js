@@ -65,7 +65,7 @@ function viewUrl(info) {
 // at the root, "<subgraph id>:<node id>" inside a subgraph.
 function storedOutput(node) {
 	const g = node.graph;
-	const key = !g || g === g.rootGraph ? String(node.id) : `${g.id}:${node.id}`;
+	const key = !g || g === (g.rootGraph ?? g) ? String(node.id) : `${g.id}:${node.id}`;
 	return app.nodeOutputs?.[key];
 }
 

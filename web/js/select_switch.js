@@ -84,7 +84,7 @@ function refresh(node) {
 
 	const computed = node.computeSize();
 	node.setSize([Math.max(width, computed[0]), computed[1]]);
-	node.setDirtyCanvas(true, true);
+	node.setDirtyCanvas?.(true, true);
 	// The Vue renderer paints the rows in a canvas of their own, sized from the
 	// widget's arranged height and painted only on triggerDraw.
 	if (LiteGraph.vueNodesMode && node.graph) {

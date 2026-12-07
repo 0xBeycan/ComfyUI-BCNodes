@@ -62,7 +62,7 @@ export function setEdited(node, names, fields) {
 	const w = widget(node, EDITED);
 	if (!w) return;
 	w.value = [...fields.filter((f) => names.includes(f)), ...names.filter((n) => !fields.includes(n))].join(", ");
-	node.setDirtyCanvas(true, false);
+	node.setDirtyCanvas?.(true, false);
 }
 
 function markEdited(node, name, fields) {
@@ -85,7 +85,7 @@ export function showValues(node, fields, values) {
 		else w.value = value;
 		see(w);
 	}
-	node.setDirtyCanvas(true, false);
+	node.setDirtyCanvas?.(true, false);
 }
 
 // Node canvas: an un-edited field is drawn at the disabled look's alpha but keeps taking input (a

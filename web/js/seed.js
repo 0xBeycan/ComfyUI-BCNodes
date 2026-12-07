@@ -22,8 +22,11 @@ const randomSeed = () => Math.floor(Math.random() * RANDOM_MAX);
 // ---------------------------------------------------------------------------
 
 function allGraphs() {
-	const root = app.rootGraph;
-	return [root, ...root.subgraphs.values()];
+	const root = app.rootGraph ?? app.graph?.rootGraph ?? app.graph;
+	if (!root) return [];
+	const graphs = [root];
+	if (root.subgraphs?.values) for (const sg of root.subgraphs.values()) graphs.push(sg);
+	return graphs;
 }
 
 // Prompt ids of nodes inside subgraphs look like "outer:inner"; the canvas
@@ -31,8 +34,7 @@ function allGraphs() {
 function canvasNode(promptId) {
 	const wanted = String(promptId).split(":").pop();
 	for (const g of allGraphs()) {
-		// LGraph keys its nodes in an object, so "5" and 5 find the same node.
-		const node = g.getNodeById(wanted);
+		const node = g.getNodeById?.(Number(wanted)) ?? g.getNodeById?.(wanted);
 		if (node?.type === NODE_TYPE) return node;
 	}
 	return null;
@@ -61,12 +63,16 @@ function setLastButton(node, seed) {
 		b.label = `♻️ ${seed}`;
 		b.disabled = false;
 	}
-	node.setDirtyCanvas(true, false);
+	node.setDirtyCanvas?.(true, false);
 }
 
 function setup(node) {
 	const widget = node.widgets?.find((w) => w.name === "seed");
 	if (!widget) return;
+	// Older frontends add a control_after_generate combo for any input named
+	// "seed" regardless of the node def; the buttons replace it.
+	const control = node.widgets.findIndex((w) => w.name === "control_after_generate");
+	if (control >= 0) node.widgets.splice(control, 1);
 
 	const uiOnly = (w) => {
 		w.serialize = false;

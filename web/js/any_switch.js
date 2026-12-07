@@ -26,7 +26,7 @@ function stabilize(node) {
 
 	let slots = listSlots(node);
 	for (let k = slots.length - 2; k >= 0 && slots.length > MIN_SLOTS; k--) {
-		if (!node.isInputConnected(slots[k])) {
+		if (node.inputs[slots[k]]?.link == null) {
 			node.removeInput(slots[k]);
 			slots = listSlots(node);
 			changed = true;
@@ -37,7 +37,7 @@ function stabilize(node) {
 		changed = true;
 	}
 	slots = listSlots(node);
-	if (node.isInputConnected(slots[slots.length - 1])) {
+	if (node.inputs[slots[slots.length - 1]].link != null) {
 		node.addInput(slotName(slots.length + 1), "*");
 		changed = true;
 	}
@@ -58,7 +58,7 @@ function stabilize(node) {
 	if (changed) {
 		const computed = node.computeSize();
 		node.setSize([Math.max(width, computed[0]), Math.max(node.size[1], computed[1])]);
-		node.setDirtyCanvas(true, true);
+		node.setDirtyCanvas?.(true, true);
 	}
 }
 

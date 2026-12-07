@@ -22,7 +22,7 @@ function stabilize(node, prefix, type, min, slotRe) {
 	// `min` the backend declares.
 	let slots = listSlots(node, slotRe);
 	for (let k = slots.length - 2; k >= 0 && slots.length > min; k--) {
-		if (!node.isInputConnected(slots[k])) {
+		if (node.inputs[slots[k]]?.link == null) {
 			node.removeInput(slots[k]);
 			slots = listSlots(node, slotRe);
 			changed = true;
@@ -36,7 +36,8 @@ function stabilize(node, prefix, type, min, slotRe) {
 
 	// One free slot at the end, always.
 	slots = listSlots(node, slotRe);
-	if (node.isInputConnected(slots[slots.length - 1])) {
+	const last = node.inputs[slots[slots.length - 1]];
+	if (last.link != null) {
 		node.addInput(`${prefix}${slots.length + 1}`, type);
 		changed = true;
 	}
@@ -54,7 +55,7 @@ function stabilize(node, prefix, type, min, slotRe) {
 	if (changed) {
 		const computed = node.computeSize();
 		node.setSize([Math.max(width, computed[0]), Math.max(node.size[1], computed[1])]);
-		node.setDirtyCanvas(true, true);
+		node.setDirtyCanvas?.(true, true);
 	}
 	return changed;
 }

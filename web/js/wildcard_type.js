@@ -4,27 +4,23 @@
 // it on the inputs and the output lets the canvas reject mismatched links and
 // show the real type on the output. No extension is registered here: ComfyUI
 // loads every .js under web/ as an extension, and this module only exports.
-// Links are read through the public connection API (inputLink: LGraphNode's
-// getInputLink, which a target that is a subgraph node overrides; getOutputNodes);
-// a node without a graph (onNodeCreated) has none.
-import { inputLink } from "./input_link.js";
+
+function linkById(graph, id) {
+	return graph?.links?.get?.(id) ?? graph?.links?.[id];
+}
 
 export function followedType(node, slots) {
-	if (!node.graph) return "*";
+	const graph = node.graph;
 	for (const i of slots) {
-		const link = inputLink(node, i);
+		const link = linkById(graph, node.inputs[i].link);
 		if (link?.type && link.type !== "*") return link.type;
 	}
-	// The inputs fed from output 0, in link order.
-	const fed = [];
-	for (const target of new Set(node.getOutputNodes(0) ?? [])) {
-		target.inputs.forEach((input, slot) => {
-			const link = inputLink(target, slot);
-			if (link && String(link.origin_id) === String(node.id) && link.origin_slot === 0) fed.push({ id: link.id, type: input.type });
-		});
+	for (const id of node.outputs?.[0]?.links ?? []) {
+		const link = linkById(graph, id);
+		const target = link ? graph?.getNodeById?.(link.target_id) : null;
+		const type = target?.inputs?.[link?.target_slot]?.type;
+		if (type && type !== "*") return type;
 	}
-	fed.sort((a, b) => a.id - b.id);
-	for (const { type } of fed) if (type && type !== "*") return type;
 	return "*";
 }
 

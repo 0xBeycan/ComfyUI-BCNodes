@@ -122,7 +122,7 @@ function applyModel(node, cat, modelChanged = false) {
 		// A thinking left on stays enabled, so it can be turned off.
 		thinking.disabled = !model.thinking && !thinking.value;
 	}
-	node.setDirtyCanvas(true, false);
+	node.setDirtyCanvas?.(true, false);
 }
 
 // LM Loader: the model and lora combos list the selected family's, then the precision follows the model.
