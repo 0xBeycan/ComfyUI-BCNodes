@@ -41,21 +41,6 @@ from _prompt import N
 UNET, CONTROL_LORA = "tiny_krea2_identity_edit.safetensors", "tiny_krea2_identity_edit_control.safetensors"
 
 
-@pytest.fixture(scope="module")
-def orig():
-    """The original (tests/_krea2edit_original.py), loaded on the real ComfyUI it imports at module level."""
-    import importlib.util
-
-    path = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
-                        "_krea2edit_original.py")
-    spec = importlib.util.spec_from_file_location("krea2edit_original", path)
-    if spec is None or spec.loader is None:  # a .py path always gets a source loader; None means a broken checkout
-        raise ImportError(f"cannot load {path}")
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
 class Vae:
     """A stand-in VAE: each 8 x 8 block's mean, its three channels repeated to 16, 5-D as core's Wan 2.1 VAE; counts its
     encodes."""
@@ -70,7 +55,7 @@ class Vae:
 
 
 @pytest.fixture(scope="module")
-def edit(bcnodes, comfy_runtime, orig):
+def edit(bcnodes, comfy_runtime, krea2edit_original):
     """The tiny Krea 2 in float32 (`base`), the patch, and the inputs, drawn from one generator in a fixed order."""
     import comfy.latent_formats
     import comfy.sd
@@ -100,7 +85,7 @@ def edit(bcnodes, comfy_runtime, orig):
     e.latents = {"source": torch.randn(1, 16, 1, 12, 16, generator=g),
                  "control": torch.randn(1, 16, 1, 12, 16, generator=g)}
     e.big, e.small_image = torch.rand(1, 1000, 501, 4, generator=g), torch.rand(1, 300, 200, 3, generator=g)
-    e.aligned, e.beside, e.bag = orig.REF_POSITIONS
+    e.aligned, e.beside, e.bag = krea2edit_original.REF_POSITIONS
     e.crop = dict(fit_mode="crop (legacy)")  # the latent path's
     return e
 
@@ -110,7 +95,7 @@ def options(patcher):
     return {**patcher.model_options["transformer_options"], "wrappers": patcher.wrappers}
 
 
-def call(orig, patcher, x, ts, ctx, src=None, **kw):
+def call(krea2edit_original, patcher, x, ts, ctx, src=None, **kw):
     """The patcher's diffusion model at (x, ts, ctx), on its device in its inference dtype as core's _apply_model hands
     them: core's forward with the patcher's wrappers, or with `src` the original's forward with those references and
     settings. -> float32 on the CPU."""
@@ -124,7 +109,7 @@ def call(orig, patcher, x, ts, ctx, src=None, **kw):
         if src is None:
             out = dit(x, ts, ctx, transformer_options=options(patcher))
         else:
-            out = orig.krea2_edit_forward(dit, x, ts, ctx, src, {}, **kw)
+            out = krea2edit_original.krea2_edit_forward(dit, x, ts, ctx, src, {}, **kw)
     return out.float().cpu()
 
 
@@ -141,11 +126,11 @@ def close(got, want, patcher, tol=None):
     return err <= (tolerance(dtype) if tol is None else tol) * scale, f"{err} {scale} {dtype}"
 
 
-def pixel(orig, e, image, mode):
-    return e.process(orig._fit_encode_image(image, e.vae, 12, 16, {}, ("k",), mode))
+def pixel(krea2edit_original, e, image, mode):
+    return e.process(krea2edit_original._fit_encode_image(image, e.vae, 12, 16, {}, ("k",), mode))
 
 
-def cases(orig, e):
+def cases(krea2edit_original, e):
     """label -> (the patch's inputs, the call's (x, t, context), the original's references, its settings)."""
     import torch
 
@@ -160,11 +145,11 @@ def cases(orig, e):
             (dict(e.crop, source_latent={"samples": e.small}), one, [e.process(e.small)], dict(pos_mode="stride1")),
         "two images, fit: scene aligned + person beside":
             (dict(two, target_latent={"samples": e.noisy}, ref_position=e.beside), one,
-             [pixel(orig, e, e.images[0], "fit"), pixel(orig, e, e.images[1], "fit")],
+             [pixel(krea2edit_original, e, e.images[0], "fit"), pixel(krea2edit_original, e, e.images[1], "fit")],
              dict(ref_native=True, pos_mode="stride1", ref_position=e.beside)),
         "two images, crop (legacy): scene bag of features + person aligned":
             (dict(two, fit_mode="crop (legacy)", ref_position_a=e.bag), one,
-             [pixel(orig, e, e.images[0], "crop (legacy)"), pixel(orig, e, e.images[1], "crop (legacy)")],
+             [pixel(krea2edit_original, e, e.images[0], "crop (legacy)"), pixel(krea2edit_original, e, e.images[1], "crop (legacy)")],
              dict(ref_position_a=e.bag)),
         "ref_boost 3 with a mask on the last reference, ref_boost_a 0.5":
             (dict(e.crop, source_latent={"samples": e.scene}, source_latent_b={"samples": e.person}, ref_boost=3.0,
@@ -174,7 +159,7 @@ def cases(orig, e):
             (dict(e.crop, source_latent={"samples": e.scene}), pair_args, [e.process(e.scene)], dict(pos_mode="stride1")),
         "a batch of two images on the pixel path, two latents: latent i with image i":
             (dict(vae=e.vae, source_image=batch, target_latent={"samples": e.noisy}), pair_args,
-             [pixel(orig, e, batch, "fit")], dict(ref_native=True, pos_mode="stride1")),
+             [pixel(krea2edit_original, e, batch, "fit")], dict(ref_native=True, pos_mode="stride1")),
         "a 5-D latent":
             (dict(e.crop, source_latent={"samples": e.scene}), (e.noisy[:, :, None], e.t, e.context), [e.process(e.scene)],
              dict(pos_mode="stride1")),
@@ -190,30 +175,30 @@ CASES = ("one latent reference of the target's size", "a 5-D latent reference of
 
 @pytest.mark.parametrize("label", CASES, ids=["latent", "latent_5d_other_size", "images_fit_beside", "images_crop_bag",
                                               "ref_boost_mask", "batch_of_latents", "batch_of_images", "target_5d"])
-def test_cores_forward_with_the_patch_equals_the_originals_forward(orig, edit, label):
-    inputs, args, src, kw = cases(orig, edit)[label]
-    ok, detail = close(call(orig, edit.patch(edit.base, **inputs)[0], *args), call(orig, edit.base, *args, src, **kw),
+def test_cores_forward_with_the_patch_equals_the_originals_forward(krea2edit_original, edit, label):
+    inputs, args, src, kw = cases(krea2edit_original, edit)[label]
+    ok, detail = close(call(krea2edit_original, edit.patch(edit.base, **inputs)[0], *args), call(krea2edit_original, edit.base, *args, src, **kw),
                        edit.base)
     assert ok, detail
 
 
-def test_the_reference_counts(orig, edit):
+def test_the_reference_counts(krea2edit_original, edit):
     """The output without the patch differs."""
-    one = call(orig, edit.patch(edit.base, **edit.crop, source_latent={"samples": edit.scene})[0], edit.noisy, edit.t,
+    one = call(krea2edit_original, edit.patch(edit.base, **edit.crop, source_latent={"samples": edit.scene})[0], edit.noisy, edit.t,
                edit.context)
-    plain = call(orig, edit.base, edit.noisy, edit.t, edit.context)
+    plain = call(krea2edit_original, edit.base, edit.noisy, edit.t, edit.context)
     assert float((one - plain).abs().max()) > 1e-2 * float(plain.abs().max())
 
 
-def test_a_boost_mask_that_covers_no_token_by_more_than_half_is_an_error_at_the_first_model_call(orig, edit):
+def test_a_boost_mask_that_covers_no_token_by_more_than_half_is_an_error_at_the_first_model_call(krea2edit_original, edit):
     """The original's boost with that mask changes nothing."""
     e = edit
     pair = dict(e.crop, source_latent={"samples": e.scene}, source_latent_b={"samples": e.person})
     refs = [e.process(e.scene), e.process(e.person)]
     with pytest.raises(ValueError, match="ref_boost_mask selects no token of the last reference"):
-        call(orig, e.patch(e.base, **pair, ref_boost=3.0, ref_boost_mask=e.sparse)[0], e.noisy, e.t, e.context)
-    boosted = call(orig, e.base, e.noisy, e.t, e.context, refs, ref_boost=3.0, ref_boost_mask=e.sparse, pos_mode="stride1")
-    ok, detail = close(boosted, call(orig, e.base, e.noisy, e.t, e.context, refs, pos_mode="stride1"), e.base)
+        call(krea2edit_original, e.patch(e.base, **pair, ref_boost=3.0, ref_boost_mask=e.sparse)[0], e.noisy, e.t, e.context)
+    boosted = call(krea2edit_original, e.base, e.noisy, e.t, e.context, refs, ref_boost=3.0, ref_boost_mask=e.sparse, pos_mode="stride1")
+    ok, detail = close(boosted, call(krea2edit_original, e.base, e.noisy, e.t, e.context, refs, pos_mode="stride1"), e.base)
     assert ok, detail
 
 
@@ -259,7 +244,7 @@ def test_cores_memory_estimate_counts_the_references_as_reference_latent_does(ed
 
 
 @pytest.fixture(scope="module")
-def with_lora(orig, edit):
+def with_lora(krea2edit_original, edit):
     """The tiny Krea 2 with a LoRA through core's loader (model only), patched with one latent reference: (the patched
     model, its merged output)."""
     import comfy.sd
@@ -267,20 +252,20 @@ def with_lora(orig, edit):
     e = edit
     patched = e.patch(comfy.sd.load_lora_for_models(e.base, None, e.lora, 1.0, 0)[0], **e.crop,
                       source_latent={"samples": e.scene})[0]
-    return patched, call(orig, patched, e.noisy, e.t, e.context)
+    return patched, call(krea2edit_original, patched, e.noisy, e.t, e.context)
 
 
-def test_with_a_lora_merged_the_originals_forward_on_the_merged_model(orig, edit, with_lora):
+def test_with_a_lora_merged_the_originals_forward_on_the_merged_model(krea2edit_original, edit, with_lora):
     """Unlike the model without it."""
     e = edit
     patched, merged = with_lora
-    one = call(orig, e.patch(e.base, **e.crop, source_latent={"samples": e.scene})[0], e.noisy, e.t, e.context)
-    ok, detail = close(merged, call(orig, patched, e.noisy, e.t, e.context, [e.process(e.scene)], pos_mode="stride1"),
+    one = call(krea2edit_original, e.patch(e.base, **e.crop, source_latent={"samples": e.scene})[0], e.noisy, e.t, e.context)
+    ok, detail = close(merged, call(krea2edit_original, patched, e.noisy, e.t, e.context, [e.process(e.scene)], pos_mode="stride1"),
                        e.base)
     assert ok and float((merged - one).abs().max()) > 1e-2 * float(one.abs().max()), detail
 
 
-def test_with_the_lora_partially_loaded_the_originals_forward_in_the_same_state(orig, edit, with_lora):
+def test_with_the_lora_partially_loaded_the_originals_forward_in_the_same_state(krea2edit_original, edit, with_lora):
     """Each LoRA'd linear cast per call, its LoRA applied per call; the LoRA in effect (the merged result within
     1e-3)."""
     import comfy.model_management as mm
@@ -296,7 +281,7 @@ def test_with_the_lora_partially_loaded_the_originals_forward_in_the_same_state(
         x, ctx = e.noisy.to(device, dtype), e.context.to(device, dtype)
         with torch.no_grad():
             partial = dit(x, e.t.to(device), ctx, transformer_options=options(patched)).float().cpu()
-            want = orig.krea2_edit_forward(dit, x, e.t.to(device), ctx, [e.process(e.scene)], {}, pos_mode="stride1")
+            want = krea2edit_original.krea2_edit_forward(dit, x, e.t.to(device), ctx, [e.process(e.scene)], {}, pos_mode="stride1")
     finally:
         patched.unpatch_model(patched.offload_device)
     ok, detail = close(partial, want.float().cpu(), e.base)
@@ -304,7 +289,7 @@ def test_with_the_lora_partially_loaded_the_originals_forward_in_the_same_state(
         (detail, len(cast), float((partial - merged).abs().max()))
 
 
-def test_on_int8_convrot_block_linears_the_originals_forward_on_the_same_model(orig, edit):
+def test_on_int8_convrot_block_linears_the_originals_forward_on_the_same_model(krea2edit_original, edit):
     import comfy.model_management as mm
     import comfy.sd
     import comfy.utils
@@ -330,15 +315,15 @@ def test_on_int8_convrot_block_linears_the_originals_forward_on_the_same_model(o
     mm.load_models_gpu([quantized])
     weights = [quantized.model.diffusion_model.get_submodule(f"blocks.{b}.{n}").weight
                for b in range(2) for n in _tiny_krea2.KREA2_TINY_LINEARS]
-    got = call(orig, e.patch(quantized, **e.crop, source_latent={"samples": e.scene}, source_latent_b={"samples": e.person},
+    got = call(krea2edit_original, e.patch(quantized, **e.crop, source_latent={"samples": e.scene}, source_latent_b={"samples": e.person},
                              ref_boost=2.0, ref_position=e.beside)[0], e.noisy, e.t, e.context)
-    ok, detail = close(got, call(orig, quantized, e.noisy, e.t, e.context, [e.process(e.scene), e.process(e.person)],
+    ok, detail = close(got, call(krea2edit_original, quantized, e.noisy, e.t, e.context, [e.process(e.scene), e.process(e.person)],
                                  ref_boost=2.0, ref_position=e.beside, pos_mode="stride1"), quantized,
                        tol=tolerance(torch.bfloat16))  # an int8 matmul quantizes its activations too (a step of 1/127)
     assert ok and all(isinstance(w, QuantizedTensor) and w._params.convrot for w in weights), detail
 
 
-def test_after_krea2_shift_and_the_control_lora_every_model_call_equals_the_originals_forward(orig, edit, comfy_runtime):
+def test_after_krea2_shift_and_the_control_lora_every_model_call_equals_the_originals_forward(krea2edit_original, edit, comfy_runtime):
     """Through the executor; the original's forward with the control LoRA built by hand (the control half on the
     target only)."""
     import folder_paths
@@ -456,7 +441,7 @@ def test_after_krea2_shift_and_the_control_lora_every_model_call_equals_the_orig
     worst, scale = 0.0, 0.0
     with torch.no_grad():
         for x, ts, ctx, out in calls:
-            want = orig.krea2_edit_forward(reference, torch.cat([x.float().reshape(1, 16, 12, 16), ctrl], 1), ts.float(),
+            want = krea2edit_original.krea2_edit_forward(reference, torch.cat([x.float().reshape(1, 16, 12, 16), ctrl], 1), ts.float(),
                                            ctx.float(), src, {}, ref_boost=2.0, ref_position=e.beside, pos_mode="stride1")
             worst = max(worst, float((out.float().reshape(want.shape) - want).abs().max()))
             scale = max(scale, float(want.abs().max()))
@@ -464,7 +449,7 @@ def test_after_krea2_shift_and_the_control_lora_every_model_call_equals_the_orig
         and worst <= tolerance(calls[0][0].dtype) * scale, (len(calls), worst, scale)
 
 
-def test_grounded_encode_gives_the_originals_tokens_through_cores_krea2_tokenizer(bcnodes, orig, edit):
+def test_grounded_encode_gives_the_originals_tokens_through_cores_krea2_tokenizer(bcnodes, krea2edit_original, edit):
     """One image resized, two images, a custom system prompt, grounding_px 0, no image; braces in the system prompt are
     text."""
     import torch
@@ -475,7 +460,7 @@ def test_grounded_encode_gives_the_originals_tokens_through_cores_krea2_tokenize
     clip = types.SimpleNamespace(tokenize=lambda text, **kw: tokenizer.tokenize_with_weights(text, **kw),
                                  encode_from_tokens_scheduled=lambda tokens: tokens)
     encode = bcnodes["krea2_identity_edit"].NODE_CLASS_MAPPINGS["BC_Krea2EditGroundedEncode"]().encode
-    original = orig.Krea2EditGroundedEncode().encode
+    original = krea2edit_original.Krea2EditGroundedEncode().encode
 
     def flat(tokens):
         return [t[0]["data"] if isinstance(t[0], dict) else t[0] for chunk in tokens["qwen3vl_4b"] for t in chunk]
