@@ -143,3 +143,11 @@ export function groupTitlePoint(comfy: Comfy, title: string): Promise<Point> {
 		};
 	}, title);
 }
+
+// Selects a node by a click on its title, after a click on the empty canvas that clears the selection; the pause
+// between the two keeps a click that came just before from making a double click, which opens the node search.
+export async function select(comfy: Comfy, id: NodeId) {
+	await comfy.clickEmptyCanvas();
+	await comfy.page.waitForTimeout(600);
+	await comfy.click(await comfy.titlePoint(id));
+}

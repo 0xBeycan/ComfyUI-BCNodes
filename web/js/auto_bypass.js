@@ -126,6 +126,9 @@ function resolveLinkOrigin(graph, linkId, visitedGraphs = new Set()) {
 // behind them. Our own node has no outputs so it can never be in a chain.
 function isPassThrough(node) {
 	if (!node) return false;
+	// The frontend marks a subgraph node virtual too (it expands it when the prompt is built), but it forwards
+	// nothing: it is the source or the target itself.
+	if (node.isSubgraphNode?.()) return false;
 	const type = String(node.type ?? node.constructor?.type ?? "");
 	if (type.includes("Reroute")) return true;
 	return !!node.isVirtualNode;

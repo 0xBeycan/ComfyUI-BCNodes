@@ -7,7 +7,7 @@
 // small green-glowing dot, the node a badge in its title bar (green while it feeds, dimmed when it feeds nothing,
 // yellow when a regex restricts it); its phantom links show while it or the target is selected (the default of the
 // Show links setting) and never with Show links "All off"; the Highlight setting turns the markers off.
-import { type Comfy, expect, type NodeId, test } from "./fixtures.ts";
+import { type Comfy, expect, test } from "./fixtures.ts";
 import {
 	around,
 	count,
@@ -16,6 +16,7 @@ import {
 	near,
 	pixels,
 	type Rgb,
+	select,
 	setProperty,
 	setSetting,
 	titleRect,
@@ -29,11 +30,6 @@ const linkColour = async (comfy: Comfy, type: string): Promise<Rgb> =>
 			return colour;
 		}, type),
 	);
-
-const select = async (comfy: Comfy, id: NodeId) => {
-	await comfy.clickEmptyCanvas();
-	await comfy.click(await comfy.titlePoint(id));
-};
 
 const key = async (comfy: Comfy, keys: string) => {
 	await comfy.page.keyboard.press(keys);
