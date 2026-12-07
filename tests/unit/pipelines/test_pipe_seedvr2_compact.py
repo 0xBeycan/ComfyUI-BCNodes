@@ -13,8 +13,8 @@
     once it returns; while it runs it holds the padded clip once (no reference next to it);
   - PostProcess (Compact) holds no clip-sized buffer besides its output.
 
-The VAE is the stand-in of test_pipe_seedvr2_memory.py; the colour transfers are reference-dependent
-stand-ins (the stub ones pass the content through), so a wrong reference shows in the output.
+The VAE is the stand-in of test_pipe_seedvr2_memory.py; core's colour transfers are replaced by simple
+reference-dependent stand-ins, so a wrong reference shows in the output.
 """
 
 import pytest
@@ -33,10 +33,10 @@ TRANSFERS = {
 
 @pytest.fixture
 def m(stubbed, monkeypatch):
-    import sys
+    import comfy.ldm.seedvr.color_fix as color_fix
 
     for name, fn in TRANSFERS.items():
-        monkeypatch.setattr(sys.modules["comfy.ldm.seedvr.color_fix"], name, fn)
+        monkeypatch.setattr(color_fix, name, fn)
     return stubbed
 
 

@@ -26,15 +26,15 @@
   strength, auto_min and auto_max;
 - an unknown start_mode, auto_min above auto_max and a model that is no flow model stop before the first pass.
 
-The sampler, core's latent upscale and schedule, DyPE's patch, the resize and the VAE are stand-ins recording calls.
+The sampler, core's latent upscale and schedule (comfy.utils.common_upscale, comfy.samplers.calculate_sigmas), DyPE's
+patch, the resize and the VAE are stand-ins recording calls; the flow-model check and the wrapper kind are core's.
 """
 
 import math
-import sys
-import types
 
 import pytest
 import torch
+from comfy.model_sampling import CONST
 
 LAST_SEED = 0xFFFFFFFFFFFFFFFF
 CONFIG = {"model": "Z-Image", "values": {"method": "ntk"}}
@@ -66,7 +66,10 @@ class VAE:
 
 
 @pytest.fixture
-def flow(bcnodes, monkeypatch, comfy_stubs):
+def flow(bcnodes, monkeypatch):
+    import comfy.samplers
+    import comfy.utils
+
     seen = {"passes": [], "upscales": [], "patches": [], "resizes": [], "order": []}
 
     def ksampler(model, seed, steps, cfg, sampler_name, scheduler, positive, negative, latent, denoise=1.0, sigmas=None):
@@ -93,30 +96,17 @@ def flow(bcnodes, monkeypatch, comfy_stubs):
         return torch.full((image.shape[0], height, width, 3), 0.25), width, height, None
 
     monkeypatch.setattr(bcnodes["libs.sampling"], "ksampler", ksampler)
-    monkeypatch.setattr(sys.modules["comfy.utils"], "common_upscale", common_upscale, raising=False)
+    monkeypatch.setattr(comfy.utils, "common_upscale", common_upscale)
     monkeypatch.setattr(bcnodes["models.common.dype"], "patch", patch)
     monkeypatch.setattr(bcnodes["libs.resize"], "resize_image", resize_image)
-
-    model_sampling = types.ModuleType("comfy.model_sampling")
-    model_sampling.CONST = CONST
-    monkeypatch.setitem(sys.modules, "comfy.model_sampling", model_sampling)
-    extension = types.ModuleType("comfy.patcher_extension")
-    extension.WrappersMP = types.SimpleNamespace(OUTER_SAMPLE="outer_sample")
-    monkeypatch.setitem(sys.modules, "comfy.patcher_extension", extension)
 
     def calculate_sigmas(sampling, scheduler, steps):  # a line from full noise to 0
         seen["schedules"].append((sampling, scheduler, steps))
         return torch.linspace(1, 0, steps + 1)
 
-    monkeypatch.setattr(sys.modules["comfy.samplers"], "calculate_sigmas", calculate_sigmas, raising=False)
-    monkeypatch.setattr(sys.modules["comfy.samplers"].KSampler, "DISCARD_PENULTIMATE_SIGMA_SAMPLERS", {"uni_pc"},
-                        raising=False)
+    monkeypatch.setattr(comfy.samplers, "calculate_sigmas", calculate_sigmas)
     seen["schedules"] = []
     return bcnodes["pipelines.dual_sampler"], seen
-
-
-class CONST:
-    pass
 
 
 class FlowSampling(CONST):

@@ -1,6 +1,8 @@
 """The monitor controller and the execution.py hook (pipelines/process_monitor/{monitor,hook}.py)
 against fakes: a fake execution module with ComfyUI's execute signature, fake caches and execution
-list, a fake RAM reader and a fake prompt queue. The real ComfyUI path runs in tests/test_runtime.py.
+list, a fake RAM reader and a fake prompt queue; the hook point found on core's execution module, each condition it
+refuses set by replacing core's execute or taking away the class or method it reads. The real ComfyUI path runs in
+tests/test_runtime.py.
 """
 
 import asyncio
@@ -155,7 +157,7 @@ def call_execute(module, uid, caches, executed, execution_list, prompt_id="p1"):
 def mon(bcnodes, monkeypatch):
     import comfy.model_management as mm
 
-    monkeypatch.setattr(mm, "current_loaded_models", [], raising=False)  # ComfyUI's list; the stub lacks it
+    monkeypatch.setattr(mm, "current_loaded_models", [])  # no model loaded
     return bcnodes["pipelines.process_monitor.monitor"]
 
 
@@ -176,24 +178,25 @@ def records(bcnodes, tmp_path):
 
 
 def test_hook_find_needs_the_coroutine_and_get_local(hk, monkeypatch):
-    module, reason = hk.find()
-    assert module is None and "cannot be imported" in reason  # no ComfyUI under the stubs
-    caching = types.ModuleType("comfy_execution.caching")
-    caching.BasicCache = type("BasicCache", (), {"get_local": lambda self, uid: None})
-    monkeypatch.setitem(sys.modules, "comfy_execution", types.ModuleType("comfy_execution"))
-    monkeypatch.setitem(sys.modules, "comfy_execution.caching", caching)
-    good = fake_execution(produce)
-    monkeypatch.setitem(sys.modules, "execution", good)
-    assert hk.find() == (good, None)
-    monkeypatch.setitem(sys.modules, "execution", types.SimpleNamespace(execute=lambda server, dynprompt: None))
-    assert "not a coroutine" in hk.find()[1]
+    import comfy_execution.caching as caching
+    import execution
 
-    async def short(server, dynprompt, caches, current_item):
-        return None
-    monkeypatch.setitem(sys.modules, "execution", types.SimpleNamespace(execute=short))
-    assert "extra_data, executed, prompt_id, execution_list" in hk.find()[1]
-    caching.BasicCache = type("BasicCache", (), {})
-    monkeypatch.setitem(sys.modules, "execution", good)
+    with monkeypatch.context() as m:  # an output cache that does not import (a foreign or broken ComfyUI)
+        m.delattr(caching, "BasicCache")
+        module, reason = hk.find()
+        assert module is None and "cannot be imported" in reason
+    assert hk.find() == (execution, None)  # core's execute and output cache
+    with monkeypatch.context() as m:
+        m.setattr(execution, "execute", fake_execution(produce).execute)  # ComfyUI's signature
+        assert hk.find() == (execution, None)
+        m.setattr(execution, "execute", lambda server, dynprompt: None)
+        assert "not a coroutine" in hk.find()[1]
+
+        async def short(server, dynprompt, caches, current_item):
+            return None
+        m.setattr(execution, "execute", short)
+        assert "extra_data, executed, prompt_id, execution_list" in hk.find()[1]
+    monkeypatch.delattr(caching.BasicCache, "get_local")
     assert "get_local" in hk.find()[1]
 
 
@@ -433,7 +436,7 @@ def test_sampler_runs_and_threshold_snapshot(mon, bcnodes, tmp_path, monkeypatch
     import comfy.model_management as mm
 
     stopped = []
-    monkeypatch.setattr(mm, "interrupt_current_processing", lambda value=True: stopped.append(value), raising=False)
+    monkeypatch.setattr(mm, "interrupt_current_processing", lambda value=True: stopped.append(value))
     m = make_monitor(mon, tmp_path)
     m.update_settings({"threshold": 0.85, "stop_at_threshold": True})
     m.probe.prompt = "p1"
@@ -901,21 +904,23 @@ class LoadedModel:
         return self.model.loaded_size()
 
 
-def test_a_run_start_on_the_sampler_frees_no_model_of_the_execution_thread(mon, tmp_path):
+def test_a_run_start_on_the_sampler_frees_no_model_of_the_execution_thread(mon, tmp_path, monkeypatch):
     """The start record lists ComfyUI's loaded models; reading them takes a strong reference to each
     patcher (LoadedModel holds a weak one). The sampler starts runs (one per tick here) while the
     execution thread loads patchers and drops them: none is freed on the sampler thread."""
-    mm = sys.modules["comfy.model_management"]  # the harness stub, its current_loaded_models a plain list (mon)
+    import comfy.model_management as mm
 
+    loaded_models = []  # core's current_loaded_models for the test, holding the test's LoadedModel stand-ins
+    monkeypatch.setattr(mm, "current_loaded_models", loaded_models)
     freed = []
 
     def work(stop):
         while not stop.is_set():
             patcher = Patcher(freed)
             loaded = LoadedModel(patcher)
-            mm.current_loaded_models.append(loaded)
+            loaded_models.append(loaded)
             del patcher  # the node's output dropped: only the weak reference is left
-            mm.current_loaded_models.remove(loaded)
+            loaded_models.remove(loaded)
 
     m = make_monitor(mon, tmp_path)
     n = iter(range(10 ** 9))

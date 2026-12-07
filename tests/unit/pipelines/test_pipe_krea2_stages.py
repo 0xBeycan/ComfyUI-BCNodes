@@ -17,17 +17,17 @@
   once for both images; a stage 1 that does not run: an empty image); the final image the decode of the output;
   an image not wanted a 0-frame IMAGE of its size; no images without Images.
 
-comfy.samplers (KSampler: a linear schedule), comfy.model_sampling, comfy.patcher_extension, comfy.utils and
-comfy.latent_formats are stubs; libs.sampling.ksampler records the runs.
+Core's KSampler is replaced by a linear schedule and its common_upscale by one that marks the method; core's
+time_snr_shift, WrappersMP and Wan21 latent format are used as they are; libs.sampling.ksampler records the runs.
 """
 
 import math
 import random
-import sys
 import types
 
 import pytest
 import torch
+from comfy.latent_formats import Wan21
 
 OUTER = "outer_sample"
 KEY = "bcnodes_krea2_shift"
@@ -51,10 +51,6 @@ class Model:
         return self.wrappers.get(key, [])
 
 
-class Wan21:
-    spacial_downscale_ratio = 8
-
-
 class KSampler:
     """core's KSampler at denoise 1 on a model at mu 0: a linear schedule from 1 to 0."""
 
@@ -64,30 +60,24 @@ class KSampler:
 
 
 def time_snr_shift(alpha, t):
+    """core's (comfy/model_sampling.py), written out for the expected values."""
     if alpha == 1.0:
         return t
     return alpha * t / (1 + (alpha - 1) * t)
 
 
 @pytest.fixture
-def ks(bcnodes, comfy_stubs, monkeypatch):
-    stubs = {
-        "comfy.samplers": {"KSampler": KSampler},
-        "comfy.model_sampling": {"time_snr_shift": time_snr_shift},
-        "comfy.patcher_extension": {"WrappersMP": types.SimpleNamespace(OUTER_SAMPLE=OUTER)},
-        "comfy.latent_formats": {"Wan21": Wan21},
-    }
-    for name, attrs in stubs.items():
-        module = types.ModuleType(name)
-        for key, value in attrs.items():
-            setattr(module, key, value)
-        monkeypatch.setitem(sys.modules, name, module)
-        monkeypatch.setattr(sys.modules["comfy"], name.split(".")[1], module, raising=False)
-    monkeypatch.setattr(sys.modules["comfy.utils"], "common_upscale", upscale_stub, raising=False)
+def ks(bcnodes, monkeypatch):
+    import comfy.samplers
+    import comfy.utils
+
+    monkeypatch.setattr(comfy.samplers, "KSampler", KSampler)
+    monkeypatch.setattr(comfy.utils, "common_upscale", marked_upscale)
     return bcnodes["pipelines.krea2_stages"]
 
 
-def upscale_stub(samples, width, height, method, crop):
+def marked_upscale(samples, width, height, method, crop):
+    """core's common_upscale replaced: every value the length of the method's name."""
     assert crop == "disabled"
     return torch.full((*samples.shape[:-2], height, width), float(len(method)))
 

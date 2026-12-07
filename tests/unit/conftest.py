@@ -147,3 +147,16 @@ def comfy_runtime(bcnodes, tmp_path_factory):
                 mp.setitem(nodes.NODE_CLASS_MAPPINGS, key, cls)
         yield Runtime(loop, instance)
     loop.close()
+
+
+@pytest.fixture(scope="session")
+def krea2edit_original():
+    """tests/_krea2edit_original.py, the original Krea 2 Edit nodes (a test-only oracle), loaded on the real ComfyUI it
+    imports, as tests/test_runtime.py loads it."""
+    path = os.path.join(_harness.PKG_DIR, "tests", "_krea2edit_original.py")
+    spec = importlib.util.spec_from_file_location("krea2edit_original", path)
+    if spec is None or spec.loader is None:  # a .py path always gets a source loader; None means a broken checkout
+        raise ImportError(f"cannot load {path}")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module

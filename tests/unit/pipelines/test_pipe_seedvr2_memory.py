@@ -23,9 +23,10 @@ import tempfile
 import numpy as np
 import pytest
 import torch
+from comfy.ldm.seedvr.constants import BYTEDANCE_VAE_SCALING_FACTOR as SCALE  # its shift is 0
+from comfy.ldm.seedvr.vae import MemoryState
 
-ACTIVE = 2  # comfy.ldm.seedvr.vae.MemoryState, as tests/_harness.py stubs it
-SCALE = 0.9152  # BYTEDANCE_VAE_SCALING_FACTOR, as tests/_harness.py stubs it (shift 0)
+ACTIVE = MemoryState.ACTIVE
 CPU = torch.device("cpu")
 
 
@@ -198,7 +199,7 @@ def card_for(monkeypatch, bcnodes, fixed, per_pixel, pixels):
     import comfy.model_management as mm
 
     total = bcnodes["models.seedvr2.vae"].CONTEXT_BYTES + fixed + per_pixel * pixels
-    monkeypatch.setattr(mm, "get_total_memory", lambda dev=None, torch_total_too=False: total, raising=False)
+    monkeypatch.setattr(mm, "get_total_memory", lambda dev=None, torch_total_too=False: total)
 
 
 def test_encode_auto_rectangle_equals_the_whole_clip_way(stubbed, monkeypatch):
@@ -315,13 +316,19 @@ def test_decode_leaves_the_latent_untouched(stubbed, tile):
 
 def test_the_causal_caches_stay_on_the_gpu_when_they_fit(stubbed, monkeypatch):
     """Core would park them in host memory (its _offload_caches_for says so here): on a card that holds the
-    working set with them they are made on the GPU; on one that holds it only without them, core's choice stands."""
-    import sys
+    working set with them they are made on the GPU; on one that holds it only without them, core's choice stands.
+    Core's CausalMemoryCache, each one made recorded."""
+    import comfy.ldm.seedvr.vae as vae_mod
 
-    vae_mod = sys.modules["comfy.ldm.seedvr.vae"]
+    made = []
+
+    class Recorded(vae_mod.CausalMemoryCache):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            made.append(self)
+
     monkeypatch.setattr(vae_mod, "_offload_caches_for", lambda frame_pixels: True)
-    made = vae_mod.CausalMemoryCache.made
-    made.clear()
+    monkeypatch.setattr(vae_mod, "CausalMemoryCache", Recorded)
     stubbed["pipelines.seedvr2.decode"].decode({"samples": _latent(5, 12, 24)}, VAE(), 0, 16)
     assert made and not any(cache.offload for cache in made)
     made.clear()

@@ -13,7 +13,6 @@ both: write the name after the directory when the link carries none, else link t
 
 import os
 import re
-import sys
 
 import pytest
 
@@ -34,8 +33,8 @@ def no_model_name(url, target):
 
 
 @pytest.fixture
-def md(bcnodes, comfy_stubs, monkeypatch, tmp_path):
-    monkeypatch.setattr(sys.modules["folder_paths"], "models_dir", str(tmp_path / "models"))
+def md(bcnodes, comfy_folders):
+    """pipelines.model_download, ComfyUI's models folder under comfy_folders."""
     return bcnodes["pipelines.model_download"]
 
 

@@ -5,7 +5,7 @@ images, a forearm_limit above 0 the overlong forearm's wrist and hand, back_view
 eyes of a face on the back of the head, and none of them out of pose_data. Scripted detector and pose
 model (pose_fakes), hand-built keypoints; no ComfyUI server and no real model:
 
-    python -m pytest tests/layers/pipelines/test_pipe_pose_draw_rules.py
+    PYTHONPATH="$COMFYUI_DIR" python -m pytest tests/unit/pipelines/test_pipe_pose_draw_rules.py
 """
 import copy
 

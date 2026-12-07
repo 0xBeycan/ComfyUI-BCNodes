@@ -1,9 +1,9 @@
 """The pose module on synthetic frames with fake models: the supplied-box path that skips the
 detector, the key_frame_body_points string, the config, the raw box by default, edge_snap on the
 detected and the supplied boxes, draw_head off and 0 stick widths at draw threshold 0, and the pose
-images drawn at another size. No ComfyUI and no real model:
+images drawn at another size. No ComfyUI function and no real model:
 
-    python -m pytest tests/layers/pipelines/test_pipe_pose.py
+    PYTHONPATH="$COMFYUI_DIR" python -m pytest tests/unit/pipelines/test_pipe_pose.py
 """
 import json
 

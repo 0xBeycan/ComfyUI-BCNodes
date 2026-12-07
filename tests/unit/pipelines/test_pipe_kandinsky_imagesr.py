@@ -1,6 +1,6 @@
-"""The Kandinsky Image Upscale flow with stand-ins for the transformer and core's VAE (no ComfyUI, no weights), against
-the official pipeline written out (kandinskylab/kandinsky-image-sr, src/kandinsky_image_sr/pipeline.py __call__ and
-_infer_tiles, tile_batch_size 1) on the same stand-ins:
+"""The Kandinsky Image Upscale flow with stand-ins for the transformer and core's VAE (no weights; core's
+load_models_gpu replaced by a recorder), against the official pipeline written out (kandinskylab/kandinsky-image-sr,
+src/kandinsky_image_sr/pipeline.py __call__ and _infer_tiles, tile_batch_size 1) on the same stand-ins:
 
   - x1 / x2 / x4, several tiles and a padded image: the output equals the official loop (pad, tiles, bicubic,
     clamp, encode x 0.3611, one call at the creativity's baked row, lq - t v, decode of / 0.3611, windows added into
@@ -87,8 +87,8 @@ class Stand:
         monkeypatch.setattr(loader, "vae", lambda path: self.vae)
         monkeypatch.setattr(self.pipe, "_check_device", lambda device: None)
         monkeypatch.setattr(mm, "load_models_gpu", lambda models, **kw: self.calls.append("load"))
-        monkeypatch.setattr(mm, "throw_exception_if_processing_interrupted", lambda: None, raising=False)
-        monkeypatch.setattr(mm, "intermediate_device", lambda: torch.device("cpu"), raising=False)
+        monkeypatch.setattr(mm, "throw_exception_if_processing_interrupted", lambda: None)
+        monkeypatch.setattr(mm, "intermediate_device", lambda: torch.device("cpu"))
 
     def run(self, image, factor=4, creativity=4, overlap=0.25, attention="comfyui"):
         return self.pipe.upscale(image, "model.safetensors", "vae.safetensors", factor, creativity, overlap, attention)

@@ -1,5 +1,6 @@
 """The full clear (pipelines/process_monitor/clear.py) against fakes: a fake probe for ComfyUI's
-prompt queue and worker, a fake RAM source, the stub comfy.model_management. Each freeing step is
+prompt queue and worker, a fake RAM source, core's comfy.model_management with the attribute a step reads set by
+the test (its loaded models, cast buffers, pinned memory) or the function it calls replaced. Each freeing step is
 checked on its own; the route through ComfyUI's real PromptServer and prompt queue runs in
 tests/test_runtime.py, the effect on a real process's memory in the proofs (Linux container, macOS).
 """
@@ -19,7 +20,7 @@ GIB = 1 << 30
 def cl(bcnodes, monkeypatch):
     import comfy.model_management as mm
 
-    monkeypatch.setattr(mm, "current_loaded_models", [], raising=False)  # ComfyUI's list; the stub lacks it
+    monkeypatch.setattr(mm, "current_loaded_models", [])  # no model loaded
     return bcnodes["pipelines.process_monitor.clear"]
 
 
@@ -221,7 +222,7 @@ def test_release_pack_models_unloads_every_lm_backend(cl, bcnodes, monkeypatch):
     registry = bcnodes["models.common.registry"]
     core = registry.get(registry.LM_BACKEND, "core")
     unloaded = []
-    monkeypatch.setattr(mm, "unload_model_and_clones", unloaded.append, raising=False)
+    monkeypatch.setattr(mm, "unload_model_and_clones", unloaded.append)
     patcher = object()
     monkeypatch.setattr(core, "_path", "/models/Qwen-LM/Qwen3.5-9B_int8_convrot.safetensors")
     monkeypatch.setattr(core, "_base", types.SimpleNamespace(cond_stage_model=linear(300), patcher=patcher))  # comfy.sd.CLIP
@@ -328,13 +329,13 @@ def test_torch_caches_resets_comfyuis_cast_buffers(cl, monkeypatch):
     import comfy.model_management as mm
 
     calls = []
-    monkeypatch.setattr(mm, "STREAM_CAST_BUFFERS", {None: torch.zeros(GIB // 1024, dtype=torch.int8)}, raising=False)
-    monkeypatch.setattr(mm, "reset_cast_buffers", lambda: calls.append("reset"), raising=False)
+    monkeypatch.setattr(mm, "STREAM_CAST_BUFFERS", {None: torch.zeros(GIB // 1024, dtype=torch.int8)})
+    monkeypatch.setattr(mm, "reset_cast_buffers", lambda: calls.append("reset"))
     monkeypatch.setattr(mm, "soft_empty_cache", lambda force=False: calls.append("empty"))
     assert "ComfyUI's cast buffers held 0.00 GiB" in cl._torch_caches(None)[0] and calls == ["reset"]
     # dynamic VRAM: comfy_aimdo's VRAMBuffer, its committed bytes from size()
     aimdo = types.SimpleNamespace(size=lambda: 3 * GIB)
-    monkeypatch.setattr(mm, "STREAM_AIMDO_CAST_BUFFERS", {None: aimdo}, raising=False)
+    monkeypatch.setattr(mm, "STREAM_AIMDO_CAST_BUFFERS", {None: aimdo})
     assert "ComfyUI's cast buffers held 3.00 GiB" in cl._torch_caches(None)[0]
     monkeypatch.delattr(mm, "reset_cast_buffers")
     calls.clear()
@@ -366,7 +367,7 @@ def test_reading_takes_glibc_and_comfyuis_pinned_memory(cl, monkeypatch):
     import comfy.model_management as mm
 
     monkeypatch.setattr(cl.memory_sources, "glibc", lambda: FakeGlibc(5))
-    monkeypatch.setattr(mm, "TOTAL_PINNED_MEMORY", 7, raising=False)
+    monkeypatch.setattr(mm, "TOTAL_PINNED_MEMORY", 7)
     r = cl.reading(Ram(), None)
     assert r["malloc_free"] == 5 and r["comfy_pinned"] == 7 and r["cgroup"] is None and r["rss"] > 0
 

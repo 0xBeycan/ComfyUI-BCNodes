@@ -1,4 +1,5 @@
-"""The PostFx flows (pipelines/postfx.py) with postfx's own catalogs and a stand-in for its processing, no ComfyUI:
+"""The PostFx flows (pipelines/postfx.py) with postfx's own catalogs and a stand-in for its processing, ComfyUI's
+folders in a temporary folder:
 
   - apply_look, core's mask semantics: no mask, or LoadImage's placeholder for an image without alpha (a zero
     64x64 mask on an image of another size), is the whole image, silently; any other all-zero mask selects
@@ -18,7 +19,6 @@
 import logging
 import os
 import re
-from pathlib import Path
 
 import numpy as np
 import pytest
@@ -123,9 +123,9 @@ def lut_file(fx, lut="none", lut_path=""):
     return fx.lut_look(lut, 1.0, lut_path, None)[0]["lut"]["file"]
 
 
-def test_a_lut_from_luts_or_comfyuis_folders_is_read(fx, luts, comfy_stubs, tmp_path):
+def test_a_lut_from_luts_or_comfyuis_folders_is_read(fx, luts, comfy_folders, tmp_path):
     in_luts = cube(luts / "film" / "a.cube")
-    in_comfy = cube(Path(comfy_stubs) / "output" / "lut_b.cube")
+    in_comfy = cube(comfy_folders / "output" / "lut_b.cube")
     assert lut_file(fx, lut_path=str(in_luts)) == str(in_luts)
     assert lut_file(fx, lut_path=f"  {in_comfy}\n") == str(in_comfy)
     cube(luts / "c.cube")
@@ -135,15 +135,15 @@ def test_a_lut_from_luts_or_comfyuis_folders_is_read(fx, luts, comfy_stubs, tmp_
     assert lut_file(fx, lut="linked.cube") == lut_file(fx, lut_path=str(luts / "linked.cube")) == str(luts / "linked.cube")
 
 
-def test_a_lut_path_outside_them_stops_before_it_is_read(fx, luts, comfy_stubs, tmp_path):
+def test_a_lut_path_outside_them_stops_before_it_is_read(fx, luts, comfy_folders, tmp_path):
     outside = cube(tmp_path / "elsewhere" / "x.cube")
     luts.mkdir()
-    os.symlink(outside.parent, Path(comfy_stubs) / "output" / "lut_link_out")
+    os.symlink(outside.parent, comfy_folders / "output" / "lut_link_out")
     os.symlink(outside, luts / "film_link.cube")
     (luts / "film").mkdir()
     os.symlink(outside, luts / "film" / "deeper.cube")  # a link below luts/ is not one the lut list shows
     for path in (outside, luts / ".." / "elsewhere" / "x.cube", tmp_path / "elsewhere" / "missing.cube",
-                 Path(comfy_stubs) / "output" / "lut_link_out" / "x.cube", luts / "film" / "deeper.cube"):
+                 comfy_folders / "output" / "lut_link_out" / "x.cube", luts / "film" / "deeper.cube"):
         with pytest.raises(ValueError, match="^" + re.escape(f"PostFx LUT: lut_path {str(path)!r} is outside the "
                                                              "folders a LUT is read from (")) as refused:
             lut_file(fx, lut_path=str(path))
@@ -185,10 +185,10 @@ def test_a_looks_lut_outside_them_stops_apply_before_it_is_read(fx, luts, tmp_pa
     assert processed == []
 
 
-def test_apply_reads_a_lut_from_luts_comfyuis_folders_or_postfxs_themes(fx, luts, comfy_stubs, tmp_path, halved):
+def test_apply_reads_a_lut_from_luts_comfyuis_folders_or_postfxs_themes(fx, luts, comfy_folders, tmp_path, halved):
     cube(luts / "a.cube")
     os.symlink(cube(tmp_path / "elsewhere" / "x.cube"), luts / "linked.cube")
-    in_comfy = cube(Path(comfy_stubs) / "output" / "lut_c.cube")
+    in_comfy = cube(comfy_folders / "output" / "lut_c.cube")
     image = torch.full((1, 4, 4, 3), 0.8)
     looks = [fx.lut_look("a.cube", 1.0, "", None)[0], fx.lut_look("linked.cube", 1.0, "", None)[0],
              fx.lut_look("none", 1.0, str(luts / "linked.cube"), None)[0], fx.lut_look("none", 1.0, str(in_comfy), None)[0],

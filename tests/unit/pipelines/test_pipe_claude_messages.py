@@ -20,7 +20,6 @@
 import base64
 import io
 import logging
-import sys
 import types
 
 import pytest
@@ -34,23 +33,15 @@ def claude(bcnodes):
     return bcnodes["pipelines.claude.messages"]
 
 
-class InterruptProcessingException(BaseException):
-    pass
-
-
 @pytest.fixture
-def interrupt(comfy_stubs, monkeypatch):
-    """core's interrupt flag on the stub comfy.model_management: set state["on"] to interrupt."""
-    mm = sys.modules["comfy.model_management"]
-    state = {"on": False}
+def interrupt():
+    """core's interrupt flag (comfy.model_management), clear before and after the test; calling the returned
+    interrupt_current_processing sets it, as ComfyUI's interrupt route does."""
+    import comfy.model_management as mm
 
-    def throw():
-        if state["on"]:
-            state["on"] = False
-            raise InterruptProcessingException()
-
-    monkeypatch.setattr(mm, "throw_exception_if_processing_interrupted", throw, raising=False)
-    return state
+    mm.interrupt_current_processing(False)
+    yield mm.interrupt_current_processing
+    mm.interrupt_current_processing(False)
 
 
 def block(kind, value=""):
@@ -324,10 +315,8 @@ def test_usage_without_iterations_or_with_entries_without_a_model_is_no_fallback
 
 
 @pytest.fixture
-def user_dir(comfy_stubs, monkeypatch, tmp_path):
-    fp = sys.modules["folder_paths"]
-    monkeypatch.setattr(fp, "get_user_directory", lambda: str(tmp_path / "user"))
-    return tmp_path / "user"
+def user_dir(comfy_folders):
+    return comfy_folders / "user"
 
 
 def test_no_key_is_an_error_naming_the_settings(claude, user_dir):
@@ -366,9 +355,11 @@ def test_sdk_errors_say_what_to_do(claude, monkeypatch, interrupt):
 
 
 def test_interrupt_ends_the_stream(claude, monkeypatch, interrupt):
+    from comfy.model_management import InterruptProcessingException
+
     def cancel(i):
         if i == 1:
-            interrupt["on"] = True
+            interrupt()
 
     client = StandIn(events=10, on_event=cancel)
     with pytest.raises(InterruptProcessingException):

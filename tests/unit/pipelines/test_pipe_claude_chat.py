@@ -18,7 +18,6 @@ directory:
 import base64
 import io
 import os
-import sys
 import types
 
 import pytest
@@ -29,8 +28,8 @@ import httpx2
 
 
 @pytest.fixture
-def chat(bcnodes, comfy_stubs, monkeypatch, tmp_path):
-    monkeypatch.setattr(sys.modules["folder_paths"], "get_user_directory", lambda: str(tmp_path / "user"))
+def chat(bcnodes, comfy_folders):
+    """pipelines.claude.chat, its sessions under comfy_folders' user folder."""
     return bcnodes["pipelines.claude.chat"]
 
 

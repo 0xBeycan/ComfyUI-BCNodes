@@ -56,7 +56,7 @@ def card(monkeypatch):
     import comfy.model_management as mm
 
     def set_total(gib):
-        monkeypatch.setattr(mm, "get_total_memory", lambda dev=None, torch_total_too=False: int(gib * GIB), raising=False)
+        monkeypatch.setattr(mm, "get_total_memory", lambda dev=None, torch_total_too=False: int(gib * GIB))
     return set_total
 
 

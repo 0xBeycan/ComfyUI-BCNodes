@@ -1,5 +1,5 @@
-"""The detailer core (pipelines/detailer: region, conditioning, core), with stand-ins for core's sampler,
-VAE, Differential Diffusion and node_helpers:
+"""The detailer core (pipelines/detailer: region, conditioning, core), with stand-ins for core's sampler, VAE, model and
+ControlNets; core's ControlBase, Differential Diffusion (its clones tagged) and node_helpers:
 
   - the crop: sampled at `crop_size` px on its longer side with the region's longer side at `size` px inside
     it (the box at its aspect, grown around its centre; a crop_size under size is size), cut to the image
@@ -41,12 +41,12 @@ VAE, Differential Diffusion and node_helpers:
 
 import gc
 import logging
-import sys
 import types
 import weakref
 
 import pytest
 import torch
+from comfy.controlnet import ControlBase
 
 
 class FakeVAE:
@@ -63,13 +63,11 @@ class FakeVAE:
         return latent.movedim(1, -1)[:, None]
 
 
-class ControlBase:
-    """comfy.controlnet.ControlBase, the class the cut checks each link of a chain against (the det fixture
-    installs it as comfy.controlnet)."""
-
-
 class FakeControl(ControlBase):
-    """What the cut reads and writes of a core ControlBase: copy() as core's (the previous link not copied)."""
+    """What the cut reads and writes of a core ControlBase (the class the cut checks each link of a chain against):
+    copy() as core's (the previous link not copied)."""
+
+    cond_hint_original: torch.Tensor  # core's starts as None until a hint is set; a FakeControl is made with one
 
     def __init__(self, hint, extra=()):
         self.cond_hint_original = hint
@@ -95,8 +93,8 @@ def copy_lists(obj):
 
 class FakeModel:
     """What the detailer reads and calls of core's ModelPatcher: model_options (transformer_options' patch
-    lists and replace patches), wrappers, and clone() as core's (model_options through deepcopy_list_dict,
-    each wrapper list copied, `parent` the model cloned)."""
+    lists and replace patches), wrappers, clone() as core's (model_options through deepcopy_list_dict,
+    each wrapper list copied, `parent` the model cloned) and set_model_denoise_mask_function as core's."""
 
     def __init__(self, patches=None, tag=None, replace=None, wrappers=None):
         to = {} if patches is None else {"patches": patches}
@@ -110,6 +108,9 @@ class FakeModel:
         c.model_options, c.parent = copy_lists(self.model_options), self
         c.wrappers = {kind: {key: list(w) for key, w in by_key.items()} for kind, by_key in self.wrappers.items()}
         return c
+
+    def set_model_denoise_mask_function(self, denoise_mask_function):
+        self.model_options["denoise_mask_function"] = denoise_mask_function
 
 
 class Patch:
@@ -211,57 +212,42 @@ class SUPIRPatch:
         return layer(x)
 
 
-def conditioning_set_values(conditioning, values={}, append=False):
-    """node_helpers.conditioning_set_values as core writes it (no append)."""
-    return [[t[0], dict(t[1], **values)] for t in conditioning]
-
-
 @pytest.fixture
-def det(bcnodes, monkeypatch):
-    controlnet = types.ModuleType("comfy.controlnet")
-    controlnet.ControlBase = ControlBase
-    monkeypatch.setitem(sys.modules, "comfy.controlnet", controlnet)
+def det(bcnodes):
     return types.SimpleNamespace(region=bcnodes["pipelines.detailer.region"], cond=bcnodes["pipelines.detailer.conditioning"],
                                  core=bcnodes["pipelines.detailer.core"])
 
 
 @pytest.fixture
 def sampled(monkeypatch):
-    """Stand-ins for comfy.sample, latent_preview, Differential Diffusion and node_helpers: -> the list of
-    sampler calls (their keyword arguments, model and positive included). The sampler inverts the latent."""
+    """Core's comfy.sample functions and latent_preview's prepare_callback replaced by a sampler that records its
+    calls and inverts the latent; core's Differential Diffusion with each clone it makes tagged ("dd", the model,
+    the strength): -> the list of sampler calls (their keyword arguments, model and positive included)."""
+    import comfy.sample
+    import comfy.utils
+    import latent_preview
+    from comfy_extras.nodes_differential_diffusion import DifferentialDiffusion
+
     calls = []
-    sample = types.ModuleType("comfy.sample")
-    sample.fix_empty_latent_channels = lambda model, latent, *ratios: latent
-    sample.prepare_noise = lambda latent, seed, batch_inds=None: torch.zeros_like(latent)
 
     def run(model, noise, steps, cfg, sampler_name, scheduler, positive, negative, latent, **kw):
         calls.append(dict(kw, model=model, steps=steps, cfg=cfg, sampler_name=sampler_name, scheduler=scheduler, positive=positive,
                           negative=negative, latent=latent))
         return 1.0 - latent
 
-    sample.sample = run
-    monkeypatch.setitem(sys.modules, "comfy.sample", sample)
-    monkeypatch.setattr(sys.modules["comfy"], "sample", sample, raising=False)
-    monkeypatch.setattr(sys.modules["comfy.utils"], "PROGRESS_BAR_ENABLED", True, raising=False)
-    preview = types.ModuleType("latent_preview")
-    preview.prepare_callback = lambda model, steps: None
-    monkeypatch.setitem(sys.modules, "latent_preview", preview)
-    helpers = types.ModuleType("node_helpers")
-    helpers.conditioning_set_values = conditioning_set_values
-    monkeypatch.setitem(sys.modules, "node_helpers", helpers)
-    extras = types.ModuleType("comfy_extras")
-    dd = types.ModuleType("comfy_extras.nodes_differential_diffusion")
+    monkeypatch.setattr(comfy.sample, "fix_empty_latent_channels", lambda model, latent, *ratios: latent)
+    monkeypatch.setattr(comfy.sample, "prepare_noise", lambda latent, seed, batch_inds=None: torch.zeros_like(latent))
+    monkeypatch.setattr(comfy.sample, "sample", run)
+    monkeypatch.setattr(comfy.utils, "PROGRESS_BAR_ENABLED", True)
+    monkeypatch.setattr(latent_preview, "prepare_callback", lambda model, steps: None)
+    execute = DifferentialDiffusion.execute
 
-    class DifferentialDiffusion:
-        @classmethod
-        def execute(cls, model, strength=1.0):
-            dd = model.clone() if isinstance(model, FakeModel) else FakeModel()
-            dd.tag = ("dd", model, strength)
-            return types.SimpleNamespace(args=(dd,))
+    def tagged(cls, model, strength=1.0):
+        out = execute(model, strength)
+        out.args[0].tag = ("dd", model, strength)
+        return out
 
-    dd.DifferentialDiffusion = DifferentialDiffusion
-    monkeypatch.setitem(sys.modules, "comfy_extras", extras)
-    monkeypatch.setitem(sys.modules, "comfy_extras.nodes_differential_diffusion", dd)
+    monkeypatch.setattr(DifferentialDiffusion, "execute", classmethod(tagged))
     return calls
 
 

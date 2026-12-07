@@ -1,9 +1,9 @@
 """
 Tests for the Social Media Export planner and encoder.
 
-Runnable with plain pytest, no ComfyUI or torch import:
+The code under test imports no ComfyUI module and no torch:
 
-    python -m pytest tests/layers/pipelines/test_pipe_social_export.py
+    PYTHONPATH="$COMFYUI_DIR" python -m pytest tests/unit/pipelines/test_pipe_social_export.py
 
 Only ``pipelines/social_export.py`` (Pillow-only) is exercised here. Specs are defined inline so the
 tests do not depend on the (editable, changing) values in social_specs.json,

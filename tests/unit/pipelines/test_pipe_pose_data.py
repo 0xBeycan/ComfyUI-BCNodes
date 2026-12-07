@@ -3,7 +3,7 @@ keys of PoseData, PoseMeta and Detection, in order, are the keys `detect` and `p
 produce, so the annotations and the runtime dicts cannot drift apart. Runs on pose_fakes' scripted
 clip and models (ScriptedDetector and RecordingPose):
 
-    python -m pytest tests/layers/pipelines/test_pipe_pose_data.py
+    PYTHONPATH="$COMFYUI_DIR" python -m pytest tests/unit/pipelines/test_pipe_pose_data.py
 """
 import numpy as np
 import pytest

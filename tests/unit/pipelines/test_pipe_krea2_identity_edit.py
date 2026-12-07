@@ -1,5 +1,6 @@
 """pipelines/krea2_identity_edit.py, Krea 2 Edit's flows, against the original (tests/_krea2edit_original.py) where it
-has the same step, with core's model, model patcher, VAE, area resize and text encoder replaced by stand-ins:
+has the same step, with core's model (a Krea2 that builds no network), model patcher, VAE and text encoder replaced by
+stand-ins; core's area resize and Krea 2 template as they are:
 
   - encode_reference: the original's _fit_encode_image pixels (crop and size of fit, near-matched fit, crop (legacy),
     odd latent sides, a batch, an alpha channel) handed to the VAE, each image on its own (a video VAE reads a batch
@@ -24,20 +25,22 @@ has the same step, with core's model, model patcher, VAE, area resize and text e
 """
 
 import logging
-import sys
 import types
 
 import pytest
 import torch
-import torch.nn.functional as F
+from comfy.model_base import Krea2 as CoreKrea2
 
 KREA2_TEMPLATE = ("<|im_start|>system\nDescribe the image by detailing the color, shape, size, texture, quantity, text, "
                   "spatial relationships of the objects and background:<|im_end|>\n<|im_start|>user\n{}<|im_end|>\n"
                   "<|im_start|>assistant\n")  # comfy/text_encoders/krea2.py
 
 
-class Krea2:
-    """comfy.model_base.Krea2 as the patch reads it."""
+class Krea2(CoreKrea2):
+    """comfy.model_base.Krea2 as the patch reads it, without the network core's __init__ builds."""
+
+    def __init__(self):  # the class the patch checks for; no model config, no weights
+        pass
 
     def process_latent_in(self, latent):
         return latent * 2.0
@@ -72,16 +75,7 @@ class Vae:
 
 
 @pytest.fixture
-def pipe(bcnodes, krea2edit_original, monkeypatch):
-    model_base = types.ModuleType("comfy.model_base")
-    model_base.Krea2 = Krea2
-    krea2 = types.ModuleType("comfy.text_encoders.krea2")
-    krea2.KREA2_TEMPLATE = KREA2_TEMPLATE
-    monkeypatch.setitem(sys.modules, "comfy.model_base", model_base)
-    monkeypatch.setitem(sys.modules, "comfy.text_encoders", types.ModuleType("comfy.text_encoders"))
-    monkeypatch.setitem(sys.modules, "comfy.text_encoders.krea2", krea2)
-    monkeypatch.setattr(sys.modules["comfy.utils"], "common_upscale",
-                        lambda s, w, h, method, crop: F.interpolate(s, size=(h, w), mode="area"), raising=False)
+def pipe(bcnodes):
     return bcnodes["pipelines.krea2_identity_edit"]
 
 

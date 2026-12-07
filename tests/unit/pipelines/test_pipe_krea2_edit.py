@@ -1,5 +1,5 @@
-"""pipelines/krea2_edit.py, Text Encode Krea 2 Ostris Edit's flow, with core's text encoder, VAE, area resize and
-node_helpers replaced by stand-ins:
+"""pipelines/krea2_edit.py, Text Encode Krea 2 Ostris Edit's flow, with core's text encoder and VAE replaced by stand-ins;
+core's area resize, node_helpers and Krea 2 template as they are:
 
   - fit_size: the ai-toolkit krea2 sizes, downscaled to 384 x 384 pixels (text encoder) or 1 megapixel with sides a
     multiple of 16 (reference latents), never upscaled beyond the snap, Python's round as the original;
@@ -12,52 +12,16 @@ node_helpers replaced by stand-ins:
     encode.
 """
 
-import sys
-import types
-
 import pytest
 import torch
-import torch.nn.functional as F
+from comfy.text_encoders.krea2 import KREA2_TEMPLATE as TEMPLATE
 
-TEMPLATE = "<krea2 template>{}"
 PLACEHOLDER = "<|vision_start|><|image_pad|><|vision_end|>"
 
 
-def conditioning_set_values(conditioning, values={}, append=False):
-    """core's node_helpers.conditioning_set_values."""
-    c = []
-    for t in conditioning:
-        n = [t[0], t[1].copy()]
-        for k in values:
-            val = values[k]
-            if append:
-                old_val = n[1].get(k, None)
-                if old_val is not None:
-                    val = old_val + val
-            n[1][k] = val
-        c.append(n)
-    return c
-
-
 @pytest.fixture
-def pipe(bcnodes, monkeypatch):
-    calls = []
-
-    def common_upscale(samples, width, height, method, crop):
-        calls.append((tuple(samples.shape), width, height, method, crop, samples.dtype))
-        return F.interpolate(samples, size=(height, width), mode="area")
-
-    helpers = types.ModuleType("node_helpers")
-    helpers.conditioning_set_values = conditioning_set_values
-    krea2 = types.ModuleType("comfy.text_encoders.krea2")
-    krea2.KREA2_TEMPLATE = TEMPLATE
-    monkeypatch.setitem(sys.modules, "node_helpers", helpers)
-    monkeypatch.setitem(sys.modules, "comfy.text_encoders", types.ModuleType("comfy.text_encoders"))
-    monkeypatch.setitem(sys.modules, "comfy.text_encoders.krea2", krea2)
-    monkeypatch.setattr(sys.modules["comfy.utils"], "common_upscale", common_upscale, raising=False)
-    module = bcnodes["pipelines.krea2_edit"]
-    module.upscales = calls
-    return module
+def pipe(bcnodes):
+    return bcnodes["pipelines.krea2_edit"]
 
 
 @pytest.mark.parametrize("h, w, max_pixels, snap, want", [

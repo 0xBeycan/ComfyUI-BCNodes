@@ -1,11 +1,10 @@
-"""Drop stale outputs (pipelines/process_monitor/drop_stale.py) against a fake LRU cache class and
-fake ComfyUI modules. The real ComfyUI is never touched.
+"""Drop stale outputs (pipelines/process_monitor/drop_stale.py) against a fake LRU cache class; the hook's detection
+against core's comfy_execution.caching (its LRUCache taken away for the case it cannot be imported). Core's cache
+class is never patched.
 """
 
 import asyncio
 import json
-import sys
-import types
 
 import pytest
 
@@ -96,16 +95,11 @@ def test_drop_stale_error_turns_it_off_not_the_prompt(ds):
 
 
 def test_drop_stale_hook_detection(ds, monkeypatch):
-    lru, _ = cache_classes()
-    caching = types.ModuleType("comfy_execution.caching")
-    caching.LRUCache = lru
-    pkg = types.ModuleType("comfy_execution")
-    pkg.caching = caching
-    monkeypatch.setitem(sys.modules, "comfy_execution", pkg)
-    monkeypatch.setitem(sys.modules, "comfy_execution.caching", caching)
+    import comfy_execution.caching as caching
+
     hook, reason = ds.drop_stale_hook()
-    assert reason is None and hook.cache_class is lru
-    del caching.LRUCache
+    assert reason is None and hook.cache_class is caching.LRUCache
+    monkeypatch.delattr(caching, "LRUCache")
     hook, reason = ds.drop_stale_hook()
     assert hook is None and "cannot be imported" in reason
 
