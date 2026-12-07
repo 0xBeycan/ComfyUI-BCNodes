@@ -19,14 +19,12 @@ core's rope is restated in tests/_rope.py.
 """
 
 import math
-import sys
 import types
 
 import pytest
 import torch
 
 from _rope import core_rope, rotation
-from _rope import mm_fixture  # noqa: F401  (registers the fixture `mm`)
 
 THETA, AXES, LENS = 256.0, (32, 48, 48), (1536, 512, 512)
 
@@ -115,19 +113,14 @@ def test_no_fp64_device_computes_on_the_cpu(bcnodes, embedder, monkeypatch, mm):
     assert seen and out.device.type == "cpu" and out.dtype == torch.float32
 
 
-class ZImage:
-    pass
-
-
-class MingImage(ZImage):
-    pass
+def bare(cls):
+    """An instance of core's model config `cls` made without its __init__ (which needs a unet config): what a type
+    check reads."""
+    return cls.__new__(cls)
 
 
 @pytest.fixture
-def adapter(bcnodes, monkeypatch, comfy_stubs):
-    models = types.ModuleType("comfy.supported_models")
-    models.ZImage = ZImage
-    monkeypatch.setitem(sys.modules, "comfy.supported_models", models)
+def adapter(bcnodes):
     return bcnodes["models.z_image.adapter"].ADAPTER
 
 
@@ -136,8 +129,10 @@ def patcher(config):
 
 
 def test_the_adapter_takes_z_image_only(adapter):
-    assert adapter.matches(patcher(ZImage()))
-    assert not adapter.matches(patcher(MingImage())) and not adapter.matches(patcher(object()))
+    from comfy.supported_models import MingImage, ZImage, ZImagePixelSpace
+
+    assert adapter.matches(patcher(bare(ZImage)))
+    assert not any(adapter.matches(patcher(c)) for c in (bare(MingImage), bare(ZImagePixelSpace), object()))
     assert adapter.defaults == {"method": "vision_yarn", "base_resolution": 1024, "dype_scale": 2.0}
     assert adapter.latent_scale == 8 and adapter.attribute == "rope_embedder"
     assert not adapter.own_embedder(types.SimpleNamespace(rope_embedder=object()))

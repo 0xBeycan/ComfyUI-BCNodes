@@ -82,7 +82,7 @@ def test_tiled_3d_keeps_the_packed_channels(bcnodes, monkeypatch):
         calls.append(kw)
         return torch.full((1, 12, 1, 8, 8), -1.0)
 
-    monkeypatch.setattr(comfy.utils, "tiled_scale_multidim", tiled_scale_multidim, raising=False)
+    monkeypatch.setattr(comfy.utils, "tiled_scale_multidim", tiled_scale_multidim)
     vae, _ = wan_vae(bcnodes).prepare(_CoreVAE(conv_out=12), "up.safetensors")
     vae.upscale_ratio, vae.upscale_index_formula, vae.output_device = "ratio", (4, 8, 8), "cpu"
     vae.process_output = lambda image: image.add_(1.0)

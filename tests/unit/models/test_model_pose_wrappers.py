@@ -1,4 +1,4 @@
-"""The runtime wrappers and the loader's cache, on the stub comfy set (tests/_harness.py)."""
+"""The runtime wrappers and the loader's cache, on ComfyUI's real modules."""
 import inspect
 
 import numpy as np

@@ -3,8 +3,8 @@ SesquiLSR custom node) an error that says to install it, and one naming the miss
 otherwise its LatentUpscaler(in_channels=16) with the weights
 beside the package (models/upscaler_Wan21.safetensors), built once and loaded through load_models_gpu with the working
 memory asked for at every call, float32 on the compute device; unload drops it and names its bytes. upscale: 4-D and
-5-D latents frame by frame at the target size, in the input's dtype; other shapes are an error. comfy.model_patcher,
-comfy.utils and comfy.model_management are stand-ins.
+5-D latents frame by frame at the target size, in the input's dtype; other shapes are an error. The SesquiLSR package
+and its weights file are stand-ins; the upscaler sits in core's CoreModelPatcher, loaded by core's load_models_gpu.
 """
 
 import sys
@@ -31,26 +31,26 @@ class Upscaler(torch.nn.Module):
 
 
 @pytest.fixture
-def sesqui(bcnodes, comfy_stubs, monkeypatch, tmp_path):
+def sesqui(bcnodes, monkeypatch, tmp_path):
+    """The sesqui_lsr package stood in for (a custom node pack, with its weights file read as a stand-in); each
+    load_models_gpu call recorded, then run by core."""
+    import comfy.model_management as mm
+    import comfy.utils
+
     seen = {"loads": [], "files": []}
     package = types.ModuleType("sesqui_lsr")
     package.__file__ = str(tmp_path / "SesquiLSR" / "sesqui_lsr" / "__init__.py")
     package.LatentUpscaler = Upscaler
     monkeypatch.setitem(sys.modules, "sesqui_lsr", package)
-    patcher_mod = types.ModuleType("comfy.model_patcher")
-    patcher_mod.CoreModelPatcher = lambda model, load_device, offload_device: types.SimpleNamespace(
-        model=model, load_device=load_device, offload_device=offload_device)
-    monkeypatch.setitem(sys.modules, "comfy.model_patcher", patcher_mod)
-    monkeypatch.setattr(sys.modules["comfy"], "model_patcher", patcher_mod, raising=False)
-    utils = sys.modules["comfy.utils"]
-    monkeypatch.setattr(utils, "load_torch_file", lambda path, safe_load: seen["files"].append(path) or
-                        {"weight": torch.full((4,), 3.0, dtype=torch.float64)}, raising=False)
-    mm = sys.modules["comfy.model_management"]
-    monkeypatch.setattr(mm, "get_torch_device", lambda: torch.device("cpu"), raising=False)
-    monkeypatch.setattr(mm, "unet_offload_device", lambda: torch.device("cpu"), raising=False)
-    monkeypatch.setattr(mm, "soft_empty_cache", lambda: None, raising=False)
-    monkeypatch.setattr(mm, "load_models_gpu", lambda models, memory_required=0, force_full_load=False:
-                        seen["loads"].append((models[0], memory_required, force_full_load)), raising=False)
+    monkeypatch.setattr(comfy.utils, "load_torch_file", lambda path, safe_load: seen["files"].append(path) or
+                        {"weight": torch.full((4,), 3.0, dtype=torch.float64)})
+    load_models_gpu = mm.load_models_gpu
+
+    def recorded_load_models_gpu(models, memory_required=0, force_full_load=False, **kwargs):
+        seen["loads"].append((models[0], memory_required, force_full_load))
+        return load_models_gpu(models, memory_required=memory_required, force_full_load=force_full_load, **kwargs)
+
+    monkeypatch.setattr(mm, "load_models_gpu", recorded_load_models_gpu)
     loader = bcnodes["models.sesqui_lsr.loader"]
     loader.unload()
     Upscaler.built = 0
@@ -58,13 +58,13 @@ def sesqui(bcnodes, comfy_stubs, monkeypatch, tmp_path):
     loader.unload()
 
 
-def test_without_the_package(bcnodes, comfy_stubs, monkeypatch):
+def test_without_the_package(bcnodes, monkeypatch):
     monkeypatch.setitem(sys.modules, "sesqui_lsr", None)  # import fails
     with pytest.raises(RuntimeError, match=r"^Install SesquiLSR in custom_nodes and restart ComfyUI to use sesquilsr_wan21\.$"):
         bcnodes["models.sesqui_lsr.inference"].upscale(torch.zeros(1, 16, 4, 4), 8, 8)
 
 
-def test_an_installed_package_whose_own_import_fails_names_what_is_missing(bcnodes, comfy_stubs, monkeypatch, tmp_path):
+def test_an_installed_package_whose_own_import_fails_names_what_is_missing(bcnodes, monkeypatch, tmp_path):
     """SesquiLSR is there, one of its own dependencies is not: the error names that module, never "Install SesquiLSR"."""
     package = tmp_path / "sesqui_lsr"
     package.mkdir()
@@ -88,7 +88,7 @@ def test_an_installed_package_whose_own_import_fails_names_what_is_missing(bcnod
     ("from torch import bcnodes_test_no_such_name\n",
      "SesquiLSR is installed, but its import failed: cannot import name 'bcnodes_test_no_such_name' from 'torch'"),
 ])
-def test_an_installed_package_with_a_broken_import(bcnodes, comfy_stubs, monkeypatch, tmp_path, source, message):
+def test_an_installed_package_with_a_broken_import(bcnodes, monkeypatch, tmp_path, source, message):
     package = tmp_path / "sesqui_lsr"
     package.mkdir()
     (package / "__init__.py").write_text(source)

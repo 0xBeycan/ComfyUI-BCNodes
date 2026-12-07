@@ -21,14 +21,12 @@ core's rope is restated in tests/_rope.py.
 """
 
 import math
-import sys
 import types
 
 import pytest
 import torch
 
 from _rope import core_rope, rotation
-from _rope import mm_fixture  # noqa: F401  (registers the fixture `mm`)
 
 THETA, AXES, BASE_LEN = 10000.0, (16, 56, 56), 83
 
@@ -142,30 +140,14 @@ def test_no_fp64_device_computes_on_the_cpu(embedder, monkeypatch, mm):
     assert seen and out.device.type == "cpu" and out.dtype == torch.float32
 
 
-class QwenImage:
-    pass
-
-
-class QwenImage21:
-    pass
-
-
-class Subclass(QwenImage):
-    pass
-
-
-class InstantX:  # core's QwenImageControlNetModel
-    pass
+def bare(cls):
+    """An instance of core's class `cls` made without its __init__ (which needs a model's config): what a type check
+    reads."""
+    return cls.__new__(cls)
 
 
 @pytest.fixture
-def adapter(bcnodes, monkeypatch, comfy_stubs):
-    models = types.ModuleType("comfy.supported_models")
-    models.QwenImage, models.QwenImage21 = QwenImage, QwenImage21
-    monkeypatch.setitem(sys.modules, "comfy.supported_models", models)
-    controlnet = types.ModuleType("comfy.ldm.qwen_image.controlnet")
-    controlnet.QwenImageControlNetModel = InstantX
-    monkeypatch.setitem(sys.modules, "comfy.ldm.qwen_image.controlnet", controlnet)
+def adapter(bcnodes):
     return bcnodes["models.qwen_image.adapter"].ADAPTER
 
 
@@ -174,14 +156,19 @@ def patcher(config):
 
 
 def test_the_adapter_takes_qwen_image_only(adapter):
-    assert adapter.matches(patcher(QwenImage()))
-    assert not any(adapter.matches(patcher(c)) for c in (QwenImage21(), Subclass(), object()))
+    from comfy.supported_models import QwenImage, QwenImage21
+
+    assert adapter.matches(patcher(bare(QwenImage)))
+    assert not any(adapter.matches(patcher(c))
+                   for c in (bare(QwenImage21), bare(type("Subclass", (QwenImage,), {})), object()))
     assert adapter.defaults == {"method": "vision_yarn", "base_resolution": 1328, "dype_scale": 2.0, "yarn_alt_scaling": False}
     assert adapter.latent_scale == 8 and adapter.attribute == "pe_embedder"
 
 
 def test_the_instantx_controlnet_carries_its_own_embedder(adapter):
-    assert adapter.own_embedder(InstantX()) and adapter.own_embedder(type("Sub", (InstantX,), {})())
+    from comfy.ldm.qwen_image.controlnet import QwenImageControlNetModel as InstantX
+
+    assert adapter.own_embedder(bare(InstantX)) and adapter.own_embedder(bare(type("Sub", (InstantX,), {})))
     assert not adapter.own_embedder(object())  # the Fun ControlNet: it reads the diffusion model's
 
 

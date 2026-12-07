@@ -1,4 +1,4 @@
-"""models/krea2/weights.py, Krea 2 Control's LoRA files, under the stub folder_paths with a temporary loras folder:
+"""models/krea2/weights.py, Krea 2 Control's LoRA files, with ComfyUI's folders in a temporary folder:
 
   - a file present at the pack's name is used (no download) and checked;
   - a missing file is downloaded by the pack's downloader (models/common/download.model_file, its
@@ -10,7 +10,6 @@
 """
 
 import os
-import sys
 
 import pytest
 import torch
@@ -39,11 +38,8 @@ def pose_file(path, extra=None):
 
 
 @pytest.fixture
-def loras(bcnodes, monkeypatch, tmp_path):
+def loras(bcnodes, monkeypatch, comfy_folders):
     """A fresh loras folder as ComfyUI's first; downloads recorded and written as the given maker."""
-    fp = sys.modules["folder_paths"]
-    monkeypatch.setattr(fp, "folder_names_and_paths", {"loras": ([str(tmp_path / "loras")], set())})
-    monkeypatch.setattr(fp, "models_dir", str(tmp_path / "models"))
     download = bcnodes["models.common.download"]
     fetched = []
 
@@ -53,7 +49,7 @@ def loras(bcnodes, monkeypatch, tmp_path):
         return path
 
     monkeypatch.setattr(download, "fetch_with_progress", fetch)
-    return tmp_path / "loras", fetched, bcnodes["models.krea2.weights"]
+    return comfy_folders / "models" / "loras", fetched, bcnodes["models.krea2.weights"]
 
 
 NAMES = {"depth": "krea2_depth_controlnet.safetensors", "pose": "krea2_pose_controlnet.safetensors",

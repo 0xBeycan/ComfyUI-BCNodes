@@ -1,5 +1,5 @@
-"""Depth Anything 3 over ComfyUI core, with core's loader, preprocessing and net replaced by
-stand-ins (no weights, no downloads):
+"""Depth Anything 3 over ComfyUI core, with core's loader and net replaced by stand-ins (no weights, no downloads)
+and core's preprocessing recorded as it runs:
 
   - weights: a file in models/geometry_estimation is used as is; without it the
     beycanai/Depth-Anything URL is fetched into that folder, one file per v3 model;
@@ -9,15 +9,14 @@ stand-ins (no weights, no downloads):
     frame (1, H, W, 3) with the short side `resolution` (lower_bound_resize), the net gets it in
     its own dtype, the depth is resized bilinearly (align_corners=False) to the size asked for,
     inverted (near = larger) and clipped to its 2nd..98th percentiles (numpy's np.percentile as
-    the reference, as the authors' visualize_depth); the sky clip runs only for a model with a
-    sky output, at the model's resolution;
+    the reference, as the authors' visualize_depth); the sky clip (core's apply_sky_aware_clip)
+    runs only for a model with a sky output, at the model's resolution;
   - the percentile equals np.percentile (linear interpolation) on odd sizes, ties and one value;
   - a ComfyUI without core's Depth Anything 3 stops with an error that says what to do, before
     any download or load.
 """
 
 import os
-import sys
 import types
 
 import numpy as np
@@ -45,18 +44,24 @@ def inference(bcnodes):
 
 
 @pytest.fixture
-def models_dir(loader, monkeypatch, tmp_path):
-    fp = sys.modules["folder_paths"]
-    monkeypatch.setattr(fp, "models_dir", str(tmp_path / "models"), raising=True)
-    monkeypatch.setattr(fp, "folder_names_and_paths", {}, raising=True)
+def models_dir(loader, monkeypatch, comfy_folders):
     monkeypatch.setattr(loader._Loaded, "name", None, raising=True)
     monkeypatch.setattr(loader._Loaded, "patcher", None, raising=True)
-    return tmp_path / "models" / "geometry_estimation"
+    return comfy_folders / "models" / "geometry_estimation"
+
+
+SKY_ROWS = 7  # the bottom rows the stand-in net calls sky: more than core's clip needs (10 pixels each way)
+
+
+def _sky(h, w, dtype):
+    sky = torch.zeros((1, h, w), dtype=dtype)
+    sky[:, h - SKY_ROWS:] = 1.0
+    return sky
 
 
 class _Net:
     """Stands in for core's DepthAnything3Net: depth grows from the top row (near) to the bottom
-    (far), plus a sky output when `sky` is set; records what it is given."""
+    (far), plus a sky output when `sky` is set (its bottom SKY_ROWS rows); records what it is given."""
 
     def __init__(self, dtype, sky):
         self.dtype, self.sky, self.seen = dtype, sky, []
@@ -66,7 +71,7 @@ class _Net:
         _, _, h, w = x.shape
         out = {"depth": torch.linspace(1.0, 4.0, h).view(1, h, 1).expand(1, h, w).to(x.dtype)}
         if self.sky:
-            out["sky"] = torch.zeros((1, h, w), dtype=x.dtype)
+            out["sky"] = _sky(h, w, x.dtype)
         return out
 
 
@@ -81,35 +86,32 @@ class _Patcher:
 
 @pytest.fixture
 def core(monkeypatch):
-    """comfy.sd, comfy.ldm.depth_anything_3.preprocess and model_management.load_model_gpu as
-    recording stand-ins; returns the record."""
+    """Core's comfy.sd.load_diffusion_model (no weights file) and model_management.load_model_gpu replaced by
+    recording stand-ins, core's preprocess_image and apply_sky_aware_clip recorded and run; returns the record."""
+    import comfy.model_management
+    import comfy.sd
+    from comfy.ldm.depth_anything_3 import preprocess
+
     rec = types.SimpleNamespace(loads=[], gpu=[], pre=[], sky=[], net=_Net(torch.float32, sky=False))
-    sd = types.ModuleType("comfy.sd")
 
     def load_diffusion_model(path, model_options=None):
         rec.loads.append((os.path.basename(path), os.path.basename(os.path.dirname(path)), model_options))
         return _Patcher(path, rec.net)
 
-    sd.load_diffusion_model = load_diffusion_model
-    pre = types.ModuleType("comfy.ldm.depth_anything_3.preprocess")
+    preprocess_image, apply_sky_aware_clip = preprocess.preprocess_image, preprocess.apply_sky_aware_clip
 
-    def preprocess_image(image, process_res=504, method="upper_bound_resize"):
+    def recorded_preprocess_image(image, process_res=504, method="upper_bound_resize"):
         rec.pre.append((tuple(image.shape), process_res, method))
-        _, h, w, _ = image.shape
-        k = process_res / min(h, w)
-        return torch.zeros((1, 3, round(h * k / 14) * 14, round(w * k / 14) * 14))
+        return preprocess_image(image, process_res=process_res, method=method)
 
-    def apply_sky_aware_clip(depth, sky):
+    def recorded_apply_sky_aware_clip(depth, sky):
         rec.sky.append((tuple(depth.shape), tuple(sky.shape)))
-        return depth.clamp_max(3.0)
+        return apply_sky_aware_clip(depth, sky)
 
-    pre.preprocess_image = preprocess_image
-    pre.apply_sky_aware_clip = apply_sky_aware_clip
-    monkeypatch.setitem(sys.modules, "comfy.sd", sd)
-    monkeypatch.setitem(sys.modules, "comfy.ldm.depth_anything_3", types.ModuleType("comfy.ldm.depth_anything_3"))
-    monkeypatch.setitem(sys.modules, "comfy.ldm.depth_anything_3.preprocess", pre)
-    monkeypatch.setattr(sys.modules["comfy"], "sd", sd, raising=False)
-    monkeypatch.setattr(sys.modules["comfy.model_management"], "load_model_gpu", rec.gpu.append, raising=False)
+    monkeypatch.setattr(comfy.sd, "load_diffusion_model", load_diffusion_model)
+    monkeypatch.setattr(preprocess, "preprocess_image", recorded_preprocess_image)
+    monkeypatch.setattr(preprocess, "apply_sky_aware_clip", recorded_apply_sky_aware_clip)
+    monkeypatch.setattr(comfy.model_management, "load_model_gpu", rec.gpu.append)
     return rec
 
 
@@ -158,8 +160,9 @@ def test_predict(sky, models_dir, core, inference, monkeypatch, bcnodes):
     assert core.net.seen == [((1, 3, 28, 42), torch.float16)] * 2
     assert core.sky == ([((28, 42), (28, 42))] * 2 if sky else [])
     depth = torch.linspace(1.0, 4.0, 28).view(28, 1).expand(28, 42).half().float()
-    if sky:
-        depth = depth.clamp_max(3.0)
+    if sky:  # core's clip: the sky rows at the 99th percentile of the other depths
+        depth = depth.clone()
+        depth[28 - SKY_ROWS:] = torch.quantile(depth[:28 - SKY_ROWS].flatten(), 0.99)
     inverse = F.interpolate(depth[None, None], size=(19, 31), mode="bilinear", align_corners=False)[0, 0].reciprocal()
     lo, hi = (float(np.percentile(inverse.numpy(), q)) for q in (2, 98))
     assert a.shape == (19, 31) and a.dtype == torch.float32
@@ -181,8 +184,10 @@ def test_percentile_is_numpys(values, q, inference):
 
 
 def test_comfyui_without_depth_anything_3(inference, monkeypatch):
-    monkeypatch.delitem(sys.modules, "comfy.ldm.depth_anything_3", raising=False)
-    monkeypatch.delitem(sys.modules, "comfy.ldm.depth_anything_3.preprocess", raising=False)
+    from comfy.ldm.depth_anything_3 import preprocess
+
+    # a ComfyUI from before core's Depth Anything 3: the import of its preprocessing fails
+    monkeypatch.delattr(preprocess, "preprocess_image")
     monkeypatch.setattr(inference, "load", lambda name: pytest.fail("loaded before the core check"), raising=True)
     with pytest.raises(RuntimeError, match="update ComfyUI, or choose v2-small"):
         inference.predictor("v3-small")

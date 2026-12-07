@@ -1,5 +1,5 @@
-"""models/kandinsky_imagesr: the official numbers and tiling, the files, the VAE slot (stand-ins for ComfyUI; the
-transformer on core's layers is checked in tests/test_runtime.py, kandinsky_imagesr).
+"""models/kandinsky_imagesr: the official numbers and tiling, the files, the VAE slot (core's VAE a stand-in, no
+weights; the transformer on core's layers is checked in tests/test_runtime.py, kandinsky_imagesr).
 
   - tiling: tile_positions, pad_to_min_tile and boundary_aware_window against values written out from the official
     formulas (kandinskylab/kandinsky-image-sr, src/kandinsky_image_sr/tiling.py); the blend weights as two axis sums
@@ -19,8 +19,6 @@ transformer on core's layers is checked in tests/test_runtime.py, kandinsky_imag
 
 import json
 import math
-import sys
-import types
 
 import pytest
 import torch
@@ -212,10 +210,11 @@ def test_transformer_config_from_the_header_else_the_official(config):
         config.transformer_config({config.CONFIG_KEY: "{"}, "k.safetensors")
 
 
-def test_default_files_are_offered_and_downloaded(bcnodes, monkeypatch):
+def test_default_files_are_offered_and_downloaded(bcnodes, monkeypatch, comfy_folders):
+    import folder_paths as fp
+
     weights = bcnodes["models.kandinsky_imagesr.weights"]
     download = bcnodes["models.common.download"]
-    fp = sys.modules["folder_paths"]
     assert weights.choices("diffusion_models", weights.DEFAULT_MODEL) == [weights.DEFAULT_MODEL]
     monkeypatch.setattr(fp, "get_filename_list", lambda key: ["a.safetensors", weights.DEFAULT_VAE])
     assert weights.choices("diffusion_models", weights.DEFAULT_MODEL) == [weights.DEFAULT_MODEL, "a.safetensors",
@@ -230,7 +229,7 @@ def test_default_files_are_offered_and_downloaded(bcnodes, monkeypatch):
         ("diffusion_models", "kandinsky_imagesr_2.0_int8_convrot.safetensors",
          f"{repo}/diffusion_models/kandinsky_imagesr_2.0_int8_convrot.safetensors"),
         ("vae", "kandinsky_imagesr_2.0_vae.safetensors", f"{repo}/vae/kandinsky_imagesr_2.0_vae.safetensors")]
-    monkeypatch.setattr(fp, "get_full_path_or_raise", lambda key, name: f"/{key}/{name}", raising=False)
+    monkeypatch.setattr(fp, "get_full_path_or_raise", lambda key, name: f"/{key}/{name}")
     assert weights.path("diffusion_models", "kandinsky_bf16.safetensors") == "/diffusion_models/kandinsky_bf16.safetensors"
     assert len(fetched) == 2
 
@@ -250,14 +249,14 @@ class _CoreVAE:
 
 @pytest.fixture
 def core_vae(monkeypatch):
-    sd_module = types.ModuleType("comfy.sd")
-    sd_module.VAE = _CoreVAE
-    monkeypatch.setitem(sys.modules, "comfy.sd", sd_module)
-    monkeypatch.setattr(sys.modules["comfy"], "sd", sd_module, raising=False)
-    monkeypatch.setattr(sys.modules["comfy.utils"], "load_torch_file",
-                        lambda path, return_metadata=False: ({"path": path}, None), raising=False)
+    """Core's comfy.sd with the stand-in VAE, comfy.utils.load_torch_file reading no file; returns comfy.sd."""
+    import comfy.sd
+    import comfy.utils
+
+    monkeypatch.setattr(comfy.sd, "VAE", _CoreVAE)
+    monkeypatch.setattr(comfy.utils, "load_torch_file", lambda path, return_metadata=False: ({"path": path}, None))
     _CoreVAE.made = []
-    return sd_module
+    return comfy.sd
 
 
 def test_vae_kept_for_its_path(bcnodes, core_vae, monkeypatch):

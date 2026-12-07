@@ -1,4 +1,4 @@
-"""models/common/lm/core_backend.py with ComfyUI core replaced by recording stand-ins (no weights):
+"""models/common/lm/core_backend.py on ComfyUI core, its loader calls replaced by recording stand-ins (no weights):
 
   - load: core's comfy.sd.load_clip(ckpt_paths=[path], embedding_directory=None,
     clip_type=CLIPType.STABLE_DIFFUSION); one slot: the base kept by path, a LoRA clone by its key; another
@@ -24,7 +24,6 @@ The comparison with core's real tokenizers is in tests/test_runtime.py (lm_core)
 """
 
 import re
-import sys
 import types
 
 import pytest
@@ -91,10 +90,16 @@ class _Clip:
 
 @pytest.fixture
 def core(monkeypatch):
-    """comfy.sd, comfy.lora and comfy.model_management's unload calls as recording stand-ins."""
+    """Core's comfy.sd.load_clip, load_lora_for_models, comfy.lora.model_lora_keys_clip and model_management's
+    unload_model_and_clones as recording stand-ins (no weights); soft_empty_cache recorded; aimdo on, as core runs it
+    on a GPU, with its cleanups (they need a GPU) recorded only."""
+    import comfy.lora
+    import comfy.memory_management
+    import comfy.model_management as mm
+    import comfy.model_prefetch
+    import comfy.sd
+
     rec = types.SimpleNamespace(events=[], key_map={"text_encoders.proj": "proj.weight"}, backend=None)
-    sd = types.ModuleType("comfy.sd")
-    sd.CLIPType = types.SimpleNamespace(STABLE_DIFFUSION="CLIPType.STABLE_DIFFUSION", FLUX="CLIPType.FLUX")
 
     def load_clip(**kw):
         rec.events.append(("load_clip", kw))
@@ -104,34 +109,29 @@ def core(monkeypatch):
         rec.events.append(("load_lora_for_models", model, clip, lora, strength_model, strength_clip))
         return None, types.SimpleNamespace(base=clip, lora=lora, strength=strength_clip)
 
-    sd.load_clip = load_clip
-    sd.load_lora_for_models = load_lora_for_models
-    # comfy.ops without SDPA_BACKEND_PRIORITY (no CUDA); the cuDNN tests give it core's list
-    ops = types.ModuleType("comfy.ops")
-    memory = types.ModuleType("comfy.memory_management")
-    memory.aimdo_enabled = True
-    prefetch = types.ModuleType("comfy.model_prefetch")
-    prefetch.cleanup_prefetch_queues = lambda: rec.events.append(("cleanup_prefetch_queues",))
-    lora = types.ModuleType("comfy.lora")
-
     def model_lora_keys_clip(model, key_map={}):
         rec.events.append(("model_lora_keys_clip", model, dict(key_map)))
         return dict(rec.key_map)
-
-    lora.model_lora_keys_clip = model_lora_keys_clip
-    mm = sys.modules["comfy.model_management"]
 
     def unload_model_and_clones(patcher):
         # held while core unloads it: the base is dropped only after this returns
         rec.events.append(("unload_model_and_clones", patcher, rec.backend and rec.backend._base is not None))
 
-    monkeypatch.setattr(mm, "unload_model_and_clones", unload_model_and_clones, raising=False)
-    monkeypatch.setattr(mm, "soft_empty_cache", lambda: rec.events.append(("soft_empty_cache",)), raising=True)
-    monkeypatch.setattr(mm, "reset_cast_buffers", lambda: rec.events.append(("reset_cast_buffers",)), raising=False)
-    for name, mod in (("comfy.sd", sd), ("comfy.lora", lora), ("comfy.ops", ops), ("comfy.memory_management", memory),
-                      ("comfy.model_prefetch", prefetch)):
-        monkeypatch.setitem(sys.modules, name, mod)
-        monkeypatch.setattr(sys.modules["comfy"], name.split(".")[1], mod, raising=False)
+    soft_empty_cache = mm.soft_empty_cache
+
+    def recorded_soft_empty_cache(*args, **kwargs):
+        rec.events.append(("soft_empty_cache",))
+        return soft_empty_cache(*args, **kwargs)
+
+    monkeypatch.setattr(comfy.sd, "load_clip", load_clip)
+    monkeypatch.setattr(comfy.sd, "load_lora_for_models", load_lora_for_models)
+    monkeypatch.setattr(comfy.lora, "model_lora_keys_clip", model_lora_keys_clip)
+    monkeypatch.setattr(mm, "unload_model_and_clones", unload_model_and_clones)
+    monkeypatch.setattr(mm, "soft_empty_cache", recorded_soft_empty_cache)
+    monkeypatch.setattr(comfy.memory_management, "aimdo_enabled", True)
+    monkeypatch.setattr(comfy.model_prefetch, "cleanup_prefetch_queues",
+                        lambda: rec.events.append(("cleanup_prefetch_queues",)))
+    monkeypatch.setattr(mm, "reset_cast_buffers", lambda: rec.events.append(("reset_cast_buffers",)))
     return rec
 
 
@@ -158,9 +158,11 @@ def spec(backend_params, key, strength=0.5, built=None, fail=None):
 
 
 def test_load_clip_arguments_and_the_cache(backend, core):
+    import comfy.sd
+
     clip = backend.load("/m/Qwen3.5-9B_bf16.safetensors", None)
     assert core.events == [("load_clip", {"ckpt_paths": ["/m/Qwen3.5-9B_bf16.safetensors"], "embedding_directory": None,
-                                          "clip_type": "CLIPType.STABLE_DIFFUSION"})]
+                                          "clip_type": comfy.sd.CLIPType.STABLE_DIFFUSION})]
     assert backend.load("/m/Qwen3.5-9B_bf16.safetensors", None) is clip
     assert kinds(core) == ["load_clip"], "the same path is served from the slot"
 
@@ -179,7 +181,9 @@ def test_a_file_that_fails_to_load_leaves_the_slot_empty(backend, core, monkeypa
     def broken(**kw):
         raise RuntimeError("not a model file")
 
-    monkeypatch.setattr(sys.modules["comfy.sd"], "load_clip", broken)
+    import comfy.sd
+
+    monkeypatch.setattr(comfy.sd, "load_clip", broken)
     with pytest.raises(RuntimeError, match="not a model file"):
         backend.load("/m/b.safetensors", None)
     assert kinds(core) == ["load_clip", "unload_model_and_clones", "soft_empty_cache"]
@@ -301,14 +305,16 @@ CUDNN_ERROR = "cuDNN Frontend error: [cudnn_frontend] Error: No valid execution 
 
 @pytest.fixture
 def sdpa(cb, core, monkeypatch):
-    """core's SDPA priority list on the comfy.ops stand-in, as comfy/ops.py sets it with CUDA; the process-wide
-    flag cleared."""
+    """core's SDPA priority list on comfy.ops, as comfy/ops.py sets it with CUDA (on the CPU it has none); the
+    process-wide flag cleared."""
+    import comfy.ops
     from torch.nn.attention import SDPBackend
+
     priority = [SDPBackend.FLASH_ATTENTION, SDPBackend.CUDNN_ATTENTION, SDPBackend.EFFICIENT_ATTENTION, SDPBackend.MATH]
-    monkeypatch.setattr(sys.modules["comfy.ops"], "SDPA_BACKEND_PRIORITY", priority, raising=False)
+    monkeypatch.setattr(comfy.ops, "SDPA_BACKEND_PRIORITY", priority, raising=False)
     monkeypatch.setattr(cb, "_cudnn_attention_off", False)
     return types.SimpleNamespace(priority=list(priority), original=priority, cudnn=SDPBackend.CUDNN_ATTENTION,
-                                 ops=sys.modules["comfy.ops"])
+                                 ops=comfy.ops)
 
 
 class _Attention(_Clip):
@@ -320,8 +326,10 @@ class _Attention(_Clip):
         self.always, self.error, self.seen = always, error, []
 
     def generate(self, tokens, **kw):
+        import comfy.ops
         from torch.nn.attention import SDPBackend
-        priority = getattr(sys.modules["comfy.ops"], "SDPA_BACKEND_PRIORITY", [])
+
+        priority = getattr(comfy.ops, "SDPA_BACKEND_PRIORITY", [])
         self.seen.append(list(priority))
         if self.error is not None:
             raise self.error
@@ -388,6 +396,9 @@ def test_cudnn_failing_again_says_what_to_do(backend, backend_params, core, sdpa
 
 def test_no_fallback_without_cudnn_in_cores_priority(backend, backend_params, core, cb, monkeypatch):
     # no SDPA_BACKEND_PRIORITY (no CUDA, an older torch): the error is core's, as it is
+    import comfy.ops
+
+    monkeypatch.delattr(comfy.ops, "SDPA_BACKEND_PRIORITY", raising=False)
     monkeypatch.setattr(cb, "_cudnn_attention_off", False)
     clip = _Attention(core, error=RuntimeError(CUDNN_ERROR))
     with pytest.raises(RuntimeError, match="^cuDNN Frontend error"):
@@ -412,7 +423,9 @@ def test_every_generate_drops_the_captured_state(backend, backend_params, core, 
 
 
 def test_no_cleanup_without_aimdo(backend, backend_params, core, monkeypatch):
-    monkeypatch.setattr(sys.modules["comfy.memory_management"], "aimdo_enabled", False)
+    import comfy.memory_management
+
+    monkeypatch.setattr(comfy.memory_management, "aimdo_enabled", False)
     assert backend.generate(_Clip(core, "/m/a.safetensors"), "<|im_start|>user\nx<|im_end|>\n", None,
                             params(backend_params)) == "AB"
     assert kinds(core) == ["generate", "decode"]

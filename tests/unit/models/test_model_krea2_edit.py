@@ -1,5 +1,5 @@
-"""models/krea2/edit.py, the kv_cache reference pass of Krea 2 Ostris Edit Model Patch, with core replaced by stand-ins
-(apply_rope adds the frequencies, so a test sees where it ran; core's own forward is checked in tests/test_runtime.py):
+"""models/krea2/edit.py, the kv_cache reference pass of Krea 2 Ostris Edit Model Patch, on core's RoPE (rope,
+apply_rope) and timestep embedding with a stand-in model (core's own forward is checked in tests/test_runtime.py):
 
   - Capture and Append (attn1_patch): RoPE applied in the patch, pe None returned so core does not apply it again;
     Capture keeps (k, v), Append puts the block's cached keys and values after the call's own, in its dtype;
@@ -15,25 +15,27 @@
   - Reset (OUTER_SAMPLE): the cache emptied when a run starts and when it ends, also when it fails.
 """
 
-import sys
-import types
-
 import pytest
 import torch
 
 
 @pytest.fixture
-def edit(bcnodes, monkeypatch):
-    flux_math = types.ModuleType("comfy.ldm.flux.math")
-    flux_math.apply_rope = lambda q, k, pe: (q + pe, k + pe)
-    layers = types.ModuleType("comfy.ldm.flux.layers")
-    layers.timestep_embedding = lambda t, dim: t[:, None].repeat(1, dim)
-    for name, module in (("comfy.ldm", types.ModuleType("comfy.ldm")), ("comfy.ldm.flux", types.ModuleType("comfy.ldm.flux")),
-                         ("comfy.ldm.flux.math", flux_math), ("comfy.ldm.flux.layers", layers)):
-        monkeypatch.setitem(sys.modules, name, module)
-    monkeypatch.setattr(sys.modules["comfy.utils"], "repeat_to_batch_size",
-                        lambda t, n: t.repeat(n // t.shape[0], *[1] * (t.ndim - 1)), raising=False)
+def edit(bcnodes):
     return bcnodes["models.krea2.edit"]
+
+
+def rope_at(positions, dim=4):
+    """Core's RoPE frequencies (comfy.ldm.flux.math.rope) of tokens at `positions`, as a model hands them to
+    attention: (1, 1, len(positions), dim / 2, 2, 2). Position 0 is the identity rotation."""
+    from comfy.ldm.flux.math import rope
+
+    return rope(positions.float()[None], dim, 10000)[:, None]
+
+
+def roped(q, k, pe):
+    from comfy.ldm.flux.math import apply_rope
+
+    return apply_rope(q, k, pe)
 
 
 def qkv(L=3, dtype=torch.float32):
@@ -43,20 +45,25 @@ def qkv(L=3, dtype=torch.float32):
 
 def test_capture_ropes_and_keeps_kv(edit):
     q, k, v = qkv()
+    pe = rope_at(torch.arange(1, 4))
+    rq, rk = roped(q, k, pe)
+    assert not torch.equal(rq, q) and not torch.equal(rk, k)  # a rotation that shows
     capture = edit.Capture()
-    out = capture(q, k, v, pe=torch.tensor(1.0), attn_mask=None, extra_options={"block_index": 0})
-    assert out["pe"] is None and torch.equal(out["q"], q + 1) and torch.equal(out["k"], k + 1) and out["v"] is v
-    assert torch.equal(capture.kv[0], k + 1) and capture.kv[1] is v
+    out = capture(q, k, v, pe=pe, attn_mask=None, extra_options={"block_index": 0})
+    assert out["pe"] is None and torch.equal(out["q"], rq) and torch.equal(out["k"], rk) and out["v"] is v
+    assert torch.equal(capture.kv[0], rk) and capture.kv[1] is v
 
 
 def test_append_puts_the_cached_kv_after_the_calls_own(edit):
     q, k, v = qkv(dtype=torch.bfloat16)
     cached = [(torch.full((1, 1, 2, 4), 7.0), torch.full((1, 1, 2, 4), 8.0)),
               (torch.full((1, 1, 5, 4), 9.0), torch.full((1, 1, 5, 4), 10.0))]
-    out = edit.Append(cached)(q, k, v, pe=torch.tensor(1.0, dtype=torch.bfloat16), extra_options={"block_index": 1})
-    assert out["pe"] is None and torch.equal(out["q"], q + 1)
+    pe = rope_at(torch.arange(1, 4))
+    rq, rk = roped(q, k, pe)
+    out = edit.Append(cached)(q, k, v, pe=pe, extra_options={"block_index": 1})
+    assert out["pe"] is None and torch.equal(out["q"], rq)
     assert out["k"].dtype == torch.bfloat16 and out["k"].shape == (1, 1, 8, 4) and out["v"].shape == (1, 1, 8, 4)
-    assert torch.equal(out["k"][:, :, :3], k + 1) and (out["k"][:, :, 3:] == 9).all()
+    assert torch.equal(out["k"][:, :, :3], rk) and (out["k"][:, :, 3:] == 9).all()
     assert torch.equal(out["v"][:, :, :3], v) and (out["v"][:, :, 3:] == 10).all()
     plain = edit.Append(cached)(q, k, v, pe=None, extra_options={"block_index": 0})
     assert torch.equal(plain["q"], q) and torch.equal(plain["k"][:, :, :3], k)
@@ -64,7 +71,8 @@ def test_append_puts_the_cached_kv_after_the_calls_own(edit):
 
 class Dit:
     """core's SingleStreamDiT as precompute uses it: process_img (records the reference and its index), first, tmlp,
-    tproj, pe_embedder, and blocks that run the attn1 patches they are handed."""
+    tproj, pe_embedder, and blocks that run the attn1 patches they are handed, with RoPE at position 0 (the identity,
+    so the keys and values a patch keeps are the block's own)."""
 
     tdim = 4
 
@@ -97,7 +105,7 @@ class Dit:
         def run(h, vec, freqs, mask, transformer_options):
             self.block_calls.append((i, transformer_options))
             for p in transformer_options["patches"]["attn1_patch"]:
-                p(h[:, None] * (i + 1), h[:, None], h[:, None] - i, pe=torch.tensor(0.0),
+                p(h[:, None] * (i + 1), h[:, None], h[:, None] - i, pe=rope_at(torch.zeros(h.shape[1]), h.shape[-1]),
                   extra_options=dict(transformer_options))
             return h + 1
         return run
@@ -111,7 +119,7 @@ def test_precompute_packs_the_references_at_timestep_zero(edit):
     options = {"patches": {"attn1_patch": [other], "attn1_output_patch": [other]}, "sample_sigmas": "kept"}
     kv = edit.precompute(dit, x, torch.tensor([0.7, 0.7]), refs, options)
     assert dit.packed == [((2, 4, 2, 2), 1, torch.float32), ((2, 4, 2, 3), 2, torch.float32)]
-    assert torch.equal(dit.t, torch.zeros(2, 1, 4))
+    assert torch.equal(dit.t, torch.tensor([1.0, 1.0, 0.0, 0.0]).expand(2, 1, 4))  # core's embedding of 0: cos, sin
     assert [i for i, _ in dit.block_calls] == [0, 1, 2] and len(kv) == 3
     for i, opts in dit.block_calls:
         assert opts["block_index"] == i and opts["sample_sigmas"] == "kept"

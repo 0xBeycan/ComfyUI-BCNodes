@@ -23,10 +23,9 @@
   size and start sigma, so a later run at another start sigma gets its own.
 
 The registry is the pack's, with a test adapter registered first; the patcher is a stand-in with ModelPatcher's
-clone semantics for wrappers and object patches.
+clone semantics for wrappers and object patches, the wrapper kinds core's WrappersMP names.
 """
 
-import sys
 import types
 
 import pytest
@@ -77,14 +76,7 @@ class Patcher:
 
 
 @pytest.fixture
-def dype(bcnodes, monkeypatch, comfy_stubs):
-    extension = types.ModuleType("comfy.patcher_extension")
-    extension.WrappersMP = types.SimpleNamespace(CALC_COND_BATCH=CALC, APPLY_MODEL=APPLY)
-    monkeypatch.setitem(sys.modules, "comfy.patcher_extension", extension)
-    models = types.ModuleType("comfy.supported_models")  # what the pack's adapters check a model against
-    models.ZImage = type("ZImage", (), {})
-    models.QwenImage = type("QwenImage", (), {})
-    monkeypatch.setitem(sys.modules, "comfy.supported_models", models)
+def dype(bcnodes):
     registry = bcnodes["models.common.registry"]
     families = dict(registry._FAMILIES)
     registry._FAMILIES[registry.DYPE] = {"Test": Adapter(), **registry._FAMILIES.get(registry.DYPE, {})}

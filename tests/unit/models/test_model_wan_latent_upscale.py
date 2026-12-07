@@ -11,15 +11,15 @@ working memory of its peak activations (WORKING_MAPS float32 channel maps of the
 model.
 """
 
-import sys
-
 import pytest
 import torch
 
 
 def ModelPatcher(model, load_device, offload_device):
-    """The stub_comfy set's comfy.model_patcher stand-in (the module and its devices)."""
-    return sys.modules["comfy.model_patcher"].ModelPatcher(model, load_device, offload_device)
+    """Core's ModelPatcher of `model`."""
+    import comfy.model_patcher
+
+    return comfy.model_patcher.ModelPatcher(model, load_device, offload_device)
 
 
 @pytest.fixture
@@ -32,7 +32,7 @@ def upscaler(bcnodes, monkeypatch):
     net = arch.LatentModel3d(hidden_size=8, depth=2).eval()
     monkeypatch.setattr(loader._Loaded, "path", "/models/latent_upscale_models/up.safetensors")
     monkeypatch.setattr(loader._Loaded, "patcher", ModelPatcher(net, torch.device("cpu"), torch.device("cpu")))
-    monkeypatch.setattr(mm, "intermediate_device", lambda: torch.device("cpu"), raising=False)
+    monkeypatch.setattr(mm, "intermediate_device", lambda: torch.device("cpu"))
     return bcnodes["models.wan_latent_upscale.inference"], net, "/models/latent_upscale_models/up.safetensors"
 
 
@@ -82,9 +82,11 @@ def save_weights(arch, path, seed, **config):
 
 def test_the_file_asked_for_is_loaded_and_kept(bcnodes, tmp_path, monkeypatch):
     arch, loader = bcnodes["models.wan_latent_upscale.arch"], bcnodes["models.wan_latent_upscale.loader"]
+    import comfy.model_management as mm
+
     loader.unload()
     loads = []
-    monkeypatch.setattr(sys.modules["comfy.model_management"], "load_models_gpu", lambda models, **kw: loads.append((models, kw)))
+    monkeypatch.setattr(mm, "load_models_gpu", lambda models, **kw: loads.append((models, kw)))
     a, b = tmp_path / "a.safetensors", tmp_path / "b.safetensors"
     net_a, net_b = save_weights(arch, a, 1), save_weights(arch, b, 2)
     model, _ = loader.load(str(a), 0)
@@ -129,9 +131,11 @@ def test_unload_counts_and_drops(bcnodes):
 def test_the_whole_clips_working_memory_is_asked_for(upscaler, bcnodes, monkeypatch):
     """One forward over the whole clip (the channel attention pools all of it): ComfyUI frees room for its peak
     activations, WORKING_MAPS float32 maps of B x F x H x W, before the call."""
+    import comfy.model_management as mm
+
     inference, _, path = upscaler
     loads = []
-    monkeypatch.setattr(sys.modules["comfy.model_management"], "load_models_gpu", lambda models, **kw: loads.append(kw))
+    monkeypatch.setattr(mm, "load_models_gpu", lambda models, **kw: loads.append(kw))
     inference.upscale(torch.randn(2, 16, 3, 8, 8), path)
     inference.upscale(torch.randn(1, 16, 6, 4), path)
     maps = inference.WORKING_MAPS

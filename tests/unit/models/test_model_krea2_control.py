@@ -1,5 +1,6 @@
-"""models/krea2/control.py, Krea 2 control LoRAs with an expanded input projection, with core replaced by stand-ins
-(core's own model runs it in tests/test_runtime.py, against the mechanism built by hand):
+"""models/krea2/control.py, Krea 2 control LoRAs with an expanded input projection, on core's LoRA loading and a
+model of plain modules shaped as Krea 2's (core's own model runs it in tests/test_runtime.py, against the mechanism
+built by hand):
 
   - read: each block's A / B become core's lora_down / lora_up of the model's weight (no alpha: the strength is the
     official scale), first's image half (:64), bias and control half (64:) split off as copies; checked against the
@@ -15,45 +16,36 @@
 """
 
 import collections
-import sys
 import types
 
 import pytest
 import torch
 
 
-class Lin:
+class Lin(torch.nn.Module):
+    """A linear's weight, a plain tensor a test can replace."""
+
     def __init__(self, out, inp):
+        super().__init__()
         self.weight = torch.zeros(out, inp)
 
 
+def module(**children):
+    """A module holding `children`: core's get_attr walks the model by attribute, a block list as a ModuleList."""
+    m = torch.nn.Module()
+    for name, child in children.items():
+        setattr(m, name, child)
+    return m
+
+
 def model(blocks=2, features=8, image=4, kv=4, mlp=12):
-    dit = types.SimpleNamespace(first=Lin(features, image), blocks=[])
+    dit = types.SimpleNamespace(first=Lin(features, image), blocks=torch.nn.ModuleList())
     for _ in range(blocks):
-        attn = types.SimpleNamespace(wq=Lin(features, features), wk=Lin(kv, features), wv=Lin(kv, features),
-                                     wo=Lin(features, features), gate=Lin(features, features))
-        mlp_ = types.SimpleNamespace(up=Lin(mlp, features), gate=Lin(mlp, features), down=Lin(features, mlp))
-        dit.blocks.append(types.SimpleNamespace(attn=attn, mlp=mlp_))
+        attn = module(wq=Lin(features, features), wk=Lin(kv, features), wv=Lin(kv, features),
+                      wo=Lin(features, features), gate=Lin(features, features))
+        mlp_ = module(up=Lin(mlp, features), gate=Lin(mlp, features), down=Lin(features, mlp))
+        dit.blocks.append(module(attn=attn, mlp=mlp_))
     return types.SimpleNamespace(diffusion_model=dit)
-
-
-def get_attr(obj, attr):
-    """core's comfy.utils.get_attr; a list stands in for a ModuleList (a missing index: AttributeError)."""
-    for name in attr.split("."):
-        if isinstance(obj, list):
-            if int(name) >= len(obj):
-                raise AttributeError(name)
-            obj = obj[int(name)]
-        else:
-            obj = getattr(obj, name)
-    return obj
-
-
-def load_lora(lora, to_load):
-    """core's comfy.lora.load_lora for the regular form: {model key: (up, down)}; every key must be used."""
-    used = {k for x in to_load for k in (f"{x}.lora_up.weight", f"{x}.lora_down.weight")}
-    assert used == set(lora)
-    return {to_load[x]: (lora[f"{x}.lora_up.weight"], lora[f"{x}.lora_down.weight"]) for x in to_load}
 
 
 SHAPES = {"attn.wq": (8, 8), "attn.wk": (4, 8), "attn.wv": (4, 8), "attn.wo": (8, 8), "attn.gate": (8, 8),
@@ -71,14 +63,7 @@ def checkpoint(blocks=2, rank=2, features=8, image=4):
 
 
 @pytest.fixture
-def control(bcnodes, monkeypatch):
-    lora = types.ModuleType("comfy.lora")
-    lora.load_lora = load_lora
-    monkeypatch.setitem(sys.modules, "comfy.lora", lora)
-    monkeypatch.setattr(sys.modules["comfy"], "lora", lora, raising=False)
-    monkeypatch.setattr(sys.modules["comfy.utils"], "get_attr", get_attr, raising=False)
-    monkeypatch.setattr(sys.modules["comfy.utils"], "repeat_to_batch_size",
-                        lambda t, n: t.repeat(n // t.shape[0], *[1] * (t.ndim - 1)), raising=False)
+def control(bcnodes):
     return bcnodes["models.krea2.control"]
 
 
@@ -86,7 +71,7 @@ def test_read_maps_the_checkpoint(control):
     sd = checkpoint()
     lora = control.read(sd, model(), "ctrl.safetensors", "Krea 2 Control LoRA Loader")
     assert len(lora.blocks) == 16
-    up, down = lora.blocks["diffusion_model.blocks.1.mlp.down.weight"]
+    up, down = lora.blocks["diffusion_model.blocks.1.mlp.down.weight"].weights[:2]  # core's LoRAAdapter
     assert up is sd["blocks.1.mlp.down.B"] and down is sd["blocks.1.mlp.down.A"]
     assert torch.equal(lora.first_weight, sd["first.weight"][:, :4]) and lora.first_weight.is_contiguous()
     assert torch.equal(lora.control_weight, sd["first.weight"][:, 4:]) and lora.control_weight.is_contiguous()
@@ -218,9 +203,9 @@ def test_attach_in_a_window_takes_firsts_differences_from_the_models_own_weights
     base.diffusion_model.first.weight = trained_w.clone()  # an earlier clone's "set" patch, applied in place
     base.diffusion_model.first.bias = trained_b.clone()
     rows = []
-    monkeypatch.setattr(sys.modules["comfy.utils"], "load_torch_file", lambda path, safe_load=False: sd, raising=False)
-    monkeypatch.setitem(sys.modules, "comfy.patcher_extension",
-                        types.SimpleNamespace(WrappersMP=types.SimpleNamespace(DIFFUSION_MODEL="diffusion_model")))
+    import comfy.utils
+
+    monkeypatch.setattr(comfy.utils, "load_torch_file", lambda path, safe_load=False: sd)
     monkeypatch.setattr(bcnodes["libs.bypass_lora"], "add_bypass", lambda patcher, patches, row, weights: rows.append(patches))
     window = types.SimpleNamespace(strength=lambda s: (lambda sigma, run: s))
     control.attach(ClonePatcher(base, backup), "/loras/ctrl.safetensors", "ctrl", 1.0, "Krea 2 Sampler", window)

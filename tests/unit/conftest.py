@@ -147,3 +147,12 @@ def comfy_runtime(bcnodes, tmp_path_factory):
                 mp.setitem(nodes.NODE_CLASS_MAPPINGS, key, cls)
         yield Runtime(loop, instance)
     loop.close()
+
+
+@pytest.fixture(scope="session")
+def krea2edit_original():
+    """tests/_krea2edit_original.py, the original Krea 2 Edit nodes (a test-only oracle), on the real ComfyUI modules
+    it imports."""
+    import _krea2edit_original
+
+    return _krea2edit_original

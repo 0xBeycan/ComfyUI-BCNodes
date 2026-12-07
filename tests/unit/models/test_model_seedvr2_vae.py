@@ -1,4 +1,4 @@
-"""make_room_for_vae (models/seedvr2/vae.py) under the stub model management: with less free VRAM
+"""make_room_for_vae (models/seedvr2/vae.py), core's free VRAM set by the test and its loads recorded: with less free VRAM
 than asked for it unloads every model first, with enough it keeps them; either way it loads the VAE with
 that amount as memory_required.
 
@@ -57,7 +57,7 @@ def tile(bcnodes, total_gib, height, width, part, tile_size=0, overlap=256):
 def card(monkeypatch, total_gib):
     import comfy.model_management as mm
 
-    monkeypatch.setattr(mm, "get_total_memory", lambda dev=None, torch_total_too=False: int(total_gib * GIB), raising=False)
+    monkeypatch.setattr(mm, "get_total_memory", lambda dev=None, torch_total_too=False: int(total_gib * GIB))
 
 
 # card (GiB total), frame, part -> tile sides (rows, columns) in pixels, tiles (rows, columns), pixels computed
@@ -123,8 +123,7 @@ def test_auto_tile_small_frames_and_odd_sizes(bcnodes, monkeypatch):
 def test_a_typed_tile_is_today_square(bcnodes, monkeypatch, size):
     import comfy.model_management as mm
 
-    monkeypatch.setattr(mm, "get_total_memory", lambda dev=None, torch_total_too=False: pytest.fail("a typed tile reads no card"),
-                        raising=False)
+    monkeypatch.setattr(mm, "get_total_memory", lambda dev=None, torch_total_too=False: pytest.fail("a typed tile reads no card"))
     tiling = bcnodes["models.seedvr2.tiling"]
     assert tile(bcnodes, None, 1088, 1920, ENCODER, size)[0] == (tiling.encode_axis(size, 256),) * 2
     assert tile(bcnodes, None, 1088, 1920, DECODER, size)[0] == (tiling.decode_axis(size, 256),) * 2

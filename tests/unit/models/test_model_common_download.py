@@ -1,33 +1,27 @@
 """models/common/download.py: a weight download the pack's nodes start (fetch_with_progress) stops on ComfyUI's Cancel:
-the transport gets comfy.model_management's interrupt check (a stand-in here), which it calls after each chunk. It
+the transport gets comfy.model_management's interrupt check, which it calls after each chunk. It
 takes libs/download's one writer per file: a file the downloader's job is writing is waited for, not written twice.
 """
 
 import os
-import sys
 import threading
 
 
-def test_fetch_with_progress_hands_the_transport_comfyuis_interrupt_check(bcnodes, comfy_stubs, monkeypatch, tmp_path):
+def test_fetch_with_progress_hands_the_transport_comfyuis_interrupt_check(bcnodes, monkeypatch, tmp_path):
+    import comfy.model_management
+
     download = bcnodes["models.common.download"]
     calls = []
-
-    def check():
-        pass
-
-    monkeypatch.setattr(sys.modules["comfy.model_management"], "throw_exception_if_processing_interrupted", check,
-                        raising=False)
     monkeypatch.setattr(download, "download_file", lambda url, path, on_progress, interrupt=None:
                         calls.append((url, path, interrupt)))
     path = str(tmp_path / "w.safetensors")
     assert download.fetch_with_progress("https://huggingface.co/o/r/resolve/main/w.safetensors", path, "w") == path
-    assert calls == [("https://huggingface.co/o/r/resolve/main/w.safetensors", path, check)]
+    assert calls == [("https://huggingface.co/o/r/resolve/main/w.safetensors", path,
+                      comfy.model_management.throw_exception_if_processing_interrupted)]
 
 
-def test_fetch_with_progress_waits_for_the_downloaders_job_on_the_same_file(bcnodes, comfy_stubs, monkeypatch, tmp_path):
+def test_fetch_with_progress_waits_for_the_downloaders_job_on_the_same_file(bcnodes, monkeypatch, tmp_path):
     download, lib = bcnodes["models.common.download"], bcnodes["libs.download"]
-    monkeypatch.setattr(sys.modules["comfy.model_management"], "throw_exception_if_processing_interrupted",
-                        lambda: None, raising=False)
     gate, entered, calls = threading.Event(), threading.Event(), []
 
     def transport(url, path, on_progress=None, interrupt=None):  # libs/download._fetch, held until the gate opens

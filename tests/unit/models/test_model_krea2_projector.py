@@ -1,5 +1,6 @@
 """models/krea2/projector.py, Krea 2 Projector Scale's wrapper, on a stand-in model whose txtfusion.projector is a real
-torch Linear(12 -> 1) without bias (core's model runs it in tests/test_runtime.py):
+torch Linear(12 -> 1) without bias, with core's get_attr and WrappersMP (core's model runs it in
+tests/test_runtime.py):
 
   - Scale: during the call the projector's output is strength x its own, so the call sees the projector's weight times
     strength; a forward that replaces the module's (core's bypass LoRA) is scaled with it; two wrappers multiply; the
@@ -11,7 +12,6 @@ torch Linear(12 -> 1) without bias (core's model runs it in tests/test_runtime.p
   - put_on: one DIFFUSION_MODEL wrapper under the node's key.
 """
 
-import sys
 import types
 
 import pytest
@@ -46,18 +46,8 @@ class Executor:
         return out
 
 
-def get_attr(obj, attr):
-    for name in attr.split("."):
-        obj = getattr(obj, name)
-    return obj
-
-
 @pytest.fixture
-def projector(bcnodes, monkeypatch):
-    extension = types.ModuleType("comfy.patcher_extension")
-    extension.WrappersMP = types.SimpleNamespace(DIFFUSION_MODEL=DIFFUSION_MODEL)
-    monkeypatch.setitem(sys.modules, "comfy.patcher_extension", extension)
-    monkeypatch.setattr(sys.modules["comfy.utils"], "get_attr", get_attr, raising=False)
+def projector(bcnodes):
     return bcnodes["models.krea2.projector"]
 
 
