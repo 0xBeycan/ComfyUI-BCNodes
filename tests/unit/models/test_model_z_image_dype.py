@@ -113,12 +113,6 @@ def test_no_fp64_device_computes_on_the_cpu(bcnodes, embedder, monkeypatch, mm):
     assert seen and out.device.type == "cpu" and out.dtype == torch.float32
 
 
-def bare(cls):
-    """An instance of core's model config `cls` made without its __init__ (which needs a unet config): what a type
-    check reads."""
-    return cls.__new__(cls)
-
-
 @pytest.fixture
 def adapter(bcnodes):
     return bcnodes["models.z_image.adapter"].ADAPTER
@@ -131,8 +125,10 @@ def patcher(config):
 def test_the_adapter_takes_z_image_only(adapter):
     from comfy.supported_models import MingImage, ZImage, ZImagePixelSpace
 
-    assert adapter.matches(patcher(bare(ZImage)))
-    assert not any(adapter.matches(patcher(c)) for c in (bare(MingImage), bare(ZImagePixelSpace), object()))
+    # core's model configs made without their __init__ (which needs a unet config): what the type check reads
+    assert adapter.matches(patcher(ZImage.__new__(ZImage)))
+    assert not any(adapter.matches(patcher(c))
+                   for c in (MingImage.__new__(MingImage), ZImagePixelSpace.__new__(ZImagePixelSpace), object()))
     assert adapter.defaults == {"method": "vision_yarn", "base_resolution": 1024, "dype_scale": 2.0}
     assert adapter.latent_scale == 8 and adapter.attribute == "rope_embedder"
     assert not adapter.own_embedder(types.SimpleNamespace(rope_embedder=object()))

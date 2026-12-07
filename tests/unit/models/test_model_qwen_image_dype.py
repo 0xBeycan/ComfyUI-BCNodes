@@ -140,12 +140,6 @@ def test_no_fp64_device_computes_on_the_cpu(embedder, monkeypatch, mm):
     assert seen and out.device.type == "cpu" and out.dtype == torch.float32
 
 
-def bare(cls):
-    """An instance of core's class `cls` made without its __init__ (which needs a model's config): what a type check
-    reads."""
-    return cls.__new__(cls)
-
-
 @pytest.fixture
 def adapter(bcnodes):
     return bcnodes["models.qwen_image.adapter"].ADAPTER
@@ -158,9 +152,11 @@ def patcher(config):
 def test_the_adapter_takes_qwen_image_only(adapter):
     from comfy.supported_models import QwenImage, QwenImage21
 
-    assert adapter.matches(patcher(bare(QwenImage)))
+    # core's model configs made without their __init__ (which needs a unet config): what the type check reads
+    subclass = type("Subclass", (QwenImage,), {})
+    assert adapter.matches(patcher(QwenImage.__new__(QwenImage)))
     assert not any(adapter.matches(patcher(c))
-                   for c in (bare(QwenImage21), bare(type("Subclass", (QwenImage,), {})), object()))
+                   for c in (QwenImage21.__new__(QwenImage21), subclass.__new__(subclass), object()))
     assert adapter.defaults == {"method": "vision_yarn", "base_resolution": 1328, "dype_scale": 2.0, "yarn_alt_scaling": False}
     assert adapter.latent_scale == 8 and adapter.attribute == "pe_embedder"
 
@@ -168,7 +164,8 @@ def test_the_adapter_takes_qwen_image_only(adapter):
 def test_the_instantx_controlnet_carries_its_own_embedder(adapter):
     from comfy.ldm.qwen_image.controlnet import QwenImageControlNetModel as InstantX
 
-    assert adapter.own_embedder(bare(InstantX)) and adapter.own_embedder(bare(type("Sub", (InstantX,), {})))
+    sub = type("Sub", (InstantX,), {})  # made without __init__, which builds the network
+    assert adapter.own_embedder(InstantX.__new__(InstantX)) and adapter.own_embedder(sub.__new__(sub))
     assert not adapter.own_embedder(object())  # the Fun ControlNet: it reads the diffusion model's
 
 
