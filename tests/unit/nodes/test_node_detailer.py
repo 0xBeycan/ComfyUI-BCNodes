@@ -41,7 +41,10 @@ def test_surface(bcnodes, mod):
         assert a[0] == b[0] and {k: v for k, v in a[1].items() if k != "tooltip"} == {k: v for k, v in b[1].items() if k != "tooltip"}
         assert a[1]["tooltip"] != b[1]["tooltip"]
     assert required["sam3_model"][1]["default"] in required["sam3_model"][0]
-    assert required["sampler_name"][0] == ["euler"] and required["scheduler"][0] == ["simple"]  # comfy.samplers' lists
+    import comfy.samplers
+
+    assert required["sampler_name"][0] == comfy.samplers.KSampler.SAMPLERS
+    assert required["scheduler"][0] == comfy.samplers.KSampler.SCHEDULERS
     for spec in SAMPLING:
         assert detailer["required"][spec] == required[spec]
     for cls in (mod.Detailer, mod.FaceDetailer):

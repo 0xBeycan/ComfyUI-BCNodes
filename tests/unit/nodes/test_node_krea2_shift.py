@@ -7,48 +7,23 @@ size, turbo is mu 1.15 at every size, manual the input, auto turbo below cfg 2.0
 without a cfg: turbo, named in the log). model_sampling is at the run's mu for the run and back at 0 after it, also
 when the run fails; a model_sampling another node put after it stops the run.
 
-The patcher is a stand-in with ModelPatcher's clone semantics for wrappers and object patches; comfy.patcher_extension
-and comfy.model_sampling are stubs (time_snr_shift is core's formula).
+The patcher is a stand-in with ModelPatcher's clone semantics for wrappers and object patches; model_sampling is
+core's, its set_parameters calls recorded (the model_sampling_calls fixture).
 """
 
 import logging
 import math
-import sys
 import types
 
 import pytest
 import torch
+from comfy.model_sampling import CONST, ModelSamplingFlux, flux_time_shift
+
+pytestmark = pytest.mark.usefixtures("model_sampling_calls")
 
 KEY = "bcnodes_krea2_shift"
 OUTER = "outer_sample"
-
-
-class FluxSampling:
-    """Stands in for core's ModelSamplingFlux: set_parameters(shift, timesteps), no multiplier; records the shifts."""
-
-    def __init__(self, model_config=None):
-        self.model_config = model_config
-        self.calls = []
-        self.shift = None
-
-    def set_parameters(self, shift=1.15, timesteps=10000):
-        self.calls.append(shift)
-        self.shift = shift
-
-
-class CONST:
-    pass
-
-
-def time_snr_shift(alpha, t):
-    if alpha == 1.0:
-        return t
-    return alpha * t / (1 + (alpha - 1) * t)
-
-
-def flux_time_shift(mu, sigma, t):
-    """core's comfy.model_sampling.flux_time_shift."""
-    return math.exp(mu) / (math.exp(mu) + (1 / t - 1) ** sigma)
+CONFIG = types.SimpleNamespace(sampling_settings={})  # the model's config: core's defaults
 
 
 def official_timesteps(seq_len, steps, x1, x2, y1=0.5, y2=1.15, sigma=1.0, mu=None):
@@ -68,7 +43,7 @@ X1, X2 = (256 // (8 * 2)) ** 2, (1280 // (8 * 2)) ** 2
 class Patcher:
     def __init__(self, own=None):
         own = {"shift": 1.15} if own is None else own
-        self.model = types.SimpleNamespace(model_config="config", model_sampling=types.SimpleNamespace(**own))
+        self.model = types.SimpleNamespace(model_config=CONFIG, model_sampling=types.SimpleNamespace(**own))
         self.object_patches = {}
         self.wrappers = {}
 
@@ -121,18 +96,6 @@ class Executor:
 
 
 @pytest.fixture
-def comfy_api(monkeypatch, comfy_stubs):
-    extension = types.ModuleType("comfy.patcher_extension")
-    extension.WrappersMP = types.SimpleNamespace(OUTER_SAMPLE=OUTER)
-    sampling = types.ModuleType("comfy.model_sampling")
-    sampling.ModelSamplingFlux = FluxSampling
-    sampling.CONST = CONST
-    sampling.time_snr_shift = time_snr_shift
-    monkeypatch.setitem(sys.modules, "comfy.patcher_extension", extension)
-    monkeypatch.setitem(sys.modules, "comfy.model_sampling", sampling)
-
-
-@pytest.fixture
 def node(bcnodes):
     return bcnodes["krea2_shift"].Krea2Shift()
 
@@ -176,19 +139,19 @@ def test_none_model(node):
 
 
 @pytest.mark.parametrize("own, kept", [({"shift": 1.15}, None), ({"shift": 1.15, "noise_scale": 0.5}, 0.5)])
-def test_the_clone_holds_flux_sampling_at_mu_0(node, comfy_api, own, kept):
+def test_the_clone_holds_flux_sampling_at_mu_0(node, own, kept):
     model = Patcher(own)
     out = node.patch(model, "raw", 1.15)[0]
     assert out is not model and model.object_patches == {} and model.wrappers == {}
     assert vars(model.model.model_sampling) == own
     sampling = out.object_patches["model_sampling"]
-    assert type(sampling).__bases__ == (FluxSampling, CONST) and sampling.model_config == "config"
+    assert type(sampling).__bases__ == (ModelSamplingFlux, CONST) and sampling.model_config is CONFIG
     assert sampling.calls == [0.0] and getattr(sampling, "noise_scale", None) == kept
     w = wrapper(out)
     assert w.sampling is sampling and (w.mode, w.manual) == ("raw", 1.15)
 
 
-def test_a_second_node_replaces_the_first_and_keeps_other_wrappers(node, comfy_api):
+def test_a_second_node_replaces_the_first_and_keeps_other_wrappers(node):
     model = Patcher()
     model.add_wrapper_with_key(OUTER, "other", "theirs")
     once = node.patch(model, "turbo", 1.15)[0]
@@ -200,7 +163,7 @@ def test_a_second_node_replaces_the_first_and_keeps_other_wrappers(node, comfy_a
 
 @pytest.mark.parametrize("width, height", [(256, 256), (1024, 1024), (1280, 1280), (2048, 2048), (832, 1216)])
 @pytest.mark.parametrize("steps", [28, 52])
-def test_raw_is_the_official_schedule(node, comfy_api, width, height, steps):
+def test_raw_is_the_official_schedule(node, width, height, steps):
     out = node.patch(Patcher(), "raw", 1.15)[0]
     _, got = sample(out, grid(steps), latent=(1, 16, 1, height // 8, width // 8))
     want = official_timesteps((height // 16) * (width // 16), steps, X1, X2)
@@ -208,13 +171,13 @@ def test_raw_is_the_official_schedule(node, comfy_api, width, height, steps):
 
 
 @pytest.mark.parametrize("latent", [(1, 16, 1, 32, 32), (1, 16, 128, 128), (2, 16, 1, 256, 192)])
-def test_turbo_is_mu_1_15_at_every_size(node, comfy_api, latent):
+def test_turbo_is_mu_1_15_at_every_size(node, latent):
     out = node.patch(Patcher(), "turbo", 0.3)[0]
     _, got = sample(out, grid(8), latent=latent, cfg=4.0)
     assert torch.allclose(got, torch.tensor(official_timesteps(0, 8, X1, X2, mu=1.15)), atol=1e-6)
 
 
-def test_manual_takes_the_input(node, comfy_api):
+def test_manual_takes_the_input(node):
     out = node.patch(Patcher(), "manual", 0.8)[0]
     ex, got = sample(out, grid(10), cfg=4.0)
     assert torch.allclose(got, torch.tensor(official_timesteps(0, 10, X1, X2, mu=0.8)), atol=1e-6)
@@ -222,14 +185,14 @@ def test_manual_takes_the_input(node, comfy_api):
 
 
 @pytest.mark.parametrize("cfg, side", [(1.0, "turbo"), (1.99, "turbo"), (2.0, "raw"), (4.5, "raw")])
-def test_auto_switches_at_cfg_2(node, comfy_api, cfg, side, bcnodes):
+def test_auto_switches_at_cfg_2(node, cfg, side, bcnodes):
     out = node.patch(Patcher(), "auto", 0.3)[0]
     ex, _ = sample(out, grid(8), latent=(1, 16, 1, 96, 64), cfg=cfg)
     want = 1.15 if side == "turbo" else bcnodes["models.krea2.shift"].raw_mu(96, 64)
     assert ex.calls[0][2] == want
 
 
-def test_auto_without_a_cfg_is_turbo_and_says_so(node, comfy_api, caplog):
+def test_auto_without_a_cfg_is_turbo_and_says_so(node, caplog):
     out = node.patch(Patcher(), "auto", 0.3)[0]
     with caplog.at_level(logging.INFO):
         ex, _ = sample(out, grid(8), guider=BasicGuider(out))
@@ -237,7 +200,7 @@ def test_auto_without_a_cfg_is_turbo_and_says_so(node, comfy_api, caplog):
     assert "auto -> turbo (the guider BasicGuider has no cfg)" in caplog.text
 
 
-def test_the_rewrite_is_flux_time_shift(node, comfy_api):
+def test_the_rewrite_is_flux_time_shift(node):
     t = torch.tensor([1.0, 0.97, 0.8, 0.51, 0.3, 0.05, 0.001])
     for mode, mu in (("turbo", 1.15), ("manual", 0.42), ("manual", 2.3)):
         out = node.patch(Patcher(), mode, mu)[0]
@@ -245,7 +208,7 @@ def test_the_rewrite_is_flux_time_shift(node, comfy_api):
         assert torch.allclose(got, torch.tensor([flux_time_shift(mu, 1.0, float(x)) for x in t]), atol=1e-6), mode
 
 
-def test_the_run_at_its_mu_then_back_at_0(node, comfy_api, caplog):
+def test_the_run_at_its_mu_then_back_at_0(node, caplog):
     out = node.patch(Patcher(), "auto", 0.3)[0]
     sampling = out.object_patches["model_sampling"]
     with caplog.at_level(logging.INFO):
@@ -256,7 +219,7 @@ def test_the_run_at_its_mu_then_back_at_0(node, comfy_api, caplog):
             f"e^mu {math.exp(mu):.4f}") in caplog.text
 
 
-def test_back_at_0_when_the_run_fails(node, comfy_api):
+def test_back_at_0_when_the_run_fails(node):
     out = node.patch(Patcher(), "turbo", 1.15)[0]
     sampling = out.object_patches["model_sampling"]
     with pytest.raises(RuntimeError, match="the sampler failed"):
@@ -264,9 +227,9 @@ def test_back_at_0_when_the_run_fails(node, comfy_api):
     assert sampling.calls == [0.0, 1.15, 0.0] and sampling.shift == 0.0
 
 
-def test_a_replaced_model_sampling_stops_the_run(node, comfy_api):
+def test_a_replaced_model_sampling_stops_the_run(node):
     out = node.patch(Patcher(), "turbo", 1.15)[0]
-    out.add_object_patch("model_sampling", FluxSampling())  # ModelSamplingAuraFlow or another shift node after it
+    out.add_object_patch("model_sampling", ModelSamplingFlux())  # ModelSamplingAuraFlow or another shift node after it
     ex = Executor(Guider(out, 1.0))
     with pytest.raises(ValueError, match=r"^\[BCNodes\] Krea 2 Shift: a node after it replaced the model's "
                                          r"model_sampling"):

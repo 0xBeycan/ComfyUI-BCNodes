@@ -15,23 +15,12 @@
   model_2 is not linked.
 """
 
-import sys
-import types
-
 import pytest
 
 
 @pytest.fixture
 def mod(bcnodes):
     return bcnodes["dype"]
-
-
-@pytest.fixture
-def samplers(monkeypatch, comfy_stubs):
-    module = types.ModuleType("comfy.samplers")
-    module.KSampler = types.SimpleNamespace(SAMPLERS=["euler", "dpmpp_sde"], SCHEDULERS=["simple", "beta"])
-    monkeypatch.setitem(sys.modules, "comfy.samplers", module)
-    monkeypatch.setattr(sys.modules["comfy"], "samplers", module, raising=False)
 
 
 def test_patcher_widgets(mod):
@@ -92,7 +81,7 @@ def test_patcher_calls_the_one_dype(mod, bcnodes, monkeypatch):
     assert seen == [("model", "enable", 0.7, config)]
 
 
-def test_dual_sampler_widgets(bcnodes, samplers):
+def test_dual_sampler_widgets(bcnodes):
     cls = bcnodes["dual_sampler"].DualSampler
     req = cls.INPUT_TYPES()
     assert list(req["required"]) == [

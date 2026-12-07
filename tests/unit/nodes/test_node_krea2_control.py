@@ -12,12 +12,11 @@ input model and a plain encode, control_image ignored. pose also puts the Ostris
 fits the pose map to the latent's pixel size (cover, centre crop), its reference latent kept at that size. depth or pose without control_image stops before any work, and
 no mode touches another mode's file, LoRA or encode (spies that fail when called).
 
-The patcher is a stand-in with ModelPatcher's clone semantics for wrappers, patches and model_options; comfy.utils,
-folder_paths, comfy.patcher_extension, models/krea2/control.read and libs/lora_merge.merge (core's add_patches,
-recording the names) are stubs. The loader with no MODEL stops.
+The patcher is a stand-in with ModelPatcher's clone semantics for wrappers, patches and model_options; core's file
+read (comfy.utils.load_torch_file) and lookup (folder_paths.get_full_path_or_raise), models/krea2/control.read and
+libs/lora_merge.merge (core's add_patches, recording the names) are stand-ins. The loader with no MODEL stops.
 """
 
-import sys
 import types
 
 import pytest
@@ -55,13 +54,11 @@ class Patcher:
 
 @pytest.fixture
 def mod(bcnodes, monkeypatch):
-    extension = types.ModuleType("comfy.patcher_extension")
-    extension.WrappersMP = types.SimpleNamespace(DIFFUSION_MODEL=DIFFUSION)
-    monkeypatch.setitem(sys.modules, "comfy.patcher_extension", extension)
-    monkeypatch.setattr(sys.modules["comfy.utils"], "load_torch_file", lambda path, safe_load=False: {"path": path},
-                        raising=False)
-    monkeypatch.setattr(sys.modules["folder_paths"], "get_full_path_or_raise",
-                        lambda folder, name: f"/{folder}/{name}", raising=False)
+    import comfy.utils
+    import folder_paths
+
+    monkeypatch.setattr(comfy.utils, "load_torch_file", lambda path, safe_load=False: {"path": path})
+    monkeypatch.setattr(folder_paths, "get_full_path_or_raise", lambda folder, name: f"/{folder}/{name}")
     control = bcnodes["models.krea2.control"]
     read = []
 
@@ -86,7 +83,9 @@ def mod(bcnodes, monkeypatch):
 
 
 def test_inputs(mod, monkeypatch):
-    monkeypatch.setattr(sys.modules["folder_paths"], "get_filename_list", lambda folder: ["a.safetensors"], raising=False)
+    import folder_paths
+
+    monkeypatch.setattr(folder_paths, "get_filename_list", lambda folder: ["a.safetensors"])
     loader = mod.Krea2ControlLoRALoader.INPUT_TYPES()["required"]
     assert list(loader) == ["model", "lora_name", "strength"] and loader["lora_name"][0] == ["a.safetensors"]
     assert loader["strength"][1]["default"] == 1.0

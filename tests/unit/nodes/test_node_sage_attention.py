@@ -9,13 +9,11 @@ per-model attention override is an error naming the version.
 
 The patcher is a stand-in with ModelPatcher's clone semantics for model_options, callbacks and
 wrappers (comfy.utils.deepcopy_list_dict copies dicts and lists, not their leaves); ComfyUI's attention
-module and patcher_extension are stubs.
+module and patcher_extension are core's, ComfyUI's folders in tmp_path.
 """
 
 import logging
 import os
-import sys
-import types
 
 import pytest
 
@@ -45,20 +43,11 @@ class Patcher:
 
 
 @pytest.fixture
-def comfy_api(monkeypatch, comfy_stubs):
-    """comfy.ldm.modules.attention with wrap_attn (ComfyUI 0.3.60+) and comfy.patcher_extension."""
-    modules = types.ModuleType("comfy.ldm.modules")
-    attention = types.ModuleType("comfy.ldm.modules.attention")
-    attention.wrap_attn = lambda func: func
-    extension = types.ModuleType("comfy.patcher_extension")
-    extension.CallbacksMP = types.SimpleNamespace(ON_PRE_RUN="on_pre_run", ON_CLEANUP="on_cleanup")
-    extension.WrappersMP = types.SimpleNamespace(APPLY_MODEL="apply_model")
-    modules.attention = attention
-    monkeypatch.setitem(sys.modules, "comfy.ldm.modules", modules)
-    monkeypatch.setitem(sys.modules, "comfy.ldm.modules.attention", attention)
-    monkeypatch.setitem(sys.modules, "comfy.patcher_extension", extension)
-    monkeypatch.setattr(sys.modules["comfy.ldm"], "modules", modules, raising=False)
-    return attention
+def comfy_api(comfy_folders):
+    """Core's comfy.ldm.modules.attention, which has wrap_attn (ComfyUI 0.3.60+); ComfyUI's folders in tmp_path."""
+    import comfy.ldm.modules.attention
+
+    return comfy.ldm.modules.attention
 
 
 @pytest.fixture
@@ -122,7 +111,7 @@ def test_a_kernel_that_cannot_run_stops_the_workflow_once_checked_per_session(no
     assert calls == ["auto", "auto"]
 
 
-def test_a_resolved_kernel_patches_the_clone_only(node, sa, comfy_api, comfy_stubs, monkeypatch, caplog):
+def test_a_resolved_kernel_patches_the_clone_only(node, sa, comfy_api, comfy_folders, monkeypatch, caplog):
     monkeypatch.delenv("TRITON_CACHE_DIR", raising=False)
     seen = []
     monkeypatch.setattr(sa, "resolve", lambda mode, quant, device, cache: seen.append((mode, quant, device, cache)) or stand_in(sa))
@@ -130,7 +119,7 @@ def test_a_resolved_kernel_patches_the_clone_only(node, sa, comfy_api, comfy_stu
     model = Patcher({"optimized_attention_override": earlier})
     (out,) = node.patch(model, "auto", "per_warp", False, "verbose")
     override = out.model_options["transformer_options"]["optimized_attention_override"]
-    default_cache = os.path.join(comfy_stubs, "user", "BCNodes", "triton_cache")
+    default_cache = os.path.join(comfy_folders, "user", "BCNodes", "triton_cache")
     assert isinstance(override, sa.SageOverride) and seen == [("auto", "per_warp", "cuda:0", default_cache)]
     assert override.previous is earlier and override.nan_guard is False and override.stats.verbose is True
     assert out.wrappers == {}  # nan_guard off: no wrapper
@@ -165,7 +154,7 @@ def test_nan_guard_puts_the_check_per_model_call_on_the_clone(node, sa, comfy_ap
 
 
 @pytest.mark.parametrize("env", [None, "/workspace/triton"])
-def test_the_triton_cache_folder_the_check_gets(node, sa, comfy_api, comfy_stubs, monkeypatch, env):
+def test_the_triton_cache_folder_the_check_gets(node, sa, comfy_api, comfy_folders, monkeypatch, env):
     """On: TRITON_CACHE_DIR when it is set, else ComfyUI's user/BCNodes/triton_cache; off: none, Triton's own."""
     if env is None:
         monkeypatch.delenv("TRITON_CACHE_DIR", raising=False)
@@ -175,4 +164,4 @@ def test_the_triton_cache_folder_the_check_gets(node, sa, comfy_api, comfy_stubs
     monkeypatch.setattr(sa, "resolve", lambda mode, quant, device, cache: seen.append(cache) or stand_in(sa))
     node.patch(Patcher(), "auto", "auto", True, "once", True)
     node.patch(Patcher(), "auto", "auto", True, "once", False)  # off: Triton's own folder
-    assert seen == [env or os.path.join(comfy_stubs, "user", "BCNodes", "triton_cache"), None]
+    assert seen == [env or os.path.join(comfy_folders, "user", "BCNodes", "triton_cache"), None]

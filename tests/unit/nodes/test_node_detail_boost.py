@@ -5,16 +5,16 @@ start_step is an error. The wrapper hands every call on, with the timestep scale
 inside the step range (on a flow model the latent scaled to that sigma's image strength too, on another
 model the very same latent) and the very same timestep and latent outside it.
 
-The patcher is a stand-in with ModelPatcher's clone semantics for wrappers (each list copied);
-comfy.patcher_extension and comfy.model_sampling are stubs. The wrapper chain through ComfyUI's own
+The patcher is a stand-in with ModelPatcher's clone semantics for wrappers (each list copied); the model_sampling
+the wrapper reads is core's, built as core's model_base builds it. The wrapper chain through ComfyUI's own
 sampler is in tests/test_runtime.py (detail_boost).
 """
 
-import sys
 import types
 
 import pytest
 import torch
+from comfy.model_sampling import CONST, EPS, ModelSamplingDiscrete, ModelSamplingDiscreteFlow
 
 
 class Patcher:
@@ -32,18 +32,14 @@ class Patcher:
         self.wrappers.setdefault(wrapper_type, {}).setdefault(key, []).append(wrapper)
 
 
-class CONST:
-    sigma_max = torch.tensor(1.0)
+def flow():
+    """A flow model's model_sampling (ModelSamplingDiscreteFlow + CONST, core's defaults): sigma_max 1."""
+    return type("ModelSampling", (ModelSamplingDiscreteFlow, CONST), {})()
 
 
-@pytest.fixture
-def comfy_api(monkeypatch, comfy_stubs):
-    extension = types.ModuleType("comfy.patcher_extension")
-    extension.WrappersMP = types.SimpleNamespace(PREDICT_NOISE="predict_noise")
-    sampling = types.ModuleType("comfy.model_sampling")
-    sampling.CONST = CONST
-    monkeypatch.setitem(sys.modules, "comfy.patcher_extension", extension)
-    monkeypatch.setitem(sys.modules, "comfy.model_sampling", sampling)
+def eps():
+    """An SD1 model's model_sampling (ModelSamplingDiscrete + EPS, core's default schedule): sigma_max 14.6146."""
+    return type("ModelSampling", (ModelSamplingDiscrete, EPS), {})()
 
 
 @pytest.fixture
@@ -67,14 +63,14 @@ def test_widgets_and_defaults(node, db):
     assert [req[k][1]["default"] for k in ("weight", "eta", "start_step", "end_step")] == [1.0, 0.5, 3, 10]
 
 
-def test_off_leaves_the_clone_unpatched(node, comfy_api):
+def test_off_leaves_the_clone_unpatched(node):
     model = Patcher()
     for weight, eta in ((0.0, 0.5), (1.0, 0.0)):
         out = run(node, model, weight=weight, eta=eta)
         assert out is not model and out.wrappers == {} and out.model_options == model.model_options
 
 
-def test_patch_keeps_the_input_and_the_other_patches(node, comfy_api):
+def test_patch_keeps_the_input_and_the_other_patches(node):
     model = Patcher()
     unet_wrapper = object()
     other = object()
@@ -90,7 +86,7 @@ def test_patch_keeps_the_input_and_the_other_patches(node, comfy_api):
     assert len(twice.wrappers["predict_noise"]["bcnodes_detail_boost"]) == 2
 
 
-def test_step_range_error(node, comfy_api):
+def test_step_range_error(node):
     with pytest.raises(ValueError, match=r"end_step \(3\) must be greater than start_step \(3\)"):
         run(node, Patcher(), start_step=3, end_step=3)
     assert run(node, Patcher(), start_step=3, end_step=-1).wrappers
@@ -103,12 +99,8 @@ def test_none_model(node):
         run(node, None)
 
 
-class EPS:
-    sigma_max = torch.tensor(14.6146)
-
-
 class Executor:
-    def __init__(self, sampling=CONST):
+    def __init__(self, sampling=flow):
         self.class_obj = types.SimpleNamespace(inner_model=types.SimpleNamespace(model_sampling=sampling()))
         self.calls = []
 
@@ -117,7 +109,7 @@ class Executor:
         return "out"
 
 
-def test_wrapper_scales_the_timestep_in_range(node, comfy_api, db):
+def test_wrapper_scales_the_timestep_in_range(node, db):
     boost = run(node, Patcher()).wrappers["predict_noise"]["bcnodes_detail_boost"][0]
     schedule = torch.tensor([1.0 - i / 20 for i in range(21)])
     options = {"transformer_options": {"sample_sigmas": schedule}}
@@ -139,15 +131,15 @@ def test_wrapper_scales_the_timestep_in_range(node, comfy_api, db):
             assert got_t is timestep and got_x is x
 
 
-def test_wrapper_leaves_another_models_latent(node, comfy_api, db):
+def test_wrapper_leaves_another_models_latent(node, db):
     # a model that is not a flow model scales its input from the sigma it is told: the latent goes on as it is
     boost = run(node, Patcher()).wrappers["predict_noise"]["bcnodes_detail_boost"][0]
     schedule = torch.tensor([14.6146 * (1 - i / 20) for i in range(21)])
     options = {"transformer_options": {"sample_sigmas": schedule}}
     x = torch.full((2, 4), 0.25)
-    ex = Executor(EPS)
+    ex = Executor(eps)
     timestep = schedule[5] * torch.ones(2)
     boost(ex, x, timestep, options, 7)
     got_x, got_t, _, _ = ex.calls[0]
-    expected = db.lowered_sigma("hard", schedule[5].item(), schedule[4].item(), 0.5, False, 14.6146)
+    expected = db.lowered_sigma("hard", schedule[5].item(), schedule[4].item(), 0.5, False, float(eps().sigma_max))
     assert got_x is x and torch.allclose(got_t, torch.full((2,), expected))

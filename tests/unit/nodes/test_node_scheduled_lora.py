@@ -1,5 +1,5 @@
 """Scheduled Lora Loader and Scheduled Lora Stack (nodes/scheduled_lora.py) through the node methods, with stand-ins for
-pipelines/lora.py's add_lora and add_bypass_lora and for folder_paths:
+pipelines/lora.py's add_lora and add_bypass_lora and for folder_paths' lookups:
 
 - the surfaces: a MODEL in and out under BCNodes/loaders; the loader's LoRA, three strengths, uncond factor, the two
   boundaries, the ramp and the block weights; the stack's four slots (None by default) sharing the boundaries, the
@@ -15,7 +15,6 @@ The curve and the block parsing are tests/layers/libs/test_lib_lora_schedule.py;
 (tiny) Z-Image through ComfyUI's executor are tests/test_runtime.py (scheduled_lora).
 """
 
-import sys
 import types
 
 import pytest
@@ -38,11 +37,12 @@ def module(bcnodes):
 
 
 @pytest.fixture
-def lora(bcnodes, monkeypatch, comfy_stubs):
-    """Stand-ins for add_lora / add_bypass_lora and folder_paths, recording their calls."""
+def lora(bcnodes, monkeypatch):
+    """Stand-ins for add_lora / add_bypass_lora and folder_paths' lookups, recording their calls."""
+    import folder_paths as fp
+
     rec = types.SimpleNamespace(calls=[])
     pipe = bcnodes["pipelines.lora"]
-    fp = sys.modules["folder_paths"]
     monkeypatch.setattr(fp, "get_filename_list", lambda name: ["a.safetensors", "b.safetensors"] if name == "loras" else [])
 
     def get_full_path_or_raise(folder, name):
@@ -57,7 +57,7 @@ def lora(bcnodes, monkeypatch, comfy_stubs):
         rec.calls.append(("bypass", model, path, strength, node, lora_name, with_metadata, schedule, uncond_factor,
                           block_weights))
 
-    monkeypatch.setattr(fp, "get_full_path_or_raise", get_full_path_or_raise, raising=False)
+    monkeypatch.setattr(fp, "get_full_path_or_raise", get_full_path_or_raise)
     monkeypatch.setattr(pipe, "add_lora", add_lora)
     monkeypatch.setattr(pipe, "add_bypass_lora", add_bypass_lora)
     return rec

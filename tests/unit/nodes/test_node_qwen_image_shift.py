@@ -10,56 +10,32 @@ above refine_threshold tokens takes mu at threshold + rate x (tokens - threshold
 run's later part (zero noise), a refine pass at or below the threshold and fixed mode are unchanged, bit for
 bit; the two widgets are optional (an API prompt without them gets their defaults).
 
-The patcher is a stand-in with ModelPatcher's clone semantics for wrappers and object patches;
-comfy.patcher_extension and comfy.model_sampling are stubs (time_snr_shift is core's formula). The node
+The patcher is a stand-in with ModelPatcher's clone semantics for wrappers and object patches; model_sampling is
+core's, its set_parameters calls recorded (the model_sampling_calls fixture). The node
 through ComfyUI's own sampler and against core's ModelSamplingAuraFlow is in tests/test_runtime.py
 (qwen_image_shift).
 """
 
 import logging
 import math
-import sys
 import types
 
 import pytest
 import torch
+from comfy.model_sampling import CONST, ModelSamplingDiscreteFlow, time_snr_shift
 
 from _diffusers_sigmas import ATOL, DIFFUSERS, OFFICIAL
 
+pytestmark = pytest.mark.usefixtures("model_sampling_calls")
+
 KEY = "bcnodes_qwen_image_shift"
 OUTER = "outer_sample"
-
-
-class FlowSampling:
-    """Stands in for core's ModelSamplingDiscreteFlow: records set_parameters."""
-
-    def __init__(self, model_config=None):
-        self.model_config = model_config
-        self.noise_scale = 1.0
-        self.calls = []
-        self.shift = None
-
-    def set_parameters(self, shift=1.0, timesteps=1000, multiplier=1000):
-        self.calls.append((shift, multiplier))
-        self.shift = shift
-
-    def set_noise_scale(self, noise_scale):
-        self.noise_scale = float(noise_scale)
-
-
-class CONST:
-    pass
-
-
-def time_snr_shift(alpha, t):
-    if alpha == 1.0:
-        return t
-    return alpha * t / (1 + (alpha - 1) * t)
+CONFIG = types.SimpleNamespace(sampling_settings={})  # the model's config: core's defaults
 
 
 class Patcher:
     def __init__(self):
-        self.model = types.SimpleNamespace(model_config="config", model_sampling=types.SimpleNamespace(noise_scale=0.5))
+        self.model = types.SimpleNamespace(model_config=CONFIG, model_sampling=types.SimpleNamespace(noise_scale=0.5))
         self.object_patches = {}
         self.wrappers = {}
 
@@ -96,18 +72,6 @@ class Executor:
         if self.fail:
             raise RuntimeError("the sampler failed")
         return "out"
-
-
-@pytest.fixture
-def comfy_api(monkeypatch, comfy_stubs):
-    extension = types.ModuleType("comfy.patcher_extension")
-    extension.WrappersMP = types.SimpleNamespace(OUTER_SAMPLE=OUTER)
-    sampling = types.ModuleType("comfy.model_sampling")
-    sampling.ModelSamplingDiscreteFlow = FlowSampling
-    sampling.CONST = CONST
-    sampling.time_snr_shift = time_snr_shift
-    monkeypatch.setitem(sys.modules, "comfy.patcher_extension", extension)
-    monkeypatch.setitem(sys.modules, "comfy.model_sampling", sampling)
 
 
 @pytest.fixture
@@ -165,7 +129,7 @@ def test_widgets_and_defaults(node):
     assert [opt["refine_rate"][1][k] for k in ("default", "min", "max", "step")] == [0.15, -1.0, 2.0, 0.01]
 
 
-def test_refine_widgets_missing_take_their_defaults(node, comfy_api):
+def test_refine_widgets_missing_take_their_defaults(node):
     """An API prompt saved before the two widgets: patch gets the ten required inputs only."""
     out = node.patch(Patcher(), "dynamic", 3.0, 1.0, True, 0.02, 256, 8192, 0.5, 0.9)[0]
     assert wrapper(out).dynamic == (1.0, 256, 8192, 0.5, 0.9, 10816, 0.15)
@@ -178,17 +142,17 @@ def test_none_model(node):
         run(node, None)
 
 
-def test_fixed_is_aura_flows_model_sampling_and_no_wrapper(node, comfy_api):
+def test_fixed_is_aura_flows_model_sampling_and_no_wrapper(node):
     model = Patcher()
     out = run(node, model, mode="fixed", shift=3.0, shift_terminal=False)
     assert out is not model and model.object_patches == {} and model.wrappers == {}
     sampling = out.object_patches["model_sampling"]
-    assert isinstance(sampling, FlowSampling) and isinstance(sampling, CONST)
-    assert sampling.model_config == "config" and sampling.calls == [(3.0, 1.0)] and sampling.noise_scale == 0.5
+    assert isinstance(sampling, ModelSamplingDiscreteFlow) and isinstance(sampling, CONST)
+    assert sampling.model_config is CONFIG and sampling.calls == [(3.0, 1.0)] and sampling.noise_scale == 0.5
     assert out.wrappers.get(OUTER, {}).get(KEY) is None
 
 
-def test_fixed_with_terminal_stretches_only(node, comfy_api, fs):
+def test_fixed_with_terminal_stretches_only(node, fs):
     out = run(node, Patcher(), mode="fixed", shift=2.0, shift_terminal=True, terminal=0.05)
     sampling = out.object_patches["model_sampling"]
     sigmas = torch.tensor([1.0, 0.8, 0.5, 0.25, 0.0])
@@ -197,7 +161,7 @@ def test_fixed_with_terminal_stretches_only(node, comfy_api, fs):
     assert ex.calls[0][2] == 2.0 and sampling.calls == [(2.0, 1.0)]  # model_sampling left alone
 
 
-def test_dynamic_matches_diffusers_and_restores_the_shift(node, comfy_api, caplog):
+def test_dynamic_matches_diffusers_and_restores_the_shift(node, caplog):
     out = run(node, Patcher())
     sampling = out.object_patches["model_sampling"]
     assert sampling.calls == [(1.0, 1.0)]  # outside a run: the scheduler's plain grid
@@ -211,7 +175,7 @@ def test_dynamic_matches_diffusers_and_restores_the_shift(node, comfy_api, caplo
             in caplog.text)
 
 
-def test_dynamic_without_terminal_and_with_multiplier(node, comfy_api):
+def test_dynamic_without_terminal_and_with_multiplier(node):
     width, height, steps, _, mu, expected = DIFFUSERS["1328x1328_8_no_terminal"]
     out = run(node, Patcher(), shift_terminal=False)
     _, got = sample(wrapper(out), out, grid(steps), latent=(1, 16, 1, height // 8, width // 8))
@@ -222,7 +186,7 @@ def test_dynamic_without_terminal_and_with_multiplier(node, comfy_api):
     assert torch.allclose(got, time_snr_shift(1.5 * math.exp(mu), grid(steps)))
 
 
-def test_each_run_gets_its_own_shift(node, comfy_api):
+def test_each_run_gets_its_own_shift(node):
     """One patched model, two runs: the 1.25x upscaled pass (6400 tokens, below refine_threshold) gets a larger
     shift."""
     out = run(node, Patcher())
@@ -233,14 +197,14 @@ def test_each_run_gets_its_own_shift(node, comfy_api):
     assert out.object_patches["model_sampling"].shift == 1.0
 
 
-def test_shift_restored_when_the_run_fails(node, comfy_api):
+def test_shift_restored_when_the_run_fails(node):
     out = run(node, Patcher())
     with pytest.raises(RuntimeError, match="the sampler failed"):
         sample(wrapper(out), out, grid(8), fail=True)
     assert out.object_patches["model_sampling"].shift == 1.0
 
 
-def test_other_wrappers_stay_and_a_second_node_replaces_the_first(node, comfy_api):
+def test_other_wrappers_stay_and_a_second_node_replaces_the_first(node):
     model = Patcher()
     other = object()
     model.add_wrapper_with_key(OUTER, "another_pack", other)
@@ -254,16 +218,16 @@ def test_other_wrappers_stay_and_a_second_node_replaces_the_first(node, comfy_ap
     assert KEY not in plain.wrappers[OUTER] and plain.wrappers[OUTER]["another_pack"] == [other]
 
 
-def test_refuses_a_model_sampling_put_after_it(node, comfy_api):
+def test_refuses_a_model_sampling_put_after_it(node):
     out = run(node, Patcher())
     later = out.clone()
-    later.add_object_patch("model_sampling", FlowSampling())
+    later.add_object_patch("model_sampling", ModelSamplingDiscreteFlow())
     with pytest.raises(ValueError, match="replaced the model's model_sampling"):
         sample(wrapper(later), later, grid(8))
     assert out.object_patches["model_sampling"].calls == [(1.0, 1.0)]
 
 
-def test_terminal_needs_a_run_ending_at_zero(node, comfy_api):
+def test_terminal_needs_a_run_ending_at_zero(node):
     out = run(node, Patcher())
     sampling = out.object_patches["model_sampling"]
     # 0.5 at the run's shift (2.3032 for 166 x 166) is 0.6973
@@ -278,7 +242,7 @@ def test_terminal_needs_a_run_ending_at_zero(node, comfy_api):
     assert got.shape == (3,) and got[0].item() == 1.0
 
 
-def test_seq_len_line_needs_two_points(node, comfy_api):
+def test_seq_len_line_needs_two_points(node):
     with pytest.raises(ValueError, match=r"max_seq_len \(256\) must differ from base_seq_len \(256\)"):
         run(node, Patcher(), max_seq_len=256)
     assert run(node, Patcher(), mode="fixed", max_seq_len=256).object_patches["model_sampling"].calls == [(3.0, 1.0)]
@@ -295,7 +259,7 @@ def own(fs, sigmas, tokens, multiplier=1.0, terminal=0.02):
     return shift, (out if terminal is None else fs.stretch_to_terminal(out, terminal))
 
 
-def test_from_noise_unchanged_bit_for_bit(node, comfy_api, fs):
+def test_from_noise_unchanged_bit_for_bit(node, fs):
     """A full schedule (denoise 1), with or without noise: the latent's own shift, as before, at every size."""
     for latent in ((1, 16, 1, 128, 128), (1, 16, 1, 166, 166), (1, 16, 1, 192, 128), AT_THRESHOLD, TWO_X,
                    (1, 16, 1, 512, 512), (1, 16, 1, 93, 61)):
@@ -309,7 +273,7 @@ def test_from_noise_unchanged_bit_for_bit(node, comfy_api, fs):
                     assert ex.calls[0][2] == shift and torch.equal(got, expected), (latent, terminal, steps, add_noise)
 
 
-def test_split_runs_later_part_is_no_refine(node, comfy_api, fs):
+def test_split_runs_later_part_is_no_refine(node, fs):
     """KSamplerAdvanced split in two at step 4 of 8: the first part starts at sigma 1, the later one gets no noise
     (add_noise off): both keep the latent's own shift. The later part with add_noise on is a refine pass."""
     out = run(node, Patcher(), shift_terminal=False)
@@ -322,7 +286,7 @@ def test_split_runs_later_part_is_no_refine(node, comfy_api, fs):
     assert round(noised.calls[0][2], 4) == 3.1152
 
 
-def test_refine_at_or_below_the_threshold_unchanged_bit_for_bit(node, comfy_api, fs):
+def test_refine_at_or_below_the_threshold_unchanged_bit_for_bit(node, fs):
     out = run(node, Patcher())
     for latent in (AT_THRESHOLD, (1, 16, 1, 240, 160), (1, 16, 1, 160, 160)):
         ex, got = sample(wrapper(out), out, grid(20)[-10:], latent=latent)
@@ -332,7 +296,7 @@ def test_refine_at_or_below_the_threshold_unchanged_bit_for_bit(node, comfy_api,
 
 
 @pytest.mark.parametrize("rate, rounded", [(0.15, 3.1152), (1.0, 5.6170), (0.0, 2.8074), (-1.0, 1.4031)])
-def test_refine_above_the_threshold(node, comfy_api, fs, rate, rounded):
+def test_refine_above_the_threshold(node, fs, rate, rounded):
     """2048 x 3072, denoise 0.5: mu = mu(10816) + rate x (mu(24576) - mu(10816)); rate 1 is the latent's own shift
     and rate 0 the threshold's, bit for bit; the stretch on top; model_sampling at that shift for the run only."""
     out = run(node, Patcher(), refine_rate=rate)
@@ -350,14 +314,14 @@ def test_refine_above_the_threshold(node, comfy_api, fs, rate, rounded):
     assert out.object_patches["model_sampling"].calls == [(1.0, 1.0), (shift, 1.0), (1.0, 1.0)]
 
 
-def test_refine_with_its_widgets_and_the_multiplier(node, comfy_api, fs):
+def test_refine_with_its_widgets_and_the_multiplier(node, fs):
     out = run(node, Patcher(), multiplier=1.5, shift_terminal=False, refine_threshold=4096, refine_rate=0.5)
     ex, got = sample(wrapper(out), out, grid(8)[-5:], latent=TWO_X)
     shift = 1.5 * math.exp(fs.mu(4096 + 0.5 * (24576 - 4096), 256, 8192, 0.5, 0.9))
     assert ex.calls[0][2] == shift and torch.equal(got, time_snr_shift(shift, grid(8)[-5:]))
 
 
-def test_fixed_mode_has_no_refine(node, comfy_api, fs):
+def test_fixed_mode_has_no_refine(node, fs):
     for terminal in (True, False):
         out = run(node, Patcher(), mode="fixed", shift=3.0, shift_terminal=terminal, refine_rate=0.0)
         sigmas = grid(20)[-11:]
@@ -369,7 +333,7 @@ def test_fixed_mode_has_no_refine(node, comfy_api, fs):
         assert out.object_patches["model_sampling"].calls == [(3.0, 1.0)]
 
 
-def test_console_line_names_the_refine_state(node, comfy_api, caplog):
+def test_console_line_names_the_refine_state(node, caplog):
     out = run(node, Patcher())
     with caplog.at_level(logging.INFO):
         sample(wrapper(out), out, grid(8), latent=TWO_X)

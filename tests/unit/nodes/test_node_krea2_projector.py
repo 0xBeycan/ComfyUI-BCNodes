@@ -1,9 +1,8 @@
 """Krea 2 Projector Scale (nodes/krea2_projector.py): the widgets; no model -> None; a model without Krea 2's projector
 stops, at 1.0 too; a start not below end stops, at 1.0 too; at 1.0 the input model itself comes back; otherwise a clone
 with one Scale wrapper at the strength, start and end, the input model untouched (the wrapper's work:
-tests/layers/models/test_model_krea2_projector.py)."""
+tests/unit/models/test_model_krea2_projector.py)."""
 
-import sys
 import types
 
 import pytest
@@ -29,18 +28,8 @@ class Patcher:
         self.wrappers.setdefault(wrapper_type, {}).setdefault(key, []).append(wrapper)
 
 
-def get_attr(obj, attr):
-    for name in attr.split("."):
-        obj = getattr(obj, name)
-    return obj
-
-
 @pytest.fixture
-def node(bcnodes, monkeypatch):
-    extension = types.ModuleType("comfy.patcher_extension")
-    extension.WrappersMP = types.SimpleNamespace(DIFFUSION_MODEL=DIFFUSION_MODEL)
-    monkeypatch.setitem(sys.modules, "comfy.patcher_extension", extension)
-    monkeypatch.setattr(sys.modules["comfy.utils"], "get_attr", get_attr, raising=False)
+def node(bcnodes):
     return bcnodes["krea2_projector"].Krea2ProjectorScale()
 
 

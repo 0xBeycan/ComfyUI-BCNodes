@@ -1,10 +1,10 @@
-"""Caption Audit's node (nodes/caption_audit.py) on the stub folder_paths, the dataset under a root opened by
-BC_CAPTION_ROOTS:
+"""Caption Audit's node (nodes/caption_audit.py), the dataset under a root opened by BC_CAPTION_ROOTS:
 
   - IS_CHANGED follows the images too, images_dir's included, so a cached card is never stale;
   - an audit that fails draws the error card with critical 1; an unexpected error leaves its traceback in the
     console, a user error (a path, a threshold) one warning line.
-The node's other checks are in tests/test_nodes.py; the fingerprint is tests/layers/pipelines/test_pipe_caption_audit.py.
+The node's other checks are in tests/unit/nodes/test_node_empty_inputs.py; the fingerprint is
+tests/unit/pipelines/test_pipe_caption_audit.py.
 """
 
 import logging
@@ -18,7 +18,8 @@ AUDIT_KW = dict(trigger="ohwx", class_words="", fuse="", critical_threshold=0.85
 
 
 @pytest.fixture
-def ca(bcnodes):
+def ca(bcnodes, comfy_folders):
+    """The node module, ComfyUI's folders (its temp folder, where the card goes) in tmp_path."""
     return bcnodes["caption_audit"]
 
 

@@ -1,5 +1,5 @@
-"""The PreFlight nodes (nodes/preflight.py) through the node classes, on the stub folder_paths (the user
-directory and models_dir in tmp_path) and a recording stand-in for the "core" LM backend (no weights):
+"""The PreFlight nodes (nodes/preflight.py) through the node classes, on ComfyUI's folder_paths (its folders in
+tmp_path) and a recording stand-in for the "core" LM backend (no weights):
 
   - the surface: the four nodes' inputs, defaults, ranges and tooltips, outputs, category, display names;
     Observe's required lm input (BC_LM, from LM Loader), its description naming the LM Loader;
@@ -21,15 +21,13 @@ directory and models_dir in tmp_path) and a recording stand-in for the "core" LM
     selection, an id with no prediction and a bad value as status strings; IS_CHANGED differs on every call;
   - Calibrate: the tables of the store; IS_CHANGED is the store's stamp ("" without a store, the same until
     the store changes);
-  - GET /bcnodes/preflight/records on a stand-in server, and no route without a running server.
-The flows themselves are tests/layers/pipelines/test_pipe_preflight_*.py.
+  - GET /bcnodes/preflight/records on ComfyUI's server, and no route without a running server.
+The flows themselves are tests/unit/pipelines/test_pipe_preflight_*.py.
 """
 
 import asyncio
 import json
 import os
-import sys
-import types
 
 import pytest
 import torch
@@ -54,16 +52,11 @@ def flow(bcnodes):
 
 
 @pytest.fixture
-def fp(comfy_stubs, monkeypatch, tmp_path):
-    """The stub folder_paths with models_dir, the user directory and the output directory in tmp_path, and one
-    text_encoders folder."""
-    fp = sys.modules["folder_paths"]
-    monkeypatch.setattr(fp, "models_dir", str(tmp_path / "models"))
-    monkeypatch.setattr(fp, "get_user_directory", lambda: str(tmp_path / "user"))
-    monkeypatch.setattr(fp, "get_output_directory", lambda: str(tmp_path / "output"))
-    monkeypatch.setattr(fp, "folder_names_and_paths", {"text_encoders": ([str(tmp_path / "models" / "text_encoders")],
-                                                                         {".safetensors"})})
-    return fp
+def fp(comfy_folders):
+    """ComfyUI's folder_paths with its folders (models, user, output) in tmp_path."""
+    import folder_paths
+
+    return folder_paths
 
 
 @pytest.fixture
@@ -217,7 +210,7 @@ def test_generator_prepares_once_and_generates_per_call(pf, flow, fp, bcnodes, m
         node="PreFlight Observe", thinking=False, max_new_tokens=300, seed=42,
         config={"do_sample": False, "repetition_penalty": 1.0, "presence_penalty": 0.0},
         model_folders=(str(tmp_path / "models" / "Qwen-LM"),),
-        text_encoder_folders=(str(tmp_path / "models" / "text_encoders"),))
+        text_encoder_folders=(str(tmp_path / "models" / "text_encoders"), str(tmp_path / "models" / "clip")))
     assert kw["config"] is not flow.GREEDY  # a copy: the run never shares the module's dict
     users = [flow.prompts.OBSERVATION_PROMPT, flow.prompts.OBSERVATION_PROMPT + "\n\n" + flow.RETRY_INSTRUCTION]
     assert [(p, system, user, assistant) for p, system, user, assistant, _ in generated] == [
@@ -288,13 +281,10 @@ def test_observe_raises_the_interrupt(pf, backend, bcnodes):
 
 
 @pytest.fixture
-def sent(monkeypatch):
-    """A stand-in running server: the events Report sends, as (event, data)."""
+def sent(comfy_runtime, monkeypatch):
+    """ComfyUI's server: the events Report sends, as (event, data)."""
     events = []
-    server = types.ModuleType("server")
-    server.PromptServer = types.SimpleNamespace(instance=types.SimpleNamespace(
-        send_sync=lambda event, data, sid=None: events.append((event, data))))
-    monkeypatch.setitem(sys.modules, "server", server)
+    monkeypatch.setattr(comfy_runtime.server, "send_sync", lambda event, data, sid=None: events.append((event, data)))
     return events
 
 
@@ -416,23 +406,15 @@ def test_records_payload(pf, store):
 
 
 def test_routes_need_a_server(pf, monkeypatch):
-    monkeypatch.setitem(sys.modules, "server", None)  # `from server import ...` raises ImportError
-    assert pf.register_routes() is None and pf.send_records() is None
-    server = types.ModuleType("server")
-    server.PromptServer = types.SimpleNamespace()  # no instance: not a running server
-    monkeypatch.setitem(sys.modules, "server", server)
+    import server
+
+    monkeypatch.delattr(server.PromptServer, "instance", raising=False)  # no instance: not a running server
     assert pf.register_routes() is None and pf.send_records() is None
 
 
-def test_records_route(pf, store, monkeypatch):
-    web = pytest.importorskip("aiohttp.web")
-    routes = web.RouteTableDef()
-    server = types.ModuleType("server")
-    server.PromptServer = types.SimpleNamespace(instance=types.SimpleNamespace(routes=routes,
-                                                                              send_sync=lambda *a, **k: None))
-    monkeypatch.setitem(sys.modules, "server", server)
+def test_records_route(pf, store, server_routes, sent):
     pf.register_routes()
-    [route] = list(routes)
+    [route] = list(server_routes)
     assert (route.method, route.path) == ("GET", "/bcnodes/preflight/records")
     pf.PreFlightReport().report(obs_json(), "", True)
     response = asyncio.run(route.handler(None))

@@ -23,8 +23,6 @@ loads, Depth Anything, Pose Detection, the depth control, the prompt encode, the
 The unused outputs (image, positive, negative): tests/layers/nodes/test_node_unused_outputs.py.
 """
 
-import sys
-import types
 
 import pytest
 import torch
@@ -54,14 +52,11 @@ class VAE:
 # The fixture `sampler` under another function name: test_node_unused_outputs.py imports sampler_fixture to register
 # it and takes `sampler` as an argument, which then shadows no imported name.
 @pytest.fixture(name="sampler")
-def sampler_fixture(bcnodes, monkeypatch, comfy_stubs):
+def sampler_fixture(bcnodes, monkeypatch):
     """The node module with its layers recorded in `calls` (each call's arguments, in order, by name)."""
     calls = {name: [] for name in ("put_on", "kv_cache", "lora_path", "lora_patches", "put_patches", "add_lora",
                                    "add_bypass", "add_bypass_lora", "estimate", "apply_depth", "pose_models",
                                    "pose_detection", "encode", "ksampler", "decode", "undecoded", "degrid")}
-    extension = types.ModuleType("comfy.patcher_extension")
-    extension.WrappersMP = types.SimpleNamespace(CALC_COND_BATCH="calc_cond_batch")
-    monkeypatch.setitem(sys.modules, "comfy.patcher_extension", extension)
     files = bcnodes["models.krea2.weights"].FILES
 
     def put_on(patcher, mode, manual):

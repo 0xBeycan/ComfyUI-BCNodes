@@ -1,4 +1,4 @@
-"""Social Media Export's node surface (nodes/social_media_export.py) on the stub folder_paths:
+"""Social Media Export's node surface (nodes/social_media_export.py), ComfyUI's folders in tmp_path:
 
   - the platform checkboxes follow nodes/social_specs.json;
   - a specs file that cannot be read still lets the node load (no checkbox), with an error line naming the file
@@ -6,8 +6,9 @@
   - a platform that fails its checks keeps its checkbox, with an error line naming it; only a run that ticks it
     stops, before any file is written;
   - every file is written inside ComfyUI's output directory: a filename_prefix that leads out (an absolute path,
-    `..` steps, a folder link) and a file name that is a link out stop the run, naming it.
-The engine itself is tests/layers/pipelines/test_pipe_social_export.py.
+    `..` steps, a folder link) stops the run, naming it; a file name that is a link out is passed over by core's
+    counter, which continues after every name there, so the file is written inside.
+The engine itself is tests/unit/pipelines/test_pipe_social_export.py.
 """
 
 import json
@@ -44,7 +45,7 @@ def test_a_broken_specs_file_is_logged_and_the_node_still_loads(sme, monkeypatch
         sme.SocialMediaExport().export(torch.rand(1, 8, 8, 3), "crop", 92, False, "social/export", feed=True)
 
 
-def test_a_broken_platform_stops_only_the_runs_that_tick_it(sme, monkeypatch, tmp_path, caplog):
+def test_a_broken_platform_stops_only_the_runs_that_tick_it(sme, monkeypatch, tmp_path, caplog, comfy_folders):
     import folder_paths
 
     path = tmp_path / "social_specs.json"
@@ -73,13 +74,8 @@ def test_a_broken_platform_stops_only_the_runs_that_tick_it(sme, monkeypatch, tm
 
 
 @pytest.fixture
-def output(tmp_path, monkeypatch, comfy_stubs):
-    import sys
-
-    out = tmp_path / "output"
-    out.mkdir()
-    monkeypatch.setattr(sys.modules["folder_paths"], "get_output_directory", lambda: str(out))
-    return out
+def output(comfy_folders):
+    return comfy_folders / "output"
 
 
 @pytest.mark.parametrize("prefix", ["../escaped/x", "ABSOLUTE", "link/x", "link/deeper/x"])
@@ -95,6 +91,7 @@ def test_a_prefix_that_leads_out_of_the_output_directory_stops_before_any_write(
 def test_a_file_name_that_is_a_link_out_stops(sme, output, tmp_path):
     (tmp_path / "elsewhere").mkdir()
     os.symlink(tmp_path / "elsewhere" / "planted.jpg", output / "x_instagram_feed_00001_.jpg")
-    with pytest.raises(ValueError, match="^Social Media Export: .* is outside ComfyUI's output directory"):
-        sme.SocialMediaExport().export(torch.rand(1, 8, 8, 3), "crop", 92, False, "x", instagram_feed=True)
+    sme.SocialMediaExport().export(torch.rand(1, 8, 8, 3), "crop", 92, False, "x", instagram_feed=True)
+    # core's get_save_image_path counts the link's name: the file is the next one, inside
+    assert (output / "x_instagram_feed_00002_.jpg").is_file() and not (output / "x_instagram_feed_00002_.jpg").is_symlink()
     assert os.listdir(tmp_path / "elsewhere") == []

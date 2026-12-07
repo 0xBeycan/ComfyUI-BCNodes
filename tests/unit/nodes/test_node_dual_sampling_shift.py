@@ -11,98 +11,22 @@ shift_1) hands every run on as it is. A model_sampling that is neither a one-shi
 a Qwen Image Shift wrapper on the input model and a model_sampling another node put after it are errors; the
 model's other wrappers stay and a second node replaces the first one's wrapper.
 
-The patcher is a stand-in with ModelPatcher's clone semantics for wrappers and object patches;
-comfy.patcher_extension and comfy.model_sampling are stubs whose ModelSamplingDiscreteFlow, ModelSamplingFlux and
-time_snr_shift are core's formulas, and simple / beta / KSampler's denoise slice are core's code
-(comfy/samplers.py).
+The patcher is a stand-in with ModelPatcher's clone semantics for wrappers and object patches; model_sampling is
+core's (comfy/model_sampling.py), built as core's model_base builds it, and simple / beta / KSampler's denoise slice
+are core's code (comfy/samplers.py).
 """
 
-import math
-import sys
 import types
 
 import pytest
 import torch
+from comfy.model_sampling import (CONST, EPS, IMG_TO_IMG_VELOCITY, ModelSamplingAV, ModelSamplingDiscrete,
+                                  ModelSamplingDiscreteFlow, ModelSamplingFlux)
+
+pytestmark = pytest.mark.usefixtures("model_sampling_calls")
 
 KEY = "bcnodes_dual_sampling_shift"
 OUTER = "outer_sample"
-
-
-def time_snr_shift(alpha, t):
-    if alpha == 1.0:
-        return t
-    return alpha * t / (1 + (alpha - 1) * t)
-
-
-class CONST:
-    pass
-
-
-class VELOCITY(CONST):
-    """Stands in for another prediction mixin of a flow model (core's IMG_TO_IMG_VELOCITY)."""
-
-
-class EPS:
-    pass
-
-
-class ModelSamplingDiscreteFlow:
-    """Core's ModelSamplingDiscreteFlow, its formulas; records the set_parameters calls made after __init__."""
-
-    def __init__(self, model_config=None):
-        settings = model_config.sampling_settings if model_config is not None else {}
-        self.calls = []
-        self.set_noise_scale(settings.get("noise_scale", 1.0))
-        self.set_parameters(shift=settings.get("shift", 1.0), multiplier=settings.get("multiplier", 1000))
-        self.calls = []
-
-    def set_parameters(self, shift=1.0, timesteps=1000, multiplier=1000):
-        self.calls.append((shift, multiplier))
-        self.shift = shift
-        self.multiplier = multiplier
-        self.sigmas = self.sigma((torch.arange(1, timesteps + 1, 1) / timesteps) * multiplier)
-
-    def set_noise_scale(self, noise_scale):
-        self.noise_scale = float(noise_scale)
-
-    @property
-    def sigma_max(self):
-        return self.sigmas[-1]
-
-    def sigma(self, timestep):
-        return time_snr_shift(self.shift, timestep / self.multiplier)
-
-
-class ModelSamplingAV(ModelSamplingDiscreteFlow):
-    pass
-
-
-def flux_time_shift(mu, sigma, t):
-    return math.exp(mu) / (math.exp(mu) + (1 / t - 1) ** sigma)
-
-
-class ModelSamplingFlux:
-    """Core's ModelSamplingFlux, its formulas (no noise_scale, no multiplier); records the set_parameters calls made
-    after __init__."""
-
-    def __init__(self, model_config=None):
-        settings = model_config.sampling_settings if model_config is not None else {}
-        self.calls = []
-        self.set_parameters(shift=settings.get("shift", 1.15))
-        self.calls = []
-
-    def set_parameters(self, shift=1.15, timesteps=10000):
-        self.calls.append(shift)
-        self.shift = shift
-        self.sigmas = self.sigma(torch.arange(1, timesteps + 1, 1) / timesteps)
-
-    def sigma(self, timestep):
-        return flux_time_shift(self.shift, 1.0, timestep)
-
-
-class ModelSamplingDiscrete:
-    def __init__(self, model_config=None):
-        pass
 
 
 class Patcher:
@@ -224,20 +148,6 @@ class Executor:
 
 
 @pytest.fixture
-def comfy_api(monkeypatch, comfy_stubs):
-    extension = types.ModuleType("comfy.patcher_extension")
-    extension.WrappersMP = types.SimpleNamespace(OUTER_SAMPLE=OUTER)
-    sampling = types.ModuleType("comfy.model_sampling")
-    sampling.ModelSamplingDiscreteFlow = ModelSamplingDiscreteFlow
-    sampling.ModelSamplingAV = ModelSamplingAV
-    sampling.ModelSamplingFlux = ModelSamplingFlux
-    sampling.CONST = CONST
-    sampling.time_snr_shift = time_snr_shift
-    monkeypatch.setitem(sys.modules, "comfy.patcher_extension", extension)
-    monkeypatch.setitem(sys.modules, "comfy.model_sampling", sampling)
-
-
-@pytest.fixture
 def mod(bcnodes):
     return bcnodes["dual_sampling_shift"]
 
@@ -294,8 +204,9 @@ def test_none_model(node):
         node.patch(None, 3.0, 2.0)
 
 
-@pytest.mark.parametrize("multiplier, mixin", [(1.0, CONST), (1000, CONST), (1.0, VELOCITY)])
-def test_clone_keeps_the_models_class_multiplier_and_noise_scale(node, comfy_api, multiplier, mixin):
+@pytest.mark.parametrize("multiplier, mixin", [(1.0, CONST), (1000, CONST),
+                                                      pytest.param(1.0, IMG_TO_IMG_VELOCITY, id="1.0-VELOCITY")])
+def test_clone_keeps_the_models_class_multiplier_and_noise_scale(node, multiplier, mixin):
     model = flow_model(multiplier, mixin)
     original = model.get_model_object("model_sampling")
     (out,) = node.patch(model, 2.5, 1.5)
@@ -309,7 +220,7 @@ def test_clone_keeps_the_models_class_multiplier_and_noise_scale(node, comfy_api
     assert len(out.wrappers[OUTER][KEY]) == 1
 
 
-def test_a_flux_model_gets_aura_flows_model_sampling(node, comfy_api):
+def test_a_flux_model_gets_aura_flows_model_sampling(node):
     """Qwen-Image or Flux from the loader: the object ModelSamplingAuraFlow puts on it at shift_1 (flow, multiplier
     1.0, noise_scale from the model config: ModelSamplingFlux has none); the input model unchanged."""
     model = flux_model()
@@ -331,7 +242,7 @@ def test_a_flux_model_gets_aura_flows_model_sampling(node, comfy_api):
 
 @pytest.mark.parametrize("scheduler", SCHEDULERS)
 @pytest.mark.parametrize("kind", KINDS)
-def test_static_use_is_aura_flow_at_the_shift(node, comfy_api, scheduler, kind):
+def test_static_use_is_aura_flow_at_the_shift(node, scheduler, kind):
     """shift_1 = shift_2: every run, from full noise or a refine pass, is handed on as it is: ModelSamplingAuraFlow /
     ModelSamplingSD3 at that shift, bit for bit, model_sampling never set again."""
     for shift in (3.0, 1.18, 6.0):
@@ -351,7 +262,7 @@ def test_static_use_is_aura_flow_at_the_shift(node, comfy_api, scheduler, kind):
 
 @pytest.mark.parametrize("scheduler", SCHEDULERS)
 @pytest.mark.parametrize("kind", KINDS)
-def test_from_full_noise_is_aura_flow_at_shift_1(node, comfy_api, scheduler, kind):
+def test_from_full_noise_is_aura_flow_at_shift_1(node, scheduler, kind):
     """1.18 and 1.43: the top sigma is 0.99999988, below 1; 0.54: 1.0000001, above it."""
     for shift_1 in (3.0, 1.18, 1.43, 0.54, 6.0):
         model, multiplier = make(kind)
@@ -367,7 +278,7 @@ def test_from_full_noise_is_aura_flow_at_shift_1(node, comfy_api, scheduler, kin
         assert sampling.calls == [(shift_1, multiplier)]
 
 
-def test_a_first_sigma_a_few_ulps_off_the_top_is_full_noise(node, comfy_api):
+def test_a_first_sigma_a_few_ulps_off_the_top_is_full_noise(node):
     """normal, sgm_uniform and karras compute their first sigma from the top one and land slightly around it."""
     (out,) = node.patch(flow_model(), 1.18, 1.5)
     top = out.object_patches["model_sampling"].sigma_max
@@ -381,7 +292,7 @@ def test_a_first_sigma_a_few_ulps_off_the_top_is_full_noise(node, comfy_api):
 @pytest.mark.parametrize("scheduler", SCHEDULERS)
 @pytest.mark.parametrize("kind", KINDS)
 @pytest.mark.parametrize("shift_1, shift_2", [(3.0, 2.0), (1.18, 6.0), (6.0, 3.0), (2.5, 3.5)])
-def test_refine_pass_gets_the_shift_2_schedule(node, comfy_api, scheduler, kind, shift_1, shift_2):
+def test_refine_pass_gets_the_shift_2_schedule(node, scheduler, kind, shift_1, shift_2):
     model, multiplier = make(kind)
     (out,) = node.patch(model, shift_1, shift_2)
     sampling = out.object_patches["model_sampling"]
@@ -400,7 +311,7 @@ def test_refine_pass_gets_the_shift_2_schedule(node, comfy_api, scheduler, kind,
     assert sampling.calls == [(shift_1, multiplier)] + [(shift_2, multiplier), (shift_1, multiplier)] * len(RUNS)
 
 
-def test_split_runs_later_part_keeps_shift_1(node, comfy_api):
+def test_split_runs_later_part_keeps_shift_1(node):
     """KSamplerAdvanced split at step 4 of 8: the first part starts at full noise, the later one gets zero noise
     (add_noise off): both are shift_1's sigmas, handed on as they are. The later part with add_noise on is a
     refine pass."""
@@ -416,7 +327,7 @@ def test_split_runs_later_part_keeps_shift_1(node, comfy_api):
     assert torch.allclose(got, simple(aura_flow(model, 1.5, 1.0), 8)[4:], rtol=0, atol=5e-7)
 
 
-def test_shift_1_restored_when_the_run_fails(node, comfy_api):
+def test_shift_1_restored_when_the_run_fails(node):
     (out,) = node.patch(flow_model(), 3.0, 1.5)
     sampling = out.object_patches["model_sampling"]
     with pytest.raises(RuntimeError, match="the sampler failed"):
@@ -428,7 +339,7 @@ def test_shift_1_restored_when_the_run_fails(node, comfy_api):
     ((ModelSamplingDiscrete, EPS), "ModelSamplingDiscrete + EPS"),
     ((ModelSamplingAV, CONST), "ModelSamplingAV + CONST"),
 ])
-def test_not_a_one_shift_flow_model(node, comfy_api, bases, names):
+def test_not_a_one_shift_flow_model(node, bases, names):
     model = model_with(bases)
     with pytest.raises(ValueError, match=r"needs a flow model with one shift") as error:
         node.patch(model, 3.0, 1.5)
@@ -438,7 +349,7 @@ def test_not_a_one_shift_flow_model(node, comfy_api, bases, names):
     assert model.object_patches == {} and model.wrappers == {}
 
 
-def test_qwen_image_shift_on_the_input_model(bcnodes, mod, node, comfy_api):
+def test_qwen_image_shift_on_the_input_model(bcnodes, mod, node):
     qwen = bcnodes["qwen_image_shift"]
     assert mod.QWEN_IMAGE_SHIFT_KEY == qwen.WRAPPER_KEY
 
@@ -455,7 +366,7 @@ def test_qwen_image_shift_on_the_input_model(bcnodes, mod, node, comfy_api):
     assert out.object_patches["model_sampling"].shift == 2.0
 
 
-def test_refuses_a_model_sampling_put_after_it(node, comfy_api):
+def test_refuses_a_model_sampling_put_after_it(node):
     model = flow_model()
     (out,) = node.patch(model, 3.0, 1.5)
     later = out.clone()
@@ -466,7 +377,7 @@ def test_refuses_a_model_sampling_put_after_it(node, comfy_api):
     assert out.object_patches["model_sampling"].calls == [(3.0, 1.0)]
 
 
-def test_other_wrappers_stay_and_a_second_node_replaces_the_first(node, comfy_api):
+def test_other_wrappers_stay_and_a_second_node_replaces_the_first(node):
     model = flow_model()
     other = object()
     model.add_wrapper_with_key(OUTER, "another_pack", other)

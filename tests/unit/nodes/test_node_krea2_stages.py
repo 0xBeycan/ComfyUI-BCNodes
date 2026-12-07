@@ -7,18 +7,11 @@ one without a stamp, the stamped ones with it); without, no Images, and an image
 node.
 """
 
-import sys
-import types
-
 import pytest
 
 
 @pytest.fixture
-def mod(bcnodes, comfy_stubs, monkeypatch):
-    module = types.ModuleType("comfy.samplers")
-    module.KSampler = types.SimpleNamespace(SAMPLERS=["euler", "dpmpp_sde"], SCHEDULERS=["simple", "beta"])
-    monkeypatch.setitem(sys.modules, "comfy.samplers", module)
-    monkeypatch.setattr(sys.modules["comfy"], "samplers", module, raising=False)
+def mod(bcnodes):
     return bcnodes["krea2_stages"]
 
 
@@ -46,7 +39,10 @@ def test_two_stage_inputs(mod):
     defaults = {k: v[1]["default"] for k, v in req.items() if len(v) > 1 and "default" in v[1]}
     assert defaults == {"seed": 0, "handoff_percent": 16.67, "stage1_steps": 52, "stage1_cfg": 4.0, "stage2_steps": 12,
                         "stage2_cfg": 1.0, "final_width": 0, "final_height": 0, "upscale_method": "bislerp"}
-    assert req["stage1_sampler_name"][0] == ["euler", "dpmpp_sde"] and req["stage2_scheduler"][0] == ["simple", "beta"]
+    import comfy.samplers
+
+    assert req["stage1_sampler_name"][0] == comfy.samplers.KSampler.SAMPLERS
+    assert req["stage2_scheduler"][0] == comfy.samplers.KSampler.SCHEDULERS
     assert req["upscale_method"][0] == ["nearest-exact", "bilinear", "area", "bicubic", "bislerp", "sesquilsr_wan21"]
     assert (req["stage1_steps"][1]["min"], req["final_width"][1]["max"], req["final_width"][1]["step"]) == (2, 16384, 8)
     for cls in (mod.KreaTwoStageSampler, mod.KreaThreeStageSampler):

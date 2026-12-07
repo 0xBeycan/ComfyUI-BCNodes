@@ -68,13 +68,13 @@ def prompt_worker(queue, stop, between, reached, freed, taken):
 
 
 @pytest.fixture
-def worker(bcnodes):
+def worker(process_monitor):
     queue = Queue()
     stop, between, reached = threading.Event(), threading.Event(), threading.Event()
     freed, taken = [], []
     thread = threading.Thread(target=prompt_worker, args=(queue, stop, between, reached, freed, taken), daemon=True)
     thread.start()
-    probe = bcnodes["nodes.process_monitor"].ServerProbe(types.SimpleNamespace(prompt_queue=queue))
+    probe = process_monitor.ServerProbe(types.SimpleNamespace(prompt_queue=queue))
     yield types.SimpleNamespace(queue=queue, probe=probe, between=between, reached=reached, freed=freed, taken=taken)
     stop.set()
     between.set()

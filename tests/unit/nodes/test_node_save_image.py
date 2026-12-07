@@ -1,18 +1,17 @@
-"""Save Image (nodes/save_image.py; its flow in pipelines/save_image.py), through the node method under the
-stub folder_paths:
+"""Save Image (nodes/save_image.py; its flow in pipelines/save_image.py), through the node method, ComfyUI's
+folders in tmp_path:
 
 - counter_digits 0 writes one fixed name: a batch of more than one image stops before anything is written,
   one image still writes (and replaces) the fixed name;
 - ComfyUI's --disable-metadata leaves the prompt and workflow out, whatever save_metadata says, with a
   console line; without it save_metadata decides.
 
-The name grammar, the counter and the job data are in tests/layers/pipelines/test_pipe_save_image.py and
-tests/test_nodes.py.
+The name grammar, the counter and the job data are in tests/unit/pipelines/test_pipe_save_image.py and
+tests/unit/nodes/test_node_empty_inputs.py.
 """
 
 import logging
 import os
-import sys
 
 import pytest
 import torch
@@ -22,10 +21,12 @@ PROMPT = {"3": {"class_type": "KSampler", "inputs": {"seed": 5, "sampler_name": 
 
 
 @pytest.fixture
-def output(tmp_path, monkeypatch, comfy_stubs):
-    out = tmp_path / "output"
-    monkeypatch.setattr(sys.modules["folder_paths"], "get_output_directory", lambda: str(out))
-    return out
+def output(comfy_folders, monkeypatch):
+    """ComfyUI's output directory, tmp_path/output, ComfyUI started without --disable-metadata."""
+    import comfy.cli_args
+
+    monkeypatch.setattr(comfy.cli_args.args, "disable_metadata", False)
+    return comfy_folders / "output"
 
 
 def save(bcnodes, images, **changes):
@@ -58,7 +59,9 @@ def text_chunks(path):
 def test_disable_metadata_wins(bcnodes, output, monkeypatch, caplog):
     save(bcnodes, torch.rand(1, 8, 8, 3))
     assert "prompt" in text_chunks(output / "shot-euler-0001.png")
-    monkeypatch.setattr(sys.modules["comfy.cli_args"].args, "disable_metadata", True)
+    import comfy.cli_args
+
+    monkeypatch.setattr(comfy.cli_args.args, "disable_metadata", True)
     with caplog.at_level(logging.INFO):
         save(bcnodes, torch.rand(1, 8, 8, 3))
     assert text_chunks(output / "shot-euler-0002.png") == {}

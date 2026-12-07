@@ -136,7 +136,8 @@ def test_the_pass_through_outputs_are_the_inputs(bcnodes):
 # --- the on_prompt handler -------------------------------------------------------------------------
 
 class FakeServer:
-    """What the handler reads of ComfyUI's PromptServer: the handler list, and its aiohttp app."""
+    """What the handler reads of ComfyUI's PromptServer instance: the handler list, and its aiohttp app. It stands in
+    for the instance (PromptServer.instance), whose app the tests freeze and start."""
 
     def __init__(self):
         from aiohttp import web
@@ -247,12 +248,14 @@ def test_the_pack_is_named_by_its_folder(server, monkeypatch, caplog):
 
 
 def test_registration_reads_the_server_from_sys_modules(common, mappings, monkeypatch, caplog):
-    monkeypatch.delitem(sys.modules, "server", raising=False)
+    import server  # ComfyUI's, in sys.modules
+
+    monkeypatch.delattr(server.PromptServer, "instance", raising=False)  # no PromptServer made: not a running server
     caplog.set_level(logging.INFO)
     assert common.register_link_stamp(mappings) is None
     assert "no ComfyUI server" in caplog.text
     fake = FakeServer()
-    monkeypatch.setitem(sys.modules, "server", types.SimpleNamespace(PromptServer=types.SimpleNamespace(instance=fake)))
+    monkeypatch.setattr(server.PromptServer, "instance", fake, raising=False)
     handler = common.register_link_stamp(mappings)
     assert fake.on_prompt_handlers == [handler] and handler.bc_link_stamp is True
 
@@ -263,8 +266,10 @@ def other_pack_handler(json_data):
 
 def test_at_startup_the_stamps_move_after_every_other_handler(common, mappings, monkeypatch, caplog):
     # packs load in folder order: one before ours, ours, BCVideoNodes', two after; then the server starts
+    import server
+
     fake = FakeServer()
-    monkeypatch.setitem(sys.modules, "server", types.SimpleNamespace(PromptServer=types.SimpleNamespace(instance=fake)))
+    monkeypatch.setattr(server.PromptServer, "instance", fake, raising=False)
     fake.add_on_prompt_handler(another_pack_handler)
     ours = common.register_link_stamp(mappings)
     theirs = BCVideoNodesStamp()
@@ -284,8 +289,10 @@ def test_at_startup_the_stamps_move_after_every_other_handler(common, mappings, 
 
 
 def test_a_stamp_registered_after_startup_moves_at_once(common, mappings, monkeypatch):
+    import server
+
     fake = FakeServer()
-    monkeypatch.setitem(sys.modules, "server", types.SimpleNamespace(PromptServer=types.SimpleNamespace(instance=fake)))
+    monkeypatch.setattr(server.PromptServer, "instance", fake, raising=False)
     theirs = BCVideoNodesStamp()
     fake.add_on_prompt_handler(theirs)
     fake.add_on_prompt_handler(another_pack_handler)
@@ -512,8 +519,6 @@ def test_dual_sampler_decodes_only_the_linked_images(bcnodes, common, monkeypatc
     cls = bcnodes["dual_sampler"].DualSampler
     sampling = bcnodes["libs.sampling"]
     monkeypatch.setattr(sampling, "ksampler", lambda model, seed, *a: {**a[-2], "samples": a[-2]["samples"] + 1})
-    monkeypatch.setattr(sys.modules["comfy.utils"], "common_upscale",
-                        lambda s, w, h, method, crop: torch.zeros(s.shape[0], s.shape[1], h, w), raising=False)
     widgets = dict(model="m1", model_2="m2", positive=[], negative=[], latent_image={"samples": torch.zeros(1, 16, 4, 6)},
                    seed=0, steps_1=1, cfg_1=1.0, sampler_1="euler", scheduler_1="simple", steps_2=1, cfg_2=1.0,
                    sampler_2="euler", scheduler_2="simple", denoise_2=0.0, upscale_method="bislerp", scale_by=2.0,

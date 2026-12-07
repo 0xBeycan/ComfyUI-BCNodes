@@ -1,13 +1,13 @@
 """Save Image With Caption (nodes/save_image_with_caption.py; its flow at the end of
-pipelines/save_image.py), through the node method under the stub folder_paths:
+pipelines/save_image.py), through the node method, ComfyUI's folders in tmp_path:
 
 - the surface: the inputs, defaults, outputs and category the owner asked for;
 - each image saved as <prefix>_<counter>_.png with the caption next to it under the same name,
   the caption byte for byte, the pixels as ComfyUI's Save Image converts them (clipped, truncated),
   prompt and workflow in the PNG unless --disable-metadata;
 - no caption connected: images only (the extension is then not read);
-- no file is ever overwritten: an existing name is passed over (the stub's counter always starts
-  at 1, as ComfyUI's does when %batch_num% is in the prefix);
+- no file is ever overwritten: an existing name is passed over (ComfyUI's counter starts at 1 when
+  %batch_num% is in the prefix, so a second batch meets the first's names);
 - output_folder: `output`, a folder inside it, an absolute path inside it; a folder outside ComfyUI's
   output directory (an absolute path elsewhere, `..` steps, a link that leads out) is an error naming it,
   before anything is written; a prefix `sub/` folder stays inside the target, and a prefix folder or a
@@ -15,14 +15,12 @@ pipelines/save_image.py), through the node method under the stub folder_paths:
 - the caption extension: the dot added, plain-text formats only, checked before anything is written;
 - an empty batch writes nothing.
 
-ComfyUI's own get_save_image_path (its counter continued from the folder, %year% ...) is used in
-tests/test_runtime.py.
+ComfyUI's own get_save_image_path gives the folder and the counter (continued from the folder).
 """
 
 import json
 import os
 import re
-import sys
 
 import numpy as np
 import pytest
@@ -48,22 +46,21 @@ def calls():
 
 
 @pytest.fixture
-def output(tmp_path, monkeypatch, comfy_stubs, calls):
-    """ComfyUI's output directory, tmp_path/output. The stub get_save_image_path is wrapped to
-    create the folder, as ComfyUI's does when it is missing, and to record its calls."""
-    fp = sys.modules["folder_paths"]
-    out = tmp_path / "output"
-    stub = fp.get_save_image_path
+def output(comfy_folders, monkeypatch, calls):
+    """ComfyUI's output directory, tmp_path/output, ComfyUI started without --disable-metadata. Core's
+    get_save_image_path records its calls."""
+    import comfy.cli_args
+    import folder_paths
+
+    core = folder_paths.get_save_image_path
 
     def get_save_image_path(filename_prefix, output_dir, image_width=0, image_height=0):
         calls.append((filename_prefix, output_dir, image_width, image_height))
-        result = stub(filename_prefix, output_dir, image_width, image_height)
-        os.makedirs(result[0], exist_ok=True)
-        return result
+        return core(filename_prefix, output_dir, image_width, image_height)
 
-    monkeypatch.setattr(fp, "get_output_directory", lambda: str(out))
-    monkeypatch.setattr(fp, "get_save_image_path", get_save_image_path)
-    return out
+    monkeypatch.setattr(folder_paths, "get_save_image_path", get_save_image_path)
+    monkeypatch.setattr(comfy.cli_args.args, "disable_metadata", False)
+    return comfy_folders / "output"
 
 
 def files(folder):
@@ -111,7 +108,9 @@ def test_no_caption_saves_the_images_only(node, output):
 def test_disable_metadata_leaves_the_prompt_out(node, output, monkeypatch):
     from PIL import Image
 
-    monkeypatch.setattr(sys.modules["comfy.cli_args"].args, "disable_metadata", True)
+    import comfy.cli_args
+
+    monkeypatch.setattr(comfy.cli_args.args, "disable_metadata", True)
     node.save_images(torch.rand(1, 4, 4, 3), "shot", "output", prompt={"1": {}}, extra_pnginfo={"workflow": {}})
     with Image.open(output / "shot_00001_.png") as img:
         assert img.text == {}
@@ -163,7 +162,6 @@ def test_an_output_folder_outside_the_output_directory_is_an_error_naming_it(nod
 
 
 def test_an_output_folder_that_is_a_link_out_is_an_error(node, output, tmp_path):
-    output.mkdir()
     (tmp_path / "elsewhere").mkdir()
     os.symlink(tmp_path / "elsewhere", output / "link")
     for value in ("link", "output/link/set", str(output / "link")):
@@ -173,14 +171,14 @@ def test_an_output_folder_that_is_a_link_out_is_an_error(node, output, tmp_path)
 
 
 def test_a_prefix_folder_or_a_file_that_is_a_link_out_stops_before_it_is_written(node, output, tmp_path):
-    output.mkdir()
     (tmp_path / "elsewhere").mkdir()
     os.symlink(tmp_path / "elsewhere", output / "link")
     with pytest.raises(ValueError, match="outside ComfyUI's output directory"):
         node.save_images(torch.rand(1, 4, 4, 3), "link/deeper/shot", "output", caption="c")
-    os.symlink(tmp_path / "elsewhere" / "planted.txt", output / "shot_00001_.txt")  # a caption name linked out
+    # a caption name linked out: with %batch_num% in the prefix core's counter starts at 1 whatever is there
+    os.symlink(tmp_path / "elsewhere" / "planted.txt", output / "shot0_00001_.txt")
     with pytest.raises(ValueError, match="outside ComfyUI's output directory"):
-        node.save_images(torch.rand(1, 4, 4, 3), "shot", "output", caption="c")
+        node.save_images(torch.rand(1, 4, 4, 3), "shot%batch_num%", "output", caption="c")
     assert files(tmp_path / "elsewhere") == []
 
 

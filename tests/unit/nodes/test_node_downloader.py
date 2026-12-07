@@ -11,17 +11,12 @@ with nothing to download sends none.
 
 import json
 import os
-import sys
 import threading
 
 import pytest
 
 URL = "https://huggingface.co/o/r/resolve/main/m.safetensors"
 ENTRIES = json.dumps([{"url": URL, "dir": "checkpoints"}])
-
-
-def check():
-    """Stands in for comfy.model_management.throw_exception_if_processing_interrupted."""
 
 
 class Transport:
@@ -42,13 +37,9 @@ class Transport:
 
 
 @pytest.fixture
-def env(bcnodes, comfy_stubs, monkeypatch, tmp_path):
-    """(the node module, the transport stand-in, the missing item as describe gives it)."""
-    fp = sys.modules["folder_paths"]
-    monkeypatch.setattr(fp, "models_dir", str(tmp_path / "models"))
-    monkeypatch.setattr(fp, "get_user_directory", lambda: str(tmp_path / "user"))
-    monkeypatch.setattr(sys.modules["comfy.model_management"], "throw_exception_if_processing_interrupted", check,
-                        raising=False)
+def env(bcnodes, comfy_folders, monkeypatch):
+    """(the node module, the transport stand-in, the missing item as describe gives it); ComfyUI's folders in
+    tmp_path."""
     module = bcnodes["downloader"]
     monkeypatch.setattr(module, "_send", lambda data: None)
     transport = Transport()
@@ -86,10 +77,13 @@ def test_the_node_waits_for_the_file_the_job_is_downloading(env, tmp_path):
 
 
 def test_the_job_passes_over_a_file_the_node_downloaded_meanwhile(env, tmp_path):
+    import comfy.model_management
+
     module, transport, items = env
     module.AutoModelDownloader().download(ENTRIES)
     path = str(tmp_path / "models" / "checkpoints" / "m.safetensors")
-    assert transport.calls == [(path, check)]  # the node's own download stops on Cancel
+    # the node's own download stops on Cancel
+    assert transport.calls == [(path, comfy.model_management.throw_exception_if_processing_interrupted)]
     job, started = module.start_job(items)  # the button's list, made before the node's run
     assert started and finished(job) and not job["errors"] and len(transport.calls) == 1
 

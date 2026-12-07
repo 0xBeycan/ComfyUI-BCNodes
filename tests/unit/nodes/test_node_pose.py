@@ -1,8 +1,8 @@
 """Pose Detection and Pose Config (nodes/pose.py), ported from ComfyUI-BCVideoNodes' tests/nodes/test_nodes_pose.py:
 supplied boxes that never build the detector, the optional width and height the pose images are drawn at (the
-unused pose images: tests/layers/nodes/test_node_unused_outputs.py); Pose Config's box_window and edge_snap widgets and its forearm_limit, limb_dedup and
+unused pose images: tests/unit/nodes/test_node_unused_outputs.py); Pose Config's box_window and edge_snap widgets and its forearm_limit, limb_dedup and
 back_view_face widgets, off and marked experimental, and nothing else marked; its widgets are PoseConfig's fields
-with their ranges. Fake models, synthetic frames, the stub comfy set.
+with their ranges. Fake models, synthetic frames, ComfyUI's real modules.
 """
 import importlib
 

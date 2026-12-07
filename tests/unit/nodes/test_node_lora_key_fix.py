@@ -1,6 +1,6 @@
-"""Lora Loader (Key Fix) (nodes/lora_key_fix.py) through the node method, with stand-ins for the core
-functions it calls (comfy.utils.load_torch_file, comfy.lora_convert.convert_lora,
-comfy.lora.model_lora_keys_unet, comfy.lora.load_lora, folder_paths) and for core's ModelPatcher:
+"""Lora Loader (Key Fix) (nodes/lora_key_fix.py) through the node method, with recording stand-ins put in place of
+the core functions it calls (comfy.utils.load_torch_file, comfy.lora_convert.convert_lora,
+comfy.lora.model_lora_keys_unet, comfy.lora.load_lora, folder_paths' lookups) and for core's ModelPatcher:
 
 - the surface: a MODEL, a LoRA from models/loras and a strength in, a MODEL out, under BCNodes/loaders;
 - the file is read with its metadata and goes through core's format conversion first; the key map is
@@ -39,14 +39,13 @@ Both Power loaders: no MODEL connected is an error naming the node, rows on or n
 its output is used); a row's saved name not at its path is found by its file name, one match used with a
 line.
 
-The renames themselves are tests/layers/libs/test_lib_lora_keys.py; both nodes against core's real
+The renames themselves are tests/unit/libs/test_lib_lora_keys.py; both nodes against core's real
 loader on a real (tiny) Wan model, and the bypass nodes on a real (tiny) Z-Image, are
 tests/test_runtime.py.
 """
 
 import logging
 import re
-import sys
 import types
 
 import pytest
@@ -61,9 +60,15 @@ def module(bcnodes):
 
 
 @pytest.fixture
-def core(bcnodes, monkeypatch, comfy_stubs):
-    """Stand-ins for the core functions, recording their calls; `core.file` is what the LoRA file holds. The pack's
-    merge (libs/lora_merge.merge) is core's add_patches here, recording (node, LoRA) in `core.merged`."""
+def core(bcnodes, monkeypatch):
+    """Stand-ins for the core functions, recording their calls, in place of core's on its modules; `core.file` is
+    what the LoRA file holds. The pack's merge (libs/lora_merge.merge) is core's add_patches here, recording (node,
+    LoRA) in `core.merged`."""
+    import comfy.lora
+    import comfy.lora_convert
+    import comfy.utils
+    import folder_paths as fp
+
     rec = types.SimpleNamespace(file={}, metadata={"format": "pt"}, calls=[], merged=[],
                                 patches={"diffusion_model.blocks.0.self_attn.q.weight": object()})
 
@@ -72,8 +77,6 @@ def core(bcnodes, monkeypatch, comfy_stubs):
         return patcher.add_patches(patches, strength)
 
     monkeypatch.setattr(bcnodes["libs.lora_merge"], "merge", merge)
-    fp = sys.modules["folder_paths"]
-    comfy = sys.modules["comfy"]
     listed = ["a.safetensors", "sub/b.safetensors"]
     monkeypatch.setattr(fp, "get_filename_list", lambda name: listed if name == "loras" else [])
     monkeypatch.setattr(fp, "get_full_path", lambda folder, name: f"/loras/{name}" if folder == "loras" and name in listed else None)
@@ -99,14 +102,11 @@ def core(bcnodes, monkeypatch, comfy_stubs):
         rec.calls.append(("load_lora", dict(lora), key_map))
         return rec.patches
 
-    monkeypatch.setattr(fp, "get_full_path_or_raise", get_full_path_or_raise, raising=False)
-    monkeypatch.setattr(sys.modules["comfy.utils"], "load_torch_file", load_torch_file, raising=False)
-    for name, fns in (("lora_convert", {"convert_lora": convert_lora}), ("lora", {"model_lora_keys_unet": model_lora_keys_unet, "load_lora": load_lora})):
-        mod = types.ModuleType(f"comfy.{name}")
-        for fn_name, fn in fns.items():
-            setattr(mod, fn_name, fn)
-        monkeypatch.setitem(sys.modules, f"comfy.{name}", mod)
-        monkeypatch.setattr(comfy, name, mod, raising=False)
+    monkeypatch.setattr(fp, "get_full_path_or_raise", get_full_path_or_raise)
+    monkeypatch.setattr(comfy.utils, "load_torch_file", load_torch_file)
+    monkeypatch.setattr(comfy.lora_convert, "convert_lora", convert_lora)
+    monkeypatch.setattr(comfy.lora, "model_lora_keys_unet", model_lora_keys_unet)
+    monkeypatch.setattr(comfy.lora, "load_lora", load_lora)
     return rec
 
 
@@ -216,7 +216,9 @@ def test_power_lora_loader_renames_each_row_and_names_it(bcnodes, core, caplog, 
         core.calls.append(("load", path, safe_load, return_metadata))
         return dict(files[path]), core.metadata
 
-    monkeypatch.setattr(sys.modules["comfy.utils"], "load_torch_file", load_torch_file)
+    import comfy.utils
+
+    monkeypatch.setattr(comfy.utils, "load_torch_file", load_torch_file)
     model = Patcher()
     rows = {"lora_1": {"on": True, "lora": "a.safetensors", "strength": 0.5},
             "lora_2": {"on": False, "lora": "sub/b.safetensors", "strength": 1.0},
@@ -419,8 +421,9 @@ def test_power_rows_on_with_no_model_stop(bcnodes, core, bypass, node):
 def test_power_row_saved_name_found_elsewhere(bcnodes, core, monkeypatch, caplog):
     """A row's saved name not at its path: one listed file it names (no extension, or below a subfolder) is used with
     an info line naming it; several are an error listing them, since which one the row meant is not known."""
+    import folder_paths as fp
+
     power = bcnodes["power_lora_loader"]
-    fp = sys.modules["folder_paths"]
     with caplog.at_level(logging.INFO):
         assert power._lora_path("b.safetensors", "Power Lora Loader") == "/loras/sub/b.safetensors"
     assert caplog.messages == ["[BCNodes] Power Lora Loader: LoRA b.safetensors is not in the loras folder at that path; "

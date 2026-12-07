@@ -1,6 +1,5 @@
-"""Qwen LM, LM Config and LM Loader (nodes/lm.py) through the node classes, on the stub folder_paths (core's
-folder semantics: a folder kept once, get_folder_paths a copy, KeyError for an unknown key) and the real Qwen LM
-catalog:
+"""Qwen LM, LM Config and LM Loader (nodes/lm.py) through the node classes, on ComfyUI's folder_paths (its folders in
+tmp_path) and the real Qwen LM catalog:
 
   - the surface: BC_QwenLM's and BC_LMConfig's widgets in the brief's order with their defaults, ranges,
     steps, multiline text and the seed's `fixed` control, a tooltip on every input, outputs, category,
@@ -21,8 +20,9 @@ catalog:
     name, a model of another family, a precision of another model and a LoRA of another family are errors
     naming what to pick (families by name); two families with one name are refused, naming both;
   - GET /bcnodes/lm/catalog: the payload's shape (pipelines/lm.CatalogPayload: each family's name and LoRA
-    list, the loader node), every registered family listed, and the route on a stand-in server.
-The flow itself is tests/layers/pipelines/test_pipe_lm.py.
+    list, the loader node), every registered family listed, and the route on ComfyUI's server; none without a
+    running one.
+The flow itself is tests/unit/pipelines/test_pipe_lm.py.
 """
 
 import asyncio
@@ -30,8 +30,6 @@ import dataclasses
 import json
 import logging
 import os
-import sys
-import types
 
 import pytest
 
@@ -49,17 +47,20 @@ def lm(bcnodes):
 
 
 @pytest.fixture
-def fp(comfy_stubs, monkeypatch, tmp_path):
-    """The stub folder_paths with models_dir in tmp_path and one text_encoders folder."""
-    fp = sys.modules["folder_paths"]
-    monkeypatch.setattr(fp, "models_dir", str(tmp_path / "models"))
-    monkeypatch.setattr(fp, "folder_names_and_paths", {"text_encoders": ([str(tmp_path / "models" / "text_encoders")],
-                                                                         {".safetensors"})})
-    return fp
+def fp(comfy_folders):
+    """ComfyUI's folder_paths with its folders in tmp_path."""
+    import folder_paths
+
+    return folder_paths
 
 
 def qwen_folder(tmp_path):
     return str(tmp_path / "models" / "Qwen-LM")
+
+
+def text_encoder_folders(tmp_path):
+    """Core's text_encoders folders: models/text_encoders, then the legacy models/clip."""
+    return str(tmp_path / "models" / "text_encoders"), str(tmp_path / "models" / "clip")
 
 
 # --- the surface ---------------------------------------------------------------------------------------------
@@ -157,7 +158,7 @@ def test_lora_list_from_the_loras_folders(lm, fp, tmp_path):
 
 def test_folders_registered_once(lm, fp, tmp_path):
     first = lm.family_folders("qwen_lm")
-    assert first == ((qwen_folder(tmp_path),), (str(tmp_path / "models" / "text_encoders"),))
+    assert first == ((qwen_folder(tmp_path),), text_encoder_folders(tmp_path))
     assert fp.folder_names_and_paths["Qwen-LM"] == ([qwen_folder(tmp_path)], {".safetensors"})
     assert lm.family_folders("qwen_lm") == first and fp.folder_names_and_paths["Qwen-LM"][0] == [qwen_folder(tmp_path)]
 
@@ -252,7 +253,7 @@ def test_generate_hands_everything_to_the_pipeline(lm, fp, tmp_path, monkeypatch
         family="qwen_lm", node="Qwen LM", model="Qwen3.8-27B", precision="W4A8", lora="x.safetensors", lora_strength=0.5,
         thinking=True, max_new_tokens=100, seed=42, keep_model_loaded=False, system="sys", user="usr", assistant="",
         image=image, config={"top_k": 5}, model_folders=(qwen_folder(tmp_path),),
-        text_encoder_folders=(str(tmp_path / "models" / "text_encoders"),))]
+        text_encoder_folders=text_encoder_folders(tmp_path))]
     lm.QwenLM().generate("Qwen3.5-9B", "BF16", "None", 1.0, False, 8, 0, True, "", "hi", "")
     assert seen[-1].config == {} and seen[-1].image is None
 
@@ -466,22 +467,15 @@ def test_catalog_payload_with_a_broken_user_catalog(lm, fp, tmp_path):
 
 
 def test_routes_need_a_server(lm, monkeypatch):
-    monkeypatch.setitem(sys.modules, "server", None)  # `from server import ...` raises ImportError
-    assert lm.register_routes() is None
-    server = types.ModuleType("server")
-    server.PromptServer = types.SimpleNamespace()  # no instance: not a running server
-    monkeypatch.setitem(sys.modules, "server", server)
+    import server
+
+    monkeypatch.delattr(server.PromptServer, "instance", raising=False)  # no instance: not a running server
     assert lm.register_routes() is None
 
 
-def test_catalog_route(lm, fp, monkeypatch):
-    web = pytest.importorskip("aiohttp.web")
-    routes = web.RouteTableDef()
-    server = types.ModuleType("server")
-    server.PromptServer = types.SimpleNamespace(instance=types.SimpleNamespace(routes=routes))
-    monkeypatch.setitem(sys.modules, "server", server)
+def test_catalog_route(lm, fp, server_routes):
     lm.register_routes()
-    [route] = list(routes)
+    [route] = list(server_routes)
     assert (route.method, route.path) == ("GET", "/bcnodes/lm/catalog")
     response = asyncio.run(route.handler(None))
     assert response.status == 200 and json.loads(response.body) == lm.catalog_payload()
