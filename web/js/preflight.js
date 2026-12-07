@@ -15,9 +15,10 @@ import { callJson } from "./bcnodes_api.js";
 // label's first token), and record_id_override wins over it. The one value set here is that of a node
 // the user has just added: it has no choice yet, so it starts on the newest record.
 //
-// The combo's options are a new array per node (the node definition's list is shared by every node of
-// the type); the classic canvas and the Vue node renderer both read options.values, as ComfyUI's own
-// Refresh writes it.
+// The combo's options are a new object per node, with a new values array (the node definition's list is
+// shared by every node of the type). The classic canvas reads options.values when it draws; the Vue node
+// renderer reads the widget's options through the frontend's widget store, which sees a new options object
+// set on the widget but not a write into the one it holds.
 
 const NODE_TYPE = "BC_PreFlightOutcome";
 const RECORD = "record";
@@ -99,7 +100,7 @@ function outcomeNodes() {
 function applyList(node, labels) {
 	const w = widget(node, RECORD);
 	if (!w?.options) return;
-	w.options.values = [...labels];
+	w.options = { ...w.options, values: [...labels] };
 	node.setDirtyCanvas?.(true, false);
 }
 
