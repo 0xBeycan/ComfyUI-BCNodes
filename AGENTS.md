@@ -252,7 +252,7 @@ any custom-type input.
   output keeps the input's dtype, written into a preallocated output; no float16 arithmetic on the
   CPU, and the input is never widened whole (`libs/image.py`).
 - A whole-batch IMAGE or MASK output nothing is connected to is not kept (`nodes/common.py`,
-  [Unused outputs](docs/unused-outputs.md)).
+  [Unused outputs](docs/guide/unused-outputs.md)).
 - A node never resizes itself to its content; previews and widgets scale to the node. Values that
   can differ between uses are widgets, not constants.
 

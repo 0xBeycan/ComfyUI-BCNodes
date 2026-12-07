@@ -10,7 +10,7 @@ Who writes what:
 
 | Path                     | Purpose                                          |
 | ------------------------ | ------------------------------------------------ |
-| `<topic>.md`             | The node pages, a section per node; listed in [`README.md`](../README.md#documentation). |
+| `guide/<topic>.md`       | The node pages, a section per node; listed in [`README.md`](../README.md#documentation). |
 | `development.md`         | What the tests need.                             |
 | `product/roadmap.md`     | Living, phase-based plan.                         |
 | `architecture/overview.md` | System architecture + diagram, the locked contracts. |

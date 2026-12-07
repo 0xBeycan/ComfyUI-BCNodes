@@ -223,9 +223,9 @@ def failure_message(reason, mode, device):
         return f"{head} SageAttention runs on CUDA GPUs only: set mode to disabled for this model."
     capability = tuple(torch.cuda.get_device_capability(device)) if torch.cuda.is_available() else None
     if capability is not None and capability not in kernel.capabilities:
-        return f"{head} Set mode to a kernel this GPU runs (the Modes table in docs/model.md), or to disabled."
+        return f"{head} Set mode to a kernel this GPU runs (the Modes table in docs/guide/model.md), or to disabled."
     if kernel.package != "sageattention":
-        return (f"{head} sageattn3 is built from SageAttention's sageattention3_blackwell/ (docs/model.md, Install); "
+        return (f"{head} sageattn3 is built from SageAttention's sageattention3_blackwell/ (docs/guide/model.md, Install); "
                 "or set mode to another kernel.")
     from .sage_wheels import install_advice
 

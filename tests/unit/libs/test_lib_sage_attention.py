@@ -440,7 +440,7 @@ def test_failure_message_says_what_to_change(sa, fake_gpu, monkeypatch, bcnodes)
         f"{head} SageAttention runs on CUDA GPUs only: set mode to disabled for this model.")
     fake_gpu["capability"] = (8, 0)  # the fp8 kernels are built for 8.9 and newer
     assert sa.failure_message("why", "sageattn_qk_int8_pv_fp8_cuda", "cuda:0") == (
-        f"{head} Set mode to a kernel this GPU runs (the Modes table in docs/model.md), or to disabled.")
+        f"{head} Set mode to a kernel this GPU runs (the Modes table in docs/guide/model.md), or to disabled.")
     fake_gpu["capability"] = (12, 0)
     assert sa.failure_message("why", "sageattn3 (experimental)", "cuda:0").startswith(
         f"{head} sageattn3 is built from SageAttention's sageattention3_blackwell/")

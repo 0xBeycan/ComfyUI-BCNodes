@@ -29,7 +29,7 @@ Optional packages, in no requirements file:
 
 | Package | Enables | Without it |
 | --- | --- | --- |
-| SageAttention 2.2.x (the pack's `install.py` installs a prebuilt wheel when one matches; [install](docs/model.md#install)) | Patch Sage Attention | Patch Sage Attention stops the workflow with the reason and the command that installs it |
+| SageAttention 2.2.x (the pack's `install.py` installs a prebuilt wheel when one matches; [install](docs/guide/model.md#install)) | Patch Sage Attention | Patch Sage Attention stops the workflow with the reason and the command that installs it |
 | `sageattn3` | Patch Sage Attention's `sageattn3 (experimental)` mode | that mode stops the workflow with the reason |
 | `nvidia-vfx` (with an NVIDIA RTX GPU) | Image Resize's `nvidia_rtx_vsr` | that method stops with an install message |
 | `pillow-avif-plugin`, `pillow-jxl-plugin` | Save Image's `.avif` and `.jxl` | those extensions are not offered |
@@ -40,24 +40,24 @@ Optional packages, in no requirements file:
 
 Each node has a section in the page of its menu category, under a heading with its registration key.
 
-- [Logic](docs/logic.md) — booleans, arithmetic, switches and the seed
-- [Mask](docs/mask.md) — mask checks, fill / grow / draw / blockify / repeat, BiRefNet background removal
-- [Image](docs/image.md) — scaling and resizing, image lists, depth maps, pose detection, Kandinsky ImageSR upscaling, social media export, saving, skin texture, frequency merge
-- [PostFx](docs/postfx.md) — film-emulation looks: themes, custom looks, LUTs, signature sheets
-- [Analysis](docs/analysis.md) — the caption set audit and the image quality gate
-- [Text](docs/text.md) — prompt lists and showing text
-- [LM](docs/lm.md) — chat models through ComfyUI core: Qwen LM, LM Config, LM Loader, the models and their files, sampling, LoRAs, `models.yaml`; Claude through Anthropic's API with your own key: the request, images, refusals, Claude Config, and Claude Chat, the Claude tab in the left sidebar
-- [PreFlight](docs/preflight.md) — how Instagram, TikTok and X would likely treat an image or video before it is published: the observation sensor, the rules engine, reading a verdict, the feedback loop and calibration
-- [Loaders](docs/loaders.md) — LoRA loading (with the key fix for LoRAs core loads only in part), VAE loading per model (the Wan 2.1 upscale 2x VAE) and the model downloader
-- [Latent](docs/latent.md) — latent upscaling with a model (Wan 2.1 2x) for a second sampling pass
-- [Model](docs/model.md) — per-model patches: Patch Sage Attention (the modes, `qk_quant`, long sequences, the calls that run the original attention, `nan_guard`, `triton_cache`, the console, install, an A/B test), Detail Boost, Qwen Image Shift, Dual Sampling Shift, Krea 2 Shift, Krea 2 Projector Scale, DyPE Patcher and DyPE Config
-- [Sampling](docs/sampling.md) — Dual Sampler: a two-pass hires fix for any model, an optional second model for the second pass, the upscale (latent, pixel or a blend of the two), DyPE on the second pass (Z-Image, Qwen-Image), the chain of core nodes it replaces
-- [Krea 2](docs/krea2.md) — the Krea stage samplers: two or three stages on two models (Raw and Turbo) handed off at a sigma, a resize between them, and the resolution selector; reference images for Krea 2 edit LoRAs trained with ai-toolkit (`kv_cache` included); Krea 2 control LoRAs (a depth map, an expanded input projection); Krea 2 Sampler: the whole generation in one node (depth or pose control, style reference, one encode, decode, DeGrid)
-- [Detailer](docs/detailer.md) — a mask region or every face sampled again at the model's size and pasted back: the crop, the sampling, ControlNet hints, the paste; the character and `model_no_lora`, the size gate, the face and eye passes
-- [SeedVR2](docs/seedvr2.md) — the downscale factor from the framing, the SeedVR2 input stage, streaming VAE encode / decode, the chunk size and the VAE tile for the card, post-processing
-- [Workflow](docs/workflow.md) — image comparer, Anything Everywhere, group bypass, the conditioning pipe, Auto Bypass, and the Align buttons in the selection toolbox (not a node)
-- [Unused outputs](docs/unused-outputs.md) — a whole-batch image or mask output that nothing is connected to comes out empty, and its step does not run where it is a step of its own
-- [Process Monitor](docs/process-monitor.md) — not a node: RAM / VRAM live in the top bar, an estimate before a run, per-node measurement, the report of a killed run, the full clear back to the startup memory, and the drop stale outputs setting
+- [Logic](docs/guide/logic.md) — booleans, arithmetic, switches and the seed
+- [Mask](docs/guide/mask.md) — mask checks, fill / grow / draw / blockify / repeat, BiRefNet background removal
+- [Image](docs/guide/image.md) — scaling and resizing, image lists, depth maps, pose detection, Kandinsky ImageSR upscaling, social media export, saving, skin texture, frequency merge
+- [PostFx](docs/guide/postfx.md) — film-emulation looks: themes, custom looks, LUTs, signature sheets
+- [Analysis](docs/guide/analysis.md) — the caption set audit and the image quality gate
+- [Text](docs/guide/text.md) — prompt lists and showing text
+- [LM](docs/guide/lm.md) — chat models through ComfyUI core: Qwen LM, LM Config, LM Loader, the models and their files, sampling, LoRAs, `models.yaml`; Claude through Anthropic's API with your own key: the request, images, refusals, Claude Config, and Claude Chat, the Claude tab in the left sidebar
+- [PreFlight](docs/guide/preflight.md) — how Instagram, TikTok and X would likely treat an image or video before it is published: the observation sensor, the rules engine, reading a verdict, the feedback loop and calibration
+- [Loaders](docs/guide/loaders.md) — LoRA loading (with the key fix for LoRAs core loads only in part), VAE loading per model (the Wan 2.1 upscale 2x VAE) and the model downloader
+- [Latent](docs/guide/latent.md) — latent upscaling with a model (Wan 2.1 2x) for a second sampling pass
+- [Model](docs/guide/model.md) — per-model patches: Patch Sage Attention (the modes, `qk_quant`, long sequences, the calls that run the original attention, `nan_guard`, `triton_cache`, the console, install, an A/B test), Detail Boost, Qwen Image Shift, Dual Sampling Shift, Krea 2 Shift, Krea 2 Projector Scale, DyPE Patcher and DyPE Config
+- [Sampling](docs/guide/sampling.md) — Dual Sampler: a two-pass hires fix for any model, an optional second model for the second pass, the upscale (latent, pixel or a blend of the two), DyPE on the second pass (Z-Image, Qwen-Image), the chain of core nodes it replaces
+- [Krea 2](docs/guide/krea2.md) — the Krea stage samplers: two or three stages on two models (Raw and Turbo) handed off at a sigma, a resize between them, and the resolution selector; reference images for Krea 2 edit LoRAs trained with ai-toolkit (`kv_cache` included); Krea 2 control LoRAs (a depth map, an expanded input projection); Krea 2 Sampler: the whole generation in one node (depth or pose control, style reference, one encode, decode, DeGrid)
+- [Detailer](docs/guide/detailer.md) — a mask region or every face sampled again at the model's size and pasted back: the crop, the sampling, ControlNet hints, the paste; the character and `model_no_lora`, the size gate, the face and eye passes
+- [SeedVR2](docs/guide/seedvr2.md) — the downscale factor from the framing, the SeedVR2 input stage, streaming VAE encode / decode, the chunk size and the VAE tile for the card, post-processing
+- [Workflow](docs/guide/workflow.md) — image comparer, Anything Everywhere, group bypass, the conditioning pipe, Auto Bypass, and the Align buttons in the selection toolbox (not a node)
+- [Unused outputs](docs/guide/unused-outputs.md) — a whole-batch image or mask output that nothing is connected to comes out empty, and its step does not run where it is a step of its own
+- [Process Monitor](docs/guide/process-monitor.md) — not a node: RAM / VRAM live in the top bar, an estimate before a run, per-node measurement, the report of a killed run, the full clear back to the startup memory, and the drop stale outputs setting
 - [Development](docs/development.md) — what the tests need
 
 ## Contributing

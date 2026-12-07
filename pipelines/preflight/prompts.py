@@ -4,7 +4,7 @@ The single source of truth for (a) the verbatim prompt the sensor runs (sent as 
 images; observe.py) and (b) the JSON schema that prompt is expected to emit. The two travel together on
 purpose: PROMPT_VERSION bumps on any wording change, SCHEMA_VERSION on any change to the JSON shape.
 PreFlight Observe stamps both into every observation's meta, so old records stay interpretable when the
-rules are run again later (docs/preflight.md, "Determinism and re-evaluating old content").
+rules are run again later (docs/guide/preflight.md, "Determinism and re-evaluating old content").
 
 Standard library only: the schema and the validate_observations coercion are tested without ComfyUI.
 """

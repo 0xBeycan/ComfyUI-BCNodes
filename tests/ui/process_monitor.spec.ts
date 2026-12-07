@@ -1,4 +1,4 @@
-// Process Monitor (docs/process-monitor.md): the top bar shows RAM, VRAM and the GPU load while the monitor is on, the
+// Process Monitor (docs/guide/process-monitor.md): the top bar shows RAM, VRAM and the GPU load while the monitor is on, the
 // Full clear button and PM, which opens the modal (Live, Emulate, Last run, Crash, Settings). The setting turns the
 // monitor on and off live; Full clear reports in a toast; Emulate estimates the workflow on the canvas and a row click
 // selects its node; Measure next run arms one run; Settings saves to the server.

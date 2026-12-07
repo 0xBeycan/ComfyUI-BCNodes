@@ -13,7 +13,7 @@
 | a model: architecture, weights, cache, its pre/post-processing, adapters over core models | `models/<name>/` |
 | model-independent code | `libs/` |
 | a node's frontend | `src/`, built into `web/js/`, loaded by path |
-| a node's documentation | its section on its topic page `docs/<group>.md`, under `` `BC_<Name>` — Display Name ``: what it does, its inputs and widgets with their defaults, its outputs; a new page gets one line in `README.md`'s Documentation list, which lists no nodes |
+| a node's documentation | its section on its topic page `docs/guide/<group>.md`, under `` `BC_<Name>` — Display Name ``: what it does, its inputs and widgets with their defaults, its outputs; a new page gets one line in `README.md`'s Documentation list, which lists no nodes |
 
 ### Adding a node
 

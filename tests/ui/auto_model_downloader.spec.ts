@@ -1,4 +1,4 @@
-// Auto Model Downloader (docs/loaders.md), by clicks and typing as a user makes them. One line per model: its URL, its
+// Auto Model Downloader (docs/guide/loaders.md), by clicks and typing as a user makes them. One line per model: its URL, its
 // folder under models/ and two switches; `Add line` and `Remove last line`; the button and the status row follow the
 // files on disk as the server's check finds them; only the hidden `entries` reaches the prompt and the saved workflow.
 // Tokens are pasted into their boxes and kept on the server, never in the workflow. A workflow opened with models

@@ -1,4 +1,4 @@
-// Save Image (docs/image.md): the images a run saves are listed in the queue / history gallery (the node's ui.images)
+// Save Image (docs/guide/image.md): the images a run saves are listed in the queue / history gallery (the node's ui.images)
 // but never drawn under the node, so the node keeps the size it was given, in both renderers.
 import { type Comfy, expect, type NodeId, test } from "./fixtures.ts";
 import { outputOf, run } from "./group_c.ts";

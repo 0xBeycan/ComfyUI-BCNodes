@@ -40,7 +40,7 @@ Per mask: the bounding box of its pixels above `0` is cut into `side // block_si
 
 Options, applied to the matte in this order: `sensitivity` (below 1 the matte is amplified, so faint areas count as foreground), `mask_blur` (Gaussian blur of the edges, pixels), `mask_offset` (grow / shrink by one pixel per step), `invert_output` (keep the background instead), `refine_foreground` (hardens the matte edge and scales the colours by it, for cleaner cut-outs on transparent output), `background` (`Alpha` → RGBA output; `Color` → RGB output over `background_color`), `background_color` (colour picker, `#rrggbb`; the picker needs frontend 1.28 or newer — older frontends show the input as a socket and the default `#222222` is used).
 
-The BiRefNet architecture lives in [`models/birefnet/arch/`](../models/birefnet/arch/) as a plain `nn.Module` and the weights are loaded straight from safetensors — no `transformers`, no `trust_remote_code`, no `timm`.
+The BiRefNet architecture lives in [`models/birefnet/arch/`](../../models/birefnet/arch/) as a plain `nn.Module` and the weights are loaded straight from safetensors — no `transformers`, no `trust_remote_code`, no `timm`.
 
 | Model | Backbone | Inference size |
 | --- | --- | --- |
@@ -58,4 +58,4 @@ The BiRefNet architecture lives in [`models/birefnet/arch/`](../models/birefnet/
 
 Weights are fetched from [`beycanai/BiRefNet`](https://huggingface.co/beycanai/BiRefNet) (unchanged copies of the authors' checkpoints) on the node's first run — never at import — into `ComfyUI/models/background_removal/<name>.safetensors` (ComfyUI's own folder for its core BiRefNet nodes, so the weights are shared), through the pack's own downloader (resumable). The model stays loaded between runs and is swapped when a different one is selected; it is under ComfyUI's model management, so ComfyUI's free, or another model needing the room, moves it off the GPU, and the next run loads it back. fp16 on CUDA, fp32 elsewhere.
 
-Licenses: the BiRefNet and Swin Transformer code is MIT (see [`models/birefnet/arch/LICENSE`](../models/birefnet/arch/LICENSE)); the checkpoints are published under MIT by their authors.
+Licenses: the BiRefNet and Swin Transformer code is MIT (see [`models/birefnet/arch/LICENSE`](../../models/birefnet/arch/LICENSE)); the checkpoints are published under MIT by their authors.

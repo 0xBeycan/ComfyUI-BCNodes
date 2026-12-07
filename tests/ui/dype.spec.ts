@@ -1,5 +1,5 @@
 // DyPE Config: the fields not changed on the node show the automatic values of the model selected in `model`
-// (docs/model.md, DyPE Patcher's table: base_resolution 1024 on Z-Image, 1328 on Qwen-Image; method vision_yarn,
+// (docs/guide/model.md, DyPE Patcher's table: base_resolution 1024 on Z-Image, 1328 on Qwen-Image; method vision_yarn,
 // dype_scale 2.0, yarn_alt_scaling off on both; dype_exponent its widget default 1.0); a field the user changes is
 // named in the hidden `edited` widget, which the prompt carries, and keeps its value; "Reset to automatic values"
 // (node menu) clears `edited` and shows the selected model's values; a saved workflow loads back as saved.

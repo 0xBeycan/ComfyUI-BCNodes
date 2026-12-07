@@ -1,4 +1,4 @@
-// PreFlight Outcome's record list (docs/preflight.md): it follows the feedback store without a reload. When PreFlight
+// PreFlight Outcome's record list (docs/guide/preflight.md): it follows the feedback store without a reload. When PreFlight
 // Report logs a prediction, every Outcome node lists it at once; a node added afterwards starts on the newest record;
 // the prompt carries the record picked; a saved workflow's record is never rewritten on load, even when the list no
 // longer holds it.

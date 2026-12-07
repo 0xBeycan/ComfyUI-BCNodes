@@ -1,4 +1,4 @@
-// Claude Chat (docs/lm.md, Claude Chat): the Claude tab of the left sidebar. `— new chat —` starts a session with the
+// Claude Chat (docs/guide/lm.md, Claude Chat): the Claude tab of the left sidebar. `— new chat —` starts a session with the
 // first message, with the settings picked before it; Enter sends, Shift+Enter starts a new line; an image is picked
 // with Image. A turn that ends without an answer is not saved: its text and images come back to the input and the
 // error shows in the panel. Here the server has no API key, so the turn ends with that error before any request

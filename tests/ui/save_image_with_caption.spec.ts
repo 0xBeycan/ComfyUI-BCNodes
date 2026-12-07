@@ -1,4 +1,4 @@
-// Save Image With Caption (docs/image.md): `filename_prefix` gets the frontend's text replacements when the workflow is
+// Save Image With Caption (docs/guide/image.md): `filename_prefix` gets the frontend's text replacements when the workflow is
 // queued (%date:...%, %Node.widget%), as ComfyUI's own Save Image's does, and the server fills in the rest (%year%,
 // ...); the saved workflow keeps the prefix as typed.
 import { expect, test } from "./fixtures.ts";

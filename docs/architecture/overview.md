@@ -55,7 +55,7 @@ src/         frontend extensions in TypeScript on the frontend's public API, bui
 
 At submission, the link stamp writes into each heavy node's inputs which of its heavy outputs some
 node links; ComfyUI validates and executes; a heavy node computes only those, and returns any
-other as an empty tensor (`nodes/common.py`, [Unused outputs](../unused-outputs.md)).
+other as an empty tensor (`nodes/common.py`, [Unused outputs](../guide/unused-outputs.md)).
 
 ### A model
 
