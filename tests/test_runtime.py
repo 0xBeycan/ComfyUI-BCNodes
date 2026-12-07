@@ -931,6 +931,51 @@ async def basic_nodes():
     check("AutoModelDownloader: runs every queue by design", out is not None and executed == ["1"], f"{executed}")
 
 
+async def downloader_node():
+    """Auto Model Downloader queued through validate_prompt + PromptExecutor, models/ in a scratch folder and the
+    transport (libs/download._fetch) a stand-in that writes the file (no network): the run downloads the missing file
+    and sends the server's bcnodes.downloader event "downloaded" naming it, which every open browser's node refreshes
+    on; the same prompt again finds the file there and sends none."""
+    import shutil
+
+    import folder_paths
+    import server
+
+    download = pack_module(".libs.download")
+    scratch = tempfile.mkdtemp(prefix="bcnodes_models_")
+    url = "https://huggingface.co/o/r/resolve/main/m.safetensors"
+    prompt = {"1": N("BC_AutoModelDownloader", entries=json.dumps([{"url": url, "dir": "checkpoints"}]))}
+    fetched, sent = [], []
+
+    def fetch(url, path, on_progress=None, interrupt=None):
+        fetched.append(url)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "wb") as f:
+            f.write(b"weights")
+
+    def send_sync(event, data, sid=None):
+        if event == "bcnodes.downloader":
+            sent.append(data)
+
+    try:
+        with unittest.mock.patch.object(folder_paths, "models_dir", scratch), \
+                unittest.mock.patch.object(download, "_fetch", fetch), \
+                unittest.mock.patch.object(server.PromptServer.instance, "send_sync", send_sync):
+            out, _valid = await run(prompt, "downloader")
+            check("AutoModelDownloader: a queued run downloads the missing file",
+                  out is not None and out["1"]["text"] == ["0/1 present, 1 downloaded"] and fetched == [url]
+                  and os.path.isfile(os.path.join(scratch, "checkpoints", "m.safetensors")), f"{out} {fetched}")
+            check("AutoModelDownloader: the run tells every open browser the files it fetched",
+                  sent == [{"event": "downloaded", "files": ["m.safetensors"]}], f"{sent}")
+            sent.clear()
+            out, _valid = await run(prompt, "downloader-again")
+            check("AutoModelDownloader: a run that finds the file there downloads and sends nothing",
+                  out is not None and out["1"]["text"] == ["1/1 present, 0 downloaded"] and fetched == [url]
+                  and sent == [], f"{out} {fetched} {sent}")
+    finally:
+        shutil.rmtree(scratch, ignore_errors=True)
+
+
 async def cond_pipe():
     """Cond Pipe Pack -> Unpack through validate_prompt + PromptExecutor, with two test-only nodes: one makes a
     CONDITIONING, an output node keeps the one it gets. Every slot reaches its keeper as the object its maker
@@ -6768,8 +6813,8 @@ async def process_monitor_clear():
 
 
 # the sections main() runs, in this order; tests/test_runtime.py <name> ... runs the ones named
-SECTIONS = (basic_nodes, cond_pipe, lora_key_fix, quantized_lora, scheduled_lora, lora_merge, vae_loader, latent_upscale,
-            pack_models_managed, kandinsky_imagesr, sage_attention, detail_boost, qwen_image_shift, krea2_stages,
+SECTIONS = (basic_nodes, downloader_node, cond_pipe, lora_key_fix, quantized_lora, scheduled_lora, lora_merge, vae_loader,
+            latent_upscale, pack_models_managed, kandinsky_imagesr, sage_attention, detail_boost, qwen_image_shift, krea2_stages,
             krea2_edit, krea2_control, krea2_sampler, krea2_projector, krea2_identity_edit, dype_models, detailer_zimage_patch,
             detailer_qwen_fun_controlnet, detailer_qwen21_patch, detailer_controlnet_kinds, detailer_areas,
             detailer_model_patch_kinds, detailer_model_record, lm_core, lm_nodes, claude_nodes, claude_chat_routes,

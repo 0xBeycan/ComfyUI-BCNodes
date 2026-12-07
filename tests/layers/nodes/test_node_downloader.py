@@ -3,6 +3,10 @@ file at once. A queued node that needs the file the job is downloading waits for
 job passes over a file the node downloaded meanwhile (libs/download's one writer per file). The node's own download
 gets ComfyUI's interrupt check; the job's never does (ComfyUI's interrupt flag belongs to the prompt). The transport
 under that lock is a stand-in.
+
+A queued run that downloaded files tells every open browser, as the job does when it ends: one "downloaded" event
+naming them (a run that stops on a failure, the files it finished first), so each node checks its files again; a run
+with nothing to download sends none.
 """
 
 import json
@@ -88,3 +92,32 @@ def test_the_job_passes_over_a_file_the_node_downloaded_meanwhile(env, tmp_path)
     assert transport.calls == [(path, check)]  # the node's own download stops on Cancel
     job, started = module.start_job(items)  # the button's list, made before the node's run
     assert started and finished(job) and not job["errors"] and len(transport.calls) == 1
+
+
+def test_a_run_that_downloads_tells_every_open_browser(env, monkeypatch):
+    module, transport, _items = env
+    sent = []
+    monkeypatch.setattr(module, "_send", sent.append)
+    module.AutoModelDownloader().download(ENTRIES)
+    assert sent == [{"event": "downloaded", "files": ["m.safetensors"]}]
+    sent.clear()
+    assert module.AutoModelDownloader().download(ENTRIES)["ui"]["text"] == ["1/1 present, 0 downloaded"]
+    assert sent == []  # nothing changed on disk
+
+
+def test_a_run_that_fails_midway_still_names_what_it_downloaded(env, bcnodes, monkeypatch):
+    module, transport, _items = env
+    broken = "https://huggingface.co/o/r/resolve/main/broken.safetensors"
+
+    def fetch(url, path, on_progress=None, interrupt=None):
+        if url == broken:
+            raise RuntimeError(f"HTTP 500 for {url}")
+        transport(url, path, on_progress, interrupt)
+
+    monkeypatch.setattr(bcnodes["libs.download"], "_fetch", fetch)
+    sent = []
+    monkeypatch.setattr(module, "_send", sent.append)
+    entries = json.dumps([{"url": URL, "dir": "checkpoints"}, {"url": broken, "dir": "checkpoints"}])
+    with pytest.raises(RuntimeError, match="HTTP 500"):
+        module.AutoModelDownloader().download(entries)
+    assert sent == [{"event": "downloaded", "files": ["m.safetensors"]}]

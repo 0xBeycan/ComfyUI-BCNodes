@@ -15,7 +15,8 @@ import { callJson } from "./bcnodes_api.js";
 // On first open of a workflow whose models are missing, one modal asks to
 // download them (progress bars inside). The answer is remembered server side.
 // Downloads started from the node button report to the console and to the
-// node's status row instead, and end with a small "done" modal.
+// node's status row instead, and end with a small "done" modal. A queued run
+// of the node that fetched files refreshes every node ("downloaded").
 
 const NODE_TYPE = "BC_AutoModelDownloader";
 const ENTRIES = "entries";
@@ -139,13 +140,15 @@ function removeLastLine(node) {
 	const lines = lineWidgets(node);
 	if (lines.length <= 1) return;
 	const last = lines[lines.length - 1];
-	replaceWidgets(node, node.widgets.filter((w) => w !== last.model && w !== last.dir && w !== last.hf && w !== last.civitai));
+	for (const w of [last.model, last.dir, last.hf, last.civitai]) if (w) node.removeWidget(w);
 	reorder(node);
 	syncEntries(node);
 }
 
+// Through the frontend's removeWidget: it also drops the widget's value from the frontend's widget store, where a
+// line added later under the same name would otherwise find the removed line's value.
 function clearLines(node) {
-	replaceWidgets(node, node.widgets.filter((w) => !LINE_RE.test(w.name ?? "")));
+	for (const w of node.widgets.filter((w) => LINE_RE.test(w.name ?? ""))) node.removeWidget(w);
 }
 
 // In place: the frontend may hold a reference to the widgets array.
@@ -317,7 +320,7 @@ function fmtMB(bytes) {
 
 function onEvent(ev) {
 	const d = ev.detail ?? {};
-	if (activeModal?.job === d.job) activeModal.update(d);
+	if (activeModal && activeModal.job === d.job) activeModal.update(d); // "downloaded" has no job
 
 	if (d.event === "progress") {
 		const pct = d.total ? Math.floor((100 * d.downloaded) / d.total) : 0;
@@ -341,6 +344,8 @@ function onEvent(ev) {
 			showDoneModal(d.count, errors);
 		}
 		refreshAll();
+	} else if (d.event === "downloaded") {
+		refreshAll(); // a queued run of the node fetched files (nodes/downloader.py)
 	}
 }
 
@@ -423,10 +428,23 @@ function showDoneModal(count, errors) {
 	addButton(m.actions, "Close", true, m.close);
 }
 
+// The first-open dialog on the screen until its download starts; `pressed` while its Download press is under way.
+// One at a time, for the graph loaded last: a graph loaded while it is unanswered replaces it.
+let asking = null;
+let askTimer = null;
+let askRun = 0;
+
 // The first-open prompt: lists what is missing, downloads with progress bars.
 function showAskModal(entries, info) {
 	const missing = info.items.filter((i) => !i.error && !i.exists);
 	const m = openModal("Auto Model Downloader", "This workflow needs models that are not installed yet:");
+	const dialog = {
+		pressed: false,
+		close() {
+			m.close();
+			if (asking === dialog) asking = null;
+		},
+	};
 
 	// Token boxes, shown when any missing file is marked as needing one.
 	const needs = info.missing_tokens ?? {};
@@ -473,7 +491,7 @@ function showAskModal(entries, info) {
 	}
 
 	const later = addButton(m.actions, "Not now", false, async () => {
-		m.close();
+		dialog.close();
 		try {
 			await call("dismiss", { key: info.key });
 		} catch (e) {
@@ -489,14 +507,19 @@ function showAskModal(entries, info) {
 	const go = addButton(m.actions, "Download", true, async () => {
 		go.disabled = true;
 		later.disabled = true;
+		dialog.pressed = true;
+		const unpress = (text) => {
+			go.disabled = false;
+			later.disabled = false;
+			dialog.pressed = false;
+			showError(text);
+		};
 		const typed = {};
 		for (const [id, input] of Object.entries(inputs)) if (input.value.trim()) typed[id] = input.value.trim();
 		try {
 			if (Object.keys(typed).length) await saveTokens(typed);
 		} catch (e) {
-			go.disabled = false;
-			later.disabled = false;
-			showError(`token not saved: ${e.message}`);
+			unpress(`token not saved: ${e.message}`);
 			return;
 		}
 		for (const input of Object.values(inputs)) input.value = "";
@@ -504,17 +527,16 @@ function showAskModal(entries, info) {
 		try {
 			res = await call("start", { entries });
 		} catch (e) {
-			go.disabled = false;
-			later.disabled = false;
-			showError(e.message);
+			unpress(e.message);
 			return;
 		}
 		errorRow?.remove();
 		if (!res.started && !res.job?.running) {
-			m.close();
+			dialog.close();
 			refreshAll();
 			return;
 		}
+		if (asking === dialog) asking = null; // answered: the download runs in it
 		for (const n of downloaderNodes()) setButton(n, "Downloading...", true);
 		activeModal = {
 			job: res.job.id,
@@ -540,9 +562,13 @@ function showAskModal(entries, info) {
 			},
 		};
 	});
+	return dialog;
 }
 
 async function askOnFirstOpen() {
+	const run = ++askRun;
+	if (asking?.pressed) return; // its Download is starting: it stays, and no other dialog opens
+	asking?.close();
 	const nodes = downloaderNodes();
 	if (!nodes.length) return;
 	const entries = mergeEntries(nodes);
@@ -554,8 +580,9 @@ async function askOnFirstOpen() {
 		console.warn("[BCNodes] downloader check failed:", e);
 		return;
 	}
+	if (run !== askRun) return; // a graph loaded meanwhile asks for itself
 	if (!info.missing || info.seen || info.job?.running || activeModal) return;
-	showAskModal(entries, info);
+	asking = showAskModal(entries, info);
 }
 
 // ---------------------------------------------------------------------------
@@ -606,6 +633,7 @@ app.registerExtension({
 				this.bc = { entries, tokens, controls: [add, remove, button, status], button, status, info: null, refreshTimer: null };
 				addLine(this);
 				applyTokenLabels(this);
+				scheduleRefresh(this); // a node just added shows its state as the same node loaded does
 			} catch (e) {
 				console.error("[BCNodes]", e);
 			}
@@ -630,7 +658,9 @@ app.registerExtension({
 		};
 	},
 
+	// Graphs loaded in quick succession (the startup restore, then a workflow opened at once) are asked once.
 	afterConfigureGraph() {
-		setTimeout(askOnFirstOpen, 300);
+		clearTimeout(askTimer);
+		askTimer = setTimeout(askOnFirstOpen, 300);
 	},
 });
