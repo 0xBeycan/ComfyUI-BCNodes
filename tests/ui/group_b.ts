@@ -1,6 +1,7 @@
 // Helpers of the UI tests of Comparer, Power Lora Loader, LM, Seed, Math Expression, Show Text, DyPE Config and
-// Krea 2 Sampler that the fixture does not offer: errors from any frame, the text and the pixels the canvases show, a
-// node output handed to the frontend as a run hands it, and a run queued as a user queues it.
+// Krea 2 Sampler that the fixture does not offer: errors from any frame, the folders ComfyUI reads models from, the
+// text and the pixels the canvases show, a node output handed to the frontend as a run hands it, and a run queued
+// as a user queues it.
 import type { LGraphNode } from "@comfyorg/comfyui-frontend-types";
 import type { Page } from "@playwright/test";
 import type { Comfy, NodeId, Point, Rect } from "./fixtures.ts";
@@ -9,6 +10,8 @@ import type { Comfy, NodeId, Point, Rect } from "./fixtures.ts";
 type NodeOutput = Parameters<NonNullable<LGraphNode["onExecuted"]>>[0];
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null;
+const isStrings = (value: unknown): value is string[] =>
+	Array.isArray(value) && value.every((item: unknown) => typeof item === "string");
 
 // Every uncaught error on the page, whatever its frames: the fixture counts only those with a frame of the pack's
 // files, and a pack hook that hands the frontend a value it cannot use fails inside the frontend's own code.
@@ -16,6 +19,14 @@ export function pageErrors(page: Page): string[] {
 	const errors: string[] = [];
 	page.on("pageerror", (error) => errors.push(error.stack ?? error.message));
 	return errors;
+}
+
+// The folders ComfyUI reads a kind of model file from (its /internal/folder_paths route), the first one first.
+export async function modelFolders(page: Page, kind: string): Promise<string[]> {
+	const info: unknown = await (await page.request.get("/internal/folder_paths")).json();
+	const folders = isRecord(info) ? info[kind] : undefined;
+	if (!isStrings(folders)) throw new Error(`ComfyUI names no folder for ${kind}`);
+	return folders;
 }
 
 // A text a canvas shows, where it was drawn on the page.

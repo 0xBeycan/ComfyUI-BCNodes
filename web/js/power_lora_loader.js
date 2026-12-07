@@ -222,23 +222,6 @@ function removeRow(node, w) {
 	relayout(node);
 }
 
-// The canvas does not pass the event on to getSlotMenuOptions; the row menu
-// needs it for its position.
-let lastPointerEvent = null;
-document.addEventListener("pointerdown", (e) => (lastPointerEvent = e), true);
-
-// What the canvas would offer for a real slot if the node had no getSlotMenuOptions.
-function defaultSlotMenu(node, slot) {
-	const options = [];
-	const connected = slot?.output ? node.isOutputConnected(slot.slot) : !!slot?.input && node.isInputConnected(slot.slot);
-	if (connected) options.push({ content: "Disconnect Links", slot });
-	const s = slot?.input || slot?.output;
-	if (!s) return options;
-	if (!s.nameLocked && !("link" in s && s.widget)) options.push({ content: "Rename Slot", slot });
-	if (s.removable) options.push(null, s.locked ? "Cannot remove" : { content: "Remove Slot", slot, className: "danger" });
-	return options;
-}
-
 app.registerExtension({
 	name: "BCNodes.PowerLoraLoader",
 
@@ -272,26 +255,26 @@ app.registerExtension({
 		};
 
 		// Right-click on a row: its own menu. The canvas asks getSlotInPosition
-		// first and skips its default menu when getSlotMenuOptions returns
-		// nothing, so a row is reported as a pseudo slot and handled here.
+		// first and, on a slot, shows the slot menu titled with the slot's type:
+		// a row is reported as a pseudo slot (its type the row's LoRA, its name
+		// locked, at no index, so the canvas offers neither Rename Slot nor
+		// Disconnect Links) whose entries getExtraSlotMenuOptions adds.
 		const getSlotInPosition = nodeType.prototype.getSlotInPosition;
 		nodeType.prototype.getSlotInPosition = function (canvasX, canvasY) {
 			const slot = getSlotInPosition?.apply(this, [canvasX, canvasY]);
 			if (slot) return slot;
 			const y = canvasY - this.pos[1];
 			const row = rows(this).find((w) => w.last_y != null && y >= w.last_y && y < w.last_y + LiteGraph.NODE_WIDGET_HEIGHT);
-			return row ? { widget: row, output: { type: ROW_TYPE } } : slot;
+			if (!row) return slot;
+			const output = { name: row.name, type: row.value.lora || NONE, nameLocked: true, boundingRect: [0, 0, 0, 0] };
+			return { widget: row, output, slot: -1, link_pos: [canvasX, canvasY] };
 		};
 
-		nodeType.prototype.getSlotMenuOptions = function (slot) {
+		const getExtraSlotMenuOptions = nodeType.prototype.getExtraSlotMenuOptions;
+		nodeType.prototype.getExtraSlotMenuOptions = function (slot) {
+			const options = getExtraSlotMenuOptions?.apply(this, [slot]) ?? [];
 			const row = slot?.widget;
-			if (row?.type !== ROW_TYPE) return defaultSlotMenu(this, slot);
-			new LiteGraph.ContextMenu(rowMenu(this, row), {
-				title: row.value.lora || NONE,
-				event: lastPointerEvent,
-				scale: Math.max(1, app.canvas.ds?.scale ?? 1),
-			});
-			return undefined;
+			return row?.type === ROW_TYPE ? [...options, ...rowMenu(this, row)] : options;
 		};
 
 		// The same row menus on the node's own menu: the Vue renderer never asks
