@@ -28,9 +28,11 @@ function populate(node, text) {
 		w.options.serialize = false;
 		// The Vue renderer draws its own textarea, read-only through this option.
 		w.options.read_only = true;
-		if (w.inputEl) {
-			w.inputEl.readOnly = true;
-			w.inputEl.style.opacity = 0.6;
+		// The node canvas's box: the multiline widget's textarea (widget.element; frontend 1.59 deprecates
+		// its old name, inputEl).
+		if (w.element) {
+			w.element.readOnly = true;
+			w.element.style.opacity = 0.6;
 		}
 		w.value = value == null ? "" : String(value);
 	}
