@@ -19,12 +19,12 @@ test("Anything Everywhere hands its source to every free input of the type", asy
 	]);
 
 	const prompt = await comfy.apiPrompt();
-	expect(prompt[free].inputs.images).toEqual([String(source), 0]);
-	expect(prompt[wired].inputs.images).toEqual([String(other), 0]);
+	expect(prompt[free]?.inputs.images).toEqual([String(source), 0]);
+	expect(prompt[wired]?.inputs.images).toEqual([String(other), 0]);
 	// The node stays in the prompt with its source; it has no outputs, so the executor never runs it (nodes/everywhere.py).
 	expect(prompt[ae]?.class_type).toBe("BC_AnythingEverywhere");
 
 	await comfy.disconnect(ae, 0);
 	const after = await comfy.apiPrompt();
-	expect(after[free].inputs.images).toBeUndefined();
+	expect(after[free]?.inputs.images).toBeUndefined();
 });

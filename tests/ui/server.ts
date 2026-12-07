@@ -1,26 +1,32 @@
-// The UI tests' ComfyUI, started by Playwright's webServer (playwright.config.ts): its own port and its own user,
-// input, output, temp and models folders in a temporary directory, this pack the only custom node pack. The models
-// folder holds empty files under the names the tests pick, listed by ComfyUI as it lists real ones.
+// The UI tests' ComfyUI, started by Playwright's webServer (playwright.config.ts): its own port, its own base directory
+// in a temporary folder (models, input, output, temp, user) holding the files the pack's tests pick
+// (tests/ui/pack.ts), and the checkout the tests run from as its one custom node pack.
 // COMFYUI_DIR (default /opt/ComfyUI), UI_TEST_PORT (default 8190).
 import { spawn } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdirSync, mkdtempSync, readlinkSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
-
-const LORAS = ["subject_a.safetensors", "subject_b.safetensors"];
+import { dirname, join, resolve } from "node:path";
+import { prepare } from "./pack.ts";
+import { packName, packRoot } from "./pack_name.ts";
 
 const comfy = process.env.COMFYUI_DIR ?? "/opt/ComfyUI";
 const port = process.env.UI_TEST_PORT ?? "8190";
-const base = mkdtempSync(join(tmpdir(), "bcnodes-ui-"));
-const dir = (name: string) => {
-	const path = join(base, name);
-	mkdirSync(path, { recursive: true });
-	return path;
-};
-const loras = dir("models/loras");
-for (const name of LORAS) writeFileSync(join(loras, name), "");
-const modelPaths = join(base, "extra_model_paths.yaml");
-writeFileSync(modelPaths, `bcnodes_ui_tests:\n  base_path: ${join(base, "models")}\n  loras: loras\n`);
+
+// ComfyUI loads the pack from COMFYUI_DIR/custom_nodes/<name> (the image adds that folder next to --base-directory's,
+// and the dev image and CI link the pack there). The link is made to point at this checkout, so that a second
+// checkout of the pack (a git worktree) tests its own files.
+const linked = join(comfy, "custom_nodes", packName);
+const current = lstatSync(linked, { throwIfNoEntry: false });
+if (current && !current.isSymbolicLink())
+	throw new Error(`${linked} is a folder: the UI tests load the pack through a link`);
+if (!current || resolve(dirname(linked), readlinkSync(linked)) !== packRoot) {
+	rmSync(linked, { force: true });
+	symlinkSync(packRoot, linked);
+}
+
+const base = mkdtempSync(join(tmpdir(), "ui-tests-"));
+for (const name of ["custom_nodes", "models", "input", "output", "temp", "user"]) mkdirSync(join(base, name));
+await prepare(base);
 
 const server = spawn(
 	"python",
@@ -32,19 +38,11 @@ const server = spawn(
 		"--port",
 		port,
 		"--disable-auto-launch",
+		"--base-directory",
+		base,
 		"--disable-all-custom-nodes",
 		"--whitelist-custom-nodes",
-		"comfyui-bcnodes",
-		"--user-directory",
-		dir("user"),
-		"--input-directory",
-		dir("input"),
-		"--output-directory",
-		dir("output"),
-		"--temp-directory",
-		dir("temp"),
-		"--extra-model-paths-config",
-		modelPaths,
+		packName,
 	],
 	{ cwd: comfy, stdio: "inherit" },
 );

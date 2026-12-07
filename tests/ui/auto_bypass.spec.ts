@@ -1,11 +1,14 @@
 // Auto Bypass: the nodes wired into its target slots are bypassed while the source wired into `watch` is empty (a
 // Load Image with no image) and active otherwise; `mode` force_enable and force_bypass override the watch; a new
 // target slot appears once the last is wired. It never reaches the prompt.
-import { type Comfy, expect, test } from "./fixtures.ts";
+import { type Comfy, expect, type NodeId, test } from "./fixtures.ts";
 
-const mode = (comfy: Comfy, id: number) =>
-	// biome-ignore lint: the frontend's globals carry no types in a page script
-	comfy.page.evaluate((id) => (window as any).app.graph.getNodeById(id).mode as number, id);
+const mode = (comfy: Comfy, id: NodeId) =>
+	comfy.page.evaluate((id) => {
+		const node = window.app?.graph.getNodeById(id);
+		if (!node) throw new Error(`no node ${id}`);
+		return node.mode;
+	}, id);
 
 test("Auto Bypass bypasses its targets while the watched source is empty", async ({ comfy }) => {
 	const watched = await comfy.addNode("LoadImage", [60, 120]);

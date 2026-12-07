@@ -105,6 +105,30 @@ jobs:
           pnpm install --frozen-lockfile
           pnpm exec playwright install --with-deps chromium
 
+      - name: TypeScript typecheck
+        if: ${{ !cancelled() && steps.playwright.outcome == 'success' }}
+        run: pnpm typecheck
+
+      - name: oxlint
+        if: ${{ !cancelled() && steps.playwright.outcome == 'success' }}
+        run: pnpm lint
+
+      - name: oxfmt
+        if: ${{ !cancelled() && steps.playwright.outcome == 'success' }}
+        run: pnpm format
+
+      # web/js is the committed build of src/: building it again changes nothing.
+      - name: web/js is the build of src/
+        if: ${{ !cancelled() && steps.playwright.outcome == 'success' }}
+        run: |
+          pnpm build
+          changes=$(git status --porcelain -- web/js)
+          if [[ -n $changes ]]; then
+            echo "$changes"
+            echo "::error::web/js differs from the build of src/: run pnpm build and commit web/js"
+            exit 1
+          fi
+
       - name: UI (web/js on the real frontend, both renderers)
         if: ${{ !cancelled() && steps.playwright.outcome == 'success' }}
         run: pnpm test:ui

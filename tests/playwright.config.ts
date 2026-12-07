@@ -1,13 +1,13 @@
 // The UI tests (tests/ui): Playwright's Chromium, headless, on the real frontend of a ComfyUI of the tests' own
 // (tests/ui/server.ts), in both renderers: the project "classic" (the node canvas) and "vue" (Vue nodes).
-// In ComfyUI-Docker's dev image or CI's ComfyUI image: pnpm test:ui
+// From the pack's root, in an image with ComfyUI: pnpm test:ui
 import { defineConfig } from "@playwright/test";
-import type { Options } from "./tests/ui/fixtures.ts";
+import type { Options } from "./ui/fixtures.ts";
 
 const port = process.env.UI_TEST_PORT ?? "8190";
 
 export default defineConfig<Options>({
-	testDir: "tests/ui",
+	testDir: "ui",
 	workers: 1,
 	timeout: 120_000,
 	reporter: "list",
@@ -16,7 +16,7 @@ export default defineConfig<Options>({
 		viewport: { width: 1600, height: 1000 },
 	},
 	webServer: {
-		command: "node tests/ui/server.ts",
+		command: "node ui/server.ts",
 		url: `http://127.0.0.1:${port}/system_stats`,
 		timeout: 240_000,
 		reuseExistingServer: false,

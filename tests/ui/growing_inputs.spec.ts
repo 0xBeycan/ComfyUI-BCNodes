@@ -32,7 +32,7 @@ test("Any Switch grows, shrinks and follows the connected type", async ({ comfy 
 		["any_02", false],
 	]);
 	const prompt = await comfy.apiPrompt();
-	expect(prompt[sw].inputs.any_01).toEqual([String(b), 0]);
+	expect(prompt[sw]?.inputs.any_01).toEqual([String(b), 0]);
 
 	await comfy.disconnect(sw, 0);
 	expect(await comfy.inputs(sw)).toEqual([
@@ -62,5 +62,5 @@ test("Join Image Lists keeps one empty IMAGE slot after the last linked one", as
 		["In2", false],
 	]);
 	const prompt = await comfy.apiPrompt();
-	expect(prompt[join].inputs.In1).toEqual([String(b), 0]);
+	expect(prompt[join]?.inputs.In1).toEqual([String(b), 0]);
 });

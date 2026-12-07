@@ -11,10 +11,34 @@ Detailed companion to `AGENTS.md` section 4. Pin versions where they matter.
 | Optional packages | SageAttention 2.2.x, `sageattn3`, `nvidia-vfx`, `nvidia-ml-py`, the Pillow AVIF / JXL plugins, SesquiLSR | `README.md` §Installation | `libs/sage_attention.py`, `libs/resize.py`, `libs/memory_sources.py`, `models/sesqui_lsr/loader.py` |
 | Model files | Hugging Face repositories (`docs/process/conventions.md` §Adding a model) | — | `libs/download.py` (plain HTTP) |
 | Frontend | plain ES modules, served from `WEB_DIRECTORY` | the public API of the frontend the targeted ComfyUI ships | — |
-| Lint / typecheck | ruff (ComfyUI's rule selection), ty | pinned in `pyproject.toml` and `tests.yml` | — |
-| Tests | pytest with pytest-testmon; Node's test runner for `web/js` | pytest and Node pinned in `tests.yml`; Node 22+ | — |
+| Lint / typecheck | ruff (ComfyUI's rule selection), ty; for the TypeScript tsc (`strict`), oxlint (type-aware), oxfmt | ruff and ty pinned in `pyproject.toml` and `tests.yml`; the TypeScript tools in `package.json` / `pnpm-lock.yaml` | — |
+| Frontend types | `@comfyorg/comfyui-frontend-types`, filled in `src/comfy.d.ts` | the newest version not above the frontend the CI image runs (Frontend types, below) | — |
+| Tests | pytest with pytest-testmon; Playwright on ComfyUI's real frontend for `web/js` (`tests/ui`) | pytest and Node pinned in `tests.yml`; Playwright in `package.json`; Node 26 | — |
 | CI | GitHub Actions | `.github/workflows/tests.yml` (the full gate in the published ComfyUI image), `publish.yml` (Comfy registry, on a release) | — |
 | Distribution | Comfy registry, `[tool.comfy]` in `pyproject.toml` | the version in `pyproject.toml` | — |
+
+## Frontend types
+
+The web extensions and the UI tests take the frontend's types from the published
+`@comfyorg/comfyui-frontend-types`, at the newest version not above the frontend the CI image runs
+(`comfyui-frontend-package` in its ComfyUI's `requirements.txt`; today 1.59.1 for 1.59.15).
+`src/comfy.d.ts` fills only what that package lacks, on top of it: the module paths the extensions
+import (`scripts/app.js` and the like), the packages it imports that are not on npm (or whose
+published version asks for peers the frontend does not use), a member a pack uses that the
+package's version does not have yet, and a member the source keeps private. Each fill is the
+signature from ComfyUI_frontend's source at the CI image's version, without its comments, with the
+source file above it. `skipLibCheck` is off, so the typecheck checks the package too.
+
+When the CI image's frontend moves:
+
+1. Pin the package at the newest version not above it, and the packages its `index.d.ts` imports at
+   the versions its own tag's `pnpm-lock.yaml` resolves, exact.
+2. Typecheck: a module or a name the package cannot find is a fill to add, from the source at the
+   new version.
+3. Remove each fill the package now covers; take each other fill again from the source at the new
+   version. A fill of a zod schema's type is checked against the source's `z.infer` type, type for
+   type: mutually assignable, with the same named keys.
+4. Lint, the build check and the UI tests.
 
 > For every vendor row, name the **one module** that imports its SDK (vendor
 > isolation — `AGENTS.md` §3). Interface/adapter + contract test arrive with a

@@ -163,6 +163,21 @@ changes no file.
   (`alwaysRepeatWarnings`), from the document's opening to its end; the only warnings it accepts
   are the deprecations of those kept calls, each matched to the reason on its line. No stand-in of
   the frontend or of ComfyUI. The reason is written after `deprecated-kept:` (`tests/ui/fixtures.ts`).
+- Types: every line of the pack's TypeScript (the web extensions, the UI tests, the configs) is
+  typed, and the typecheck (`strict`), oxlint (type-aware, `--deny-warnings`) and oxfmt (`--check`)
+  report nothing. No `any`, written or inferred; no `@ts-ignore` or `@ts-expect-error`; no cast
+  (`as`) or non-null `!` in place of a check the code does not make. A value whose shape is known
+  only at run time (a route's JSON, a saved workflow's values) is `unknown` and narrowed by a check.
+  The frontend's types, the page's globals in the UI tests included, come from the published
+  `@comfyorg/comfyui-frontend-types`, at the newest version not above the frontend the CI image
+  runs (`comfyui-frontend-package` in its ComfyUI's `requirements.txt`). What that package lacks
+  is filled on top of it, never beside it, in one declaration file (`src/comfy.d.ts`): the
+  frontend's module paths the extensions import (`scripts/app.js` and the like), the packages it
+  imports that are not on npm, a member a pack uses that its version does not have yet, a member
+  the source keeps private. Each fill is the signature from the frontend's source at the CI
+  image's version (not its comments), with the source file and the reason it is there; a fill the
+  package comes to cover is removed when its version moves (`docs/architecture/stack.md`,
+  Frontend types).
 - Tests run the real thing: web code against ComfyUI's real frontend in a real browser, Python
   against ComfyUI's real modules. A stand-in only for what cannot run on the CPU in the image
   (a GPU, a large model). An expected value comes from the real system, the accepted behaviour or
@@ -257,7 +272,7 @@ any custom-type input.
 | Python | development on 3.14 | `requires-python` stays at ComfyUI's floor (`>=3.10`); ty checks 3.10 and 3.14 |
 | Dependencies | the four packages in `requirements.txt`; the rest from ComfyUI | `README.md` §Installation; optional packages there too |
 | Frontend | plain ES modules in `web/js/`, served by ComfyUI | no build; the frontend's public API |
-| Gate | ruff, ty, pytest with pytest-testmon, Node's test runner | `docs/architecture/stack.md` |
+| Gate | ruff, ty, pytest with pytest-testmon; tsc, oxlint, oxfmt, Playwright | `docs/architecture/stack.md` |
 | Other versions | a contribution that adds support for them within these rules is accepted | |
 
 Detailed companion: `docs/architecture/stack.md`.
@@ -273,6 +288,7 @@ only when a top-level folder is added or removed.
 | `pipelines/` | flows that combine models and libs |
 | `models/` | a package per model; `models/common/` (registry, download, the LM runtime, DyPE) |
 | `libs/` | model-independent code |
+| `src/` | the web extensions' TypeScript and the frontend's types (`comfy.d.ts`), built into `web/js/` |
 | `web/` | the frontend (`web/js/`), served by ComfyUI |
 | `locales/` | the frontend's strings |
 | `luts/` | the folder users drop `.cube` LUTs into |
@@ -296,8 +312,12 @@ Run with the Python ComfyUI runs on, from the repo root (what each part needs:
 | `python tests/test_import_time.py` | the import-time gate |
 | `python tests/test_nodes.py` | every node with None / empty inputs, plus spot checks |
 | `COMFYUI_DIR=/path/to/ComfyUI python tests/test_runtime.py [section ...]` | nodes through ComfyUI's validate_prompt + PromptExecutor; a SKIP is red |
-| `pnpm install`, `pnpm exec playwright install --with-deps chromium` | the web tooling the lockfile pins (pnpm 12, Node 22+) |
-| `pnpm test:ui [file ...]` | web/js on ComfyUI's real frontend in Playwright's Chromium, both renderers; starts its own ComfyUI on port 8190 (`tests/ui/server.ts`) |
+| `pnpm install`, `pnpm exec playwright install --with-deps chromium` | the web tooling the lockfile pins (pnpm 12, Node 26) |
+| `pnpm typecheck` | tsc, `strict`, on `src/` and on the UI tests |
+| `pnpm lint` | oxlint, type-aware, on `src/` and `tests/`; a warning fails |
+| `pnpm format` | oxfmt `--check` on `src/` and `tests/` |
+| `pnpm build` | `src/` built into `web/js/`; the build is committed and CI fails when building it again changes `web/js/` |
+| `pnpm test:ui [file ...]` | web/js on ComfyUI's real frontend in Playwright's Chromium, both renderers; starts its own ComfyUI on port 8190 with this checkout as its one pack (`tests/ui/server.ts`) |
 
 A change runs the tests it can affect: `python -m pytest --testmon` picks the pytest tests, plus
 each script gate the change reaches (an import: test_import_time; a node's surface: test_nodes;
