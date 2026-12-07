@@ -15,3 +15,5 @@ luts/*.cube
 .env.*
 # an agent tool's personal settings (.claude/settings.local.json)
 **/*.local.json
+test-results/
+playwright-report/

@@ -85,7 +85,7 @@ The rules are in `AGENTS.md` §3 (Test-first, Root cause, Tests); this is how th
     bulk of the suite.
   - **Integration** — nodes through ComfyUI's real validate_prompt and PromptExecutor
     (`tests/test_runtime.py`, in sections); core's own ModelPatcher and LoadedModel; the `web/js`
-    modules under stand-ins for ComfyUI's app (`tests/web/`).
+    extensions on ComfyUI's real frontend in Playwright, both renderers (`tests/ui/`).
   - **Contract** — the layers (`tests/test_layers.py`), the import time and the registered keys
     (`tests/test_import_time.py`), every node with None / empty inputs (`tests/test_nodes.py`), the
     unused heavy outputs (`tests/layers/nodes/test_node_unused_outputs.py`).

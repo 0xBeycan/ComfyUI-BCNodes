@@ -2,6 +2,21 @@
 
 > Newest entry on top. Each entry: what changed + the **Next step**.
 
+## 2026-12-07 — The web extensions back as they worked; UI tests on the real frontend
+
+- `c3a659b` reverts `e466c78`: the rewrite to frontend 1.59.15's public API changed Auto Bypass
+  and Fast Groups Bypasser's subgraph behaviour, dropped what the API does not offer, and was
+  tested against a stand-in of the frontend. The working extensions are back as they were.
+- `tests/ui` (Playwright 1.65.2, pinned in `package.json` / `pnpm-lock.yaml`): ComfyUI's real
+  frontend in Chromium, both renderers, against a ComfyUI of the tests' own
+  (`tests/ui/server.ts`). Every node created, drawn, saved and loaded back; Power Lora Loader and
+  Krea 2 Sampler by clicks. `tests/web` (stand-ins) is gone. CI runs them (`tests.yml`, not run
+  yet); locally in ComfyUI-Docker's dev image, `node_modules` in a volume (`AGENTS.md`, Tests).
+- `AGENTS.md`: the frontend rule (the public API where it exists, the working call stays where it
+  does not) and the rule that tests run the real thing.
+- **Next step:** a UI test for every other extension on today's JS, then each file to
+  TypeScript 7 (`src/` built into `web/js`) with the same tests green, Vitest for pure functions.
+
 ## 2026-12-06 — The working rules follow the user's own instructions
 
 - `AGENTS.md` opens by saying its rules add to the user's own instructions and never override

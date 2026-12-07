@@ -91,6 +91,20 @@ jobs:
             exit 1
           fi
 
-      - name: web/js
+      # pnpm as ComfyUI-Docker's dev/Dockerfile installs it; the lockfile's Playwright and its Chromium, with the
+      # system libraries it loads.
+      - name: pnpm, Playwright and its Chromium
+        id: playwright
         if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
-        run: node --test "tests/web/*.test.mjs"
+        run: |
+          curl -fsSL -o /tmp/pnpm.tar.gz https://github.com/pnpm/pnpm/releases/download/v12.26.0/pnpm-linux-arm64.tar.gz
+          echo "321767eb7939c3d09577fed77d1c0c1b0802b690000f301382ea0b9297e01c2e  /tmp/pnpm.tar.gz" | sha256sum -c -
+          mkdir /opt/pnpm
+          tar -xzf /tmp/pnpm.tar.gz -C /opt/pnpm --no-same-owner
+          ln -s /opt/pnpm/pnpm /usr/local/bin/pnpm
+          pnpm install --frozen-lockfile
+          pnpm exec playwright install --with-deps chromium
+
+      - name: UI (web/js on the real frontend, both renderers)
+        if: ${{ !cancelled() && steps.playwright.outcome == 'success' }}
+        run: pnpm test:ui

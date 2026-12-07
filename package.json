@@ -1,0 +1,13 @@
+{
+  "name": "comfyui-bcnodes-web",
+  "private": true,
+  "description": "The development tooling of the pack's web extensions: the UI tests on ComfyUI's real frontend.",
+  "type": "module",
+  "packageManager": "pnpm@12.26.0",
+  "scripts": {
+    "test:ui": "playwright test"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.65.2"
+  }
+}

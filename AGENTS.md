@@ -155,10 +155,15 @@ changes no file.
   resolves it; a batch whose every frame needs its own result goes through ComfyUI's list
   mechanism (`OUTPUT_IS_LIST`); a node writes only into ComfyUI's output folder; a node's widgets
   work together (sizes, rounding, divisibility).
-- Frontend: only the public API of the targeted ComfyUI's frontend version. Every extension works
-  in both renderers (classic canvas and Vue nodes). Accepted when a headless probe with
-  `alwaysRepeatWarnings`, running from the document's opening to its end, shows no warning or
-  error from the pack's frames.
+- Frontend: the public API where the targeted frontend offers one; a call it names a one-to-one
+  replacement for moves to it. Where it offers none, the working call stays, with the reason on
+  its line, until the frontend offers one: nothing that works is rewritten or dropped to fit the
+  API. Every extension works in both renderers (classic canvas and Vue nodes). Accepted when its
+  UI test (`tests/ui`) passes in both renderers on the real frontend.
+- Tests run the real thing: web code against ComfyUI's real frontend in a real browser, Python
+  against ComfyUI's real modules. A stand-in only for what cannot run on the CPU in the image
+  (a GPU, a large model). An expected value comes from the real system, the accepted behaviour or
+  an official source, never from the code under test.
 - A MODEL the pack samples with is one clone below a model ComfyUI keeps alive (the node's input,
   a cached output): clone once and patch that clone in place, never a clone of a clone the pack
   made itself (why: `pipelines/detailer/core.py`). Test it with core's own ModelPatcher and
@@ -288,11 +293,12 @@ Run with the Python ComfyUI runs on, from the repo root (what each part needs:
 | `python tests/test_import_time.py` | the import-time gate |
 | `python tests/test_nodes.py` | every node with None / empty inputs, plus spot checks |
 | `COMFYUI_DIR=/path/to/ComfyUI python tests/test_runtime.py [section ...]` | nodes through ComfyUI's validate_prompt + PromptExecutor; a SKIP is red |
-| `node --test "tests/web/*.test.mjs"` | the web/js modules (Node 22+) |
+| `pnpm install`, `pnpm exec playwright install --with-deps chromium` | the web tooling the lockfile pins (pnpm 12, Node 22+) |
+| `pnpm test:ui [file ...]` | web/js on ComfyUI's real frontend in Playwright's Chromium, both renderers; starts its own ComfyUI on port 8190 (`tests/ui/server.ts`) |
 
 A change runs the tests it can affect: `python -m pytest --testmon` picks the pytest tests, plus
 each script gate the change reaches (an import: test_import_time; a node's surface: test_nodes;
-the executor path: the test_runtime sections that run the code, by name; `web/js`: the web tests).
+the executor path: the test_runtime sections that run the code, by name; `web/js`: its UI tests).
 A docs-only change runs nothing. The full gate runs when `alpha` goes into `main` and wherever CI
 runs it (`tests.yml`: a pull request to `main`, or on demand), never after every change.
 
