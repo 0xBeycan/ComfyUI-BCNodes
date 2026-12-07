@@ -6,7 +6,7 @@
 // changes of both; a field the user changes is named in the hidden `edited` widget, which the prompt carries, and
 // keeps its value; "Reset to model defaults" (node menu) clears `edited`; a saved workflow loads back as saved.
 import { type Comfy, expect, type NodeId, test } from "./fixtures.ts";
-import { pageErrors } from "./group_b.ts";
+import { pageErrors, settledRect } from "./group_b.ts";
 
 type Model = { thinking: boolean; precisions: string[]; defaults: Record<string, Record<string, unknown>> };
 
@@ -167,6 +167,7 @@ test("LM Config shows the linked model's defaults in the fields not changed", as
 	const defaults = (mode: string) => models[thinker]?.defaults[mode];
 
 	await test.step("linked, the fields show the model's defaults for its mode", async () => {
+		await settledRect(comfy, lm, "model");
 		await comfy.pickCombo(lm, "model", thinker);
 		const slot = (await comfy.inputs(lm)).findIndex((i) => i.name === "config");
 		await comfy.connect(config, 0, lm, slot);

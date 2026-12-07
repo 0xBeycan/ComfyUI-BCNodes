@@ -97,6 +97,19 @@ export async function canvasText(comfy: Comfy, rect: Rect): Promise<string[]> {
 	}, rect);
 }
 
+// A widget's rectangle once it stops moving: a node just added, or one whose rows changed, is still being laid out
+// for a while (the Vue renderer mounts its elements after the node is in the graph).
+export async function settledRect(comfy: Comfy, id: NodeId, name: string): Promise<Rect> {
+	let rect = await comfy.widgetRect(id, name);
+	for (let i = 0; i < 30; i++) {
+		await comfy.page.waitForTimeout(100);
+		const next = await comfy.widgetRect(id, name);
+		if (JSON.stringify(next) === JSON.stringify(rect)) return next;
+		rect = next;
+	}
+	return rect;
+}
+
 // A node's rectangle on the page, its title bar included: its element in Vue nodes, its bounds on the node canvas.
 export function nodeRect(comfy: Comfy, id: NodeId): Promise<Rect> {
 	return comfy.page.evaluate((id) => {

@@ -6,7 +6,7 @@
 import { rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { type Comfy, expect, type NodeId, test } from "./fixtures.ts";
-import { modelFolders, pageErrors } from "./group_b.ts";
+import { modelFolders, pageErrors, settledRect } from "./group_b.ts";
 
 type Row = { name: string; on: boolean; lora: string; strength: number };
 
@@ -60,10 +60,12 @@ async function clickZone(comfy: Comfy, id: NodeId, row: string, zone: string, bu
 	await comfy.page.waitForTimeout(100);
 }
 
+// A click on "+ Add LoRA" once the button has settled where the last row pushed it, and the row it adds.
 async function clickAddLora(comfy: Comfy, id: NodeId) {
-	const rect = await comfy.widgetRect(id, "add_lora");
+	const before = (await rows(comfy, id)).length;
+	const rect = await settledRect(comfy, id, "add_lora");
 	await comfy.click({ x: rect.x + rect.w / 2, y: rect.y + rect.h / 2 });
-	await comfy.page.waitForTimeout(200);
+	await expect.poll(async () => (await rows(comfy, id)).length).toBe(before + 1);
 }
 
 // The entries of the LoRA list the name opens, the filter box (when there is one) left out.
