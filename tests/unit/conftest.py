@@ -240,3 +240,161 @@ def log_lines():
     """`with log_lines() as lines:` -> the list of messages logged meanwhile, INFO and up: caplog for a module-scoped
     fixture that runs a prompt once for several tests."""
     return _log_lines
+
+
+def _tiny_zimage(kind="ZImage"):
+    import comfy.model_base
+    import comfy.model_patcher
+    import comfy.supported_models
+    import torch
+
+    config = getattr(comfy.supported_models, kind)({
+        "image_model": "lumina2", "patch_size": 2, "in_channels": 16, "dim": 256, "n_layers": 1, "n_refiner_layers": 1,
+        "n_heads": 2, "n_kv_heads": 2, "multiple_of": 32, "ffn_dim_multiplier": 8.0 / 3.0, "norm_eps": 1e-5, "qk_norm": True,
+        "cap_feat_dim": 32, "axes_dims": [32, 48, 48], "axes_lens": [1536, 512, 512], "rope_theta": 256.0,
+        "z_image_modulation": True, "time_scale": 1000.0, "pad_tokens_multiple": 32})
+    config.set_inference_dtype(torch.float32, None)
+    model = comfy.model_base.Lumina2(config, device="cpu")
+    generator = torch.Generator().manual_seed(0)
+    model.diffusion_model.load_state_dict({key: torch.randn(t.shape, generator=generator) * 0.05
+                                           for key, t in model.diffusion_model.state_dict().items()})
+    return comfy.model_patcher.ModelPatcher(model, load_device=torch.device("cpu"), offload_device=torch.device("cpu"))
+
+
+@pytest.fixture(scope="session")
+def tiny_zimage():
+    """tiny_zimage(kind="ZImage") -> a tiny Z-Image on the CPU in a ModelPatcher: core's ZImage config (or another of
+    core's configs of the same model: `kind`) and Lumina 2 NextDiT with Z-Image's RoPE (axes 32 / 48 / 48 of one
+    128-wide head, theta 256, axes_lens 1536 / 512 / 512) and modulation, dim 256, one layer of each kind, seeded random
+    weights."""
+    return _tiny_zimage
+
+
+class _StandInVAE:
+    """A stand-in VAE at 8 px per cell: decodes 3 latent channels through a sigmoid, encodes their inverse into 16
+    channels. frames: the latent has a frame axis, (B, C, 1, h, w), and the decode one too, (B, 1, H, W, 3), as core's
+    Wan 2.1 VAE gives Qwen-Image."""
+    output_channels = 3
+
+    def __init__(self, frames):
+        self.frames = frames
+
+    def decode(self, samples):
+        import torch
+
+        return torch.sigmoid(samples[:, :3]).repeat_interleave(8, -2).repeat_interleave(8, -1).movedim(1, -1).contiguous()
+
+    def encode(self, pixels):
+        import torch
+        import torch.nn.functional as F
+
+        x = torch.logit(F.avg_pool2d(pixels[..., :3].movedim(-1, 1), 8).clamp(1e-3, 1 - 1e-3))
+        x = x.repeat(1, 6, 1, 1)[:, :16].contiguous()
+        return x.unsqueeze(2) if self.frames else x
+
+    def spacial_compression_encode(self):
+        return 8
+
+    def spacial_compression_decode(self):
+        return 8
+
+    def vae_output_dtype(self):
+        import torch
+
+        return torch.float32
+
+
+@pytest.fixture(scope="session")
+def stand_in_vae():
+    """The stand-in VAE class (a scripted stand-in of a model): stand_in_vae(frames) -> a VAE at 8 px per cell."""
+    return _StandInVAE
+
+
+@pytest.fixture(scope="session")
+def sampling_test_nodes(comfy_runtime):
+    """register(mp, patcher, caption, vae, kept, control=None, patch=None, image=None) registers, with the MonkeyPatch
+    `mp`, the test-only nodes a sampling prompt is built from: BCTest_DModel (the model), BCTest_DCond (a caption
+    conditioning), BCTest_DVAE, BCTest_DControl (a control net), BCTest_DPatch (a model patch), BCTest_DImage, and
+    BCTest_DKeep (an output node keeping a LATENT's samples or an IMAGE in `kept` under its tag). -> the base prompt
+    (model "1", conditioning "2", VAE "3")."""
+    import nodes
+
+    from _prompt import N
+
+    def maker(name, rtype, value):
+        """A test-only node class giving `value` as its one `rtype` output."""
+        return type(name, (), {"RETURN_TYPES": (rtype,), "FUNCTION": "make", "CATEGORY": "testing",
+                               "INPUT_TYPES": classmethod(lambda cls: {"required": {}}), "make": lambda self: (value,)})
+
+    def register(mp, patcher, caption, vae, kept, control=None, patch=None, image=None):
+        class Keep:
+            RETURN_TYPES = ()
+            FUNCTION = "keep"
+            OUTPUT_NODE = True
+            CATEGORY = "testing"
+
+            @classmethod
+            def INPUT_TYPES(cls):
+                return {"required": {"tag": ("STRING", {"default": ""})},
+                        "optional": {"latent": ("LATENT",), "image": ("IMAGE",)}}
+
+            def keep(self, tag, latent=None, image=None):
+                tensor = latent["samples"] if latent is not None else image
+                if tensor is None:
+                    raise ValueError(f"BCTest_DKeep {tag!r}: link latent or image")
+                kept[tag] = tensor.clone()
+                return {}
+
+        for key, cls in {"BCTest_DModel": maker("Model", "MODEL", patcher),
+                         "BCTest_DCond": maker("Cond", "CONDITIONING", [[caption, {}]]),
+                         "BCTest_DVAE": maker("VAE", "VAE", vae), "BCTest_DKeep": Keep,
+                         "BCTest_DControl": maker("Control", "CONTROL_NET", control),
+                         "BCTest_DPatch": maker("Patch", "MODEL_PATCH", patch),
+                         "BCTest_DImage": maker("Image", "IMAGE", image)}.items():
+            mp.setitem(nodes.NODE_CLASS_MAPPINGS, key, cls)
+        return {"1": N("BCTest_DModel"), "2": N("BCTest_DCond"), "3": N("BCTest_DVAE")}
+
+    return register
+
+
+def _same(a, b):
+    import torch
+    from comfy.weight_adapter import WeightAdapterBase
+
+    if isinstance(a, torch.Tensor):
+        return isinstance(b, torch.Tensor) and a.dtype == b.dtype and a.shape == b.shape and torch.equal(a, b)
+    if isinstance(a, dict):
+        return isinstance(b, dict) and list(a) == list(b) and all(_same(a[k], b[k]) for k in a)
+    if isinstance(a, (list, tuple)):
+        return type(a) is type(b) and len(a) == len(b) and all(_same(x, y) for x, y in zip(a, b))
+    if isinstance(a, WeightAdapterBase):
+        return type(a) is type(b) and _same(vars(a), vars(b))
+    return a == b
+
+
+@pytest.fixture(scope="session")
+def same():
+    """same(a, b): equal patch structures: tensors of one dtype and shape with every value equal, core's weight adapters
+    of one type with equal fields, dicts with the same keys in the same order."""
+    return _same
+
+
+@pytest.fixture(scope="session")
+def tracked_after_gc():
+    """tracked_after_gc(make, connected) -> (the model ComfyUI's record (comfy.model_management.LoadedModel) of the
+    MODEL `make()` returns tracks once that MODEL is freed by the garbage collector, as an interrupted sampling leaves
+    it: held by a reference cycle; whether that MODEL was a clone of `connected`). Core moves a record to the parent of
+    a freed clone only while that parent lives: one clone below the model connected keeps it, a temporary clone between
+    them dies in the same collection."""
+    import comfy.model_management as mm
+
+    def tracked(make, connected):
+        out = make()
+        below, record = out.parent is connected, mm.LoadedModel(out)
+        cycle = [out]
+        cycle.append(cycle)
+        del out, cycle
+        gc.collect()
+        return record.model, below
+
+    return tracked
