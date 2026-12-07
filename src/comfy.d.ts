@@ -19,6 +19,19 @@ declare module "*/scripts/api.js" {
 	export const api: ComfyApi;
 }
 
+// src/scripts/widgets.ts, with ComfyWidgetConstructor from src/types/comfy.ts: the member Show Text uses, STRING.
+declare module "*/scripts/widgets.js" {
+	import type { ComfyApp, IBaseWidget, InputSpec, LGraphNode } from "@comfyorg/comfyui-frontend-types";
+	type ComfyWidgetConstructor = (
+		node: LGraphNode,
+		inputName: string,
+		inputData: InputSpec,
+		app: ComfyApp,
+		widgetName?: string,
+	) => { widget: IBaseWidget; minWidth?: number; minHeight?: number };
+	export const ComfyWidgets: { readonly STRING: ComfyWidgetConstructor };
+}
+
 // The packages the package imports that are not on npm (the frontend's own workspace packages), or whose published
 // version asks for peers the frontend does not use (account-core: firebase 11, zod 3).
 

@@ -1,8 +1,12 @@
 // Power Lora Loader, by clicks as a user makes them: "+ Add LoRA" adds a row; the dot toggles it; the arrows step the
-// strength by 0.05; the number takes a typed strength; the name opens the list of LoRA files ComfyUI finds; a row's
-// menu (a right click on it on the node canvas) and the node menu's "LoRA N" entries toggle, move and remove rows.
-// The queued prompt carries the rows as lora_N in row order, and the workflow saves, loads back and undoes them.
+// strength by 0.05; the number takes a typed strength; the name opens the list of LoRA files ComfyUI finds, read again
+// on a refresh (R), with a filter box once it is long; a row's menu (a right click on it on the node canvas) and the
+// node menu's "LoRA N" entries toggle, move and remove rows. The queued prompt carries the rows as lora_N in row
+// order, and the workflow saves, loads back and undoes them. Quantized Power Lora Loader has the same rows.
+import { rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { type Comfy, expect, type NodeId, test } from "./fixtures.ts";
+import { modelFolders, pageErrors, settledRect } from "./group_b.ts";
 
 type Row = { name: string; on: boolean; lora: string; strength: number };
 
@@ -56,13 +60,24 @@ async function clickZone(comfy: Comfy, id: NodeId, row: string, zone: string, bu
 	await comfy.page.waitForTimeout(100);
 }
 
+// A click on "+ Add LoRA" once the button has settled where the last row pushed it, and the row it adds.
 async function clickAddLora(comfy: Comfy, id: NodeId) {
-	const rect = await comfy.widgetRect(id, "add_lora");
+	const before = (await rows(comfy, id)).length;
+	const rect = await settledRect(comfy, id, "add_lora");
 	await comfy.click({ x: rect.x + rect.w / 2, y: rect.y + rect.h / 2 });
-	await comfy.page.waitForTimeout(200);
+	await expect.poll(async () => (await rows(comfy, id)).length).toBe(before + 1);
 }
 
-test("Power Lora Loader", async ({ comfy, renderer }) => {
+// The entries of the LoRA list the name opens, the filter box (when there is one) left out.
+async function loraList(comfy: Comfy, id: NodeId, row: string): Promise<string[]> {
+	await clickZone(comfy, id, row, "name");
+	await comfy.waitForMenuEntry("subject_a.safetensors");
+	const [menu] = await comfy.menus();
+	return menu?.filter((e) => !e.title).map((e) => e.text) ?? [];
+}
+
+test("Power Lora Loader", async ({ comfy, renderer, page }) => {
+	const errors = pageErrors(page);
 	const id = await comfy.addNode("BC_PowerLoraLoader", [300, 200]);
 
 	await test.step("+ Add LoRA adds a row: on, no LoRA, strength 1", async () => {
@@ -98,14 +113,7 @@ test("Power Lora Loader", async ({ comfy, renderer }) => {
 	});
 
 	await test.step("the name lists ComfyUI's LoRA files and takes the one picked", async () => {
-		await clickZone(comfy, id, "lora_2", "name");
-		await comfy.waitForMenuEntry("subject_b.safetensors");
-		const [menu] = await comfy.menus();
-		expect(menu?.filter((e) => !e.title).map((e) => e.text)).toEqual([
-			"None",
-			"subject_a.safetensors",
-			"subject_b.safetensors",
-		]);
+		expect(await loraList(comfy, id, "lora_2")).toEqual(["None", "subject_a.safetensors", "subject_b.safetensors"]);
 		await comfy.clickMenu("subject_b.safetensors");
 		expect((await rows(comfy, id))[1]?.lora).toBe("subject_b.safetensors");
 	});
@@ -117,19 +125,37 @@ test("Power Lora Loader", async ({ comfy, renderer }) => {
 	});
 
 	if (renderer === "classic") {
-		await test.step("a right click on a row opens its menu; Move Up moves it", async () => {
+		await test.step("a right click on a row opens its menu, alone and with no error; Move Up and Toggle act on it", async () => {
 			await clickZone(comfy, id, "lora_2", "name", "right");
 			await comfy.waitForMenuEntry("Move Up");
-			const menus = await comfy.menus();
-			expect(menus.at(-1)?.map((e) => e.text)).toEqual([
-				"subject_b.safetensors",
-				"⚫ Toggle Off",
-				"⬆️ Move Up",
-				"⬇️ Move Down",
-				"🗑️ Remove",
+			expect((await comfy.menus()).map((menu) => menu.map((e) => [e.text, e.disabled]))).toEqual([
+				[
+					["subject_b.safetensors", false],
+					["⚫ Toggle Off", false],
+					["⬆️ Move Up", false],
+					["⬇️ Move Down", true],
+					["🗑️ Remove", false],
+				],
 			]);
+			expect(errors).toEqual([]);
 			await comfy.clickMenu("Move Up");
 			expect((await rows(comfy, id)).map((r) => r.name)).toEqual(["lora_2", "lora_1"]);
+
+			await clickZone(comfy, id, "lora_1", "name", "right");
+			await comfy.clickMenu("Toggle On");
+			expect((await rows(comfy, id)).map((r) => [r.name, r.on])).toEqual([
+				["lora_2", true],
+				["lora_1", true],
+			]);
+			expect(errors).toEqual([]);
+		});
+
+		await test.step("a right click on a real slot keeps the canvas's own slot menu", async () => {
+			await comfy.click(await comfy.slotPoint(id, 0, true), "right");
+			await comfy.waitForMenuEntry("Rename Slot");
+			expect((await comfy.menus()).map((menu) => menu.map((e) => e.text))).toEqual([["MODEL", "Rename Slot"]]);
+			await comfy.closeMenus();
+			expect(errors).toEqual([]);
 		});
 	}
 
@@ -171,4 +197,59 @@ test("Power Lora Loader", async ({ comfy, renderer }) => {
 		await comfy.undo();
 		expect(await rows(comfy, id)).toEqual(before);
 	});
+	expect(errors).toEqual([]);
+});
+
+test("a LoRA file added after the page loaded is listed after a refresh (R), with a filter box", async ({
+	comfy,
+	page,
+}) => {
+	const errors = pageErrors(page);
+	const id = await comfy.addNode("BC_PowerLoraLoader", [300, 200]);
+	await clickAddLora(comfy, id);
+	expect(await loraList(comfy, id, "lora_1")).toEqual(["None", "subject_a.safetensors", "subject_b.safetensors"]);
+	await comfy.closeMenus();
+
+	const [folder] = await modelFolders(page, "loras");
+	if (!folder) throw new Error("ComfyUI has no loras folder");
+	const added = ["subject_c.safetensors", "subject_d.safetensors", "subject_e.safetensors"];
+	try {
+		for (const name of added) writeFileSync(join(folder, name), "");
+		await comfy.clickEmptyCanvas();
+		const refreshed = page.waitForResponse((r) => new URL(r.url()).pathname === "/api/object_info");
+		await page.keyboard.press("r");
+		await refreshed;
+		await page.waitForTimeout(500);
+
+		expect(await loraList(comfy, id, "lora_1")).toEqual([
+			"None",
+			"subject_a.safetensors",
+			"subject_b.safetensors",
+			...added,
+		]);
+		const filter = page.locator(".litecontextmenu .comfy-context-menu-filter");
+		await expect(filter).toBeFocused();
+		await page.keyboard.type("_d");
+		await expect(page.locator(".litecontextmenu .litemenu-entry:visible")).toHaveText(["subject_d.safetensors"]);
+		await page.keyboard.press("Enter");
+		await expect.poll(async () => (await rows(comfy, id))[0]?.lora).toBe("subject_d.safetensors");
+	} finally {
+		for (const name of added) rmSync(join(folder, name), { force: true });
+	}
+	expect(errors).toEqual([]);
+});
+
+test("Quantized Power Lora Loader has the same rows", async ({ comfy, page }) => {
+	const errors = pageErrors(page);
+	const id = await comfy.addNode("BC_QuantizedPowerLoraLoader", [300, 200]);
+	await clickAddLora(comfy, id);
+	await clickAddLora(comfy, id);
+	expect(await loraList(comfy, id, "lora_1")).toEqual(["None", "subject_a.safetensors", "subject_b.safetensors"]);
+	await comfy.clickMenu("subject_a.safetensors");
+	await clickZone(comfy, id, "lora_2", "toggle");
+	await clickZone(comfy, id, "lora_2", "dec");
+	const prompt = await comfy.apiPrompt();
+	expect(prompt[id]?.inputs.lora_1).toEqual({ on: true, lora: "subject_a.safetensors", strength: 1 });
+	expect(prompt[id]?.inputs.lora_2).toEqual({ on: false, lora: "None", strength: 0.95 });
+	expect(errors).toEqual([]);
 });
