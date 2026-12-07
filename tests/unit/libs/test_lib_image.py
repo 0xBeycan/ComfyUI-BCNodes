@@ -12,11 +12,9 @@
     BF16_U8_MARGIN (floor(255 * x + 1/2), written out here); a float32 frame gives what the expression it
     replaced gives (`np.clip(255.0 * x, 0, 255).astype(np.uint8)`, written out here);
   - output_dtype: a half input's own dtype, float32 for anything else;
-  - fitted (core's area resize stood in): one area resize per frame and size, a copy at the image's own size,
-    float32 out; a float16 image is read frame by frame and gives the float32 image's result.
+  - fitted (core's common_upscale, its calls recorded): one area resize per frame and size, a copy at the image's own
+    size, float32 out; a float16 image is read frame by frame and gives the float32 image's result.
 """
-
-import sys
 
 import numpy as np
 import pytest
@@ -105,13 +103,16 @@ def test_output_dtype(image):
 
 @pytest.fixture
 def fit(bcnodes, monkeypatch):
+    import comfy.utils
+
     calls = []
+    core = comfy.utils.common_upscale
 
     def common_upscale(samples, width, height, method, crop):
         calls.append((tuple(samples.shape), width, height, method, crop, samples.dtype))
-        return F.interpolate(samples, size=(height, width), mode="area")
+        return core(samples, width, height, method, crop)
 
-    monkeypatch.setattr(sys.modules["comfy.utils"], "common_upscale", common_upscale, raising=False)
+    monkeypatch.setattr(comfy.utils, "common_upscale", common_upscale)
     module = bcnodes["libs.image"]
     monkeypatch.setattr(module, "upscales", calls, raising=False)
     return module

@@ -5,7 +5,7 @@ draw_body off hide their parts at every draw threshold, 0 included, and at any t
 draw what Wan's rule (the hidden confidences set to 0) draws; a meta without its body or hand
 keypoints is a ValueError.
 
-    python -m pytest tests/layers/libs/test_lib_pose_wan.py
+    PYTHONPATH="$COMFYUI_DIR" python -m pytest tests/unit/libs/test_lib_pose_wan.py
 """
 import copy
 import logging

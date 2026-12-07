@@ -74,14 +74,9 @@ def test_a_shaped_value_goes_into_its_own_shape(lib):
     assert out.shape == (3, 4, 5) and float((out.float() - value).abs().max()) <= float(value.abs().max()) * 2 ** -10
 
 
-def test_non_leaf_names_parameters_of_modules_with_child_layers(lib, monkeypatch):
+def test_non_leaf_names_parameters_of_modules_with_child_layers(lib):
     """A Wan block's own modulation (the block also holds layers) is one; a layer's weight, a parameter of a module
     without child layers and the root's own parameter beside its layers are told apart by the same test."""
-    import functools
-    import sys
-
-    monkeypatch.setattr(sys.modules["comfy.utils"], "get_attr",
-                        lambda obj, attr: functools.reduce(getattr, attr.split("."), obj), raising=False)
 
     class Block(torch.nn.Module):
         def __init__(self):

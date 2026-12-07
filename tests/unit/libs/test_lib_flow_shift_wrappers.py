@@ -5,11 +5,10 @@ refine_pass (a first sigma below the full-noise value and nonzero noise, nothing
 (the run's model_sampling must be the node's object) and run_at_shift (model_sampling at the shift for the run,
 then at the value after it, also when the run fails; the executor's result and arguments passed through; multiplier
 None: set_parameters gets the shift alone, as core's ModelSamplingFlux takes it).
-Both nodes through these pieces: tests/layers/nodes/test_node_qwen_image_shift.py and
-test_node_dual_sampling_shift.py. comfy.model_sampling is a stub.
+Both nodes through these pieces: tests/unit/nodes/test_node_qwen_image_shift.py and
+test_node_dual_sampling_shift.py. flow_sampling builds on core's comfy.model_sampling.
 """
 
-import sys
 import types
 
 import pytest
@@ -31,47 +30,21 @@ class Sampling:
         self.shift = shift
 
 
-class FlowSampling:
-    """Stands in for core's ModelSamplingDiscreteFlow: noise_scale from the model config; records set_parameters."""
-
-    def __init__(self, model_config=None):
-        self.model_config = model_config
-        settings = model_config.sampling_settings if model_config is not None else {}  # as core: no config, no settings
-        self.noise_scale = float(settings.get("noise_scale", 1.0))
-        self.calls = []
-
-    def set_parameters(self, shift=1.0, timesteps=1000, multiplier=1000):
-        self.calls.append((shift, multiplier))
-        self.shift = shift
-
-    def set_noise_scale(self, noise_scale):
-        self.noise_scale = float(noise_scale)
-
-
-class CONST:
-    pass
-
-
-@pytest.fixture
-def model_sampling(monkeypatch, comfy_stubs):
-    stub = types.ModuleType("comfy.model_sampling")
-    stub.ModelSamplingDiscreteFlow = FlowSampling
-    stub.CONST = CONST
-    monkeypatch.setitem(sys.modules, "comfy.model_sampling", stub)
-
-
 @pytest.mark.parametrize("own, noise_scale", [
     ({"noise_scale": 8.0}, 8.0),  # a flow model's model_sampling: its noise_scale kept
     ({"shift": 1.15}, 0.5),  # ModelSamplingFlux has none: the model config's
 ])
-def test_flow_sampling(fs, model_sampling, own, noise_scale):
+def test_flow_sampling(fs, own, noise_scale):
+    from comfy.model_sampling import CONST, ModelSamplingDiscreteFlow
+
     original = types.SimpleNamespace(**own)
     config = types.SimpleNamespace(sampling_settings={"noise_scale": 0.5})
     inner = types.SimpleNamespace(model_config=config, model_sampling=original)
     model = types.SimpleNamespace(model=inner, get_model_object=lambda name: getattr(inner, name))
     sampling = fs.flow_sampling(model, 2.5)
-    assert type(sampling).__bases__ == (FlowSampling, CONST) and sampling.model_config is config
-    assert sampling.calls == [(2.5, 1.0)] and sampling.noise_scale == noise_scale
+    # core's object keeps no model_config: the config reaches it through its noise_scale (the second case)
+    assert type(sampling).__bases__ == (ModelSamplingDiscreteFlow, CONST)
+    assert (sampling.shift, sampling.multiplier) == (2.5, 1.0) and sampling.noise_scale == noise_scale
     assert inner.model_sampling is original and vars(original) == own
 
 

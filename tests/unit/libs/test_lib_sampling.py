@@ -3,20 +3,21 @@ downscale ratios, the noise its seed and batch_index, the sampler the latent's n
 the preview callback and the progress-bar flag, and a schedule of the caller's (none by default); disable_noise gives
 core's all-zero CPU noise in the latent's dtype and asks no seeded noise; the returned LATENT
 keeps the input's other fields, drops the downscale ratios and holds the samples. zero_out is core's
-ConditioningZeroOut. encode_each: each image VAE-encoded on its own, the latents joined in order. comfy.sample and
-latent_preview are stand-ins recording their calls."""
-
-import sys
-import types
+ConditioningZeroOut. encode_each: each image VAE-encoded on its own, the latents joined in order. Core's
+comfy.sample functions the run calls and latent_preview.prepare_callback are replaced by recorders of their calls
+(the run needs no model)."""
 
 import pytest
 import torch
 
 
 @pytest.fixture
-def calls(monkeypatch, comfy_stubs):
+def calls(monkeypatch):
+    import comfy.sample
+    import comfy.utils
+    import latent_preview
+
     seen = {}
-    sample = types.ModuleType("comfy.sample")
 
     def fix(model, latent, spacial=None, temporal=None):
         seen["fix"] = (model, spacial, temporal)
@@ -31,13 +32,11 @@ def calls(monkeypatch, comfy_stubs):
                               noise=noise)
         return latent * 2
 
-    sample.fix_empty_latent_channels, sample.prepare_noise, sample.sample = fix, noise, run
-    monkeypatch.setitem(sys.modules, "comfy.sample", sample)
-    monkeypatch.setattr(sys.modules["comfy"], "sample", sample, raising=False)
-    monkeypatch.setattr(sys.modules["comfy.utils"], "PROGRESS_BAR_ENABLED", False, raising=False)
-    preview = types.ModuleType("latent_preview")
-    preview.prepare_callback = lambda model, steps: ("callback", steps)
-    monkeypatch.setitem(sys.modules, "latent_preview", preview)
+    monkeypatch.setattr(comfy.sample, "fix_empty_latent_channels", fix)
+    monkeypatch.setattr(comfy.sample, "prepare_noise", noise)
+    monkeypatch.setattr(comfy.sample, "sample", run)
+    monkeypatch.setattr(comfy.utils, "PROGRESS_BAR_ENABLED", False)
+    monkeypatch.setattr(latent_preview, "prepare_callback", lambda model, steps: ("callback", steps))
     return seen
 
 

@@ -18,15 +18,14 @@ download) waits for it, its interrupt check ending the wait, and then finds the 
 import os
 import re
 import stat
-import sys
 import threading
 
 import pytest
 
 
 @pytest.fixture
-def dl(bcnodes, comfy_stubs, monkeypatch, tmp_path):
-    monkeypatch.setattr(sys.modules["folder_paths"], "get_user_directory", lambda: str(tmp_path / "user"))
+def dl(bcnodes, comfy_folders):
+    """libs.download, its token file under comfy_folders' user folder."""
     return bcnodes["libs.download"]
 
 

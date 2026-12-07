@@ -19,7 +19,6 @@ named once."""
 
 import os
 import re
-import sys
 
 import pytest
 
@@ -105,16 +104,18 @@ def test_inside_reads_both_paths_as_the_file_system_resolves_them(files, tmp_pat
     assert files.inside(j(base, "set", "x.png"), str(tmp_path / "output_link"))
 
 
-def test_comfy_roots_are_comfyuis_folders_resolved_once(files, comfy_stubs, monkeypatch, tmp_path):
-    fp = sys.modules["folder_paths"]
-    moved = tmp_path / "moved"  # a folder a command-line flag put outside ComfyUI's root
+def test_comfy_roots_are_comfyuis_folders_resolved_once(files, comfy_folders, monkeypatch):
+    import folder_paths
+
+    moved = comfy_folders / "moved"  # a folder a command-line flag put outside ComfyUI's root
     moved.mkdir()
-    os.symlink(moved, tmp_path / "moved_link")
-    monkeypatch.setattr(fp, "get_input_directory", lambda: str(tmp_path / "moved_link"), raising=False)
-    monkeypatch.setattr(fp, "get_output_directory", lambda: str(moved))  # the same real folder: named once
+    os.symlink(moved, comfy_folders / "moved_link")
+    # where --input-directory and --output-directory put them (folder_paths.set_input_directory and the like)
+    monkeypatch.setattr(folder_paths, "input_directory", str(comfy_folders / "moved_link"))
+    monkeypatch.setattr(folder_paths, "output_directory", str(moved))  # the same real folder: named once
     real = os.path.realpath
-    assert files.comfy_roots() == [real(comfy_stubs), real(moved), real(os.path.join(comfy_stubs, "temp")),
-                                   real(os.path.join(comfy_stubs, "user"))]
+    assert files.comfy_roots() == [real(folder_paths.base_path), real(moved), real(comfy_folders / "temp"),
+                                   real(comfy_folders / "user")]
 
 
 def test_check_in_folder_names_the_first_file_that_is_a_link_out(files, tmp_path):

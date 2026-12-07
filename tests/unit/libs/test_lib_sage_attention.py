@@ -616,14 +616,14 @@ def test_which_calls_run_triton_code_and_the_kernel_line(sa):
 
 
 @pytest.mark.parametrize("env", ["/workspace/triton", None, ""])
-def test_the_triton_cache_folder_is_triton_cache_dir_when_set_else_the_user_folder(sa, comfy_stubs, monkeypatch, env):
+def test_the_triton_cache_folder_is_triton_cache_dir_when_set_else_the_user_folder(sa, comfy_folders, monkeypatch, env):
     """triton_cache on, for Patch Sage Attention and Kandinsky Image Upscale: the folder TRITON_CACHE_DIR names, as
     Triton reads it, when it is set; unset or empty (no folder), ComfyUI's user/BCNodes/triton_cache."""
     if env is None:
         monkeypatch.delenv("TRITON_CACHE_DIR", raising=False)
     else:
         monkeypatch.setenv("TRITON_CACHE_DIR", env)
-    assert sa.triton_cache_folder() == (env or os.path.join(comfy_stubs, "user", "BCNodes", "triton_cache"))
+    assert sa.triton_cache_folder() == (env or os.path.join(comfy_folders, "user", "BCNodes", "triton_cache"))
 
 
 def test_resolve_carries_the_triton_cache_into_the_test_call(sa, fake_gpu, monkeypatch):
