@@ -25,7 +25,7 @@ pack's requirements installed and these:
 
 ## Tests
 
-Each test file and helper says in its docstring what it covers: `tests/test_layers.py`,
+Each test file and helper says in its docstring what it covers: `tests/unit/test_layers.py`,
 `tests/test_import_time.py`, `tests/test_nodes.py`, `tests/test_runtime.py` (its sections are
 `SECTIONS` at the end of the file, each one's docstring what it proves), `tests/_harness.py` (how
 the tests bind the pack) and `tests/conftest.py`. `tests/_krea2edit_original.py` is a test-only

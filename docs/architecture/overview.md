@@ -95,7 +95,7 @@ Locked, because code outside this repository reads them; the detail is in the co
 ## Vendor isolation
 
 Each SDK or optional package is imported in one module (`VENDOR_MODULES` in
-`tests/test_layers.py`, which enforces it for the importable ones):
+`tests/unit/test_layers.py`, which enforces it for the importable ones):
 
 - `anthropic`: `pipelines/claude/messages.py`; its callers catch `APIRequestError`, never the
   SDK's own exceptions.

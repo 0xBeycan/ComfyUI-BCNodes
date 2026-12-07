@@ -114,7 +114,7 @@ changes no file.
   imports only `nodes`; `nodes/common.py` imports nothing from the pack; a pipeline never imports
   another pipeline; a model package imports only itself, `models/common/` and `libs/`, and only
   `models/__init__.py` imports the model packages (the registration hub); `libs/` imports only
-  `libs/`. The edges are `_allowed` in `tests/test_layers.py`, which enforces them; its
+  `libs/`. The edges are `_allowed` in `tests/unit/test_layers.py`, which enforces them; its
   `TRANSITIONAL` list stays empty (a violation is fixed, never allowlisted).
 - Every import inside the pack is relative. An absolute import of `nodes`, `pipelines`, `models`,
   `libs`, `birefnet` or `tests` is an error: under ComfyUI those names reach ComfyUI's own modules
