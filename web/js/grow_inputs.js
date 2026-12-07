@@ -4,6 +4,12 @@ import { app } from "../../../scripts/app.js";
 // disconnected, never fewer than `min`. ComfyUI passes every linked input to the node whether declared or not
 // (its optional mapping answers for any name: nodes/common.FlexibleOptionalInputType), so the extra slots need
 // nothing on the Python side. Used by Join Image Lists (In1, In2, ...) and Claude (image_1, image_2, ...).
+//
+// A gap closes by moving each later link up one slot, never by removing the empty slot: every slot keeps its place.
+// The slots the backend declares (In1, In2; image_1) sit where the node's definition puts them, between other
+// declared inputs (Claude's widgets follow image_1), and a saved workflow's links name their slot by index. When a
+// workflow loads, the frontend lays the declared inputs out in the definition's order, so a declared name moved
+// elsewhere (by removing its slot and renaming a later one) would take its link to another input.
 function listSlots(node, slotRe) {
     const slots = [];
     for (let i = 0; i < node.inputs.length; i++) {
@@ -12,19 +18,60 @@ function listSlots(node, slotRe) {
     }
     return slots;
 }
+// The link on input `from` moved to input `to`, through the frontend's own connect (from the link's origin: a node's
+// output or the subgraph's input) and disconnect.
+function moveLink(node, from, to) {
+    const graph = node.graph;
+    const link = node.getInputLink(from);
+    const input = node.inputs[to];
+    if (!graph || !link || !input)
+        return;
+    const origin = graph.getNodeById(link.origin_id);
+    if (origin)
+        origin.connect(link.origin_slot, node, to);
+    else if ("inputNode" in graph)
+        graph.inputs[link.origin_slot]?.connect(input, node);
+    node.disconnectInput(from);
+}
+// The nodes being settled: moving a link fires the node's connection hook, which settles again.
+const settling = new WeakSet();
 function stabilize(node, prefix, type, min, slotRe) {
+    if (settling.has(node))
+        return false;
+    settling.add(node);
+    try {
+        return settleSlots(node, prefix, type, min, slotRe);
+    }
+    finally {
+        settling.delete(node);
+    }
+}
+function settleSlots(node, prefix, type, min, slotRe) {
     let changed = false;
     const width = node.size[0];
-    // Drop every empty slot that is not the last one, but never go below the
-    // `min` the backend declares.
+    // Close the gaps: the linked slots move up, in order, into the first slots.
     let slots = listSlots(node, slotRe);
-    for (let k = slots.length - 2; k >= 0 && slots.length > min; k--) {
-        const slot = slots[k];
-        if (slot !== undefined && !node.isInputConnected(slot)) {
-            node.removeInput(slot);
-            slots = listSlots(node, slotRe);
+    let linked = 0;
+    for (const slot of slots) {
+        if (!node.isInputConnected(slot))
+            continue;
+        const to = slots[linked];
+        if (to !== undefined && to !== slot) {
+            moveLink(node, slot, to);
             changed = true;
         }
+        linked++;
+    }
+    // One free slot after the linked ones: the empty slots past it go, last first, but never below the `min` the
+    // backend declares.
+    slots = listSlots(node, slotRe);
+    for (let k = slots.length - 1; k > linked && slots.length > min; k--) {
+        const slot = slots[k];
+        if (slot === undefined || node.isInputConnected(slot))
+            continue;
+        node.removeInput(slot);
+        slots = listSlots(node, slotRe);
+        changed = true;
     }
     while (listSlots(node, slotRe).length < min) {
         node.addInput(`${prefix}${listSlots(node, slotRe).length + 1}`, type);
