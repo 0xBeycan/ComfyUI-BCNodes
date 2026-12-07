@@ -24,28 +24,6 @@ QWEN_UNET = {"image_model": "qwen_image", "in_channels": 64, "out_channels": 16,
              "num_attention_heads": 1, "joint_attention_dim": 32}
 
 
-def tiny_zimage(kind="ZImage"):
-    """A tiny Z-Image on the CPU: core's ZImage config (or another of core's configs of the same model: `kind`) and
-    Lumina 2 NextDiT with Z-Image's RoPE (axes 32 / 48 / 48 of one 128-wide head, theta 256, axes_lens 1536 / 512 /
-    512) and modulation, dim 256, one layer of each kind, seeded random weights; a ModelPatcher."""
-    import comfy.model_base
-    import comfy.model_patcher
-    import comfy.supported_models
-    import torch
-
-    config = getattr(comfy.supported_models, kind)({
-        "image_model": "lumina2", "patch_size": 2, "in_channels": 16, "dim": 256, "n_layers": 1, "n_refiner_layers": 1,
-        "n_heads": 2, "n_kv_heads": 2, "multiple_of": 32, "ffn_dim_multiplier": 8.0 / 3.0, "norm_eps": 1e-5, "qk_norm": True,
-        "cap_feat_dim": 32, "axes_dims": [32, 48, 48], "axes_lens": [1536, 512, 512], "rope_theta": 256.0,
-        "z_image_modulation": True, "time_scale": 1000.0, "pad_tokens_multiple": 32})
-    config.set_inference_dtype(torch.float32, None)
-    model = comfy.model_base.Lumina2(config, device="cpu")
-    generator = torch.Generator().manual_seed(0)
-    model.diffusion_model.load_state_dict({key: torch.randn(t.shape, generator=generator) * 0.05
-                                           for key, t in model.diffusion_model.state_dict().items()})
-    return comfy.model_patcher.ModelPatcher(model, load_device=torch.device("cpu"), offload_device=torch.device("cpu"))
-
-
 def seeded(module, seed=0):
     """`module` with seeded random weights (x 0.05), in float32 on the CPU."""
     import torch
@@ -69,77 +47,6 @@ def tiny_qwen_image():
     model = comfy.model_base.QwenImage(config, device="cpu")
     seeded(model.diffusion_model)
     return comfy.model_patcher.ModelPatcher(model, load_device=torch.device("cpu"), offload_device=torch.device("cpu"))
-
-
-class StandInVAE:
-    """A stand-in VAE at 8 px per cell: decodes 3 latent channels through a sigmoid, encodes their inverse into 16
-    channels. frames: the latent has a frame axis, (B, C, 1, h, w), and the decode one too, (B, 1, H, W, 3), as core's
-    Wan 2.1 VAE gives Qwen-Image."""
-    output_channels = 3
-
-    def __init__(self, frames):
-        self.frames = frames
-
-    def decode(self, samples):
-        import torch
-
-        return torch.sigmoid(samples[:, :3]).repeat_interleave(8, -2).repeat_interleave(8, -1).movedim(1, -1).contiguous()
-
-    def encode(self, pixels):
-        import torch
-        import torch.nn.functional as F
-
-        x = torch.logit(F.avg_pool2d(pixels[..., :3].movedim(-1, 1), 8).clamp(1e-3, 1 - 1e-3))
-        x = x.repeat(1, 6, 1, 1)[:, :16].contiguous()
-        return x.unsqueeze(2) if self.frames else x
-
-    def spacial_compression_encode(self):
-        return 8
-
-    def spacial_compression_decode(self):
-        return 8
-
-    def vae_output_dtype(self):
-        import torch
-
-        return torch.float32
-
-
-def maker(name, rtype, value):
-    """A test-only node class giving `value` as its one `rtype` output."""
-    return type(name, (), {"RETURN_TYPES": (rtype,), "FUNCTION": "make", "CATEGORY": "testing",
-                           "INPUT_TYPES": classmethod(lambda cls: {"required": {}}), "make": lambda self: (value,)})
-
-
-def register_nodes(mp, patcher, caption, vae, kept, control=None, patch=None, image=None, sigmas=None):
-    """Registers, on the MonkeyPatch `mp`, the test-only nodes: the model, a caption conditioning, the VAE, a control
-    net, a model patch, an image, sigmas, and BCTest_DKeep (an output node keeping a LATENT's samples or an IMAGE in
-    `kept` under its tag). -> the base prompt (model "1", conditioning "2", VAE "3")."""
-    import nodes
-
-    class Keep:
-        RETURN_TYPES = ()
-        FUNCTION = "keep"
-        OUTPUT_NODE = True
-        CATEGORY = "testing"
-
-        @classmethod
-        def INPUT_TYPES(cls):
-            return {"required": {"tag": ("STRING", {"default": ""})}, "optional": {"latent": ("LATENT",), "image": ("IMAGE",)}}
-
-        def keep(self, tag, latent=None, image=None):
-            tensor = latent["samples"] if latent is not None else image
-            if tensor is None:
-                raise ValueError(f"BCTest_DKeep {tag!r}: link latent or image")
-            kept[tag] = tensor.clone()
-            return {}
-
-    for key, cls in {"BCTest_DModel": maker("Model", "MODEL", patcher), "BCTest_DCond": maker("Cond", "CONDITIONING", [[caption, {}]]),
-                     "BCTest_DVAE": maker("VAE", "VAE", vae), "BCTest_DKeep": Keep,
-                     "BCTest_DControl": maker("Control", "CONTROL_NET", control), "BCTest_DPatch": maker("Patch", "MODEL_PATCH", patch),
-                     "BCTest_DImage": maker("Image", "IMAGE", image), "BCTest_DSigmas": maker("Sigmas", "SIGMAS", sigmas)}.items():
-        mp.setitem(nodes.NODE_CLASS_MAPPINGS, key, cls)
-    return {"1": N("BCTest_DModel"), "2": N("BCTest_DCond"), "3": N("BCTest_DVAE")}
 
 
 def ksampler_node(model, latent, seed, denoise, positive=("2", 0), negative=("2", 0)):
@@ -175,7 +82,7 @@ def drop_dead_models():
 
 
 @pytest.fixture(scope="module", params=["Z-Image", "Qwen-Image"], ids=["zimage", "qwen_image"])
-def dype_model(request, comfy_runtime):
+def dype_model(request, comfy_runtime, tiny_zimage, stand_in_vae, sampling_test_nodes):
     """DyPE Patcher and Dual Sampler on a tiny `name` (CPU):
     - DyPE Patcher enable on a latent at the model's base_resolution (Z-Image 1024, Qwen-Image 1328 px), and on a 2048 px
       latent between two runs of the unpatched model;
@@ -187,13 +94,13 @@ def dype_model(request, comfy_runtime):
     import torch
 
     name = request.param
-    patcher, vae, attribute = {"Z-Image": (tiny_zimage(), StandInVAE(frames=False), "rope_embedder"),
-                               "Qwen-Image": (tiny_qwen_image(), StandInVAE(frames=True), "pe_embedder")}[name]
+    patcher, vae, attribute = {"Z-Image": (tiny_zimage(), stand_in_vae(frames=False), "rope_embedder"),
+                               "Qwen-Image": (tiny_qwen_image(), stand_in_vae(frames=True), "pe_embedder")}[name]
     caption = torch.randn(1, 8, 32, generator=torch.Generator().manual_seed(1))
     kept = {}
     r = {"name": name, "vae": vae, "base_px": {"Z-Image": 1024, "Qwen-Image": 1328}[name]}
     with pytest.MonkeyPatch.context() as mp:
-        base = register_nodes(mp, patcher, caption, vae, kept)
+        base = sampling_test_nodes(mp, patcher, caption, vae, kept)
 
         def one_pass(width, mode=None):
             kept.clear()
@@ -331,7 +238,7 @@ def test_dual_sampler_dype_auto_not_over_dype_auto_scale_is_disable(dype_model):
 
 
 @pytest.fixture(scope="module")
-def lumina2(comfy_runtime):
+def lumina2(comfy_runtime, tiny_zimage):
     """Core's Lumina 2 config on the tiny NextDiT, a model DyPE does not take; its model calls counted while a test
     runs."""
     patcher = tiny_zimage("Lumina2")
@@ -341,48 +248,50 @@ def lumina2(comfy_runtime):
     hook.remove()
 
 
-def unsupported_dual(mp, patcher, kept, **inputs):
+def unsupported_dual(register, vae, mp, patcher, kept, **inputs):
     import torch
 
-    base = register_nodes(mp, patcher, torch.zeros(1, 8, 32), StandInVAE(frames=False), kept)
+    base = register(mp, patcher, torch.zeros(1, 8, 32), vae(frames=False), kept)
     prompt = {**base, "4": N("EmptySD3LatentImage", width=1024, height=64, batch_size=1), "5": dual_sampler_node(0.0),
               "k": N("BCTest_DKeep", tag="latent", latent=["5", 2])}
     prompt["5"]["inputs"].update(inputs)
     return prompt
 
 
-def test_dual_sampler_dype_auto_on_a_model_dype_does_not_take_stops_before_the_first_pass(comfy_runtime, lumina2,
+def test_dual_sampler_dype_auto_on_a_model_dype_does_not_take_stops_before_the_first_pass(comfy_runtime, lumina2, sampling_test_nodes, stand_in_vae,
                                                                                          monkeypatch):
     """Naming the models DyPE takes; the model never runs."""
     patcher, calls = lumina2
     calls.clear()
-    ok, errors = run(comfy_runtime, unsupported_dual(monkeypatch, patcher, {}))
+    ok, errors = run(comfy_runtime, unsupported_dual(sampling_test_nodes, stand_in_vae, monkeypatch, patcher, {}))
     assert not ok and not calls and any("DyPE supports Z-Image, Qwen-Image models; this one is Lumina2" in e for e in errors), \
         (errors, len(calls))
 
 
-def test_dual_sampler_dype_disable_on_that_model_runs_both_passes(comfy_runtime, lumina2, monkeypatch):
+def test_dual_sampler_dype_disable_on_that_model_runs_both_passes(comfy_runtime, lumina2, sampling_test_nodes, stand_in_vae,
+                                                                  monkeypatch):
     patcher, calls = lumina2
     calls.clear()
     kept = {}
-    ok, errors = run(comfy_runtime, unsupported_dual(monkeypatch, patcher, kept, dype="disable"))
+    ok, errors = run(comfy_runtime, unsupported_dual(sampling_test_nodes, stand_in_vae, monkeypatch, patcher, kept, dype="disable"))
     assert ok and "latent" in kept and calls, errors
 
 
-def test_dual_sampler_dype_auto_not_over_dype_auto_scale_on_that_model_is_disable(comfy_runtime, lumina2, monkeypatch):
+def test_dual_sampler_dype_auto_not_over_dype_auto_scale_on_that_model_is_disable(comfy_runtime, lumina2, sampling_test_nodes, stand_in_vae,
+                                                                                  monkeypatch):
     """Both passes run."""
     patcher, _ = lumina2
     kept = {}
-    ok, errors = run(comfy_runtime, unsupported_dual(monkeypatch, patcher, kept, dype="auto", dype_auto_scale=2.0))
+    ok, errors = run(comfy_runtime, unsupported_dual(sampling_test_nodes, stand_in_vae, monkeypatch, patcher, kept, dype="auto", dype_auto_scale=2.0))
     assert ok and "latent" in kept, errors
 
 
-def test_dype_patcher_enable_on_a_model_dype_does_not_take_is_an_error_naming_the_models(comfy_runtime, lumina2,
+def test_dype_patcher_enable_on_a_model_dype_does_not_take_is_an_error_naming_the_models(comfy_runtime, lumina2, sampling_test_nodes, stand_in_vae,
                                                                                          monkeypatch):
     import torch
 
     patcher, _ = lumina2
-    base = register_nodes(monkeypatch, patcher, torch.zeros(1, 8, 32), StandInVAE(frames=False), {})
+    base = sampling_test_nodes(monkeypatch, patcher, torch.zeros(1, 8, 32), stand_in_vae(frames=False), {})
     ok, errors = run(comfy_runtime, {**base, "5": N("BC_DyPEPatcher", model=["1", 0], mode="enable", dype_start_sigma=1.0),
                                      "4": N("EmptySD3LatentImage", width=1024, height=64, batch_size=1),
                                      "6": ksampler_node(["5", 0], ["4", 0], 3, 1.0),
@@ -390,11 +299,12 @@ def test_dype_patcher_enable_on_a_model_dype_does_not_take_is_an_error_naming_th
     assert not ok and any("DyPE supports Z-Image, Qwen-Image models" in e for e in errors), errors
 
 
-def test_dype_patcher_with_a_dype_config_for_another_model_is_an_error_naming_both(comfy_runtime, monkeypatch):
+def test_dype_patcher_with_a_dype_config_for_another_model_is_an_error_naming_both(comfy_runtime, tiny_zimage, stand_in_vae,
+                                                                                 sampling_test_nodes, monkeypatch):
     """A DyPE Config set for Qwen-Image on a Z-Image model."""
     import torch
 
-    base = register_nodes(monkeypatch, tiny_zimage(), torch.zeros(1, 8, 32), StandInVAE(frames=False), {})
+    base = sampling_test_nodes(monkeypatch, tiny_zimage(), torch.zeros(1, 8, 32), stand_in_vae(frames=False), {})
     ok, errors = run(comfy_runtime, {**base, "c": N("BC_DyPEConfig", model="Qwen-Image", method="vision_yarn",
                                                     base_resolution=1328, dype_scale=2.0, dype_exponent=1.0,
                                                     yarn_alt_scaling=False, edited=""),
@@ -458,7 +368,7 @@ def kinds_of(calls):
 
 
 @pytest.fixture(scope="module")
-def controlnets(bcnodes, comfy_runtime):
+def controlnets(bcnodes, comfy_runtime, tiny_zimage, stand_in_vae, sampling_test_nodes):
     """ControlNets with DyPE on (DyPE Patcher enable, a 2048 x 64 px latent), each checked by the rotary embedder that
     computes during it (RopeLog): on tiny Qwen-Image core's Fun ControlNet (QwenFunControlNet: the diffusion model's
     embedder, through Apply ControlNet with the stand-in VAE), the InstantX ControlNet (its own embedder) and DiffSynth's
@@ -507,7 +417,7 @@ def controlnets(bcnodes, comfy_runtime):
         drop_dead_models()
         kept = {}
         with pytest.MonkeyPatch.context() as mp:
-            base = register_nodes(mp, patcher, torch.zeros(1, 8, 32), vae, kept, control=control, patch=patch, image=image)
+            base = sampling_test_nodes(mp, patcher, torch.zeros(1, 8, 32), vae, kept, control=control, patch=patch, image=image)
             prompt = {**base, "i": N("BCTest_DImage"), "4": N("EmptySD3LatentImage", width=width, height=64, batch_size=1),
                       "k": N("BCTest_DKeep", tag="latent", latent=["6", 0])}
             model, cond = ["1", 0], (["2", 0], ["2", 0])
@@ -535,7 +445,7 @@ def controlnets(bcnodes, comfy_runtime):
         for width, mode, want in ((2048, "enable", ["dype"]), (1328, "enable", ["core"])):
             with RopeLog(dype_embedder) as log:
                 control = qwen_control(kind, log)
-                ran = sample(qwen, StandInVAE(frames=True), width, mode, "cn", control=control)
+                ran = sample(qwen, stand_in_vae(frames=True), width, mode, "cn", control=control)
             got = kinds_of(log.of("control"))
             results[(kind, width)] = (ran and got == want, f"ran {ran} computed {got} in {len(log.of('control'))} calls")
         held = control.control_model.pe_embedder if kind == "instantx" else qwen.model.diffusion_model.pe_embedder
@@ -551,7 +461,7 @@ def controlnets(bcnodes, comfy_runtime):
         patched_calls.clear()
         with RopeLog(dype_embedder) as log:
             log.watch(qwen.model.diffusion_model, "model")
-            ran = sample(qwen, StandInVAE(frames=True), width, mode, "qwen", patch=patch)
+            ran = sample(qwen, stand_in_vae(frames=True), width, mode, "qwen", patch=patch)
         got = kinds_of(log.of("model"))
         results[("diffsynth", width)] = (ran and bool(patched_calls) and got == want,
                                          f"ran {ran} patch calls {len(patched_calls)} computed {got}")
@@ -566,7 +476,7 @@ def controlnets(bcnodes, comfy_runtime):
         with RopeLog(dype_embedder) as log:
             log.watch(zimage.model.diffusion_model, "model")
             log.watch(fun, "control")
-            ran = sample(zimage, StandInVAE(frames=False), width, mode, "zimage", patch=patch)
+            ran = sample(zimage, stand_in_vae(frames=False), width, mode, "zimage", patch=patch)
         got = kinds_of(log.of("model"))
         results[("zimage_fun", width)] = (ran and bool(log.of("control")) and got == want,
                                           f"ran {ran} control calls {len(log.of('control'))} computed {got}")
@@ -575,7 +485,7 @@ def controlnets(bcnodes, comfy_runtime):
     kept = {}
     with RopeLog(dype_embedder) as log, pytest.MonkeyPatch.context() as mp:
         control = qwen_control("fun", log)
-        base = register_nodes(mp, qwen, torch.zeros(1, 8, 32), StandInVAE(frames=True), kept, control=control, image=image)
+        base = sampling_test_nodes(mp, qwen, torch.zeros(1, 8, 32), stand_in_vae(frames=True), kept, control=control, image=image)
         prompt = {**base, "i": N("BCTest_DImage"), "BCc": N("BCTest_DControl"),
                   "a": N("ControlNetApplyAdvanced", positive=["2", 0], negative=["2", 0], control_net=["BCc", 0], image=["i", 0],
                          strength=1.0, start_percent=0.0, end_percent=1.0, vae=["3", 0]),
@@ -591,8 +501,8 @@ def controlnets(bcnodes, comfy_runtime):
     drop_dead_models()
     kept = {}
     with pytest.MonkeyPatch.context() as mp:
-        base = register_nodes(mp, zimage, torch.randn(1, 8, 32, generator=torch.Generator().manual_seed(1)),
-                          StandInVAE(frames=False), kept)
+        base = sampling_test_nodes(mp, zimage, torch.randn(1, 8, 32, generator=torch.Generator().manual_seed(1)),
+                          stand_in_vae(frames=False), kept)
         prompt = {**base, "s": N("ConditioningSetArea", conditioning=["2", 0], width=1024, height=64, x=0, y=0, strength=1.0),
                   "c": N("ConditioningCombine", conditioning_1=["2", 0], conditioning_2=["s", 0]),
                   "4": N("EmptySD3LatentImage", width=2048, height=64, batch_size=1),
@@ -664,7 +574,7 @@ def stop_at_the_second_pass(seen):
 
 
 @pytest.fixture(scope="module")
-def run_start(comfy_runtime):
+def run_start(comfy_runtime, stand_in_vae, sampling_test_nodes):
     """Dual Sampler's DyPE start sigma under Qwen Image Shift, on tiny Qwen-Image: a 1024 x 1536 px first pass, the second
     at 2048 x 3072 px (dype auto). The second pass is stopped at its first model call (the model is not run at that
     size); there the start sigma DyPE uses must equal the sigma that call is given. -> label -> (what the hook saw, the
@@ -686,7 +596,7 @@ def run_start(comfy_runtime):
                                            denoise=0.45).sigmas.tolist()
             seen.clear()
             with pytest.MonkeyPatch.context() as mp:
-                base = register_nodes(mp, shifted, torch.zeros(1, 8, 32), StandInVAE(frames=True), {})
+                base = sampling_test_nodes(mp, shifted, torch.zeros(1, 8, 32), stand_in_vae(frames=True), {})
                 drop_dead_models()
                 comfy_runtime.run({**base, "4": N("EmptySD3LatentImage", width=1024, height=1536, batch_size=1),
                                    "5": dual_sampler_node(0.0, "auto"), "k": N("BCTest_DKeep", tag="latent", latent=["5", 2])})
@@ -723,7 +633,7 @@ def test_under_qwen_image_shift_fixed_3_terminal_the_start_sigma_is_the_first_ca
 
 
 @pytest.fixture(scope="module")
-def start_modes(bcnodes, comfy_runtime, log_lines):
+def start_modes(bcnodes, comfy_runtime, log_lines, tiny_zimage, stand_in_vae, sampling_test_nodes):
     """Dual Sampler's start_mode sigma and auto:
     - tiny Z-Image, sigma 0.4 with steps_2 (auto_steps off), DyPE on, and the core chain KSampler -> Upscale Latent By ->
       DyPE Patcher (dype_start_sigma: the cut's first sigma) -> SamplerCustom on the schedule the node cuts (core's beta
@@ -744,8 +654,23 @@ def start_modes(bcnodes, comfy_runtime, log_lines):
     caption = torch.randn(1, 8, 32, generator=torch.Generator().manual_seed(1))
     kept = {}
     r = {"cut": cut}
+
+    class Sigmas:
+        """A test-only node: the cut schedule."""
+        RETURN_TYPES = ("SIGMAS",)
+        FUNCTION = "make"
+        CATEGORY = "testing"
+
+        @classmethod
+        def INPUT_TYPES(cls):
+            return {"required": {}}
+
+        def make(self):
+            return (cut,)
+
     with pytest.MonkeyPatch.context() as mp:
-        base = register_nodes(mp, patcher, caption, StandInVAE(frames=False), kept, sigmas=cut)
+        base = sampling_test_nodes(mp, patcher, caption, stand_in_vae(frames=False), kept)
+        mp.setitem(nodes.NODE_CLASS_MAPPINGS, "BCTest_DSigmas", Sigmas)
         chain = {**base, "4": N("EmptySD3LatentImage", width=1024, height=64, batch_size=1),
                  "5": ksampler_node(["1", 0], ["4", 0], 3, 1.0),
                  "6": N("LatentUpscaleBy", samples=["5", 0], upscale_method="bislerp", scale_by=2.0),
@@ -780,7 +705,7 @@ def start_modes(bcnodes, comfy_runtime, log_lines):
     shifted = nodes.NODE_CLASS_MAPPINGS["BC_QwenImageShift"]().patch(qwen, "dynamic", 3.0, 1.0, True, 0.02, 256, 8192, 0.5, 0.9)[0]
     try:
         with pytest.MonkeyPatch.context() as mp, log_lines() as lines:
-            base = register_nodes(mp, shifted, torch.zeros(1, 8, 32), StandInVAE(frames=True), {})
+            base = sampling_test_nodes(mp, shifted, torch.zeros(1, 8, 32), stand_in_vae(frames=True), {})
             drop_dead_models()
             comfy_runtime.run({**base, "4": N("EmptySD3LatentImage", width=1024, height=1536, batch_size=1),
                                "5": dual_sampler_node(0.0, "auto", start_mode="sigma", start_sigma=0.4),
