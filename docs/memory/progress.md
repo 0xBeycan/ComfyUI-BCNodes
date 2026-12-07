@@ -2,6 +2,26 @@
 
 > Newest entry on top. Each entry: what changed + the **Next step**.
 
+## 2026-12-07 — The web extensions in TypeScript
+
+- Every web extension is TypeScript in `src/` (tsc `strict`, type-aware oxlint, oxfmt), built
+  into the committed `web/js/`. Shared helpers: `bcnodes_api`, `grow_inputs`, `wildcard_type`,
+  `edited_fields`, `litegraph` (the frontend's LiteGraph) and `narrow` (values known only at run
+  time). The frontend's types come from `@comfyorg/comfyui-frontend-types`; `src/comfy.d.ts`
+  fills what it lacks, an extension's own setting ids included.
+- Every extension has a UI test on the real frontend, both renderers (`tests/ui`). Bugs they
+  found, fixed at the cause: Anything Everywhere's markers, Select Switch's "+ Add option", the
+  LM nodes' narrowed lists and PreFlight Outcome's list in the Vue renderer; Auto Bypass's
+  subgraph-node target; a growing-inputs gap that put Claude's image link on another socket after a
+  reload; Power Lora Loader's row menu; Auto Model Downloader (one first-open dialog, lines that
+  load back, a new node's status, a queued run's downloads); Save Image With Caption's warning on
+  each queue.
+- Workflows saved while the growing-inputs gap bug was live still load with the link misplaced.
+- The UI tests wait for the state they check, never a fixed time (`tests/ui/fixtures.ts`): a
+  full run under load had failed on a fixed pause.
+- **Next step:** the CI run on `alpha` (`tests.yml`, on demand); Vitest for the pure functions
+  is not set up yet.
+
 ## 2026-12-07 — The web extensions back as they worked; UI tests on the real frontend
 
 - `c3a659b` reverts `e466c78`: the rewrite to frontend 1.59.15's public API changed Auto Bypass

@@ -12,7 +12,7 @@
 | a flow that combines models and libs; config and contract types | `pipelines/` |
 | a model: architecture, weights, cache, its pre/post-processing, adapters over core models | `models/<name>/` |
 | model-independent code | `libs/` |
-| a node's frontend | `web/js/`, loaded by path |
+| a node's frontend | `src/`, built into `web/js/`, loaded by path |
 | a node's documentation | its section on its topic page `docs/<group>.md`, under `` `BC_<Name>` — Display Name ``: what it does, its inputs and widgets with their defaults, its outputs; a new page gets one line in `README.md`'s Documentation list, which lists no nodes |
 
 ### Adding a node
@@ -29,7 +29,7 @@
    and so is a CONDITIONING output that needs an encode of its own: `HEAVY_OUTPUTS`,
    `"hidden": dict(LINK_INPUTS)`, `heavy_wanted` and `drop_unwanted` (`nodes/common.py`); a row in
    the `HEAVY` table of `tests/layers/nodes/test_node_unused_outputs.py`.
-5. Its tests under `tests/layers/<layer>/` (Testing, below); its frontend under `web/js/`.
+5. Its tests under `tests/layers/<layer>/` (Testing, below); its frontend under `src/` (built into `web/js/`).
 
 ### Adding a model
 

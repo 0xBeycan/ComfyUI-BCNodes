@@ -17,7 +17,9 @@ pack's requirements installed and these:
 - A ComfyUI checkout with its requirements, for the runtime test: `$COMFYUI_DIR`, or `ComfyUI`
   next to the pack (with the pack inside `ComfyUI/custom_nodes/` it is `COMFYUI_DIR=../..`).
   Without one the runtime test prints SKIP, which counts as a failure.
-- Node 22 or later, for the `web/js` tests.
+- Node and pnpm at the versions AGENTS.md §6 names, for the web tooling `package.json` and
+  `pnpm-lock.yaml` pin: tsc builds `src/` into `web/js/`, oxlint and oxfmt check it, Playwright runs
+  the UI tests. In development they run in ComfyUI-Docker's dev image, `node_modules` in a volume.
 - ty resolves the pack's relative imports only from a checkout whose folder name is a Python
   identifier: check it out (or mount it) as `bcnodes`.
 

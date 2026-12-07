@@ -6,6 +6,11 @@ on:
   pull_request:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      only_web:
+        description: The web gates alone (TypeScript, oxlint, oxfmt, the build check, the UI tests)
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -51,27 +56,27 @@ jobs:
 
       # Each gate runs even when an earlier one failed, so one run reports all of them.
       - name: ruff
-        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' && !inputs.only_web }}
         run: uvx ruff@0.17.6 check
 
       - name: ty (Python 3.10, the floor)
-        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' && !inputs.only_web }}
         run: uvx ty@1.2.0 check --extra-search-path "$COMFYUI_DIR" --python-version 3.10 --output-format concise
 
       - name: ty (Python 3.14)
-        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' && !inputs.only_web }}
         run: uvx ty@1.2.0 check --extra-search-path "$COMFYUI_DIR" --python-version 3.14 --output-format concise
 
       - name: Import time
-        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' && !inputs.only_web }}
         run: python tests/test_import_time.py
 
       - name: Node smoke
-        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' && !inputs.only_web }}
         run: python tests/test_nodes.py
 
       - name: Runtime (every section, through ComfyUI's executor)
-        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' && !inputs.only_web }}
         # test_runtime exits 0 with SKIP when it finds no ComfyUI; a SKIP is red here.
         run: |
           if [[ ! -f $COMFYUI_DIR/execution.py ]]; then
@@ -81,7 +86,7 @@ jobs:
           python tests/test_runtime.py
 
       - name: Unit tests and the layer rule
-        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' && !inputs.only_web }}
         # Every package a test needs is in the image or requirements.txt, so a skipped test is a check that did not
         # run: red here.
         run: |

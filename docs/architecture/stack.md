@@ -10,7 +10,7 @@ Detailed companion to `AGENTS.md` section 4. Pin versions where they matter.
 | Runtime dependencies | `opencv-python`, `anthropic`, `postfx`, `caption-audit` | `requirements.txt` and `pyproject.toml` | `anthropic`: `pipelines/claude/messages.py`; `postfx`: `pipelines/postfx.py`; `caption_audit`: `pipelines/caption_audit/audit.py` |
 | Optional packages | SageAttention 2.2.x, `sageattn3`, `nvidia-vfx`, `nvidia-ml-py`, the Pillow AVIF / JXL plugins, SesquiLSR | `README.md` §Installation | `libs/sage_attention.py`, `libs/resize.py`, `libs/memory_sources.py`, `models/sesqui_lsr/loader.py` |
 | Model files | Hugging Face repositories (`docs/process/conventions.md` §Adding a model) | — | `libs/download.py` (plain HTTP) |
-| Frontend | plain ES modules, served from `WEB_DIRECTORY` | the public API of the frontend the targeted ComfyUI ships | — |
+| Frontend | TypeScript in `src/`, built by tsc into ES modules in `web/js/` (committed), served from `WEB_DIRECTORY` | the public API of the frontend the targeted ComfyUI ships | — |
 | Lint / typecheck | ruff (ComfyUI's rule selection), ty; for the TypeScript tsc (`strict`), oxlint (type-aware), oxfmt | ruff and ty pinned in `pyproject.toml` and `tests.yml`; the TypeScript tools in `package.json` / `pnpm-lock.yaml` | — |
 | Frontend types | `@comfyorg/comfyui-frontend-types`, filled in `src/comfy.d.ts` | the newest version not above the frontend the CI image runs (Frontend types, below) | — |
 | Tests | pytest with pytest-testmon; Playwright on ComfyUI's real frontend for `web/js` (`tests/ui`) | pytest and Node pinned in `tests.yml`; Playwright in `package.json`; Node 26 | — |

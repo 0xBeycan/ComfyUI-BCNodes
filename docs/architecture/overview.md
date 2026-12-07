@@ -21,8 +21,9 @@ models/      one package per model: architecture, weights, a single-slot cache o
   ▼
 libs/        model-independent code
 
-web/js/      frontend extensions on the frontend's public API; they reach nodes/ through the
-             node definitions, the /bcnodes/* routes and the bcnodes.* events
+src/         frontend extensions in TypeScript on the frontend's public API, built into web/js/;
+             they reach nodes/ through the node definitions, the /bcnodes/* routes and the
+             bcnodes.* events
 ```
 
 ## Boundaries & worlds

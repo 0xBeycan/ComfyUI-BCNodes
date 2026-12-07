@@ -271,7 +271,7 @@ any custom-type input.
 | Host | ComfyUI 0.47.0 or later | `requires-comfyui` in `pyproject.toml`; the version CI's image runs |
 | Python | development on 3.14 | `requires-python` stays at ComfyUI's floor (`>=3.10`); ty checks 3.10 and 3.14 |
 | Dependencies | the four packages in `requirements.txt`; the rest from ComfyUI | `README.md` §Installation; optional packages there too |
-| Frontend | plain ES modules in `web/js/`, served by ComfyUI | no build; the frontend's public API |
+| Frontend | TypeScript in `src/`, built by tsc into `web/js/` (committed), served by ComfyUI | the frontend's public API; its types from `@comfyorg/comfyui-frontend-types` and `src/comfy.d.ts` |
 | Gate | ruff, ty, pytest with pytest-testmon; tsc, oxlint, oxfmt, Playwright | `docs/architecture/stack.md` |
 | Other versions | a contribution that adds support for them within these rules is accepted | |
 
@@ -289,7 +289,7 @@ only when a top-level folder is added or removed.
 | `models/` | a package per model; `models/common/` (registry, download, the LM runtime, DyPE) |
 | `libs/` | model-independent code |
 | `src/` | the web extensions' TypeScript and the frontend's types (`comfy.d.ts`), built into `web/js/` |
-| `web/` | the frontend (`web/js/`), served by ComfyUI |
+| `web/` | the frontend: `web/js/`, built from `src/` and never edited by hand, served by ComfyUI |
 | `locales/` | the frontend's strings |
 | `luts/` | the folder users drop `.cube` LUTs into |
 | `tools/` | scripts run by hand, never by the pack |
@@ -301,7 +301,7 @@ only when a top-level folder is added or removed.
 
 Run with the Python ComfyUI runs on, from the repo root (what each part needs:
 `docs/development.md`). `.github/workflows/tests.yml` runs all of them on each pull request to
-`main` and on demand; when a command changes, change both together.
+`main` and on demand (`only_web`: the web gates alone); when a command changes, change both together.
 
 | Command | What it does |
 |---|---|
@@ -321,7 +321,7 @@ Run with the Python ComfyUI runs on, from the repo root (what each part needs:
 
 A change runs the tests it can affect: `python -m pytest --testmon` picks the pytest tests, plus
 each script gate the change reaches (an import: test_import_time; a node's surface: test_nodes;
-the executor path: the test_runtime sections that run the code, by name; `web/js`: its UI tests).
+the executor path: the test_runtime sections that run the code, by name; an extension in `src/`: its UI tests).
 A docs-only change runs nothing. The full gate runs when `alpha` goes into `main` and wherever CI
 runs it (`tests.yml`: a pull request to `main`, or on demand), never after every change.
 
