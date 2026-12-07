@@ -1,6 +1,6 @@
 """models/krea2/projector.py, Krea 2 Projector Scale's wrapper, on a stand-in model whose txtfusion.projector is a real
 torch Linear(12 -> 1) without bias, with core's get_attr and WrappersMP (core's model runs it in
-tests/test_runtime.py):
+tests/unit/nodes/test_node_krea2_projector_runtime.py):
 
   - Scale: during the call the projector's output is strength x its own, so the call sees the projector's weight times
     strength; a forward that replaces the module's (core's bypass LoRA) is scaled with it; two wrappers multiply; the

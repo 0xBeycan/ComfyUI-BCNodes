@@ -1,7 +1,7 @@
 """models/krea2/identity_edit.py, Krea 2 Edit Model Patch's references on core's Krea 2 forward, against the original
 (tests/_krea2edit_original.py, lbouaraba/comfyui-krea2edit v2.0.0) on small random tensors, on core's padding, with
 core's forward replaced by a recording executor (core's own forward against the original's forward is checked in
-tests/test_runtime.py):
+tests/unit/nodes/test_node_krea2_identity_edit_runtime.py):
 
   - fit_latent: the original's _fit_src (centre crop to the target's aspect, bilinear), with the crop's box inside
     the box the source already shows;

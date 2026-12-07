@@ -154,7 +154,7 @@ def comfy_runtime(bcnodes, tmp_path_factory):
 @pytest.fixture(scope="session")
 def krea2edit_original():
     """tests/_krea2edit_original.py, the original Krea 2 Edit nodes (a test-only oracle), loaded on the real ComfyUI it
-    imports, as tests/test_runtime.py loads it."""
+    imports."""
     path = os.path.join(_harness.PKG_DIR, "tests", "_krea2edit_original.py")
     spec = importlib.util.spec_from_file_location("krea2edit_original", path)
     if spec is None or spec.loader is None:  # a .py path always gets a source loader; None means a broken checkout
@@ -164,7 +164,7 @@ def krea2edit_original():
     return module
 
 
-# --- tests-c: tests/test_runtime.py's sections ported: tiny models, test nodes and helpers ---
+# --- the runtime tests' tiny models, test nodes and helpers ---
 
 
 @pytest.fixture(scope="module")
@@ -281,6 +281,33 @@ def tiny_zimage():
     128-wide head, theta 256, axes_lens 1536 / 512 / 512) and modulation, dim 256, one layer of each kind, seeded random
     weights."""
     return _tiny_zimage
+
+
+def _model_patcher(model=None, weights=(), load_device="cpu", **attributes):
+    import comfy.model_patcher
+    import torch
+
+    model = torch.nn.Module() if model is None else model
+    for name in weights:
+        *path, leaf = name.split(".")
+        module = model
+        for part in path:
+            if part not in module._modules:
+                module.add_module(part, torch.nn.Module())
+            module = module.get_submodule(part)
+        module.register_parameter(leaf, torch.nn.Parameter(torch.zeros(1), requires_grad=False))
+    for name, value in attributes.items():
+        setattr(model, name, value)
+    return comfy.model_patcher.ModelPatcher(model, load_device=torch.device(load_device), offload_device=torch.device("cpu"))
+
+
+@pytest.fixture(scope="session")
+def model_patcher():
+    """model_patcher(model=None, weights=(), load_device="cpu", **attributes) -> core's ModelPatcher, offloading to the
+    CPU, around `model` (a torch module; an empty one by default): a one-value weight at each dotted name in `weights`
+    (core's add_patches takes only a key the model's state dict holds) and `attributes` set on the module (a module
+    value becomes a submodule). For a node that patches a MODEL where the network itself is not what the test reads."""
+    return _model_patcher
 
 
 class _StandInVAE:

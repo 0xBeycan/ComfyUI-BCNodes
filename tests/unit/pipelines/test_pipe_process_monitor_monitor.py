@@ -1,14 +1,17 @@
 """The monitor controller and the execution.py hook (pipelines/process_monitor/{monitor,hook}.py)
 against fakes: a fake execution module with ComfyUI's execute signature, fake caches and execution
-list, a fake RAM reader and a fake prompt queue; the hook point found on core's execution module, each condition it
-refuses set by replacing core's execute or taking away the class or method it reads. The real ComfyUI path runs in
-tests/test_runtime.py.
+list, a fake RAM reader and a fake prompt queue; core's DynamicPrompt, its ExecutionResult, and ComfyUI's loaded models
+as core's LoadedModel of core's ModelPatcher; the hook point found on core's execution module, each condition it
+refuses set by replacing core's execute or taking away the class or method it reads. The fake execute and its caches
+stay because each test scripts what a node leaves behind (its outputs, a node that runs again as PENDING, RAM that
+grows or spikes mid-node) on test nodes ComfyUI does not have: core's output cache keys an entry by the node's input
+signature, computed from the node classes registered in ComfyUI. The real executor with the hook runs in
+tests/unit/pipelines/test_pipe_process_monitor_hook_runtime.py.
 """
 
 import asyncio
 import collections
 import contextlib
-import enum
 import gc
 import sys
 import threading
@@ -19,14 +22,11 @@ from collections import namedtuple
 
 import pytest
 import torch
+from comfy.model_management import LoadedModel
+from comfy_execution.graph import DynamicPrompt
+from execution import ExecutionResult as Result
 
 Entry = namedtuple("CacheEntry", "ui outputs")
-
-
-class Result(enum.Enum):
-    SUCCESS = 0
-    FAILURE = 1
-    PENDING = 2
 
 
 class FakeRam:
@@ -113,20 +113,6 @@ class Cache:
         return self.cache.get(uid)
 
 
-class Dyn:
-    def __init__(self, prompt):
-        self.prompt = prompt
-
-    def get_node(self, uid):
-        return self.prompt[uid]
-
-    def get_original_prompt(self):
-        return self.prompt
-
-    def get_display_node_id(self, uid):
-        return uid
-
-
 PROMPT = {"1": {"class_type": "Load", "inputs": {}}, "2": {"class_type": "Grow", "inputs": {"image": ["1", 0], "n": 3}}}
 
 
@@ -150,15 +136,28 @@ def produce(uid, caches, executed, execution_list):
 
 def call_execute(module, uid, caches, executed, execution_list, prompt_id="p1"):
     extra = {"extra_pnginfo": {"workflow": {"id": "wf-1"}}}
-    return asyncio.run(module.execute(None, Dyn(PROMPT), caches, uid, extra, executed, prompt_id, execution_list, {}, {}, {}, None))
+    return asyncio.run(module.execute(None, DynamicPrompt(PROMPT), caches, uid, extra, executed, prompt_id, execution_list, {}, {}, {},
+                                      None))
 
 
 @pytest.fixture
 def mon(bcnodes, monkeypatch):
+    """The monitor module. A run file a test leaves open (a run it never ends, as a killed process leaves it) is closed
+    after the test, as the process's end closes it."""
     import comfy.model_management as mm
 
     monkeypatch.setattr(mm, "current_loaded_models", [])  # no model loaded
-    return bcnodes["pipelines.process_monitor.monitor"]
+    run_log = bcnodes["pipelines.process_monitor.blackbox"].RunLog
+    opened = []
+
+    def init(self, path, _init=run_log.__init__):
+        _init(self, path)
+        opened.append(self)
+
+    monkeypatch.setattr(run_log, "__init__", init)
+    yield bcnodes["pipelines.process_monitor.monitor"]
+    for log in opened:
+        log.close()
 
 
 @pytest.fixture
@@ -877,50 +876,30 @@ def test_the_threshold_snapshot_frees_no_tensor_on_the_sampler_thread(mon, tmp_p
     assert len(freed) > 1000
 
 
-class Patcher:
-    """ComfyUI's ModelPatcher as far as model management reaches it; records the thread that frees it."""
-
-    def __init__(self, freed):
-        self.freed, self.model = freed, torch.nn.Identity()
-
-    def loaded_size(self):
-        return 1
-
-    def __del__(self):
-        self.freed.append(threading.get_ident())
+def loaded(model_patcher, freed):
+    """Core's ModelPatcher of an Identity, 1 byte of it loaded; the thread that frees it is appended to `freed`."""
+    patcher = model_patcher(torch.nn.Identity(), model_loaded_weight_memory=1)
+    weakref.finalize(patcher, lambda: freed.append(threading.get_ident()))
+    return patcher
 
 
-class LoadedModel:
-    """ComfyUI's LoadedModel: a weak reference to its patcher (comfy/model_management.py)."""
-
-    def __init__(self, patcher):
-        self._model = weakref.ref(patcher)
-
-    @property
-    def model(self):
-        return self._model()
-
-    def model_loaded_memory(self):
-        return self.model.loaded_size()
-
-
-def test_a_run_start_on_the_sampler_frees_no_model_of_the_execution_thread(mon, tmp_path, monkeypatch):
+def test_a_run_start_on_the_sampler_frees_no_model_of_the_execution_thread(mon, tmp_path, monkeypatch, model_patcher):
     """The start record lists ComfyUI's loaded models; reading them takes a strong reference to each
-    patcher (LoadedModel holds a weak one). The sampler starts runs (one per tick here) while the
+    patcher (core's LoadedModel holds a weak one). The sampler starts runs (one per tick here) while the
     execution thread loads patchers and drops them: none is freed on the sampler thread."""
     import comfy.model_management as mm
 
-    loaded_models = []  # core's current_loaded_models for the test, holding the test's LoadedModel stand-ins
+    loaded_models = []  # core's current_loaded_models for the test, holding the test's LoadedModels
     monkeypatch.setattr(mm, "current_loaded_models", loaded_models)
     freed = []
 
     def work(stop):
         while not stop.is_set():
-            patcher = Patcher(freed)
-            loaded = LoadedModel(patcher)
-            loaded_models.append(loaded)
+            patcher = loaded(model_patcher, freed)
+            loaded_model = LoadedModel(patcher)
+            loaded_models.append(loaded_model)
             del patcher  # the node's output dropped: only the weak reference is left
-            loaded_models.remove(loaded)
+            loaded_models.remove(loaded_model)
 
     m = make_monitor(mon, tmp_path)
     n = iter(range(10 ** 9))
@@ -983,12 +962,12 @@ def test_the_census_is_taken_by_the_execution_thread_when_the_node_ends(mon, bcn
     assert monitor["total_s"] == pytest.approx(monitor["hook_s"] + monitor["sampler_s"] + monitor["snapshot_s"], abs=1e-3)
 
 
-def test_a_run_the_sampler_started_lists_the_models_at_its_first_node(mon, hk, bcnodes, tmp_path, monkeypatch):
+def test_a_run_the_sampler_started_lists_the_models_at_its_first_node(mon, hk, bcnodes, tmp_path, monkeypatch, model_patcher):
     """The sampler starts a run as soon as the queue runs a prompt and never lists ComfyUI's loaded
     models; the run's first node start lists them on the execution thread, and the report reads them."""
     import comfy.model_management as mm
 
-    patcher = Patcher([])
+    patcher = loaded(model_patcher, [])
     monkeypatch.setattr(mm, "current_loaded_models", [LoadedModel(patcher)])
     m = make_monitor(mon, tmp_path)
     module = fake_execution(produce)

@@ -235,6 +235,7 @@ def _fetch(url, path, on_progress, interrupt):
     try:
         resp = urllib.request.build_opener(_StripAuthOnHostChange).open(req, timeout=60)
     except urllib.error.HTTPError as e:
+        e.close()  # the error holds the server's response open; only its status and headers are read
         if e.code == 416 and have:  # nothing after the .part's end
             size = _content_range(e.headers.get("Content-Range"))[1]
             if size == have:  # the .part is the whole file

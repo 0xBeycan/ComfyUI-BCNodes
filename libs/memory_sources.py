@@ -307,7 +307,7 @@ class CudaMemory:
         elif self.nvml_error:
             extra = f"NVML could not start ({self.nvml_error}): no GPU load, device use from cudaMemGetInfo"
         else:
-            extra = "NVML not installed (pip package nvidia-ml-py): no GPU load, device use from cudaMemGetInfo"
+            extra = "NVML not installed (PyPI package nvidia-ml-py): no GPU load, device use from cudaMemGetInfo"
         return f"CUDA {name}: torch allocator counters; {extra}"
 
     def enter_thread(self):

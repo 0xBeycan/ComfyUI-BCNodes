@@ -1,6 +1,6 @@
 """pipelines/krea2_identity_edit.py, Krea 2 Edit's flows, against the original (tests/_krea2edit_original.py) where it
-has the same step, with core's model (a Krea2 that builds no network), model patcher, VAE and text encoder replaced by
-stand-ins; core's area resize and Krea 2 template as they are:
+has the same step, on core's ModelPatcher (model_patcher) around a Krea2 of core's class that builds no network, with
+core's VAE and text encoder replaced by stand-ins (models); core's area resize and Krea 2 template as they are:
 
   - encode_reference: the original's _fit_encode_image pixels (crop and size of fit, near-matched fit, crop (legacy),
     odd latent sides, a batch, an alpha channel) handed to the VAE, each image on its own (a video VAE reads a batch
@@ -37,30 +37,14 @@ KREA2_TEMPLATE = ("<|im_start|>system\nDescribe the image by detailing the color
 
 
 class Krea2(CoreKrea2):
-    """comfy.model_base.Krea2 as the patch reads it, without the network core's __init__ builds."""
+    """comfy.model_base.Krea2 as the patch reads it: an empty torch module of that class, without the network core's
+    __init__ builds, its latent format a scale by 2."""
 
     def __init__(self):  # the class the patch checks for; no model config, no weights
-        pass
+        torch.nn.Module.__init__(self)
 
     def process_latent_in(self, latent):
         return latent * 2.0
-
-
-class Patcher:
-    """core's ModelPatcher as the patch uses it: model, clone, the DIFFUSION_MODEL wrappers by key."""
-
-    def __init__(self, model, wrappers=None):
-        self.model = model
-        self.wrappers = wrappers or {}
-
-    def clone(self):
-        return Patcher(self.model, {k: list(v) for k, v in self.wrappers.items()})
-
-    def add_wrapper_with_key(self, kind, key, wrapper):
-        self.wrappers.setdefault((kind, key), []).append(wrapper)
-
-    def remove_wrappers_with_key(self, kind, key):
-        self.wrappers.pop((kind, key), None)
 
 
 class Vae:
@@ -177,18 +161,18 @@ def patch_args(**kw):
 
 def edit_of(patched, bcnodes):
     ie = bcnodes["models.krea2.identity_edit"]
-    wrappers = patched.wrappers[("diffusion_model", ie.WRAPPER_KEY)]
-    prepares = patched.wrappers[("prepare_sampling", ie.WRAPPER_KEY)]
+    wrappers = patched.wrappers["diffusion_model"][ie.WRAPPER_KEY]
+    prepares = patched.wrappers["prepare_sampling"][ie.WRAPPER_KEY]
     assert len(wrappers) == 1 and isinstance(wrappers[0], ie.Edit)
     assert len(prepares) == 1 and isinstance(prepares[0], ie.Prepare) and prepares[0].settings is wrappers[0].settings
     return wrappers[0].settings
 
 
-def test_patch_needs_krea_2_and_a_reference(pipe):
-    with pytest.raises(ValueError, match="the model is object, not Krea 2"):
-        pipe.patch(Patcher(object()), **patch_args(source_latent={"samples": torch.zeros(1, 16, 4, 4)}))
+def test_patch_needs_krea_2_and_a_reference(pipe, model_patcher):
+    with pytest.raises(ValueError, match="the model is Module, not Krea 2"):
+        pipe.patch(model_patcher(), **patch_args(source_latent={"samples": torch.zeros(1, 16, 4, 4)}))
     with pytest.raises(ValueError, match="no reference. Link source_latent"):
-        pipe.patch(Patcher(Krea2()), **patch_args(fit_mode="crop (legacy)"))
+        pipe.patch(model_patcher(Krea2()), **patch_args(fit_mode="crop (legacy)"))
 
 
 LATENT, IMAGE, VAE, MASK = {"samples": torch.zeros(1, 16, 4, 4)}, torch.zeros(1, 32, 32, 3), Vae(), torch.ones(1, 8, 8)
@@ -214,15 +198,15 @@ CROP = dict(source_latent=LATENT, fit_mode="crop (legacy)")
      "ref_boost_a and ref_position_a are for .* \\(source_latent_b\\), or set ref_boost_a back to 1.0 and "
      "ref_position_a to aligned \\(trained\\)"),
 ])
-def test_an_input_the_patch_would_not_use_is_an_error(pipe, inputs, message):
+def test_an_input_the_patch_would_not_use_is_an_error(pipe, inputs, message, model_patcher):
     with pytest.raises(ValueError, match="Krea 2 Edit Model Patch: " + message):
-        pipe.patch(Patcher(Krea2()), **patch_args(**inputs))
+        pipe.patch(model_patcher(Krea2()), **patch_args(**inputs))
 
 
-def test_latent_references_take_the_crop_path(pipe, bcnodes):
+def test_latent_references_take_the_crop_path(pipe, bcnodes, model_patcher):
     a, b = torch.randn(1, 16, 4, 4), torch.randn(1, 16, 1, 6, 6)
     mask = torch.ones(1, 8, 8)
-    model = Patcher(Krea2())
+    model = model_patcher(Krea2())
     patched = pipe.patch(model, **patch_args(source_latent={"samples": a}, source_latent_b={"samples": b},
                                              ref_boost=1.5, ref_boost_a=0.5, ref_boost_mask=mask,
                                              fit_mode="crop (legacy)", ref_position="beside (right of target)"))
@@ -237,10 +221,10 @@ def test_latent_references_take_the_crop_path(pipe, bcnodes):
 
 
 @pytest.mark.parametrize("mode, native", [("fit", True), ("crop (legacy)", False)])
-def test_the_pixel_path_encodes_before_sampling_with_a_target_latent(pipe, bcnodes, mode, native):
+def test_the_pixel_path_encodes_before_sampling_with_a_target_latent(pipe, bcnodes, mode, native, model_patcher):
     vae = Vae()
     images = (torch.rand(1, 96, 128, 3), torch.rand(1, 64, 64, 3))
-    patched = pipe.patch(Patcher(Krea2()), **patch_args(
+    patched = pipe.patch(model_patcher(Krea2()), **patch_args(
         vae=vae, source_image=images[0], source_image_b=images[1], fit_mode=mode,
         target_latent={"samples": torch.zeros(1, 16, 1, 12, 16)}))
     assert len(vae.encoded) == 2  # before any model call
@@ -250,9 +234,9 @@ def test_the_pixel_path_encodes_before_sampling_with_a_target_latent(pipe, bcnod
     assert torch.equal(refs[0].latent, vae.encoded[0] * 2.0)
 
 
-def test_a_batch_of_source_images_is_one_reference_latent_per_image(pipe, bcnodes):
+def test_a_batch_of_source_images_is_one_reference_latent_per_image(pipe, bcnodes, model_patcher):
     vae = Vae()
-    patched = pipe.patch(Patcher(Krea2()), **patch_args(
+    patched = pipe.patch(model_patcher(Krea2()), **patch_args(
         vae=vae, source_image=torch.rand(2, 96, 128, 3), source_image_b=torch.rand(3, 64, 64, 3),
         target_latent={"samples": torch.zeros(2, 16, 1, 12, 16)}))
     refs = edit_of(patched, bcnodes).sources(12, 16)

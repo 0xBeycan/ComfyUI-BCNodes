@@ -14,6 +14,7 @@ import asyncio
 import json
 import os
 import re
+import signal
 import socket
 import subprocess
 import sys
@@ -168,10 +169,12 @@ def comfy_server(tmp_path_factory):
     url = f"http://127.0.0.1:{port}"
     log_path = base / "server.log"
     with open(log_path, "w") as log:
+        # --cache-classic, as ComfyUI's own tests/execution runs its cache checks: the default RAM-pressure cache drops
+        # outputs when the machine's free RAM runs low, which would make "queued again, nothing runs" depend on it.
         process = subprocess.Popen(
             [sys.executable, "main.py", "--cpu", "--listen", "127.0.0.1", "--port", str(port), "--disable-auto-launch",
              "--base-directory", str(base), "--disable-all-custom-nodes", "--whitelist-custom-nodes", name, TESTING_PACK,
-             "--extra-model-paths-config", str(extra), "--disable-metadata"],
+             "--extra-model-paths-config", str(extra), "--disable-metadata", "--cache-classic"],
             cwd=COMFY, stdout=log, stderr=subprocess.STDOUT, env={**os.environ, "PYTHONUNBUFFERED": "1"})
         try:
             _wait_ready(process, url, log_path)
@@ -181,7 +184,9 @@ def comfy_server(tmp_path_factory):
                 raise RuntimeError(f"ComfyUI started without the pack:\n{log_path.read_text()[-4000:]}")
             yield client
         finally:
-            process.terminate()
+            # Ctrl+C, as a user stops it: ComfyUI's own shutdown runs (main.py's KeyboardInterrupt). SIGTERM skips it
+            # and leaves the lock tqdm made for the sampler's progress bar to the resource tracker, which warns.
+            process.send_signal(signal.SIGINT)
             try:
                 process.wait(timeout=30)
             except subprocess.TimeoutExpired:
@@ -238,6 +243,7 @@ def post(comfy_server):
             with urllib.request.urlopen(request, timeout=RUN_SECONDS) as response:
                 return response.status, json.loads(response.read())
         except urllib.error.HTTPError as error:
-            return error.code, json.loads(error.read())
+            with error:  # an HTTPError holds the open response
+                return error.code, json.loads(error.read())
 
     return send

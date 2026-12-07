@@ -12,44 +12,26 @@ input model and a plain encode, control_image ignored. pose also puts the Ostris
 fits the pose map to the latent's pixel size (cover, centre crop), its reference latent kept at that size. depth or pose without control_image stops before any work, and
 no mode touches another mode's file, LoRA or encode (spies that fail when called).
 
-The patcher is a stand-in with ModelPatcher's clone semantics for wrappers, patches and model_options; core's file
-read (comfy.utils.load_torch_file) and lookup (folder_paths.get_full_path_or_raise), models/krea2/control.read and
-libs/lora_merge.merge (core's add_patches, recording the names) are stand-ins. The loader with no MODEL stops.
+The model is core's ModelPatcher around a torch module holding the weights the patches name and a process_latent_in
+(x * 2 + 1) (model_patcher), so the patches are core's add_patches entries (strength, patch, strength_model, offset,
+function) by weight; core's file read (comfy.utils.load_torch_file) and lookup (folder_paths.get_full_path_or_raise),
+models/krea2/control.read and libs/lora_merge.merge (core's add_patches, recording the names) are stand-ins, and so is
+the VAE (a model). The loader with no MODEL stops.
 """
-
-import types
 
 import pytest
 import torch
 
 KEY = "bcnodes_krea2_control"
 DIFFUSION = "diffusion_model"
+BLOCK, FIRST_W, FIRST_B = "diffusion_model.blocks.0.weight", "diffusion_model.first.weight", "diffusion_model.first.bias"
+FIRST = {FIRST_W: [(1.0, ("set", ("w_img",)), 1.0, None, None)], FIRST_B: [(1.0, ("set", ("bias",)), 1.0, None, None)]}
 
 
-class Patcher:
-    def __init__(self, model=None):
-        self.model = model or types.SimpleNamespace(process_latent_in=lambda x: x * 2 + 1)
-        self.parent = None
-        self.patches = []
-        self.wrappers = {}
-        self.model_options = {"transformer_options": {}}
-
-    def clone(self):
-        n = Patcher(self.model)
-        n.parent = self
-        n.patches = list(self.patches)
-        n.wrappers = {k: {k1: list(w) for k1, w in v.items()} for k, v in self.wrappers.items()}
-        n.model_options = {"transformer_options": dict(self.model_options["transformer_options"])}
-        return n
-
-    def add_patches(self, patches, strength_patch=1.0, strength_model=1.0):
-        self.patches.append((patches, strength_patch))
-
-    def add_wrapper_with_key(self, wrapper_type, key, wrapper):
-        self.wrappers.setdefault(wrapper_type, {}).setdefault(key, []).append(wrapper)
-
-    def get_wrappers(self, wrapper_type, key):
-        return self.wrappers.get(wrapper_type, {}).get(key, [])
+@pytest.fixture
+def patcher(model_patcher):
+    """patcher() -> core's ModelPatcher of a model with the block's and the first layer's weights."""
+    return lambda: model_patcher(weights=(BLOCK, FIRST_W, FIRST_B), process_latent_in=lambda x: x * 2 + 1)
 
 
 @pytest.fixture
@@ -64,14 +46,14 @@ def mod(bcnodes, monkeypatch):
 
     def fake_read(sd, model, name, node):
         read.append((sd, model, name, node))
-        return control.ControlLoRA({"block": "patch"}, "w_img", "bias", torch.ones(2, 2))
+        return control.ControlLoRA({BLOCK: "patch"}, "w_img", "bias", torch.ones(2, 2))
 
     monkeypatch.setattr(control, "read", fake_read)
     merged = []
 
     def merge(patcher, patches, strength, node, name):
-        # libs/lora_merge.merge as the stand-in patcher sees it: core's add_patches (its precision and parameter work
-        # is tests/test_runtime.py's lora_merge)
+        # libs/lora_merge.merge as core's add_patches (its precision and parameter work is
+        # tests/unit/libs/test_lib_lora_merge_runtime.py)
         merged.append((node, name))
         patcher.add_patches(patches, strength)
         return list(patches)
@@ -100,30 +82,29 @@ def test_inputs(mod, monkeypatch):
         assert (cls.RETURN_TYPES, cls.CATEGORY) == (ret, "BCNodes/krea2")
 
 
-@pytest.mark.parametrize("strength, blocks", [(0.7, [({"block": "patch"}, 0.7)]), (0.0, [])])
-def test_loader(mod, strength, blocks):
-    model = Patcher()
+@pytest.mark.parametrize("strength, blocks", [(0.7, {BLOCK: [(0.7, "patch", 1.0, None, None)]}), (0.0, {})])
+def test_loader(mod, patcher, strength, blocks):
+    model = patcher()
     (out,) = mod.Krea2ControlLoRALoader().load(model, "ctrl.safetensors", strength)
     assert mod.read_calls == [({"path": "/loras/ctrl.safetensors"}, model.model, "ctrl.safetensors",
                                 "Krea 2 Control LoRA Loader")]
-    assert out.patches == blocks + [({"diffusion_model.first.weight": ("set", ("w_img",)),
-                                      "diffusion_model.first.bias": ("set", ("bias",))}, 1.0)]
+    assert out.patches == {**blocks, **FIRST}
     # every patch through the pack's merge (libs/lora_merge), named by the loader and the LoRA
     assert mod.merged == [("Krea 2 Control LoRA Loader", "ctrl.safetensors")] * (len(blocks) + 1)
     (project,) = out.wrappers[DIFFUSION][KEY]
     assert project.name == "ctrl.safetensors" and torch.equal(project.control_weight, torch.ones(2, 2))
-    assert model.patches == [] and model.wrappers == {}
+    assert model.patches == {} and model.wrappers == {}
 
 
-def test_loader_refuses_a_second_control_lora(mod):
-    (out,) = mod.Krea2ControlLoRALoader().load(Patcher(), "first.safetensors", 1.0)
+def test_loader_refuses_a_second_control_lora(mod, patcher):
+    (out,) = mod.Krea2ControlLoRALoader().load(patcher(), "first.safetensors", 1.0)
     with pytest.raises(ValueError, match="already has the control LoRA first.safetensors; one control LoRA per model"):
         mod.Krea2ControlLoRALoader().load(out, "second.safetensors", 1.0)
 
 
 @pytest.mark.parametrize("samples, frames", [(torch.ones(2, 16, 1, 3, 4), 2), (torch.ones(3, 16, 3, 4), 3)])
-def test_apply(mod, samples, frames):
-    (loaded,) = mod.Krea2ControlLoRALoader().load(Patcher(), "ctrl.safetensors", 1.0)
+def test_apply(mod, patcher, samples, frames):
+    (loaded,) = mod.Krea2ControlLoRALoader().load(patcher(), "ctrl.safetensors", 1.0)
     seen = []
     loaded.model.process_latent_in = lambda x: seen.append(x.shape) or x * 2 + 1
     (out,) = mod.Krea2ControlApply().apply(loaded, {"samples": samples.half()}, 0.8)
@@ -133,9 +114,9 @@ def test_apply(mod, samples, frames):
     assert KEY not in loaded.model_options["transformer_options"]
 
 
-def test_apply_needs_the_loader_and_a_model(mod):
+def test_apply_needs_the_loader_and_a_model(mod, patcher):
     with pytest.raises(ValueError, match="the model has no Krea 2 control LoRA"):
-        mod.Krea2ControlApply().apply(Patcher(), {"samples": torch.ones(1, 16, 3, 4)}, 1.0)
+        mod.Krea2ControlApply().apply(patcher(), {"samples": torch.ones(1, 16, 3, 4)}, 1.0)
     with pytest.raises(ValueError, match=r"^Krea 2 Control Apply: the model input got no MODEL: it is not connected, or the node feeding it gave none\.$"):
         mod.Krea2ControlApply().apply(None, {"samples": torch.ones(1, 16, 3, 4)}, 1.0)
 
@@ -188,8 +169,8 @@ def test_auto_inputs(auto):
     assert auto.NODE_DISPLAY_NAME_MAPPINGS["BC_Krea2Control"] == "Krea 2 Control"
 
 
-def test_auto_depth(auto):
-    model, image, latent = Patcher(), torch.rand(1, 8, 8, 3), {"samples": torch.zeros(1, 16, 3, 4)}
+def test_auto_depth(auto, patcher):
+    model, image, latent = patcher(), torch.rand(1, 8, 8, 3), {"samples": torch.zeros(1, 16, 3, 4)}
     out, positive = auto.Krea2Control().apply(model, "clip", "vae", latent, PROMPT, "depth", 0.7, control_image=image)
     calls = auto.calls
     assert calls["lora_path"] == ["depth"] and calls["add_lora"] == []
@@ -197,27 +178,28 @@ def test_auto_depth(auto):
     assert calls["control"] == [("vae", image, latent, "grayscale", "per_image_minmax", False)]
     assert positive == "conditioning" and calls["prompt"] == [("clip", PROMPT, None, ())]
     assert out.parent is model
-    assert out.patches == [({"block": "patch"}, 0.7), ({"diffusion_model.first.weight": ("set", ("w_img",)),
-                                                         "diffusion_model.first.bias": ("set", ("bias",))}, 1.0)]
+    assert out.patches == {BLOCK: [(0.7, "patch", 1.0, None, None)], **FIRST}
     (project,) = out.wrappers[DIFFUSION][KEY]
     assert project.name == DEPTH_NAME
     control = out.model_options["transformer_options"][KEY]
     assert control.strength == 1.0 and (control.latent == 3).all() and control.latent.shape == (1, 16, 3, 4)
-    assert model.patches == [] and model.wrappers == {} and model.model_options == {"transformer_options": {}}
+    assert model.patches == {} and model.wrappers == {} and model.model_options == {"transformer_options": {}}
 
 
 class VAE:
+    """A VAE (a model) as the pose path reads it: 8 px per latent cell."""
+
     def spacial_compression_encode(self):
         return 8
 
 
-def test_auto_pose(auto):
-    model, image, vae = Patcher(), torch.rand(1, 30, 20, 3), VAE()
+def test_auto_pose(auto, patcher):
+    model, image, vae = patcher(), torch.rand(1, 30, 20, 3), VAE()
     out, positive = auto.Krea2Control().apply(model, "clip", vae, {"samples": torch.zeros(1, 16, 6, 5)}, PROMPT,
                                               "pose", 0.8, control_image=image)
     calls = auto.calls
     assert calls["lora_path"] == ["pose"] and auto.read_calls == [] and calls["control"] == []
-    assert out.parent is model and out.patches == [] and out.wrappers == {} and calls["kv_cache"] == [(out, True, 0)]
+    assert out.parent is model and out.patches == {} and out.wrappers == {} and calls["kv_cache"] == [(out, True, 0)]
     assert calls["add_lora"] == [((out, "/loras/krea_2/krea2_pose.st", 0.8, "Krea 2 Control",
                                    "krea_2/krea2_pose_controlnet.safetensors"),
                                   {"log_clean": True, "with_metadata": False})]
@@ -228,8 +210,8 @@ def test_auto_pose(auto):
 
 
 @pytest.mark.parametrize("image", [None, torch.rand(1, 8, 8, 3)])
-def test_auto_none(auto, image):
-    model = Patcher()
+def test_auto_none(auto, patcher, image):
+    model = patcher()
     out, positive = auto.Krea2Control().apply(model, "clip", "vae", {"samples": None}, PROMPT, "none", 0.5,
                                               control_image=image)
     calls = auto.calls
@@ -238,26 +220,26 @@ def test_auto_none(auto, image):
 
 
 @pytest.mark.parametrize("mode, what", [("depth", "a depth map"), ("pose", "a pose map")])
-def test_auto_needs_the_control_image(auto, mode, what):
+def test_auto_needs_the_control_image(auto, patcher, mode, what):
     with pytest.raises(ValueError, match=f"Krea 2 Control: control_type {mode} needs control_image: connect {what}"):
-        auto.Krea2Control().apply(Patcher(), "clip", "vae", {"samples": None}, PROMPT, mode, 1.0)
+        auto.Krea2Control().apply(patcher(), "clip", "vae", {"samples": None}, PROMPT, mode, 1.0)
     calls = auto.calls
     assert calls["lora_path"] == calls["prompt"] == calls["control"] == calls["add_lora"] == auto.read_calls == []
 
 
-def test_auto_pose_refuses_a_batch_before_any_work(auto):
+def test_auto_pose_refuses_a_batch_before_any_work(auto, patcher):
     """The pose map is the edit encode's one reference image: a batch of control images stops the node, naming the
     input, before a LoRA is looked up or loaded."""
     with pytest.raises(ValueError, match=r"^Krea 2 Control: control_type pose takes one control_image, and it holds 2 "
                                          r"images"):
-        auto.Krea2Control().apply(Patcher(), "clip", VAE(), {"samples": torch.zeros(1, 16, 6, 5)}, PROMPT, "pose", 0.8,
+        auto.Krea2Control().apply(patcher(), "clip", VAE(), {"samples": torch.zeros(1, 16, 6, 5)}, PROMPT, "pose", 0.8,
                                   control_image=torch.rand(2, 30, 20, 3))
     calls = auto.calls
     assert calls["lora_path"] == calls["prompt"] == calls["add_lora"] == calls["kv_cache"] == []
 
 
-def test_auto_refuses_a_model_with_a_control_lora(auto):
-    (loaded,) = auto.Krea2ControlLoRALoader().load(Patcher(), "first.safetensors", 1.0)
+def test_auto_refuses_a_model_with_a_control_lora(auto, patcher):
+    (loaded,) = auto.Krea2ControlLoRALoader().load(patcher(), "first.safetensors", 1.0)
     with pytest.raises(ValueError, match="Krea 2 Control: the model already has the control LoRA first.safetensors"):
         auto.Krea2Control().apply(loaded, "clip", "vae", {"samples": torch.zeros(1, 16, 3, 4)}, PROMPT, "depth", 1.0,
                                   control_image=torch.rand(1, 8, 8, 3))

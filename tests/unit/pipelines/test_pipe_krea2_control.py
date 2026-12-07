@@ -1,5 +1,5 @@
 """pipelines/krea2_control.py, Krea 2 Control Image Encode's flow, with the VAE a stand-in (core's VAE runs it in
-tests/test_runtime.py):
+tests/unit/nodes/test_node_krea2_control_runtime.py):
 
   - prepare: grayscale is the BT.601 luma repeated to RGB, rgb the first three channels (a one-channel image
     repeated); values clipped to 0..1; per_image_minmax (x - min) / (max - min + 1e-6) over the frame; invert 1 - x

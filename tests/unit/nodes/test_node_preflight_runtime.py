@@ -16,7 +16,7 @@ import os
 
 import pytest
 
-from _prompt import N
+from _prompt import N, node_class
 
 ANSWER = json.dumps({"subject_appears_under_18": False, "garment": "bikini", "setting": "beach_pool", "framing": "full_body",
                      "pose": "neutral", "see_through_or_wet": False, "exposure": "mild", "nudity_or_sexual_act": False,
@@ -40,8 +40,8 @@ def preflight(bcnodes, comfy_runtime, tmp_path_factory):
     """Every queue of the section, in order -> what each answered, the backend's calls, the record lists sent, the
     route's answer and the store's lines after each step."""
     import folder_paths
-    import nodes
     from aiohttp import web
+    from aiohttp.test_utils import make_mocked_request
 
     registry = bcnodes["models.common.registry"]
     user = tmp_path_factory.mktemp("preflight_user")
@@ -88,7 +88,7 @@ def preflight(bcnodes, comfy_runtime, tmp_path_factory):
     r = {"calls": calls, "sent": sent, "store": store}
     with pytest.MonkeyPatch.context() as mp:
         mp.setattr(folder_paths, "user_directory", str(user))
-        nodes.NODE_CLASS_MAPPINGS["BC_QwenLM"].INPUT_TYPES()  # registers the Qwen-LM folder
+        node_class("BC_QwenLM").INPUT_TYPES()  # registers the Qwen-LM folder
         paths, extensions = folder_paths.folder_names_and_paths["Qwen-LM"]
         mp.setitem(folder_paths.folder_names_and_paths, "Qwen-LM", ([str(qwen), *paths], extensions))
         mp.setitem(registry._FAMILIES[registry.LM_BACKEND], "core", StandIn())
@@ -96,13 +96,13 @@ def preflight(bcnodes, comfy_runtime, tmp_path_factory):
         routes = web.RouteTableDef()
         mp.setattr(server, "routes", routes)
         bcnodes["preflight"].register_routes()
-        handler = next(route.handler for route in routes if route.method == "GET" and route.path == "/bcnodes/preflight/records")
+        handler = next(route.handler for route in routes if isinstance(route, web.RouteDef) and route.method == "GET" and route.path == "/bcnodes/preflight/records")
 
         executor = comfy_runtime.executor()
         r["flow"] = queue(executor, FLOW)
         r["flow_calls"] = list(calls)
         r["flow_lines"] = lines() if os.path.isfile(store) else []
-        r["route"] = json.loads(comfy_runtime.loop.run_until_complete(handler(None)).body)
+        r["route"] = json.loads(comfy_runtime.loop.run_until_complete(handler(make_mocked_request("GET", "/bcnodes/preflight/records"))).body)
         r["again"] = queue(executor, FLOW)
         r["again_lines"] = lines()
 

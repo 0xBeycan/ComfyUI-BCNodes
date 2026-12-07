@@ -258,9 +258,17 @@ any custom-type input.
 
 ### Tests
 
-- Every test is light and runs on the CPU: tiny configs, synthetic inputs, no real model file, no
-  GPU, no download. The same suite runs locally and in CI; real-model and GPU checks run outside
-  it, before a release (Definition of Done, Release).
+- The tests follow ComfyUI's own layout. Unit tests (`tests/unit/`, mirroring the layers) run in
+  process against the real ComfyUI, imported as it runs under `--cpu`; no ComfyUI module is stood
+  in for. A test sets a condition by replacing one function with `monkeypatch` (the machine's
+  memory, a download's network fetch), never a module. Execution tests (`tests/execution/`) start
+  the real ComfyUI server on the CPU with the pack as its one pack, queue real prompts over its
+  HTTP API and read the outputs, the history and the log as a client does; test-only nodes come
+  from a test pack the server loads.
+- Unit and execution tests run on the CPU, locally and in CI. A model there is a tiny one built
+  in the test (the real architecture, random weights) or a scripted stand-in: no published model
+  file, no download, no GPU. A test that needs a real model or a GPU runs on a pod only when the
+  maintainer asks for it.
 
 ### Docs and licences
 
@@ -284,10 +292,10 @@ any custom-type input.
 | Layer | Choice | Notes |
 |---|---|---|
 | Host | ComfyUI 0.47.0 or later | `requires-comfyui` in `pyproject.toml`; the version CI's image runs |
-| Python | development on 3.14 | `requires-python` stays at ComfyUI's floor (`>=3.10`); ty checks 3.10 and 3.14 |
-| Dependencies | the four packages in `requirements.txt`; the rest from ComfyUI | `README.md` §Installation; optional packages there too |
+| Python | development on 3.14 | `requires-python` `>=3.11`, one above ComfyUI's floor: on 3.10 the newest Pillow carries known vulnerabilities (`pyproject.toml`); ty checks 3.11 and 3.14 |
+| Dependencies | the four packages in `requirements.txt`; the rest from ComfyUI | `README.md` §Install; optional packages there too |
 | Frontend | TypeScript in `src/`, built by tsc into `web/js/` (committed), served by ComfyUI | the frontend's public API; its types from `@comfyorg/comfyui-frontend-types` and `src/comfy.d.ts` |
-| Gate | ruff, ty, pytest with pytest-testmon, pip-audit; tsc, oxlint, oxfmt, Playwright, pnpm audit | `docs/architecture/stack.md` |
+| Gate | ruff, ty, pytest with pytest-testmon, uv audit; tsc, oxlint, oxfmt, Playwright, pnpm audit | `docs/architecture/stack.md` |
 | Other versions | a contribution that adds support for them within these rules is accepted | |
 
 Detailed companion: `docs/architecture/stack.md`.
@@ -308,7 +316,7 @@ only when a top-level folder is added or removed.
 | `locales/` | the frontend's strings |
 | `luts/` | the folder users drop `.cube` LUTs into |
 | `tools/` | scripts run by hand, never by the pack |
-| `tests/` | the tests, by layer, and the script gates |
+| `tests/` | every test: `unit/` (by layer), `execution/` (the real server; `testing_nodes/`), `ui/` (Playwright), the import-time gate; their outputs in `tests/results/` (git-ignored) |
 | `docs/` | the node pages (listed in `README.md`), architecture, process, product, memory |
 | `skills/` | portable agent skills (`skills/README.md`) |
 
@@ -320,14 +328,15 @@ Run with the Python ComfyUI runs on, from the repo root (what each part needs:
 
 | Command | What it does |
 |---|---|
-| `pip install -r requirements.txt pytest pytest-testmon` | install |
+| `uv export --locked --no-emit-project --quiet \| uv pip install -r - pytest==9.2.0 pytest-testmon==2.4.1` | install, into ComfyUI's environment: the dependencies at the versions `uv.lock` pins, the ones CI tests and audits |
 | `ruff check` | lint (the version `pyproject.toml` pins) |
-| `uvx pip-audit@2.10.1 -r requirements.txt` | the runtime dependencies, resolved as a fresh install resolves them, against the known vulnerabilities; a finding fails |
-| `ty check --extra-search-path "$COMFYUI_DIR" --python-version 3.10` (and `3.14`) | typecheck, from a checkout named `bcnodes` (`pyproject.toml`, `[tool.ty.environment]`) |
-| `python -m pytest -q` | the layer rule and the unit tests; 0 skipped |
+| `uv lock` | `uv.lock` (committed) in step with `pyproject.toml`'s dependencies, after a change to them |
+| `uv audit --locked --preview-features audit-command --python-platform <linux, macos, windows>` | `uv.lock`'s packages, for each platform, against the known vulnerabilities (OSV); a finding fails, and so does a `uv.lock` out of step |
+| `ty check --extra-search-path "$COMFYUI_DIR" --python-version 3.11` (and `3.14`) | typecheck, from a checkout named `bcnodes` (`pyproject.toml`, `[tool.ty.environment]`) |
+| `PYTHONPATH="$COMFYUI_DIR" python -m pytest tests/unit --testmon` | unit — affected: the tests a change can affect |
+| `PYTHONPATH="$COMFYUI_DIR" python -m pytest tests/unit` | unit — full: every test passes, 0 skipped |
+| `COMFYUI_DIR=/path/to/ComfyUI python -m pytest tests/execution [file ...]` | execution: the real server, the prompts of the files named (all without a name); 0 skipped |
 | `python tests/test_import_time.py` | the import-time gate |
-| `python tests/test_nodes.py` | every node with None / empty inputs, plus spot checks |
-| `COMFYUI_DIR=/path/to/ComfyUI python tests/test_runtime.py [section ...]` | nodes through ComfyUI's validate_prompt + PromptExecutor; a SKIP is red |
 | `pnpm install`, `pnpm exec playwright install --with-deps chromium` | the web tooling the lockfile pins (pnpm 12, Node 26) |
 | `pnpm audit` | the lockfile's packages against the known vulnerabilities; a finding fails |
 | `pnpm typecheck` | tsc, `strict`, on `src/` and on the UI tests |
@@ -336,10 +345,10 @@ Run with the Python ComfyUI runs on, from the repo root (what each part needs:
 | `pnpm build` | `src/` built into `web/js/`; the build is committed and CI fails when building it again changes `web/js/` |
 | `pnpm test:ui [file ...]` | web/js on ComfyUI's real frontend in Playwright's Chromium, both renderers; starts its own ComfyUI on port 8190 with this checkout as its one pack (`tests/ui/server.ts`) |
 
-A change runs the tests it can affect: `python -m pytest --testmon` picks the pytest tests, plus
-each script gate the change reaches (an import: test_import_time; a node's surface: test_nodes;
-the executor path: the test_runtime sections that run the code, by name; an extension in `src/`: its UI tests).
-A docs-only change runs nothing. The full gate runs when `alpha` goes into `main` and wherever CI
+A change runs the tests it can affect: the affected unit tests by `--testmon`, plus the execution
+files of the nodes the change touches, by name (testmon cannot see the server process), the
+import-time gate when it changes an import, an extension's UI tests when it changes `src/`, and
+the lockfile's audit when it changes `uv.lock` or `pnpm-lock.yaml`. A docs-only change runs nothing. The full gate runs when `alpha` goes into `main` and wherever CI
 runs it (`tests.yml`: a pull request to `main`, or on demand), never after every change.
 
 ## 7. Tool-specific entry files & commands

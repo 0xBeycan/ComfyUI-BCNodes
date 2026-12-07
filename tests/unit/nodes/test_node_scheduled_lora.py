@@ -11,24 +11,15 @@ pipelines/lora.py's add_lora and add_bypass_lora and for folder_paths' lookups:
   with an uncond factor or block weights: a constant row beside the weights (no schedule);
 - the stack: slots None or at 0 skipped, the others onto one clone in slot order; none used: the model connected.
 
-The curve and the block parsing are tests/layers/libs/test_lib_lora_schedule.py; the engine and both nodes on a real
-(tiny) Z-Image through ComfyUI's executor are tests/test_runtime.py (scheduled_lora).
+The model is core's ModelPatcher around an empty torch module (model_patcher), its clones recorded (clones). The curve
+and the block parsing are tests/unit/libs/test_lib_lora_schedule.py; the engine and both nodes on a real (tiny)
+Z-Image through ComfyUI's executor are
+tests/unit/nodes/test_node_scheduled_lora_runtime.py.
 """
 
 import types
 
 import pytest
-
-
-class Patcher:
-    """A ModelPatcher stand-in: clone() recording its source and counting the clones made of it."""
-
-    def __init__(self, source=None):
-        self.source, self.clones = source, 0
-
-    def clone(self):
-        self.clones += 1
-        return Patcher(self)
 
 
 @pytest.fixture
@@ -89,11 +80,11 @@ def test_the_surfaces(module, lora):
 
 
 @pytest.mark.parametrize("phases", [dict(sigma_early_end=0.3), dict(sigma_late_start=0.8), dict(blend=0.3)])
-def test_invalid_boundaries_stop_before_any_file(module, lora, phases):
+def test_invalid_boundaries_stop_before_any_file(module, lora, phases, model_patcher):
     with pytest.raises(ValueError, match=r"^Scheduled Lora Loader: "):
-        load(module, Patcher(), 1.0, 0.5, 0.0, **phases)
+        load(module, model_patcher(), 1.0, 0.5, 0.0, **phases)
     with pytest.raises(ValueError, match=r"^Scheduled Lora Stack: "):
-        module.ScheduledLoraStack().load(Patcher(), **{**PHASES, **phases}, lora_1="a.safetensors",
+        module.ScheduledLoraStack().load(model_patcher(), **{**PHASES, **phases}, lora_1="a.safetensors",
                                          strength_early_1=1.0, strength_mid_1=0.0, strength_late_1=0.0,
                                          uncond_factor_1=1.0)
     assert lora.calls == []
@@ -109,22 +100,22 @@ def test_no_model_stops(module, lora):
     assert lora.calls == []
 
 
-def test_all_zero_is_the_model_connected(module, lora):
-    model = Patcher()
+def test_all_zero_is_the_model_connected(module, lora, model_patcher, clones):
+    model = model_patcher()
     assert load(module, model, 0.0, 0.0, 0.0, uncond_factor=0.5, block_weights="0:2") == (model,)
-    assert lora.calls == [] and model.clones == 0
+    assert lora.calls == [] and clones.of(model) == []
 
 
-def test_a_constant_strength_is_merged(module, lora):
-    model = Patcher()
+def test_a_constant_strength_is_merged(module, lora, model_patcher, clones):
+    model = model_patcher()
     (out,) = load(module, model, 0.6, 0.6, 0.6)
-    assert out.source is model and model.clones == 1
+    assert out.parent is model and clones.of(model) == [out]
     assert lora.calls == [("path", "loras", "a.safetensors"),
                           ("merge", out, "/loras/a.safetensors", 0.6, "Scheduled Lora Loader", "a.safetensors", True, False)]
 
 
-def test_a_schedule_runs_beside_the_weights(module, bcnodes, lora):
-    model = Patcher()
+def test_a_schedule_runs_beside_the_weights(module, bcnodes, lora, model_patcher):
+    model = model_patcher()
     (out,) = load(module, model, 1.0, 0.5, 0.0, uncond_factor=0.75, block_weights="0-3:0.5", blend=0.1)
     assert lora.calls[0] == ("path", "loras", "a.safetensors")
     _, patched, file, strength, node, name, with_metadata, schedule, uncond, blocks = lora.calls[1]
@@ -136,23 +127,23 @@ def test_a_schedule_runs_beside_the_weights(module, bcnodes, lora):
 
 
 @pytest.mark.parametrize("extra", [dict(uncond_factor=0.5), dict(block_weights="other:0")])
-def test_equal_strengths_with_a_factor_or_block_weights_are_a_constant_row(module, lora, extra):
-    (out,) = load(module, Patcher(), 0.6, 0.6, 0.6, **extra)
+def test_equal_strengths_with_a_factor_or_block_weights_are_a_constant_row(module, lora, extra, model_patcher):
+    (out,) = load(module, model_patcher(), 0.6, 0.6, 0.6, **extra)
     call = lora.calls[1]
     assert call[0] == "bypass" and call[1] is out and call[3] == 0.6 and call[7] is None
 
 
-def test_the_stack_skips_empty_slots_and_uses_one_clone(module, lora):
-    model = Patcher()
+def test_the_stack_skips_empty_slots_and_uses_one_clone(module, lora, model_patcher, clones):
+    model = model_patcher()
     slots = {}
     for i, (name, strengths) in enumerate((("None", (1, 1, 1)), ("a.safetensors", (0.5, 0.5, 0.5)),
                                            ("b.safetensors", (0, 0, 0)), ("b.safetensors", (1.0, 0.0, 0.0))), 1):
         slots.update({f"lora_{i}": name, f"strength_early_{i}": strengths[0], f"strength_mid_{i}": strengths[1],
                       f"strength_late_{i}": strengths[2], f"uncond_factor_{i}": 1.0})
     (out,) = module.ScheduledLoraStack().load(model, **PHASES, **slots)
-    assert out.source is model and model.clones == 1
+    assert out.parent is model and clones.of(model) == [out]
     used = [(c[0], c[1], c[5]) for c in lora.calls if c[0] != "path"]
     assert used == [("merge", out, "a.safetensors"), ("bypass", out, "b.safetensors")]
     assert [c[2] for c in lora.calls if c[0] == "path"] == ["a.safetensors", "b.safetensors"]
     empty = {**slots, "lora_2": "None", "lora_4": "None"}
-    assert module.ScheduledLoraStack().load(model, **PHASES, **empty) == (model,) and model.clones == 1
+    assert module.ScheduledLoraStack().load(model, **PHASES, **empty) == (model,) and clones.of(model) == [out]

@@ -5,8 +5,8 @@ venv/
 *.egg-info/
 .DS_Store
 node_modules/
-# pytest-testmon's data when TESTMON_DATAFILE does not send it elsewhere
-.testmondata*
+# the tests' outputs: pytest's cache, pytest-testmon's data, Playwright's results
+tests/results/
 # keep the luts/ folder but ignore user-dropped cube files
 luts/*.cube
 
@@ -15,5 +15,3 @@ luts/*.cube
 .env.*
 # an agent tool's personal settings (.claude/settings.local.json)
 **/*.local.json
-test-results/
-playwright-report/

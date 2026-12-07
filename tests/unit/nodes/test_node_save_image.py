@@ -15,7 +15,7 @@ import os
 
 import pytest
 import torch
-from PIL import Image
+from PIL import Image, PngImagePlugin
 
 PROMPT = {"3": {"class_type": "KSampler", "inputs": {"seed": 5, "sampler_name": "euler"}}}
 
@@ -53,6 +53,7 @@ def test_a_fixed_name_takes_one_image(bcnodes, output):
 
 def text_chunks(path):
     with Image.open(path) as im:
+        assert isinstance(im, PngImagePlugin.PngImageFile)
         return dict(im.text)
 
 

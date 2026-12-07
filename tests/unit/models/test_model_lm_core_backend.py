@@ -20,7 +20,8 @@
     init_kwargs carry pretokenize_regex is encoded through a copy split by it (core's instance unchanged,
     the copy cached), one that cannot be copied is used as it is with one warning;
   - weight_shapes: the logical shape a quantized weight reports, tied modules under every name.
-The comparison with core's real tokenizers is in tests/test_runtime.py (lm_core).
+The comparison with core's real tokenizers is in
+tests/unit/models/test_model_lm_core_backend_runtime.py.
 """
 
 import re

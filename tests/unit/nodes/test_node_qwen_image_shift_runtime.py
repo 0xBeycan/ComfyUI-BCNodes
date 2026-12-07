@@ -17,7 +17,7 @@ import math
 import pytest
 
 from _diffusers_sigmas import ATOL, DIFFUSERS
-from _prompt import N
+from _prompt import N, node_class
 
 UNET = "tiny_shift_wan.safetensors"
 
@@ -150,8 +150,8 @@ def test_fixed_shift_terminal_off_is_model_sampling_aura_flow_on_the_sigma_path(
     import torch
     from comfy.patcher_extension import WrappersMP
 
-    shift_patch = nodes.NODE_CLASS_MAPPINGS["BC_QwenImageShift"]()
-    aura_node = nodes.NODE_CLASS_MAPPINGS["ModelSamplingAuraFlow"]()
+    shift_patch = node_class("BC_QwenImageShift")()
+    aura_node = node_class("ModelSamplingAuraFlow")()
 
     def same(a, b):
         return a.shape == b.shape and torch.allclose(a, b, rtol=0, atol=0, equal_nan=True)

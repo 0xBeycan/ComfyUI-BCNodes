@@ -1,5 +1,6 @@
 """models/kandinsky_imagesr: the official numbers and tiling, the files, the VAE slot (core's VAE a stand-in, no
-weights; the transformer on core's layers is checked in tests/test_runtime.py, kandinsky_imagesr).
+weights; the transformer on core's layers is checked in
+tests/unit/models/test_model_kandinsky_imagesr_runtime.py).
 
   - tiling: tile_positions, pad_to_min_tile and boundary_aware_window against values written out from the official
     formulas (kandinskylab/kandinsky-image-sr, src/kandinsky_image_sr/tiling.py); the blend weights as two axis sums

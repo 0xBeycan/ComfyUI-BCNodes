@@ -40,7 +40,7 @@ def sesqui(bcnodes, monkeypatch, tmp_path):
     seen = {"loads": [], "files": []}
     package = types.ModuleType("sesqui_lsr")
     package.__file__ = str(tmp_path / "SesquiLSR" / "sesqui_lsr" / "__init__.py")
-    package.LatentUpscaler = Upscaler
+    vars(package).update(LatentUpscaler=Upscaler)
     monkeypatch.setitem(sys.modules, "sesqui_lsr", package)
     monkeypatch.setattr(comfy.utils, "load_torch_file", lambda path, safe_load: seen["files"].append(path) or
                         {"weight": torch.full((4,), 3.0, dtype=torch.float64)})

@@ -7,15 +7,16 @@ the text at every `embedding:` after whitespace and tokenizes the pieces apart, 
 `(` / `)`), so the token structure core's Qwen tokenizers return is built here from the HF tokenizer the
 CLIP holds, the whole prompt as one piece: one row of (id, 1.0) pairs, each image placeholder id replaced
 in order by that frame's image entry. For text with neither, it equals core's tokenize_with_weights output
-(tests/test_runtime.py compares them on core's own Qwen3.5 and Qwen3-VL tokenizers), except where core departs
-from the official tokenizer: core builds transformers' Qwen2Tokenizer, whose pre-tokenizer splits words with
-Qwen2's regex (`\\p{L}+`), ignoring the `pretokenize_regex` its own Qwen3.5 tokenizer_config.json gives. The
-official Qwen3.5-9B / Qwen3.8-27B tokenizer.json splits with that regex (`[\\p{L}\\p{M}]+`), so a word with
-combining marks (Devanagari, Bengali, Tamil, Thai, Arabic with harakat, ...) gets other ids from core. When the
-HF tokenizer's init_kwargs carry `pretokenize_regex`, the prompt is encoded with a copy of its backend
-tokenizer (one per tokenizer, cached) whose pre-tokenizer is the official one; core's instance is never
-changed. Qwen3-VL's tokenizer carries no such key and is used as it is. A copy that cannot be built (a slow
-tokenizer under transformers 4.x, say) is one warning naming the cause and the versions, and core's ids.
+(tests/unit/models/test_model_lm_core_backend_runtime.py compares them on core's own Qwen3.5 and Qwen3-VL
+tokenizers), except where core departs from the official tokenizer: core builds transformers' Qwen2Tokenizer,
+whose pre-tokenizer splits words with Qwen2's regex (`\\p{L}+`), ignoring the `pretokenize_regex` its own
+Qwen3.5 tokenizer_config.json gives. The official Qwen3.5-9B / Qwen3.8-27B tokenizer.json splits with that
+regex (`[\\p{L}\\p{M}]+`), so a word with combining marks (Devanagari, Bengali, Tamil, Thai, Arabic with
+harakat, ...) gets other ids from core. When the HF tokenizer's init_kwargs carry `pretokenize_regex`, the
+prompt is encoded with a copy of its backend tokenizer (one per tokenizer, cached) whose pre-tokenizer is the
+official one; core's instance is never changed. Qwen3-VL's tokenizer carries no such key and is used as it
+is. A copy that cannot be built (a slow tokenizer under transformers 4.x, say) is one warning naming the
+cause and the versions, and core's ids.
 
 cuDNN attention: core's SDPA wrapper (comfy/ops.py scaled_dot_product_attention) runs a large enough
 attention under sdpa_kernel(SDPA_BACKEND_PRIORITY), the module global [flash, cuDNN, efficient, math] read

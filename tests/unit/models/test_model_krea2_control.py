@@ -1,6 +1,6 @@
 """models/krea2/control.py, Krea 2 control LoRAs with an expanded input projection, on core's LoRA loading and a
-model of plain modules shaped as Krea 2's (core's own model runs it in tests/test_runtime.py, against the mechanism
-built by hand):
+model of plain modules shaped as Krea 2's (core's own model runs it in tests/unit/nodes/test_node_krea2_control_runtime.py,
+against the mechanism built by hand):
 
   - read: each block's A / B become core's lora_down / lora_up of the model's weight (no alpha: the strength is the
     official scale), first's image half (:64), bias and control half (64:) split off as copies; checked against the

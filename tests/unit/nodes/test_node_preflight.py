@@ -267,8 +267,7 @@ def test_observe_error_fails_closed_and_report_gives_unknown(pf, backend, bcnode
 
 
 def test_observe_raises_the_interrupt(pf, backend, bcnodes):
-    class InterruptProcessingException(BaseException):  # as comfy.model_management's
-        pass
+    from comfy.model_management import InterruptProcessingException
 
     backend.error = InterruptProcessingException()
     with pytest.raises(InterruptProcessingException):
@@ -413,9 +412,11 @@ def test_routes_need_a_server(pf, monkeypatch):
 
 
 def test_records_route(pf, store, server_routes, sent):
+    from aiohttp.test_utils import make_mocked_request
+
     pf.register_routes()
     [route] = list(server_routes)
     assert (route.method, route.path) == ("GET", "/bcnodes/preflight/records")
     pf.PreFlightReport().report(obs_json(), "", True)
-    response = asyncio.run(route.handler(None))
+    response = asyncio.run(route.handler(make_mocked_request("GET", "/bcnodes/preflight/records")))
     assert response.status == 200 and json.loads(response.body) == pf.records_payload()

@@ -6,7 +6,7 @@ updating the pack; it can also be run by hand: `<ComfyUI's python> install.py`.
 The wheel is the one the manifest on Hugging Face lists for this platform, Python, torch minor release
 and CUDA build (libs/sage_wheels.py); it is checked against its sha256 and installed with --no-deps, so
 torch is never touched. Nothing is compiled here. A SageAttention 2.2 that passes a small test call is
-left as it is; a 1.x (the plain pip package, which gives black images on Qwen-Image and Wan) is removed.
+left as it is; a 1.x (the plain PyPI package, which gives black images on Qwen-Image and Wan) is removed.
 Without a matching wheel nothing is installed and Patch Sage Attention stops with the reason and the
 build command (tools/install_sageattention.sh, never run from here). Every problem here is a warning:
 the exit code is always 0, so the pack's install never fails because of SageAttention.

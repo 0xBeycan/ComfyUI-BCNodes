@@ -1,5 +1,6 @@
 """models/krea2/edit.py, the kv_cache reference pass of Krea 2 Ostris Edit Model Patch, on core's RoPE (rope,
-apply_rope) and timestep embedding with a stand-in model (core's own forward is checked in tests/test_runtime.py):
+apply_rope) and timestep embedding with a stand-in model (core's own forward is checked in
+tests/unit/nodes/test_node_krea2_edit_runtime.py):
 
   - Capture and Append (attn1_patch): RoPE applied in the patch, pe None returned so core does not apply it again;
     Capture keeps (k, v), Append puts the block's cached keys and values after the call's own, in its dtype;

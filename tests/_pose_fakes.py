@@ -2,7 +2,7 @@
 `rules` and `wrappers` names the test bodies read pack names through.
 
 FakePose, FakeDetector and frames stand in for the models and the clip. No real model. ScriptedDetector and
-RecordingPose script a clip's person boxes and keypoints (tests/layers/pipelines/test_pipe_pose_data.py).
+RecordingPose script a clip's person boxes and keypoints (tests/unit/pipelines/test_pipe_pose_data.py).
 
 A Names object reads `module.attr` of the pack bound by the `bcnodes` fixture at access time, and forwards setattr
 to that module, so monkeypatch.setattr(pose, "_to_device", fake) patches the pipeline's own name.

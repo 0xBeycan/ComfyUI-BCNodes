@@ -7,13 +7,10 @@ import copy
 
 import pytest
 
+from _prompt import N
+
 STAMP = "bc_linked_heavy"
 FULL, EMPTY = (4, 24, 32, 3), (0, 24, 32, 3)
-
-
-def N(class_type, **inputs):
-    return {"class_type": class_type, "inputs": inputs}
-
 
 UNUSED_A = {"1": N("EmptyImage", width=64, height=48, batch_size=4, color=0),
             "2": N("BC_ImageResize", image=["1", 0], width=32, height=24, upscale_method="bilinear",
@@ -106,29 +103,22 @@ class BCVideoNodesStamp:
 
 
 @pytest.fixture
-def startup(bcnodes, comfy_runtime, monkeypatch):
+def startup(bcnodes, prompt_server, start_server):
     """The link stamp registered as the root __init__ registers it (register_link_stamp: the handler, and stamps_last on
-    the server's startup), on a fresh on_prompt handler list and a fresh aiohttp app (the session's server keeps its
-    own), then another pack's handler added after it; -> (the stamp, an async function that starts the server as
-    ComfyUI's main.py does: aiohttp's AppRunner.setup runs the app's on_startup, no socket)."""
+    the server's startup), on prompt_server's handler list and app of its own for the test, then another pack's handler
+    added after it; -> (the stamp, start_server: starts the server as ComfyUI's main.py does)."""
     import nodes
-    from aiohttp import web
 
-    server = comfy_runtime.server
-    monkeypatch.setattr(server, "on_prompt_handlers", [])
-    monkeypatch.setattr(server, "app", web.Application())
     stamp = bcnodes["nodes.common"].register_link_stamp(nodes.NODE_CLASS_MAPPINGS)
-    server.add_on_prompt_handler(another_pack)
-    runner = web.AppRunner(server.app)
-    yield stamp, runner.setup
-    comfy_runtime.loop.run_until_complete(runner.cleanup())
+    prompt_server.add_on_prompt_handler(another_pack)
+    return stamp, start_server
 
 
 def test_at_startup_the_link_stamp_moves_after_a_handler_registered_after_it_and_the_saving_stays_on(comfy_runtime,
                                                                                                      startup,
                                                                                                      log_lines):
     stamp, start = startup
-    comfy_runtime.loop.run_until_complete(start())
+    start()
     assert comfy_runtime.server.on_prompt_handlers == [another_pack, stamp]
     # ... and the saving stays on, no warning
     with log_lines() as lines:
@@ -140,7 +130,7 @@ def test_a_handler_appended_after_startup_turns_the_saving_off_for_its_prompts_w
                                                                                                    startup, log_lines):
     # a handler appended after startup still runs after ours: the fallback
     stamp, start = startup
-    comfy_runtime.loop.run_until_complete(start())
+    start()
     comfy_runtime.server.add_on_prompt_handler(another_pack)
     with log_lines() as lines:
         out = submit(comfy_runtime, None, UNUSED_A)

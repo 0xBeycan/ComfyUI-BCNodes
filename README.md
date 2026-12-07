@@ -2,15 +2,19 @@
 
 Utility nodes for ComfyUI, mostly for image work: nodes that prepare, generate, refine, check and save images, and nodes that keep a workflow simple. Every node is built to be fast and light on RAM and VRAM. The nodes sit under `BCNodes/` in the node menu, and every registration key starts with `BC_`, so the pack installs next to other node packs without a clash.
 
-## Installation
+For video work, see the sibling pack [ComfyUI-BCVideoNodes](https://github.com/0xBeycan/ComfyUI-BCVideoNodes).
 
-```
-cd ComfyUI/custom_nodes
-git clone https://github.com/0xBeycan/ComfyUI-BCNodes
-pip install -r ComfyUI-BCNodes/requirements.txt
-```
+## Install
 
-Run `pip` with the Python ComfyUI runs on, then restart ComfyUI. Needs ComfyUI 0.47.0 or later.
+- **ComfyUI-Manager**: search for *ComfyUI-BCNodes* and install, then restart ComfyUI.
+- **Comfy Registry**: `comfy node install comfyui-bcnodes`.
+- **git**: in `ComfyUI/custom_nodes/`, `git clone https://github.com/0xBeycan/ComfyUI-BCNodes`, then install its
+  requirements into the Python ComfyUI runs on and restart ComfyUI:
+  `uv pip install --python /path/to/comfyui/python -r ComfyUI-BCNodes/requirements.txt`
+  (`--python`: ComfyUI's venv `python`, or the portable build's `python_embeded/python.exe`; left out
+  with ComfyUI's venv active).
+
+Needs ComfyUI 0.47.0 or later on Python 3.11 or later.
 
 `requirements.txt` holds the four packages the pack uses that ComfyUI does not ship. Each one is imported only when a node uses it, so the pack loads without any of them:
 

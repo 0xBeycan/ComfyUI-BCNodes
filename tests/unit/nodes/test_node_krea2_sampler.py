@@ -20,31 +20,27 @@ loads, Depth Anything, Pose Detection, the depth control, the prompt encode, the
     conditioning of the steps with the style image only, else an encode of its own; negative its negative;
   - errors before any work: an enabled feature without its image, a batch of more than one image;
   - one console line with preset, steps, cfg, the shift side and mu, the features and LoRA files, the references.
-The unused outputs (image, positive, negative): tests/layers/nodes/test_node_unused_outputs.py.
+The unused outputs (image, positive, negative): tests/unit/nodes/test_node_unused_outputs.py.
+
+The model is core's ModelPatcher around an empty torch module (model_patcher); what the recorded layers put on a clone
+(the shift, the LoRA patches, the depth control) is recorded by clone in `state`; the wrappers are the clone's own, run
+by core's WrapperExecutor. The VAE is a stand-in (a model).
 """
 
+import collections
+import types
 
 import pytest
 import torch
+from comfy.patcher_extension import WrapperExecutor
 
 LATENT = {"samples": torch.zeros(1, 16, 12, 10)}  # 96 x 80 px at the VAE's 8
 POSITIVE, NEGATIVE = "a lighthouse at dusk", "blurry"
 
 
-class Patcher:
-    """A ModelPatcher stand-in: clones know their parent; patches, the shift and wrappers are recorded."""
-
-    def __init__(self, parent=None):
-        self.parent, self.patches, self.shift, self.control, self.wrappers = parent, [], None, None, {}
-
-    def clone(self):
-        return Patcher(self)
-
-    def add_wrapper_with_key(self, kind, key, wrapper):
-        self.wrappers[(kind, key)] = wrapper
-
-
 class VAE:
+    """A VAE (a model) as the node reads it: 8 px per latent cell."""
+
     def spacial_compression_encode(self):
         return 8
 
@@ -52,16 +48,18 @@ class VAE:
 # The fixture `sampler` under another function name: test_node_unused_outputs.py imports sampler_fixture to register
 # it and takes `sampler` as an argument, which then shadows no imported name.
 @pytest.fixture(name="sampler")
-def sampler_fixture(bcnodes, monkeypatch):
-    """The node module with its layers recorded in `calls` (each call's arguments, in order, by name)."""
+def sampler_fixture(bcnodes, monkeypatch, model_patcher):
+    """The node module with its layers recorded in `calls` (each call's arguments, in order, by name) and what they put
+    on each clone in `state` (by clone: its patches, its shift, its control); `new_model()` makes the model input."""
     calls = {name: [] for name in ("put_on", "kv_cache", "lora_path", "lora_patches", "put_patches", "add_lora",
                                    "add_bypass", "add_bypass_lora", "estimate", "apply_depth", "pose_models",
                                    "pose_detection", "encode", "ksampler", "decode", "undecoded", "degrid")}
+    state = collections.defaultdict(lambda: types.SimpleNamespace(patches=[], shift=None, control=None))
     files = bcnodes["models.krea2.weights"].FILES
 
     def put_on(patcher, mode, manual):
         calls["put_on"].append((patcher, mode, manual))
-        patcher.shift = (mode, manual)
+        state[patcher].shift = (mode, manual)
 
     def encode(clip, prompt, vae, images, keep_size=()):
         calls["encode"].append((clip, prompt, vae, images, keep_size))
@@ -69,15 +67,15 @@ def sampler_fixture(bcnodes, monkeypatch):
 
     def put_patches(model, patches, strength, node, name):
         calls["put_patches"].append((model, patches, strength, node, name))
-        model.patches.append((patches, strength))
+        state[model].patches.append((patches, strength))
 
     def add_lora(model, path, strength, node, name, **kw):
         calls["add_lora"].append((model, path, strength, node, name, kw))
-        model.patches.append((name, strength))
+        state[model].patches.append((name, strength))
 
     def apply_depth(patcher, path, name, strength, vae, depth_map, latent, node, window=None):
         calls["apply_depth"].append((patcher, path, name, strength, vae, depth_map, latent, node, window))
-        patcher.control = ("depth", strength)
+        state[patcher].control = ("depth", strength)
 
     def add_bypass(patcher, patches, row, weights=None):
         calls["add_bypass"].append((patcher, patches, row, weights))
@@ -133,12 +131,14 @@ def sampler_fixture(bcnodes, monkeypatch):
     module = bcnodes["krea2_sampler"]
     module.calls = calls
     monkeypatch.setattr(module, "Window", bcnodes["libs.step_window"].Window, raising=False)
+    monkeypatch.setattr(module, "state", state, raising=False)
+    monkeypatch.setattr(module, "new_model", model_patcher, raising=False)
     return module
 
 
 def run(sampler, control="none", style=False, cfg=1.0, control_image=None, style_image=None, degrid=True,
         negative=NEGATIVE, control_end=0.5, style_start=0.0, style_end=1.0, **hidden):
-    model = Patcher()
+    model = sampler.new_model()
     out = sampler.Krea2Sampler().sample(model, "clip", VAE(), LATENT, 7, "turbo", 8, cfg, "euler", "simple", control,
                                         0.8, control_end, style, 0.6, style_start, style_end, degrid, POSITIVE,
                                         negative, control_image=control_image, style_image=style_image, **hidden)
@@ -149,15 +149,19 @@ RUN = [1.0 - i / 8 for i in range(9)]  # an 8-step run's schedule: a call at RUN
 
 
 def switch(sampled):
-    """The CondSwitch on the sampled clone, or None."""
-    return sampled.wrappers.get(("calc_cond_batch", "bcnodes_krea2_refs"))
+    """The CondSwitch on the sampled clone (one at most), or None."""
+    found = sampled.get_wrappers("calc_cond_batch", "bcnodes_krea2_refs")
+    assert len(found) <= 1, found
+    return found[0] if found else None
 
 
 def picked(sampled, cond, step):
-    """The conds CondSwitch keeps of `cond` (a conditioning list) for a call at `step`."""
+    """The conds CondSwitch keeps of `cond` (a conditioning list) for a call at `step`, run by core's WrapperExecutor
+    as calc_cond_batch runs its wrappers."""
     seen = []
-    switch(sampled)(lambda model, conds, *rest: seen.append(conds), None, [[m for _, m in cond], None],
-                    None, torch.tensor([RUN[step]]), {"transformer_options": {"sample_sigmas": torch.tensor(RUN)}})
+    WrapperExecutor.new_executor(lambda model, conds, *rest: seen.append(conds), [switch(sampled)]).execute(
+        None, [[m for _, m in cond], None], None, torch.tensor([RUN[step]]),
+        {"transformer_options": {"sample_sigmas": torch.tensor(RUN)}})
     return seen[0][0]
 
 
@@ -214,7 +218,8 @@ def test_every_combination(sampler, control, style, cfg):
         assert [(c[0], c[2], c[3:]) for c in calls["put_patches"]] == [(out_model, 0.6, style_lora), (sampled, 0.6, style_lora)]
     else:
         assert calls["lora_patches"] == calls["put_patches"] == []
-    assert out_model.patches == ([({"style": "patches"}, 0.6)] if style else []) and out_model.control is None
+    state = sampler.state
+    assert state[out_model].patches == ([({"style": "patches"}, 0.6)] if style else []) and state[out_model].control is None
     assert calls["add_bypass"] == calls["add_lora"] == []
     # a control in steps 1-4 of 8 (control_end 0.5): beside the weights in its window
     window = sampler.Window(0, 4, 8) if control != "none" else None
@@ -236,9 +241,9 @@ def test_every_combination(sampler, control, style, cfg):
         assert patcher is sampled and strength == 0.8 and depth_map.shape == (1, 96, 80, 3) and depth_latent is LATENT
         assert (path, lora_name, node) == ("/loras/krea_2/krea2_depth_controlnet.safetensors",
                                            "krea_2/krea2_depth_controlnet.safetensors", "Krea 2 Sampler")
-        assert depth_window == window and sampled.control == ("depth", 0.8)
+        assert depth_window == window and state[sampled].control == ("depth", 0.8)
     else:
-        assert calls["estimate"] == calls["apply_depth"] == [] and sampled.control is None
+        assert calls["estimate"] == calls["apply_depth"] == [] and state[sampled].control is None
     # the positive encoded once per set of references the steps use: with pose, steps 1-4 (style, pose map) and 5-8
     # (style only); a VAE only with a reference
     positive_encodes = [c for c in calls["encode"] if c[1] == POSITIVE]

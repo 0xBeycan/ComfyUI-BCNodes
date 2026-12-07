@@ -10,6 +10,8 @@ import uuid
 
 import pytest
 
+from _prompt import node_class
+
 
 @pytest.fixture(scope="module")
 def detailer(bcnodes, comfy_runtime):
@@ -51,7 +53,6 @@ def zimage_patch(detailer):
     import comfy.model_patcher
     import comfy.model_sampling
     import comfy.ops
-    import nodes
     import torch
 
     cond, crop = detailer
@@ -77,7 +78,7 @@ def zimage_patch(detailer):
     model = comfy.model_patcher.ModelPatcher(base, torch.device("cpu"), torch.device("cpu"))
     image, mask, vae = torch.rand(1, 96, 128, 3), torch.zeros(1, 96, 128), VAE()
     mask[:, 20:60, 40:90] = 1.0
-    patched = nodes.NODE_CLASS_MAPPINGS["ZImageFunControlnet"]().diffsynth_controlnet(
+    patched = node_class("ZImageFunControlnet")().diffsynth_controlnet(
         model, types.SimpleNamespace(model=control), vae, image=image, strength=0.8, inpaint_image=image, mask=mask,
         end_percent=0.5)[0]
     lists = patched.model_options["transformer_options"]["patches"]
@@ -236,7 +237,6 @@ def qwen21_patch(detailer):
     import comfy.ldm.qwen_image21.model
     import comfy.ops
     import comfy.patcher_extension
-    import nodes
     import torch
 
     cond, crop = detailer
@@ -257,7 +257,7 @@ def qwen21_patch(detailer):
     model = detailer_model(blocks=4, shift=0.69)  # Qwen-Image 2.1's sampling settings (comfy/supported_models.py QwenImage21)
     image, mask, vae = torch.rand(1, 96, 128, 3), torch.zeros(1, 96, 128), VAE()
     mask[:, 20:60, 40:90] = 1.0
-    patched = nodes.NODE_CLASS_MAPPINGS["ZImageFunControlnet"]().diffsynth_controlnet(
+    patched = node_class("ZImageFunControlnet")().diffsynth_controlnet(
         model, types.SimpleNamespace(model=control), vae, image=image, strength=0.8, inpaint_image=image, mask=mask,
         end_percent=0.5)[0]
     kind = comfy.patcher_extension.WrappersMP.DIFFUSION_MODEL
@@ -432,11 +432,10 @@ def model_patch_kinds(detailer):
     import comfy.ldm.anima.lllite as lllite
     import comfy.ldm.supir.supir_patch
     import comfy.patcher_extension
-    import nodes
     import torch
 
     cond, crop = detailer
-    extras = sys.modules[nodes.NODE_CLASS_MAPPINGS["QwenImageDiffsynthControlnet"].__module__]
+    extras = sys.modules[node_class("QwenImageDiffsynthControlnet").__module__]
 
     class VAE:
         """Qwen-Image's VAE as the patches see it: 8x, a (B, 16, 1, h, w) latent."""
@@ -459,7 +458,7 @@ def model_patch_kinds(detailer):
     # DiffSynth: the mask scaled onto the latent as it is (same aspect here), the hint encoded when applied
     diffsynth = types.SimpleNamespace(model=types.SimpleNamespace(additional_in_dim=4, process_input_latent_image=lambda x: x,
                                                                   control_block=lambda img, hint, index: torch.zeros_like(img)))
-    patched = nodes.NODE_CLASS_MAPPINGS["QwenImageDiffsynthControlnet"]().diffsynth_controlnet(detailer_model(), diffsynth, vae, image,
+    patched = node_class("QwenImageDiffsynthControlnet")().diffsynth_controlnet(detailer_model(), diffsynth, vae, image,
                                                                                                 0.8, mask=mask, end_percent=0.5)[0]
     patch = patched.model_options["transformer_options"]["patches"]["double_block"][0]
     out = cond.crop_model(patched, crop, 128, 96)
@@ -489,7 +488,7 @@ def model_patch_kinds(detailer):
 
     # Anima's LLLite: the patch and the three that read what it computes by the patch object
     anima = types.SimpleNamespace(model=types.SimpleNamespace(cond_in_channels=4))  # an inpaint LLLite: hint and mask
-    patched = nodes.NODE_CLASS_MAPPINGS["AnimaLLLiteApply"]().apply_patch(detailer_model(), anima, image, 0.8, 0.0, 0.5, mask=mask)[0]
+    patched = node_class("AnimaLLLiteApply")().apply_patch(detailer_model(), anima, image, 0.8, 0.0, 0.5, mask=mask)[0]
     lists = patched.model_options["transformer_options"]["patches"]
     patch = lists["post_input"][0]
     out = cond.crop_model(patched, crop, 128, 96)
@@ -504,7 +503,7 @@ def model_patch_kinds(detailer):
                            and cut_lists["attn1_patch"][0].targets is lists["attn1_patch"][0].targets, "")
 
     # MiniMax H3's Fun ControlNet: a wrapper and a block patch per injection layer
-    minimax = nodes.NODE_CLASS_MAPPINGS["MiniMaxH3FunControlNetApply"]
+    minimax = node_class("MiniMaxH3FunControlNetApply")
     patched = minimax.execute(detailer_model(), types.SimpleNamespace(model=types.SimpleNamespace(injection_layers=(0, 5))), vae, 0.8,
                               0.0, 0.5, control_video=video, mask=mask, source_video=video).args[0]
     kind = comfy.patcher_extension.WrappersMP.DIFFUSION_MODEL
@@ -581,7 +580,6 @@ def record_setup(bcnodes, comfy_runtime):
     """The Detailer's run settings on a 128 x 96 px image with a small mask, and a model patched by core's DiffSynth
     ControlNet node (a model-patch ControlNet: each crop gets a clone of its own); Qwen-Image's VAE as the patch and the
     inpaint conditioning see it (8x, a (B, 16, 1, h, w) latent), no weights."""
-    import nodes
     import torch
 
     core = bcnodes["pipelines.detailer.core"]
@@ -598,7 +596,7 @@ def record_setup(bcnodes, comfy_runtime):
     settings = core.Settings(vae=VAE(), positive=[[torch.zeros(1, 2, 4), {}]], negative=[[torch.zeros(1, 2, 4), {}]], seed=0,
                              steps=1, cfg=1.0, sampler_name="euler", scheduler="simple", denoise=0.5, size=64, crop_size=128)
     diffsynth = types.SimpleNamespace(model=types.SimpleNamespace(additional_in_dim=4, process_input_latent_image=lambda x: x))
-    patched = nodes.NODE_CLASS_MAPPINGS["QwenImageDiffsynthControlnet"]().diffsynth_controlnet(detailer_model(), diffsynth, VAE(),
+    patched = node_class("QwenImageDiffsynthControlnet")().diffsynth_controlnet(detailer_model(), diffsynth, VAE(),
                                                                                                 image, 0.8)[0]
     return core, image, mask, settings, patched
 

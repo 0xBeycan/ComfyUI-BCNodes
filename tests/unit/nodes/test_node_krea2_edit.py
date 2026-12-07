@@ -5,38 +5,28 @@ Cache node sets it), with kv_cache one DIFFUSION_MODEL and one OUTER_SAMPLE wrap
 replacing the first one's wrappers (kv_cache off removes them); the input model unchanged; a model that is not Krea 2
 stops with an error naming it.
 
-The patcher is a stand-in with ModelPatcher's clone semantics for wrappers and object patches, holding a model of
-core's class (comfy.model_base.Krea2, Flux), made without its __init__ (which builds the network): what the type check
-reads.
+The model is core's ModelPatcher (model_patcher) around a model of core's class (comfy.model_base.Krea2, Flux) with no
+network: an empty torch module of that class, its own __init__ (which builds the network) not run; the class is what
+the type check reads.
 """
 
 import pytest
+import torch
 from comfy.model_base import Flux, Krea2
 
 KEY = "bcnodes_krea2_ref_kv_cache"
 DIFFUSION, OUTER = "diffusion_model", "outer_sample"
 
 
-class Patcher:
-    def __init__(self, model):
-        self.model = model
-        self.object_patches = {}
-        self.wrappers = {}
+@pytest.fixture
+def patcher(model_patcher):
+    """patcher(cls) -> core's ModelPatcher around an empty torch module of core's model class `cls`."""
+    def make(cls):
+        model = cls.__new__(cls)
+        torch.nn.Module.__init__(model)
+        return model_patcher(model)
 
-    def clone(self):
-        n = Patcher(self.model)
-        n.object_patches = dict(self.object_patches)
-        n.wrappers = {k: {k1: list(w) for k1, w in v.items()} for k, v in self.wrappers.items()}
-        return n
-
-    def add_object_patch(self, name, obj):
-        self.object_patches[name] = obj
-
-    def add_wrapper_with_key(self, wrapper_type, key, wrapper):
-        self.wrappers.setdefault(wrapper_type, {}).setdefault(key, []).append(wrapper)
-
-    def remove_wrappers_with_key(self, wrapper_type, key):
-        self.wrappers.get(wrapper_type, {}).pop(key, None)
+    return make
 
 
 @pytest.fixture
@@ -65,8 +55,8 @@ def test_text_encode_hands_the_slots_in_order(mod, bcnodes, monkeypatch):
     assert seen == [(("clip", "p", None, (None, "b", None)), {"names": names})]
 
 
-def test_patch_sets_the_reference_method(mod):
-    model = Patcher(Krea2.__new__(Krea2))
+def test_patch_sets_the_reference_method(mod, patcher):
+    model = patcher(Krea2)
     (out,) = mod.Krea2OstrisEditModelPatch().patch(model, False)
     assert out is not model and out.model is model.model
     assert out.object_patches == {"diffusion_model.default_ref_method": "index_timestep_zero"}
@@ -74,9 +64,9 @@ def test_patch_sets_the_reference_method(mod):
     assert model.object_patches == {} and model.wrappers == {}
 
 
-def test_kv_cache_adds_two_wrappers_on_one_cache(mod, bcnodes):
+def test_kv_cache_adds_two_wrappers_on_one_cache(mod, bcnodes, patcher):
     edit = bcnodes["models.krea2.edit"]
-    model = Patcher(Krea2.__new__(Krea2))
+    model = patcher(Krea2)
     model.add_wrapper_with_key(DIFFUSION, "other", "kept")
     node = mod.Krea2OstrisEditModelPatch()
     (out,) = node.patch(model, True)
@@ -92,9 +82,9 @@ def test_kv_cache_adds_two_wrappers_on_one_cache(mod, bcnodes):
     assert off.wrappers[DIFFUSION]["other"] == ["kept"]
 
 
-def test_none_and_other_models(mod):
+def test_none_and_other_models(mod, patcher):
     node = mod.Krea2OstrisEditModelPatch()
     with pytest.raises(ValueError, match=r"^Krea 2 Ostris Edit Model Patch: the model input got no MODEL: it is not connected, or the node feeding it gave none\.$"):
         node.patch(None, True)
     with pytest.raises(ValueError, match="the model is Flux, not Krea 2"):
-        node.patch(Patcher(Flux.__new__(Flux)), False)
+        node.patch(patcher(Flux), False)

@@ -23,12 +23,11 @@ import argparse
 import importlib
 import os
 import sys
-import types
 
 import torch
 
-PKG_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-BC_PKG = "bcnodes_under_test"
+from _harness import PKG_DIR, bind_package
+
 FP16_EPS = 2.0 ** -11  # one float16 ulp below 1.0
 
 
@@ -44,12 +43,6 @@ def load_comfy(comfy_dir):
     finally:
         sys.argv = saved_argv
     return nodes_seedvr
-
-
-def bind_package(name, path):
-    pkg = types.ModuleType(name)
-    pkg.__path__ = [path]
-    sys.modules[name] = pkg
 
 
 class Report:
@@ -142,8 +135,7 @@ def main():
     args = p.parse_args()
 
     nodes_seedvr = load_comfy(os.path.abspath(args.comfy))
-    bind_package(BC_PKG, PKG_DIR)
-    seedvr2 = importlib.import_module(f"{BC_PKG}.nodes.seedvr2")
+    seedvr2 = bind_package("bcnodes_parity")["nodes.seedvr2"]
     report = Report()
     print(f"ComfyUI: {os.path.abspath(args.comfy)}  torch {torch.__version__}")
 

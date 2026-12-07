@@ -80,6 +80,24 @@ def test_the_manifest_is_fetched_once_and_a_failure_is_kept(sw, monkeypatch):
     assert calls == [1, 2]
 
 
+def test_an_http_error_is_kept_for_the_session_with_its_response_closed(sw, monkeypatch):
+    import email.message
+    import io
+    import urllib.error
+
+    response = io.BytesIO(b"Not Found")
+    error = urllib.error.HTTPError(sw.MANIFEST_URL, 404, "Not Found", email.message.Message(), response)
+
+    def missing(timeout=20):
+        raise error
+
+    monkeypatch.setattr(sw, "fetch_manifest", missing)
+    for _ in range(2):
+        with pytest.raises(urllib.error.HTTPError):
+            sw.manifest_once()
+    assert response.closed
+
+
 def advice(sw, monkeypatch, environment, capability="8.9", installed=None):
     monkeypatch.setattr(sw, "environment", lambda: environment)
 

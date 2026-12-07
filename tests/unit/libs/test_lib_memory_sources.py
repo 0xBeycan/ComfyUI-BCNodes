@@ -234,10 +234,10 @@ def test_cuda_with_nvml(ms, monkeypatch):
     monkeypatch.setattr(ms.torch, "cuda", FakeCuda())
     seen = {}
     nvml = types.ModuleType("pynvml")
-    nvml.nvmlInit = lambda: None
-    nvml.nvmlDeviceGetHandleByUUID = lambda uuid: seen.setdefault("uuid", uuid)
-    nvml.nvmlDeviceGetMemoryInfo = lambda h: types.SimpleNamespace(used=7 * GIB, total=32 * GIB)
-    nvml.nvmlDeviceGetUtilizationRates = lambda h: types.SimpleNamespace(gpu=87)
+    vars(nvml).update(nvmlInit=lambda: None,
+                      nvmlDeviceGetHandleByUUID=lambda uuid: seen.setdefault("uuid", uuid),
+                      nvmlDeviceGetMemoryInfo=lambda h: types.SimpleNamespace(used=7 * GIB, total=32 * GIB),
+                      nvmlDeviceGetUtilizationRates=lambda h: types.SimpleNamespace(gpu=87))
     monkeypatch.setitem(sys.modules, "pynvml", nvml)
     gpu = ms.gpu_source()
     assert seen["uuid"] == "GPU-1234"
@@ -254,7 +254,7 @@ def test_nvml_installed_but_failing_to_start_says_why(ms, monkeypatch):
     def init():
         raise RuntimeError("NVML Shared Library Not Found")
 
-    nvml.nvmlInit = init
+    vars(nvml).update(nvmlInit=init)
     monkeypatch.setitem(sys.modules, "pynvml", nvml)
     gpu = ms.gpu_source()
     assert gpu.nvml is None and gpu.read()["vram_device"] == 6 * GIB
@@ -353,10 +353,11 @@ def test_no_glibc_here_or_on_musl(ms, monkeypatch):
 
 def test_cuda_pinned_host_cache(ms, monkeypatch):
     fake = FakeCuda()
-    fake.host_memory_stats = lambda: {"allocated_bytes.current": 2 * GIB, "active_bytes.current": GIB}
+    monkeypatch.setattr(fake, "host_memory_stats", lambda: {"allocated_bytes.current": 2 * GIB,
+                                                         "active_bytes.current": GIB}, raising=False)
     monkeypatch.setattr(ms.torch, "cuda", fake)
     assert ms.CudaMemory(None).pinned_cache() == 2 * GIB
-    del fake.host_memory_stats
+    monkeypatch.delattr(fake, "host_memory_stats")
     assert ms.CudaMemory(None).pinned_cache() is None
     assert ms.MpsMemory().pinned_cache() is None
 

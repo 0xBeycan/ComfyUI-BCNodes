@@ -474,8 +474,10 @@ def test_routes_need_a_server(lm, monkeypatch):
 
 
 def test_catalog_route(lm, fp, server_routes):
+    from aiohttp.test_utils import make_mocked_request
+
     lm.register_routes()
     [route] = list(server_routes)
     assert (route.method, route.path) == ("GET", "/bcnodes/lm/catalog")
-    response = asyncio.run(route.handler(None))
+    response = asyncio.run(route.handler(make_mocked_request("GET", "/bcnodes/lm/catalog")))
     assert response.status == 200 and json.loads(response.body) == lm.catalog_payload()

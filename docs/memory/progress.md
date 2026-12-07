@@ -2,6 +2,34 @@
 
 > Newest entry on top. Each entry: what changed + the **Next step**.
 
+## 2026-12-07 — The whole gate green, from the lockfile, with no warning and no skip
+
+- The tests stand in for no ComfyUI module, and the old scripts and their stubs are gone
+  (`tests/test_nodes.py`, `tests/test_runtime.py`, `stub_comfy`): unit tests import the real
+  ComfyUI (`tests/unit/test_comfyui_stand_ins.py` holds the rule). Where the CPU can build a
+  ComfyUI object, the test uses it (core's ModelPatcher, model sampling, WrapperExecutor,
+  InterruptProcessingException; aiohttp's request for a route); stand-ins are left only for what
+  needs a GPU, a model file or the network.
+- Every output of the tests goes to `tests/results/` (git-ignored): pytest's cache, testmon's
+  data, Playwright's results.
+- A warning fails the test that raised it (`filterwarnings = error`, `pyproject.toml`, with the
+  two kept from code the pack cannot change). The leaks it found are fixed: an HTTPError's open
+  response closed in `libs/download.py` and `libs/sage_wheels.py`, the tests' own files closed,
+  the execution tests' server stopped with Ctrl+C so ComfyUI's own shutdown runs.
+- Dependencies: `postfx>=1.2.0`; `uv.lock` committed and audited for Linux, macOS and Windows
+  (`uv audit --locked`); CI and contributors install from it (`AGENTS.md` §6), so the versions
+  tested are the versions audited. `requires-python` `>=3.11`. Install messages and docs show
+  `uv pip`; the README's Install section matches the sibling packs'.
+- ty checks the tests with every rule: the override that turned `missing-attribute` off for
+  `tests/` is gone, and the sites it hid are fixed (types narrowed by a check, ComfyUI's node
+  registry read through `tests/_prompt.py`'s `node_class`, the detailer's patch stand-ins with
+  their fields written out).
+- The whole gate passes locally: ruff, ty (3.11 and 3.14), unit (3302 passed), execution (83
+  passed), 0 skipped, 0 warnings; the import-time gate; uv audit and pnpm audit; tsc, oxlint,
+  oxfmt, the build check; the UI tests in both renderers.
+- **Next step:** the CI run on `alpha` (`tests.yml`, on demand); then Phase 1, the GPU run before
+  the release (`docs/product/roadmap.md`).
+
 ## 2026-12-07 — The web extensions in TypeScript
 
 - Every web extension is TypeScript in `src/` (tsc `strict`, type-aware oxlint, oxfmt), built

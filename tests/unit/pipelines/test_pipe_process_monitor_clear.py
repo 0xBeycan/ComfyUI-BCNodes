@@ -2,7 +2,7 @@
 prompt queue and worker, a fake RAM source, core's comfy.model_management with the attribute a step reads set by
 the test (its loaded models, cast buffers, pinned memory) or the function it calls replaced. Each freeing step is
 checked on its own; the route through ComfyUI's real PromptServer and prompt queue runs in
-tests/test_runtime.py, the effect on a real process's memory in the proofs (Linux container, macOS).
+tests/unit/nodes/test_node_process_monitor_runtime.py, the effect on a real process's memory in the proofs (Linux container, macOS).
 """
 
 import gc
@@ -310,7 +310,8 @@ def test_the_report_carries_each_hooks_result(cl):
 
 def test_garbage_frees_what_only_a_cycle_keeps(cl):
     class Node:
-        pass
+        other: "Node"
+        tensor: torch.Tensor
 
     a, b = Node(), Node()
     a.other, b.other, a.tensor = b, a, torch.zeros(1024)

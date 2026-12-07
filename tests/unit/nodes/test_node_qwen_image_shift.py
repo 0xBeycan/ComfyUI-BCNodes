@@ -10,19 +10,23 @@ above refine_threshold tokens takes mu at threshold + rate x (tokens - threshold
 run's later part (zero noise), a refine pass at or below the threshold and fixed mode are unchanged, bit for
 bit; the two widgets are optional (an API prompt without them gets their defaults).
 
-The patcher is a stand-in with ModelPatcher's clone semantics for wrappers and object patches; model_sampling is
-core's, its set_parameters calls recorded (the model_sampling_calls fixture). The node
-through ComfyUI's own sampler and against core's ModelSamplingAuraFlow is in tests/test_runtime.py
-(qwen_image_shift).
+The model is core's ModelPatcher around a torch module holding a model config of core's and a model_sampling of core's
+with a noise_scale (model_patcher); model_sampling's set_parameters calls are recorded (the model_sampling_calls
+fixture). The wrapper runs in core's WrapperExecutor for core's CFGGuider, as CFGGuider.sample runs it, ending in a
+recording function in place of the guider's outer_sample (which samples a real diffusion model). The node
+through ComfyUI's own sampler and against core's ModelSamplingAuraFlow is in
+tests/unit/nodes/test_node_qwen_image_shift_runtime.py.
 """
 
 import logging
 import math
-import types
 
 import pytest
 import torch
 from comfy.model_sampling import CONST, ModelSamplingDiscreteFlow, time_snr_shift
+from comfy.patcher_extension import WrapperExecutor
+from comfy.samplers import CFGGuider
+from comfy.supported_models_base import BASE
 
 from _diffusers_sigmas import ATOL, DIFFUSERS, OFFICIAL
 
@@ -30,48 +34,20 @@ pytestmark = pytest.mark.usefixtures("model_sampling_calls")
 
 KEY = "bcnodes_qwen_image_shift"
 OUTER = "outer_sample"
-CONFIG = types.SimpleNamespace(sampling_settings={})  # the model's config: core's defaults
+CONFIG = BASE({})  # the model's config: core's defaults
 
 
-class Patcher:
-    def __init__(self):
-        self.model = types.SimpleNamespace(model_config=CONFIG, model_sampling=types.SimpleNamespace(noise_scale=0.5))
-        self.object_patches = {}
-        self.wrappers = {}
+@pytest.fixture
+def patcher(model_patcher):
+    """patcher() -> core's ModelPatcher of a model with CONFIG and a flow model_sampling of core's at noise_scale 0.5,
+    built as core's model_base builds it."""
+    def make():
+        config = BASE({})
+        config.sampling_settings = {"noise_scale": 0.5}
+        own = type("ModelSampling", (ModelSamplingDiscreteFlow, CONST), {})(config)
+        return model_patcher(model_config=CONFIG, model_sampling=own)
 
-    def clone(self):
-        n = Patcher()
-        n.model = self.model
-        n.object_patches = dict(self.object_patches)
-        n.wrappers = {k: {k1: list(w) for k1, w in v.items()} for k, v in self.wrappers.items()}
-        return n
-
-    def get_model_object(self, name):
-        return self.object_patches.get(name, getattr(self.model, name))
-
-    def add_object_patch(self, name, obj):
-        self.object_patches[name] = obj
-
-    def add_wrapper_with_key(self, wrapper_type, key, wrapper):
-        self.wrappers.setdefault(wrapper_type, {}).setdefault(key, []).append(wrapper)
-
-    def remove_wrappers_with_key(self, wrapper_type, key):
-        self.wrappers.get(wrapper_type, {}).pop(key, None)
-
-
-class Executor:
-    """The OUTER_SAMPLE executor: records each call and the model_sampling shift it ran with."""
-
-    def __init__(self, patcher, fail=False):
-        self.class_obj = types.SimpleNamespace(model_patcher=patcher)
-        self.fail = fail
-        self.calls = []
-
-    def __call__(self, *args, **kwargs):
-        self.calls.append((args, kwargs, self.class_obj.model_patcher.get_model_object("model_sampling").shift))
-        if self.fail:
-            raise RuntimeError("the sampler failed")
-        return "out"
+    return make
 
 
 @pytest.fixture
@@ -96,16 +72,26 @@ def wrapper(out):
 
 
 def sample(w, patcher, sigmas, latent=(1, 16, 1, 166, 166), fail=False, add_noise=True):
-    """-> (the executor, the sigmas it got). The args as CFGGuider.sample hands them to OUTER_SAMPLE: the noise
-    random (KSampler's), or all zeros as core's empty noise (add_noise off)."""
-    ex = Executor(patcher, fail)
+    """-> (the calls that reached the end of the chain, the sigmas the first got). The OUTER_SAMPLE wrapper `w` run by
+    core's WrapperExecutor for a CFGGuider of `patcher`, with the args as CFGGuider.sample hands them on: the noise
+    random (KSampler's), or all zeros as core's empty noise (add_noise off). Each call records its args, kwargs and the
+    model_sampling shift it ran with."""
+    guider, calls = CFGGuider(patcher), []
+
+    def outer_sample(*args, **kwargs):
+        calls.append((args, kwargs, guider.model_patcher.get_model_object("model_sampling").shift))
+        if fail:
+            raise RuntimeError("the sampler failed")
+        return "out"
+
     noise = torch.randn(latent, generator=torch.Generator().manual_seed(0)) if add_noise else torch.zeros(latent)
     latent_image = torch.zeros(latent)
-    w(ex, noise, latent_image, "sampler", sigmas, None, None, False, 7, latent_shapes=[latent])
-    args, kwargs, _ = ex.calls[0]
+    WrapperExecutor.new_class_executor(outer_sample, guider, [w]).execute(noise, latent_image, "sampler", sigmas, None,
+                                                                          None, False, 7, latent_shapes=[latent])
+    args, kwargs, _ = calls[0]
     assert args[0] is noise and args[1] is latent_image and args[2:3] + args[4:] == ("sampler", None, None, False, 7)
     assert kwargs == {"latent_shapes": [latent]}
-    return ex, args[3]
+    return calls, args[3]
 
 
 def grid(steps):
@@ -129,9 +115,9 @@ def test_widgets_and_defaults(node):
     assert [opt["refine_rate"][1][k] for k in ("default", "min", "max", "step")] == [0.15, -1.0, 2.0, 0.01]
 
 
-def test_refine_widgets_missing_take_their_defaults(node):
+def test_refine_widgets_missing_take_their_defaults(node, patcher):
     """An API prompt saved before the two widgets: patch gets the ten required inputs only."""
-    out = node.patch(Patcher(), "dynamic", 3.0, 1.0, True, 0.02, 256, 8192, 0.5, 0.9)[0]
+    out = node.patch(patcher(), "dynamic", 3.0, 1.0, True, 0.02, 256, 8192, 0.5, 0.9)[0]
     assert wrapper(out).dynamic == (1.0, 256, 8192, 0.5, 0.9, 10816, 0.15)
 
 
@@ -142,8 +128,8 @@ def test_none_model(node):
         run(node, None)
 
 
-def test_fixed_is_aura_flows_model_sampling_and_no_wrapper(node):
-    model = Patcher()
+def test_fixed_is_aura_flows_model_sampling_and_no_wrapper(node, patcher):
+    model = patcher()
     out = run(node, model, mode="fixed", shift=3.0, shift_terminal=False)
     assert out is not model and model.object_patches == {} and model.wrappers == {}
     sampling = out.object_patches["model_sampling"]
@@ -152,60 +138,60 @@ def test_fixed_is_aura_flows_model_sampling_and_no_wrapper(node):
     assert out.wrappers.get(OUTER, {}).get(KEY) is None
 
 
-def test_fixed_with_terminal_stretches_only(node, fs):
-    out = run(node, Patcher(), mode="fixed", shift=2.0, shift_terminal=True, terminal=0.05)
+def test_fixed_with_terminal_stretches_only(node, fs, patcher):
+    out = run(node, patcher(), mode="fixed", shift=2.0, shift_terminal=True, terminal=0.05)
     sampling = out.object_patches["model_sampling"]
     sigmas = torch.tensor([1.0, 0.8, 0.5, 0.25, 0.0])
-    ex, got = sample(wrapper(out), out, sigmas)
+    calls, got = sample(wrapper(out), out, sigmas)
     assert torch.equal(got, fs.stretch_to_terminal(sigmas, 0.05))
-    assert ex.calls[0][2] == 2.0 and sampling.calls == [(2.0, 1.0)]  # model_sampling left alone
+    assert calls[0][2] == 2.0 and sampling.calls == [(2.0, 1.0)]  # model_sampling left alone
 
 
-def test_dynamic_matches_diffusers_and_restores_the_shift(node, caplog):
-    out = run(node, Patcher())
+def test_dynamic_matches_diffusers_and_restores_the_shift(node, caplog, patcher):
+    out = run(node, patcher())
     sampling = out.object_patches["model_sampling"]
     assert sampling.calls == [(1.0, 1.0)]  # outside a run: the scheduler's plain grid
     width, height, steps, seq, mu, expected = DIFFUSERS["1328x1328_8_terminal"]
     with caplog.at_level(logging.INFO):
-        ex, got = sample(wrapper(out), out, grid(steps), latent=(1, 16, 1, height // 8, width // 8))
+        calls, got = sample(wrapper(out), out, grid(steps), latent=(1, 16, 1, height // 8, width // 8))
     assert torch.allclose(got, torch.tensor(expected), rtol=0, atol=ATOL), (got - torch.tensor(expected)).abs().max()
-    assert math.isclose(ex.calls[0][2], math.exp(mu), rel_tol=1e-12)
+    assert math.isclose(calls[0][2], math.exp(mu), rel_tol=1e-12)
     assert sampling.calls == [(1.0, 1.0), (math.exp(mu), 1.0), (1.0, 1.0)] and sampling.shift == 1.0
     assert (f"[BCNodes] Qwen Image Shift: latent 166x166, refine: no, tokens {seq}, mu 0.8343, shift {math.exp(mu):.4f}"
             in caplog.text)
 
 
-def test_dynamic_without_terminal_and_with_multiplier(node):
+def test_dynamic_without_terminal_and_with_multiplier(node, patcher):
     width, height, steps, _, mu, expected = DIFFUSERS["1328x1328_8_no_terminal"]
-    out = run(node, Patcher(), shift_terminal=False)
+    out = run(node, patcher(), shift_terminal=False)
     _, got = sample(wrapper(out), out, grid(steps), latent=(1, 16, 1, height // 8, width // 8))
     assert torch.allclose(got, torch.tensor(expected), rtol=0, atol=ATOL)
-    out = run(node, Patcher(), shift_terminal=False, multiplier=1.5)
-    ex, got = sample(wrapper(out), out, grid(steps), latent=(1, 16, 1, height // 8, width // 8))
-    assert math.isclose(ex.calls[0][2], 1.5 * math.exp(mu), rel_tol=1e-12)
+    out = run(node, patcher(), shift_terminal=False, multiplier=1.5)
+    calls, got = sample(wrapper(out), out, grid(steps), latent=(1, 16, 1, height // 8, width // 8))
+    assert math.isclose(calls[0][2], 1.5 * math.exp(mu), rel_tol=1e-12)
     assert torch.allclose(got, time_snr_shift(1.5 * math.exp(mu), grid(steps)))
 
 
-def test_each_run_gets_its_own_shift(node):
+def test_each_run_gets_its_own_shift(node, patcher):
     """One patched model, two runs: the 1.25x upscaled pass (6400 tokens, below refine_threshold) gets a larger
     shift."""
-    out = run(node, Patcher())
+    out = run(node, patcher())
     w = wrapper(out)
     first, _ = sample(w, out, grid(8), latent=(1, 16, 1, 128, 128))
     second, _ = sample(w, out, grid(8)[-5:], latent=(1, 16, 1, 160, 160))
-    assert 2.00 < first.calls[0][2] < 2.01 and 2.24 < second.calls[0][2] < 2.25
+    assert 2.00 < first[0][2] < 2.01 and 2.24 < second[0][2] < 2.25
     assert out.object_patches["model_sampling"].shift == 1.0
 
 
-def test_shift_restored_when_the_run_fails(node):
-    out = run(node, Patcher())
+def test_shift_restored_when_the_run_fails(node, patcher):
+    out = run(node, patcher())
     with pytest.raises(RuntimeError, match="the sampler failed"):
         sample(wrapper(out), out, grid(8), fail=True)
     assert out.object_patches["model_sampling"].shift == 1.0
 
 
-def test_other_wrappers_stay_and_a_second_node_replaces_the_first(node):
-    model = Patcher()
+def test_other_wrappers_stay_and_a_second_node_replaces_the_first(node, patcher):
+    model = patcher()
     other = object()
     model.add_wrapper_with_key(OUTER, "another_pack", other)
     out = run(node, model)
@@ -218,8 +204,8 @@ def test_other_wrappers_stay_and_a_second_node_replaces_the_first(node):
     assert KEY not in plain.wrappers[OUTER] and plain.wrappers[OUTER]["another_pack"] == [other]
 
 
-def test_refuses_a_model_sampling_put_after_it(node):
-    out = run(node, Patcher())
+def test_refuses_a_model_sampling_put_after_it(node, patcher):
+    out = run(node, patcher())
     later = out.clone()
     later.add_object_patch("model_sampling", ModelSamplingDiscreteFlow())
     with pytest.raises(ValueError, match="replaced the model's model_sampling"):
@@ -227,8 +213,8 @@ def test_refuses_a_model_sampling_put_after_it(node):
     assert out.object_patches["model_sampling"].calls == [(1.0, 1.0)]
 
 
-def test_terminal_needs_a_run_ending_at_zero(node):
-    out = run(node, Patcher())
+def test_terminal_needs_a_run_ending_at_zero(node, patcher):
+    out = run(node, patcher())
     sampling = out.object_patches["model_sampling"]
     # 0.5 at the run's shift (2.3032 for 166 x 166) is 0.6973
     with pytest.raises(ValueError, match="needs a run that ends at sigma 0; this one stops at 0.6973"):
@@ -237,15 +223,15 @@ def test_terminal_needs_a_run_ending_at_zero(node):
         sample(wrapper(out), out, torch.tensor([1.0, 0.0]))
     assert sampling.calls == [(1.0, 1.0)]  # refused before the run: model_sampling untouched
     # off: the same runs go through
-    off = run(node, Patcher(), shift_terminal=False)
+    off = run(node, patcher(), shift_terminal=False)
     _, got = sample(wrapper(off), off, torch.tensor([1.0, 0.75, 0.5]))
     assert got.shape == (3,) and got[0].item() == 1.0
 
 
-def test_seq_len_line_needs_two_points(node):
+def test_seq_len_line_needs_two_points(node, patcher):
     with pytest.raises(ValueError, match=r"max_seq_len \(256\) must differ from base_seq_len \(256\)"):
-        run(node, Patcher(), max_seq_len=256)
-    assert run(node, Patcher(), mode="fixed", max_seq_len=256).object_patches["model_sampling"].calls == [(3.0, 1.0)]
+        run(node, patcher(), max_seq_len=256)
+    assert run(node, patcher(), mode="fixed", max_seq_len=256).object_patches["model_sampling"].calls == [(3.0, 1.0)]
 
 
 TWO_X = (1, 16, 1, 384, 256)          # 2048 x 3072 px (1024 x 1536 upscaled 2x): 24576 tokens
@@ -259,50 +245,50 @@ def own(fs, sigmas, tokens, multiplier=1.0, terminal=0.02):
     return shift, (out if terminal is None else fs.stretch_to_terminal(out, terminal))
 
 
-def test_from_noise_unchanged_bit_for_bit(node, fs):
+def test_from_noise_unchanged_bit_for_bit(node, fs, patcher):
     """A full schedule (denoise 1), with or without noise: the latent's own shift, as before, at every size."""
     for latent in ((1, 16, 1, 128, 128), (1, 16, 1, 166, 166), (1, 16, 1, 192, 128), AT_THRESHOLD, TWO_X,
                    (1, 16, 1, 512, 512), (1, 16, 1, 93, 61)):
         tokens = fs.image_seq_len(*latent[-2:])
         for terminal in (True, False):
-            out = run(node, Patcher(), shift_terminal=terminal)
+            out = run(node, patcher(), shift_terminal=terminal)
             for steps in (8, 50):
                 for add_noise in (True, False):
-                    ex, got = sample(wrapper(out), out, grid(steps), latent=latent, add_noise=add_noise)
+                    calls, got = sample(wrapper(out), out, grid(steps), latent=latent, add_noise=add_noise)
                     shift, expected = own(fs, grid(steps), tokens, terminal=0.02 if terminal else None)
-                    assert ex.calls[0][2] == shift and torch.equal(got, expected), (latent, terminal, steps, add_noise)
+                    assert calls[0][2] == shift and torch.equal(got, expected), (latent, terminal, steps, add_noise)
 
 
-def test_split_runs_later_part_is_no_refine(node, fs):
+def test_split_runs_later_part_is_no_refine(node, fs, patcher):
     """KSamplerAdvanced split in two at step 4 of 8: the first part starts at sigma 1, the later one gets no noise
     (add_noise off): both keep the latent's own shift. The later part with add_noise on is a refine pass."""
-    out = run(node, Patcher(), shift_terminal=False)
+    out = run(node, patcher(), shift_terminal=False)
     shift, expected = own(fs, grid(8), 24576, terminal=None)
     first, got_first = sample(wrapper(out), out, grid(8)[:5], latent=TWO_X)
     later, got_later = sample(wrapper(out), out, grid(8)[4:], latent=TWO_X, add_noise=False)
-    assert first.calls[0][2] == shift and later.calls[0][2] == shift
+    assert first[0][2] == shift and later[0][2] == shift
     assert torch.equal(got_first, expected[:5]) and torch.equal(got_later, expected[4:])
     noised, _ = sample(wrapper(out), out, grid(8)[4:], latent=TWO_X)
-    assert round(noised.calls[0][2], 4) == 3.1152
+    assert round(noised[0][2], 4) == 3.1152
 
 
-def test_refine_at_or_below_the_threshold_unchanged_bit_for_bit(node, fs):
-    out = run(node, Patcher())
+def test_refine_at_or_below_the_threshold_unchanged_bit_for_bit(node, fs, patcher):
+    out = run(node, patcher())
     for latent in (AT_THRESHOLD, (1, 16, 1, 240, 160), (1, 16, 1, 160, 160)):
-        ex, got = sample(wrapper(out), out, grid(20)[-10:], latent=latent)
+        calls, got = sample(wrapper(out), out, grid(20)[-10:], latent=latent)
         shift, expected = own(fs, grid(20)[-10:], fs.image_seq_len(*latent[-2:]))
-        assert ex.calls[0][2] == shift and torch.equal(got, expected)
+        assert calls[0][2] == shift and torch.equal(got, expected)
     assert round(math.exp(fs.mu(10816, 256, 8192, 0.5, 0.9)), 4) == 2.8074
 
 
 @pytest.mark.parametrize("rate, rounded", [(0.15, 3.1152), (1.0, 5.6170), (0.0, 2.8074), (-1.0, 1.4031)])
-def test_refine_above_the_threshold(node, fs, rate, rounded):
+def test_refine_above_the_threshold(node, fs, rate, rounded, patcher):
     """2048 x 3072, denoise 0.5: mu = mu(10816) + rate x (mu(24576) - mu(10816)); rate 1 is the latent's own shift
     and rate 0 the threshold's, bit for bit; the stretch on top; model_sampling at that shift for the run only."""
-    out = run(node, Patcher(), refine_rate=rate)
+    out = run(node, patcher(), refine_rate=rate)
     sigmas = grid(20)[-11:]
-    ex, got = sample(wrapper(out), out, sigmas, latent=TWO_X)
-    shift = ex.calls[0][2]
+    calls, got = sample(wrapper(out), out, sigmas, latent=TWO_X)
+    shift = calls[0][2]
     mu_t, mu_h = (fs.mu(n, 256, 8192, 0.5, 0.9) for n in (10816, 24576))
     assert round(shift, 4) == rounded and math.isclose(math.log(shift), mu_t + rate * (mu_h - mu_t), rel_tol=1e-12)
     assert torch.equal(got, fs.stretch_to_terminal(time_snr_shift(shift, sigmas), 0.02))
@@ -314,27 +300,27 @@ def test_refine_above_the_threshold(node, fs, rate, rounded):
     assert out.object_patches["model_sampling"].calls == [(1.0, 1.0), (shift, 1.0), (1.0, 1.0)]
 
 
-def test_refine_with_its_widgets_and_the_multiplier(node, fs):
-    out = run(node, Patcher(), multiplier=1.5, shift_terminal=False, refine_threshold=4096, refine_rate=0.5)
-    ex, got = sample(wrapper(out), out, grid(8)[-5:], latent=TWO_X)
+def test_refine_with_its_widgets_and_the_multiplier(node, fs, patcher):
+    out = run(node, patcher(), multiplier=1.5, shift_terminal=False, refine_threshold=4096, refine_rate=0.5)
+    calls, got = sample(wrapper(out), out, grid(8)[-5:], latent=TWO_X)
     shift = 1.5 * math.exp(fs.mu(4096 + 0.5 * (24576 - 4096), 256, 8192, 0.5, 0.9))
-    assert ex.calls[0][2] == shift and torch.equal(got, time_snr_shift(shift, grid(8)[-5:]))
+    assert calls[0][2] == shift and torch.equal(got, time_snr_shift(shift, grid(8)[-5:]))
 
 
-def test_fixed_mode_has_no_refine(node, fs):
+def test_fixed_mode_has_no_refine(node, fs, patcher):
     for terminal in (True, False):
-        out = run(node, Patcher(), mode="fixed", shift=3.0, shift_terminal=terminal, refine_rate=0.0)
+        out = run(node, patcher(), mode="fixed", shift=3.0, shift_terminal=terminal, refine_rate=0.0)
         sigmas = grid(20)[-11:]
         if terminal:
-            ex, got = sample(wrapper(out), out, sigmas, latent=TWO_X)
-            assert ex.calls[0][2] == 3.0 and torch.equal(got, fs.stretch_to_terminal(sigmas, 0.02))
+            calls, got = sample(wrapper(out), out, sigmas, latent=TWO_X)
+            assert calls[0][2] == 3.0 and torch.equal(got, fs.stretch_to_terminal(sigmas, 0.02))
         else:
             assert KEY not in out.wrappers.get(OUTER, {})
         assert out.object_patches["model_sampling"].calls == [(3.0, 1.0)]
 
 
-def test_console_line_names_the_refine_state(node, caplog):
-    out = run(node, Patcher())
+def test_console_line_names_the_refine_state(node, caplog, patcher):
+    out = run(node, patcher())
     with caplog.at_level(logging.INFO):
         sample(wrapper(out), out, grid(8), latent=TWO_X)
         sample(wrapper(out), out, grid(8)[-5:], latent=TWO_X)

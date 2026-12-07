@@ -11,7 +11,7 @@ Legend: `[ ]` todo · `[~]` in progress · `[x]` done
 
 ## Phase 1 — The next release
 
-- [ ] The nodes run end to end on a GPU with real models (Definition of Done, Release): this
+- [ ] The nodes run end to end on a GPU with real models, once, for this update: this
       pack's and ComfyUI-BCVideoNodes' nodes together, on a low-cost GPU, once ComfyUI-BCVideoNodes
       is ready, right before both releases. A few workflow tests: Krea 2 (int8 ConvRot and bf16)
       with Krea 2 Sampler's LoRAs, the LoRA merges against a full load, bypass, Patch Sage

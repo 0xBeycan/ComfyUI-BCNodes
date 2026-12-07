@@ -115,11 +115,11 @@ class FakeModel:
 
 class Patch:
     """A stand-in of one of core's model-patch ControlNets (the cut finds it by its class name): the settings
-    core's classes share, `fields` (what core's __init__ sets), and the method core registers as a wrapper."""
+    core's classes share, the fields core's __init__ sets (each kind's own, below), and the method core
+    registers as a wrapper."""
 
-    def __init__(self, **fields):
+    def __init__(self):
         self.model_patch, self.vae, self.strength, self.sigma_range = object(), object(), 0.8, (1.0, 0.75)
-        self.__dict__.update(fields)
 
     def diffusion_model_wrapper(self, executor, *args):
         return executor(*args)
@@ -131,7 +131,9 @@ class ZImageControlPatch(Patch):
     blocks."""
 
     def __init__(self, image, inpaint_image=None, mask=None):
-        super().__init__(image=image, inpaint_image=inpaint_image, mask=mask, encoded_image=torch.zeros(1, 33, 8, 8), temp_data=None)
+        super().__init__()
+        self.image, self.inpaint_image, self.mask = image, inpaint_image, mask
+        self.encoded_image, self.temp_data = torch.zeros(1, 33, 8, 8), None
 
 
 class DiffSynthCnetPatch(Patch):
@@ -139,7 +141,9 @@ class DiffSynthCnetPatch(Patch):
     construction and the size it was encoded at."""
 
     def __init__(self, image, mask=None):
-        super().__init__(image=image, mask=mask, encoded_image=torch.zeros(1, 16, 8, 8), encoded_image_size=tuple(image.shape[1:3]))
+        super().__init__()
+        self.image, self.mask = image, mask
+        self.encoded_image, self.encoded_image_size = torch.zeros(1, 16, 8, 8), tuple(image.shape[1:3])
 
 
 class QwenImage21FunControlPatch(Patch):
@@ -147,8 +151,9 @@ class QwenImage21FunControlPatch(Patch):
     blocks it follows, and what it computes (the control latent, the stream between blocks)."""
 
     def __init__(self, image, inpaint_image=None, mask=None):
-        super().__init__(image=image, inpaint_image=inpaint_image, mask=mask, active=False, injection_layers=[0, 2],
-                         control=torch.zeros(1, 129, 4, 4), stream=None, pristine=None)
+        super().__init__()
+        self.image, self.inpaint_image, self.mask, self.active, self.injection_layers = image, inpaint_image, mask, False, [0, 2]
+        self.control, self.stream, self.pristine = torch.zeros(1, 129, 4, 4), None, None
 
 
 class QwenImage21FunControlBlockPatch:
@@ -162,15 +167,17 @@ class WanUni3CCnetPatch(Patch):
     """core's WanUni3CCnetPatch: the render video (T, H, W, C) and its encode."""
 
     def __init__(self, render_video):
-        super().__init__(render_video=render_video, sigma_start=1.0, sigma_end=0.0, prepared_render=torch.zeros(1, 16, 1, 8, 8),
-                         temp_data=None)
+        super().__init__()
+        self.render_video, self.sigma_start, self.sigma_end = render_video, 1.0, 0.0
+        self.prepared_render, self.temp_data = torch.zeros(1, 16, 1, 8, 8), None
 
 
 class AnimaLLLitePatch(Patch):
     """core's AnimaLLLitePatch (comfy/ldm/anima/lllite.py): the hint (B, H, W, C) and the mask (B, H, W)."""
 
     def __init__(self, image, mask=None):
-        super().__init__(image=image, mask=mask, sigma_start=1.0, sigma_end=0.0)
+        super().__init__()
+        self.image, self.mask, self.sigma_start, self.sigma_end = image, mask, 1.0, 0.0
 
 
 class AnimaLLLiteAttentionPatch:
@@ -190,9 +197,11 @@ class MiniMaxH3FunControlPatch(Patch):
     (T, C, H, W), the mask, and what it computes."""
 
     def __init__(self, control_video, mask=None, source_video=None):
-        super().__init__(control_video=control_video, mask=mask, source_video=source_video, sigma_start=1.0, sigma_end=0.0,
-                         control_latent=torch.zeros(1, 49, 1, 4, 4), control_latent_shape=(1, 48, 1, 4, 4), control_stream=None,
-                         pristine_stream=None, active=False)
+        super().__init__()
+        self.control_video, self.mask, self.source_video = control_video, mask, source_video
+        self.sigma_start, self.sigma_end, self.active = 1.0, 0.0, False
+        self.control_latent, self.control_latent_shape = torch.zeros(1, 49, 1, 4, 4), (1, 48, 1, 4, 4)
+        self.control_stream, self.pristine_stream = None, None
 
 
 class MiniMaxH3FunControlBlockPatch(QwenImage21FunControlBlockPatch):

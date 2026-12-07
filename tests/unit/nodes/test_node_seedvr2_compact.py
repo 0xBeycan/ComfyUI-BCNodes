@@ -3,7 +3,8 @@ the nodes it replaces with their names, specs and order (the temporal tile widge
 VAE ignores, left out), returns what the brief fixes (a LATENT and the SEEDVR2_PLAN; IMAGE), and sits
 in the SeedVR2 category's Compact subcategory. Their tile_size adds 0 (auto, the default) below the range of
 VAE Encode/Decode's, which is otherwise the same, so a saved value runs as before. The four nodes they
-replace keep their own surface (tests/test_nodes.py, the unused-outputs table)."""
+replace keep their own surface (tests/unit/nodes/test_node_empty_inputs.py, the unused-outputs table of
+tests/unit/nodes/test_node_unused_outputs.py)."""
 
 
 def assert_auto_tile(spec, replaced):

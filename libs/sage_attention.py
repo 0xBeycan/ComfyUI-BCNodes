@@ -169,7 +169,7 @@ def resolve(mode, quant, device, triton_cache=None):
     if version is None:
         return f"{label}: {kernel.package} is not installed"
     if kernel.package == "sageattention" and int(version.split(".", 1)[0]) < 2:
-        return (f"{label}: sageattention {version} is a 1.x release (the plain pip package, known to give black "
+        return (f"{label}: sageattention {version} is a 1.x release (the plain PyPI package, known to give black "
                 "images); install a SageAttention 2.2.x wheel built for this torch and CUDA")
     try:
         call = getattr(importlib.import_module(kernel.package), kernel.function)

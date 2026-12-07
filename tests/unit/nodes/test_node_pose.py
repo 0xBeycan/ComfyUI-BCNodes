@@ -12,6 +12,7 @@ import torch
 from _harness import PKG_NAME
 from _pose_fakes import FakeDetector, FakePose, Module, frames, pose, same
 from _pose_fakes import no_device  # noqa: F401  (registers the autouse fixture `no_device`)
+from _prompt import node_class
 
 DETECTOR_FILE, POSE_FILE = "yolov10x_fp32.safetensors", "vitpose_h_wholebody_fp16.safetensors"
 
@@ -22,7 +23,7 @@ def nodes(bcnodes):
 
 
 def spec(nodes, key):
-    return nodes.NODE_CLASS_MAPPINGS[key].INPUT_TYPES()
+    return node_class(key).INPUT_TYPES()
 
 
 def _fake_models(monkeypatch, built=None):
@@ -68,11 +69,11 @@ def test_the_surface_is_the_originals_without_pose_model(nodes):
         kind, options = inputs["optional"][name]
         assert kind == "INT" and options["forceInput"] is True and options["min"] == 1, name
         assert "drawn at width x height" in options["tooltip"]
-    cls = nodes.NODE_CLASS_MAPPINGS["BC_PoseDetection"]
+    cls = node_class("BC_PoseDetection")
     assert cls.RETURN_TYPES == ("IMAGE", "POSEDATA", "BBOX", "STRING")
     assert cls.RETURN_NAMES == ("pose_images", "pose_data", "bboxes", "key_frame_body_points")
     assert cls.HEAVY_OUTPUTS == ("pose_images",)
-    assert nodes.NODE_CLASS_MAPPINGS["BC_PoseConfig"].RETURN_TYPES == ("POSE_CONFIG",)
+    assert node_class("BC_PoseConfig").RETURN_TYPES == ("POSE_CONFIG",)
 
 
 def test_pose_config_builds_the_pipelines_config(nodes):

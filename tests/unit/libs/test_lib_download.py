@@ -16,6 +16,7 @@ download) waits for it, its interrupt check ending the wait, and then finds the 
 """
 
 import os
+import pathlib
 import re
 import stat
 import threading
@@ -94,6 +95,7 @@ class Remote:
         import email.message
         import io
         import urllib.error
+        import urllib.response
 
         self.requests.append({"range": req.get_header("Range"), "if_range": req.get_header("If-range")})
         rng, if_range = req.get_header("Range"), req.get_header("If-range")
@@ -114,9 +116,7 @@ class Remote:
         if content_range:
             headers["Content-Range"] = content_range
         headers["Content-Length"] = str(len(body))
-        response = io.BytesIO(body)
-        response.status, response.headers = status, headers
-        return response
+        return urllib.response.addinfourl(io.BytesIO(body), headers, req.full_url, status)
 
 
 @pytest.fixture
@@ -150,9 +150,9 @@ def test_cancel_stops_the_download_and_the_next_call_resumes(dl, remote, tmp_pat
     path = str(tmp_path / "models" / "m.safetensors")
     with pytest.raises(Cancelled):
         dl.download_file(URL, path, interrupt=stop_after(1))
-    assert not os.path.exists(path) and open(path + ".part", "rb").read() == b"0123"  # the first chunk kept
+    assert not os.path.exists(path) and pathlib.Path(path + ".part").read_bytes() == b"0123"  # the first chunk kept
     dl.download_file(URL, path)
-    assert open(path, "rb").read() == b"0123456789" and remote.requests[-1] == {"range": "bytes=4-", "if_range": '"a"'}
+    assert pathlib.Path(path).read_bytes() == b"0123456789" and remote.requests[-1] == {"range": "bytes=4-", "if_range": '"a"'}
     assert sorted(os.listdir(tmp_path / "models")) == ["m.safetensors"]  # .part and its record gone
 
 
@@ -163,7 +163,7 @@ def test_a_part_of_a_file_changed_upstream_starts_over(dl, remote, tmp_path, cap
     remote.body, remote.etag = b"abcdefghijkl", '"b"'  # the repo's file was replaced meanwhile
     with caplog.at_level("WARNING"):
         dl.download_file(URL, path)
-    assert open(path, "rb").read() == b"abcdefghijkl"  # not b"0123" + the new file's tail
+    assert pathlib.Path(path).read_bytes() == b"abcdefghijkl"  # not b"0123" + the new file's tail
     assert remote.requests[-1]["if_range"] == '"a"' and "from the start" in caplog.text
 
 
@@ -172,14 +172,14 @@ def test_a_416_renames_only_a_part_of_the_files_own_size(dl, remote, tmp_path, c
     with open(path + ".part", "wb") as f:
         f.write(b"0123456789")  # complete: the range past it is refused with 'bytes */10'
     dl.download_file(URL, path)
-    assert open(path, "rb").read() == b"0123456789"
+    assert pathlib.Path(path).read_bytes() == b"0123456789"
     remote.body = b"01234"
     with open(path + ".part", "wb") as f:
         f.write(b"0123456789")  # longer than the file: never renamed into place
     os.remove(path)
     with caplog.at_level("WARNING"):
         dl.download_file(URL, path)
-    assert open(path, "rb").read() == b"01234" and "from the start" in caplog.text
+    assert pathlib.Path(path).read_bytes() == b"01234" and "from the start" in caplog.text
 
 
 def test_a_206_for_another_range_starts_over(dl, remote, tmp_path):
@@ -188,7 +188,7 @@ def test_a_206_for_another_range_starts_over(dl, remote, tmp_path):
         f.write(b"0123")
     remote.answer = (206, "bytes 0-9/10", b"0123456789")  # the server answered from byte 0, not from 4
     dl.download_file(URL, path)
-    assert open(path, "rb").read() == b"0123456789"
+    assert pathlib.Path(path).read_bytes() == b"0123456789"
 
 
 def test_a_part_of_another_url_is_not_resumed(dl, remote, tmp_path):
@@ -197,7 +197,7 @@ def test_a_part_of_another_url_is_not_resumed(dl, remote, tmp_path):
         dl.download_file("https://huggingface.co/o/other/resolve/main/m.safetensors", path, interrupt=stop_after(1))
     remote.requests.clear()
     dl.download_file(URL, path)
-    assert open(path, "rb").read() == b"0123456789" and remote.requests == [{"range": None, "if_range": None}]
+    assert pathlib.Path(path).read_bytes() == b"0123456789" and remote.requests == [{"range": None, "if_range": None}]
 
 
 def test_a_part_without_a_record_is_resumed_unchecked_and_says_so(dl, remote, tmp_path, caplog):
@@ -206,7 +206,7 @@ def test_a_part_without_a_record_is_resumed_unchecked_and_says_so(dl, remote, tm
         f.write(b"0123")  # left by a pack version that wrote no .part.meta
     with caplog.at_level("WARNING"):
         dl.download_file(URL, path)
-    assert open(path, "rb").read() == b"0123456789" and remote.requests == [{"range": "bytes=4-", "if_range": None}]
+    assert pathlib.Path(path).read_bytes() == b"0123456789" and remote.requests == [{"range": "bytes=4-", "if_range": None}]
     assert "has no record" in caplog.text and "m.safetensors" in caplog.text
 
 
@@ -258,7 +258,7 @@ def test_a_second_writer_of_a_file_waits_and_fetches_nothing(dl, remote, tmp_pat
         first.join(10)
         second.join(10)
     assert not first.is_alive() and not second.is_alive()
-    assert open(path, "rb").read() == b"0123456789" and len(remote.requests) == 1
+    assert pathlib.Path(path).read_bytes() == b"0123456789" and len(remote.requests) == 1
     assert "m.safetensors is being downloaded already" in caplog.text and "m.safetensors is there already" in caplog.text
 
 
@@ -274,4 +274,4 @@ def test_an_interrupt_ends_the_wait_for_another_writer(dl, remote, tmp_path, mon
     finally:
         gate.set()
         first.join(10)
-    assert open(path, "rb").read() == b"0123456789" and len(remote.requests) == 1
+    assert pathlib.Path(path).read_bytes() == b"0123456789" and len(remote.requests) == 1

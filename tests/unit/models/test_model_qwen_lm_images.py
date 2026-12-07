@@ -93,7 +93,7 @@ def test_resize_is_pil_bicubic_within_a_level(images, hw):
     th, tw = images.smart_resize(*hw)
     assert out.shape == (2, th, tw, 3) and out.dtype == torch.float32 and out.device.type == "cpu"
     for i in range(2):
-        pil = np.asarray(Image.fromarray(u8[i].numpy()).resize((tw, th), Image.BICUBIC)).astype(np.float32)
+        pil = np.asarray(Image.fromarray(u8[i].numpy()).resize((tw, th), Image.Resampling.BICUBIC)).astype(np.float32)
         assert float((out[i] * 255 - torch.from_numpy(pil)).abs().max()) < 1.2
     one_pass = torch.nn.functional.interpolate(x[:1].permute(0, 3, 1, 2), size=(th, tw), mode="bicubic",
                                                align_corners=False, antialias=True).clamp(0, 1)[0].permute(1, 2, 0)

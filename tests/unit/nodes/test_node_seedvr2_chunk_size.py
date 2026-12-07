@@ -1,7 +1,8 @@
 """SeedVR2 Chunk Size, the surface: a LATENT and the safety_margin widget (default the DiT law's 0.64) in,
 one INT out under the name Split SeedVR2 Latent's sub-input has (frames_per_chunk), the SeedVR2 category,
 and both inputs handed to the flow under their own names. That the INT reaches Split SeedVR2 Latent's
-manual frames_per_chunk through ComfyUI's validation and executor is in tests/test_runtime.py."""
+manual frames_per_chunk through ComfyUI's validation and executor is in
+tests/unit/nodes/test_node_seedvr2_runtime.py."""
 
 import torch
 

@@ -11,16 +11,15 @@ not a wish list.
       English.
 - [ ] **Contracts** — the TypedDict, dataclass or topic-page section exists before the code that
       depends on it; no locked contract renamed or removed.
-- [ ] **Lint** (ruff) and **typecheck** (ty, 3.10 and 3.14) pass.
+- [ ] **Lint** (ruff) and **typecheck** (ty, 3.11 and 3.14) pass.
 - [ ] **Tests** — new/changed behaviour started from a failing test (both lanes); the tests the
-      change affects pass, with the script gates it reaches (`AGENTS.md` §6); the full gate runs
-      where `AGENTS.md` §6 says, not after every change.
+      change affects pass: the unit tests testmon picks and the execution files of the nodes it
+      touches (`AGENTS.md` §6); the full gate runs where `AGENTS.md` §6 says, not after every change.
 - [ ] **Frontend** — a `web/js` change works in both renderers, and the headless probe shows no
       warning or error from the pack's frames (`AGENTS.md` §3, Code).
 - [ ] **Security** — no secrets/PII committed or logged; a new dependency reviewed for what it
       pulls in and its licence.
 - [ ] **Docs/memory** — the node's section says what the code does; `docs/memory/progress.md`
       updated; ADR added if an alternative was rejected.
-- [ ] **Release** (only for a release) — the CPU tests do not reach the real models, CUDA, the
-      attention kernels or dynamic VRAM: the nodes run end to end on a GPU with real models first;
-      everything that names or describes the version is updated before it (`AGENTS.md` §3, Git).
+- [ ] **Release** (only for a release) — everything that names or describes the version is
+      updated before it (`AGENTS.md` §3, Git).

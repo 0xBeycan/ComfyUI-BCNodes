@@ -45,7 +45,8 @@ def test_tiff_keeps_prompt_and_workflow(image_write, tmp_path):
     workflow = {"nodes": [{"id": i, "widgets_values": ["word " * 200]} for i in range(100)]}  # ~100 KB
     path = tmp_path / "out.tiff"
     image_write.write_image(str(path), Image.new("RGB", (8, 8), (10, 20, 30)), prompt, True, {"workflow": workflow}, 90)
-    exif = Image.open(path).getexif()
+    with Image.open(path) as image:
+        exif = image.getexif()
     assert exif[0x010F] == "Prompt: " + json.dumps(prompt)
     assert exif[0x010E] == "Workflow: " + json.dumps(workflow)
 

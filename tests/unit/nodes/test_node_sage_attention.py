@@ -7,39 +7,28 @@ check gets (triton_cache on: TRITON_CACHE_DIR when set, else ComfyUI's user fold
 own); a ComfyUI without the
 per-model attention override is an error naming the version.
 
-The patcher is a stand-in with ModelPatcher's clone semantics for model_options, callbacks and
-wrappers (comfy.utils.deepcopy_list_dict copies dicts and lists, not their leaves); ComfyUI's attention
-module and patcher_extension are core's, ComfyUI's folders in tmp_path.
+The model is core's ModelPatcher around an empty torch module, loading on cuda:0 (a device it is never moved to
+here: model_patcher); ComfyUI's attention module and patcher_extension are core's, ComfyUI's folders in tmp_path.
 """
 
 import logging
 import os
 
 import pytest
+import torch
+
+CUDA = torch.device("cuda:0")
 
 
-class Patcher:
-    def __init__(self, transformer_options=None):
-        self.load_device = "cuda:0"
-        self.model_options = {"transformer_options": dict(transformer_options or {})}
-        self.callbacks = {}
-        self.wrappers = {}
+@pytest.fixture
+def patcher(model_patcher):
+    """patcher(transformer_options=None) -> core's ModelPatcher loading on cuda:0, with these transformer_options."""
+    def make(transformer_options=None):
+        model = model_patcher(load_device="cuda:0")
+        model.model_options["transformer_options"].update(transformer_options or {})
+        return model
 
-    def clone(self):
-        n = Patcher()
-        n.model_options = {"transformer_options": dict(self.model_options["transformer_options"])}
-        n.callbacks = {k: {k1: list(c) for k1, c in v.items()} for k, v in self.callbacks.items()}
-        n.wrappers = {k: {k1: list(w) for k1, w in v.items()} for k, v in self.wrappers.items()}
-        return n
-
-    def add_callback(self, call_type, callback):
-        self.callbacks.setdefault(call_type, {}).setdefault(None, []).append(callback)
-
-    def add_wrapper_with_key(self, wrapper_type, key, wrapper):
-        self.wrappers.setdefault(wrapper_type, {}).setdefault(key, []).append(wrapper)
-
-    def remove_wrappers_with_key(self, wrapper_type, key):
-        self.wrappers.get(wrapper_type, {}).pop(key, None)
+    return make
 
 
 @pytest.fixture
@@ -82,8 +71,8 @@ def test_mode_combo_and_defaults(node, sa):
     assert (node.RETURN_TYPES, node.CATEGORY) == (("MODEL",), "BCNodes/model")
 
 
-def test_disabled_returns_an_unpatched_clone(node):
-    model = Patcher()
+def test_disabled_returns_an_unpatched_clone(node, patcher):
+    model = patcher()
     (out,) = node.patch(model, "disabled", "auto", True, "once")
     assert out is not model and "optimized_attention_override" not in out.model_options["transformer_options"]
     assert out.callbacks == {} and out.wrappers == {}
@@ -96,11 +85,11 @@ def test_no_model_stops(node):
         node.patch(None, "auto", "auto", True, "once")
 
 
-def test_a_kernel_that_cannot_run_stops_the_workflow_once_checked_per_session(node, sa, comfy_api, monkeypatch):
+def test_a_kernel_that_cannot_run_stops_the_workflow_once_checked_per_session(node, sa, comfy_api, monkeypatch, patcher):
     calls = []
     monkeypatch.setattr(sa, "resolve", lambda mode, quant, device, cache: calls.append(mode) or "auto (k): sageattention is not installed")
     monkeypatch.setattr(sa, "failure_message", lambda reason, mode, device: f"{reason} | {mode} | {device}")
-    model = Patcher()
+    model = patcher()
     for _ in range(2):
         with pytest.raises(RuntimeError) as error:
             node.patch(model, "auto", "auto", True, "once")
@@ -111,16 +100,16 @@ def test_a_kernel_that_cannot_run_stops_the_workflow_once_checked_per_session(no
     assert calls == ["auto", "auto"]
 
 
-def test_a_resolved_kernel_patches_the_clone_only(node, sa, comfy_api, comfy_folders, monkeypatch, caplog):
+def test_a_resolved_kernel_patches_the_clone_only(node, sa, comfy_api, comfy_folders, monkeypatch, caplog, patcher):
     monkeypatch.delenv("TRITON_CACHE_DIR", raising=False)
     seen = []
     monkeypatch.setattr(sa, "resolve", lambda mode, quant, device, cache: seen.append((mode, quant, device, cache)) or stand_in(sa))
     earlier = object()
-    model = Patcher({"optimized_attention_override": earlier})
+    model = patcher({"optimized_attention_override": earlier})
     (out,) = node.patch(model, "auto", "per_warp", False, "verbose")
     override = out.model_options["transformer_options"]["optimized_attention_override"]
     default_cache = os.path.join(comfy_folders, "user", "BCNodes", "triton_cache")
-    assert isinstance(override, sa.SageOverride) and seen == [("auto", "per_warp", "cuda:0", default_cache)]
+    assert isinstance(override, sa.SageOverride) and seen == [("auto", "per_warp", CUDA, default_cache)]
     assert override.previous is earlier and override.nan_guard is False and override.stats.verbose is True
     assert out.wrappers == {}  # nan_guard off: no wrapper
     assert model.model_options["transformer_options"] == {"optimized_attention_override": earlier} and model.callbacks == {}
@@ -136,15 +125,15 @@ def test_a_resolved_kernel_patches_the_clone_only(node, sa, comfy_api, comfy_fol
         "0 ran the original attention"]
 
 
-def test_a_comfyui_without_the_override_is_an_error(node, comfy_api, monkeypatch):
+def test_a_comfyui_without_the_override_is_an_error(node, comfy_api, monkeypatch, patcher):
     monkeypatch.delattr(comfy_api, "wrap_attn")
     with pytest.raises(RuntimeError, match="ComfyUI 0.3.60 or newer"):
-        node.patch(Patcher(), "auto", "auto", True, "once")
+        node.patch(patcher(), "auto", "auto", True, "once")
 
 
-def test_nan_guard_puts_the_check_per_model_call_on_the_clone(node, sa, comfy_api, monkeypatch):
+def test_nan_guard_puts_the_check_per_model_call_on_the_clone(node, sa, comfy_api, monkeypatch, patcher):
     monkeypatch.setattr(sa, "resolve", lambda mode, quant, device, cache: stand_in(sa))
-    model = Patcher()
+    model = patcher()
     (out,) = node.patch(model, "auto", "auto", True, "once")
     override = out.model_options["transformer_options"]["optimized_attention_override"]
     assert out.wrappers == {"apply_model": {sa.WRAPPER_KEY: [override.apply_model]}} and model.wrappers == {}
@@ -154,7 +143,7 @@ def test_nan_guard_puts_the_check_per_model_call_on_the_clone(node, sa, comfy_ap
 
 
 @pytest.mark.parametrize("env", [None, "/workspace/triton"])
-def test_the_triton_cache_folder_the_check_gets(node, sa, comfy_api, comfy_folders, monkeypatch, env):
+def test_the_triton_cache_folder_the_check_gets(node, sa, comfy_api, comfy_folders, monkeypatch, env, patcher):
     """On: TRITON_CACHE_DIR when it is set, else ComfyUI's user/BCNodes/triton_cache; off: none, Triton's own."""
     if env is None:
         monkeypatch.delenv("TRITON_CACHE_DIR", raising=False)
@@ -162,6 +151,6 @@ def test_the_triton_cache_folder_the_check_gets(node, sa, comfy_api, comfy_folde
         monkeypatch.setenv("TRITON_CACHE_DIR", env)
     seen = []
     monkeypatch.setattr(sa, "resolve", lambda mode, quant, device, cache: seen.append(cache) or stand_in(sa))
-    node.patch(Patcher(), "auto", "auto", True, "once", True)
-    node.patch(Patcher(), "auto", "auto", True, "once", False)  # off: Triton's own folder
+    node.patch(patcher(), "auto", "auto", True, "once", True)
+    node.patch(patcher(), "auto", "auto", True, "once", False)  # off: Triton's own folder
     assert seen == [env or os.path.join(comfy_folders, "user", "BCNodes", "triton_cache"), None]

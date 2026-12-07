@@ -1,7 +1,8 @@
 """Every node with None / empty input: an empty input gives an empty output, None (a missing input) an error naming
 the input or a blocked output, never a made-up value; plus plain spot checks of node outputs. On the real ComfyUI,
 its folders in tmp_path (no model file on disk), its ExecutionBlocker, MemoryState, CausalMemoryCache (recorded) and
-colour transfers; the SeedVR2 VAE and Patch Sage Attention's model are stand-ins.
+colour transfers, Patch Sage Attention's model core's ModelPatcher around an empty torch module; the SeedVR2 VAE is a
+stand-in.
 
 The checks run once, in order, as one sequence: a check can read what the steps before it did (the files a save
 wrote, a caption edited, a root opened). Each check is one test, test_check[<its name>], which fails with the error
@@ -293,20 +294,11 @@ def run_checks(m, tmp, monkeypatch, check):
           lambda: (lu_inputs["model"][0] == ["Wan 2.1 2x"] and lu_inputs["model"][1]["default"] == "Wan 2.1 2x"
                    and lu_inputs["upscale_model_name"][0] == []) or _fail())
 
-    # Patch Sage Attention: a stand-in patcher on core's attention module (0.3.60+, wrap_attn) and patcher_extension;
-    # sageattention reported missing whatever this Python has installed.
-    class Patcher:
-        load_device = "cuda:0"
-
-        def __init__(self):
-            self.model_options = {"transformer_options": {}}
-
-        def clone(self):
-            return Patcher()
-
+    # Patch Sage Attention: core's ModelPatcher loading on cuda:0 (never moved there), core's attention module (0.3.60+,
+    # wrap_attn) and patcher_extension; sageattention reported missing whatever this Python has installed.
     monkeypatch.setattr(m["libs.sage_attention"], "_installed", lambda package: None)
     psa = m["sage_attention"].PatchSageAttention()
-    model = Patcher()
+    model = comfy.model_patcher.ModelPatcher(torch.nn.Module(), torch.device("cuda:0"), torch.device("cpu"))
 
     def unpatched_clone(out):
         return out is not model and "optimized_attention_override" not in out.model_options["transformer_options"]
@@ -644,9 +636,9 @@ def run_checks(m, tmp, monkeypatch, check):
                    and r["ui"]["images"] == [{"filename": "shot-euler-7.0-0001.png", "subfolder": "base_v1", "type": "output"},
                                              {"filename": "shot-euler-7.0-0002.png", "subfolder": "base_v1", "type": "output"}]) or _fail())
     def png_meta():
-        from PIL import Image
+        from PIL import Image, PngImagePlugin
         with Image.open(out_png) as im:
-            return json.loads(im.text["prompt"])["4"]["inputs"]["ckpt_name"] == "sdxl/base_v1.safetensors" and "workflow" in im.text and im.size == (12, 8)
+            return isinstance(im, PngImagePlugin.PngImageFile) and json.loads(im.text["prompt"])["4"]["inputs"]["ckpt_name"] == "sdxl/base_v1.safetensors" and "workflow" in im.text and im.size == (12, 8)
     check("SaveImage PNG carries prompt + workflow text chunks", lambda: png_meta() or _fail())
     def job():
         with open(os.path.join(tmp, "output", "base_v1", "jobs.json")) as fh:
@@ -798,7 +790,7 @@ def _check_names():
     calls = sorted((node for node in ast.walk(tree)
                     if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "check"),
                    key=lambda node: (node.lineno, node.col_offset))
-    return [call.args[0].value for call in calls]
+    return [ast.literal_eval(call.args[0]) for call in calls]
 
 
 NAMES = _check_names()

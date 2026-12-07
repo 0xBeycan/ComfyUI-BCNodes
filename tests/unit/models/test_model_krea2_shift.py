@@ -1,7 +1,7 @@
 """Krea 2's shift rule (models/krea2/shift.py): raw_mu is the official line, mu 0.5 at 256 tokens and 1.15 at 6400,
 not clamped, the tokens the latent's 2x2 patches (an odd side padded); run_mu picks turbo (1.15), raw, manual, and in
 auto mode turbo below cfg 2.0 or without a cfg, raw at 2.0 and above. The wrapper through the node:
-tests/layers/nodes/test_node_krea2_shift.py.
+tests/unit/nodes/test_node_krea2_shift.py.
 """
 
 import math

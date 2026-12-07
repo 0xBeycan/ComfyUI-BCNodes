@@ -2,12 +2,9 @@
 Resize's inputs (IMAGE heavy; width linked to an output node) which of its heavy outputs the prompt links, as POST
 /prompt runs it, and a linked IMAGE reaches its consumer in full."""
 
+from _prompt import N
+
 STAMP = "bc_linked_heavy"
-
-
-def N(class_type, **inputs):
-    return {"class_type": class_type, "inputs": inputs}
-
 
 UNUSED_A = {"1": N("EmptyImage", width=64, height=48, batch_size=4, color=0),
             "2": N("BC_ImageResize", image=["1", 0], width=32, height=24, upscale_method="bilinear",

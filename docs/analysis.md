@@ -4,7 +4,7 @@
 
 Audits a LoRA caption set before a training run, with the [`caption-audit`](https://github.com/0xBeycan/caption-audit) package. A token that appears in nearly every caption stops being a describable attribute: the model cannot tell it apart from the trigger word, so it bakes the concept into the identity — it can no longer be prompted in or out. That is a caption distribution problem, and nothing downstream of the dataset fixes it.
 
-The node needs `caption-audit>=1.3`, in the pack's `requirements.txt`. Without it the node stays in the node list and every run draws the error card naming the package (`pip install 'caption-audit>=1.3'`), with `critical = 1`.
+The node needs `caption-audit>=1.3`, in the pack's `requirements.txt`. Without it the node stays in the node list and every run draws the error card naming the package (`uv pip install 'caption-audit>=1.3'`), with `critical = 1`.
 
 A caption set is a **folder**: images plus `.txt` sidecars sharing each image's basename. The node takes the path, runs the audit in-process and draws the report card as a preview inside the node.
 

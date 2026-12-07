@@ -1,10 +1,6 @@
-"""What the DyPE embedder tests of every model share (tests/layers/models/test_model_*_dype.py): core's rope restated
-(comfy/ldm/flux/math.py rope, at ComfyUI 79be670), a rotation in core's layout, and the `mm` fixture (core's
-model_management stub with a float64 device)."""
+"""What the DyPE embedder tests of every model share (tests/unit/models/test_model_*_dype.py): core's rope restated
+(comfy/ldm/flux/math.py rope, at ComfyUI 79be670) and a rotation in core's layout."""
 
-import sys
-
-import pytest
 import torch
 
 
@@ -19,12 +15,3 @@ def core_rope(pos, dim, theta):
 def rotation(cos, sin):
     out = torch.stack([cos, -sin, sin, cos], dim=-1)
     return out.reshape(*out.shape[:-1], 2, 2).to(torch.float32)
-
-
-# The fixture `mm` under another function name: a test imports mm_fixture to register it and takes `mm` as an
-# argument, which then shadows no imported name.
-@pytest.fixture(name="mm")
-def mm_fixture(monkeypatch, comfy_stubs):
-    module = sys.modules["comfy.model_management"]
-    monkeypatch.setattr(module, "supports_fp64", lambda device: True, raising=False)
-    return module

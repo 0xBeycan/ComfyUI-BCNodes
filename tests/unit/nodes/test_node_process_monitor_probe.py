@@ -1,53 +1,12 @@
-"""The Process Monitor's ServerProbe (nodes/process_monitor.py) against a prompt queue with the locking
-of ComfyUI's PromptQueue (execution.py: an RLock, a Condition on it, flags) and a prompt worker thread
-shaped like main.py's: ComfyUI's free asked for and waited for, and the queue held."""
+"""The Process Monitor's ServerProbe (nodes/process_monitor.py) on the real PromptServer (comfy_runtime's) with a
+prompt queue of its own for the test, ComfyUI's PromptQueue (execution.py: an RLock, a Condition on it, flags), and a
+prompt worker thread shaped like main.py's: ComfyUI's free asked for and waited for, and the queue held."""
 
-import heapq
 import threading
 import time
 import types
 
 import pytest
-
-
-class Queue:
-    """ComfyUI's PromptQueue as far as the probe meets it: the same lock, condition, put, get and flags."""
-
-    def __init__(self):
-        self.mutex = threading.RLock()
-        self.not_empty = threading.Condition(self.mutex)
-        self.queue, self.currently_running, self.flags = [], {}, {}
-
-    def put(self, item):
-        with self.mutex:
-            heapq.heappush(self.queue, item)
-            self.not_empty.notify()
-
-    def get(self, timeout=None):
-        with self.not_empty:
-            while len(self.queue) == 0:
-                self.not_empty.wait(timeout=timeout)
-                if timeout is not None and len(self.queue) == 0:
-                    return None
-            item = heapq.heappop(self.queue)
-            self.currently_running[0] = item
-            return item
-
-    def set_flag(self, name, data):
-        with self.mutex:
-            self.flags[name] = data
-            self.not_empty.notify()
-
-    def get_flags(self, reset=True):
-        with self.mutex:
-            if reset:
-                ret, self.flags = self.flags, {}
-                return ret
-            return self.flags.copy()
-
-    def get_current_queue_volatile(self):
-        with self.mutex:
-            return list(self.currently_running.values()), list(self.queue)
 
 
 def prompt_worker(queue, stop, between, reached, freed, taken):
@@ -62,19 +21,23 @@ def prompt_worker(queue, stop, between, reached, freed, taken):
             reached.set()
             between.wait(5)
             first = False
-        item = queue.get(timeout=30)
-        if item is not None:
+        queue_item = queue.get(timeout=30)
+        if queue_item is not None:
+            item, item_id = queue_item
             taken.append(item)
 
 
 @pytest.fixture
-def worker(process_monitor):
-    queue = Queue()
+def worker(process_monitor, comfy_runtime, monkeypatch):
+    import execution
+
+    queue = execution.PromptQueue(comfy_runtime.server)
+    monkeypatch.setattr(comfy_runtime.server, "prompt_queue", queue)
     stop, between, reached = threading.Event(), threading.Event(), threading.Event()
     freed, taken = [], []
     thread = threading.Thread(target=prompt_worker, args=(queue, stop, between, reached, freed, taken), daemon=True)
     thread.start()
-    probe = process_monitor.ServerProbe(types.SimpleNamespace(prompt_queue=queue))
+    probe = process_monitor.ServerProbe(comfy_runtime.server)
     yield types.SimpleNamespace(queue=queue, probe=probe, between=between, reached=reached, freed=freed, taken=taken)
     stop.set()
     between.set()

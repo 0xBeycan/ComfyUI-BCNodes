@@ -33,8 +33,8 @@ feeling for regressions; the test is its feedback loop. See `conventions.md`
 
 ## Notes
 
-- The runner is pytest, with pytest-testmon for the tests a change affects;
-  beside it the script gates and the web/js tests. The commands live in
-  `AGENTS.md` §6 and `.github/workflows/tests.yml`.
+- The runner is pytest (unit and execution tests), with pytest-testmon for the
+  unit tests a change affects; beside it the import-time gate and the web/js
+  tests. The commands live in `AGENTS.md` §6 and `.github/workflows/tests.yml`.
 - Tests are part of the Definition of Done — run `review-own-diff` and
   `wrap-session` before calling a change complete.

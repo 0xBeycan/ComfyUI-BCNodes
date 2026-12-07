@@ -22,14 +22,21 @@
   sample_sigmas), kept for the run's later steps and read again for the next run; the console line comes once per
   size and start sigma, so a later run at another start sigma gets its own.
 
-The registry is the pack's, with a test adapter registered first; the patcher is a stand-in with ModelPatcher's
-clone semantics for wrappers and object patches, the wrapper kinds core's WrappersMP names.
+The registry is the pack's, with a test adapter registered first; the model is core's ModelPatcher around a torch
+module (model_patcher), the wrapper kinds core's WrappersMP names, each ControlNet core's ControlNet around a scripted
+control model, and the wrappers run by core's WrapperExecutor, as calc_cond_batch and BaseModel.apply_model run them.
+The step at the end of that chain is scripted (Step) in place of core's _calc_cond_batch, which needs a real diffusion
+model and ControlNet: the BaseModel it gets is a torch module holding stand-in diffusion models whose embedders DyPE
+replaces.
 """
 
 import types
 
 import pytest
 import torch
+from comfy.controlnet import ControlNet
+from comfy.model_sampling import ModelSamplingDiscreteFlow
+from comfy.patcher_extension import WrapperExecutor
 
 KEY = "bcnodes_dype"
 CALC = "calc_cond_batch"
@@ -43,7 +50,7 @@ class Adapter:
     defaults = {"method": "vision_yarn", "base_resolution": 1024, "dype_scale": 2.0, "yarn_alt_scaling": False}
 
     def matches(self, model):
-        return getattr(model, "kind", None) == "test"
+        return getattr(model.model, "kind", None) == "test"
 
     def own_embedder(self, control_model):
         return getattr(control_model, "own", False)
@@ -54,25 +61,16 @@ class Adapter:
                             dype_exponent, s.yarn_alt_scaling)
 
 
-class Patcher:
-    def __init__(self, kind="test"):
-        self.kind = kind
-        self.model = types.SimpleNamespace(model_config=object())
-        self.object_patches = {"model_sampling": "the shift node's"}
-        self.wrappers = {}
+@pytest.fixture
+def patcher(model_patcher):
+    """patcher(kind="test") -> core's ModelPatcher of a model the test adapter takes (another kind: none takes it),
+    with a shift node's model_sampling object patch."""
+    def make(kind="test"):
+        model = model_patcher(kind=kind, model_config=object())
+        model.add_object_patch("model_sampling", "the shift node's")
+        return model
 
-    def clone(self):
-        n = Patcher(self.kind)
-        n.model = self.model
-        n.object_patches = dict(self.object_patches)
-        n.wrappers = {k: {k1: list(w) for k1, w in v.items()} for k, v in self.wrappers.items()}
-        return n
-
-    def add_wrapper_with_key(self, wrapper_type, key, wrapper):
-        self.wrappers.setdefault(wrapper_type, {}).setdefault(key, []).append(wrapper)
-
-    def remove_wrappers_with_key(self, wrapper_type, key):
-        self.wrappers.get(wrapper_type, {}).pop(key, None)
+    return make
 
 
 @pytest.fixture
@@ -143,13 +141,13 @@ def test_the_console_names_yarn_alt_scaling_only_where_it_acts(dype, bcnodes, ca
         assert note in caplog.text, caplog.text
 
 
-def test_patch(dype):
-    model = Patcher()
+def test_patch(dype, patcher):
+    model = patcher()
     model.add_wrapper_with_key(CALC, "another", "theirs")
     assert dype.patch(model, "disable", 1.0, config("Z-Image")) is model
     with pytest.raises(ValueError, match="DyPE supports Test, Z-Image, Qwen-Image models; this one is object. Set the "
                                          "DyPE mode to disable"):
-        dype.patch(Patcher("other"), "enable", 1.0, None)
+        dype.patch(patcher("other"), "enable", 1.0, None)
     with pytest.raises(ValueError, match="DyPE Config is set for Qwen-Image, the model is Test. Set DyPE Config's model "
                                          "to Test"):
         dype.patch(model, "enable", 1.0, config("Qwen-Image"))
@@ -185,8 +183,12 @@ def module(name):
 
 
 def base_model(name="dm"):
-    """A BaseModel as calc_cond_batch gets it: its diffusion model's embedder, sigma_max 1."""
-    return types.SimpleNamespace(diffusion_model=module(name), model_sampling=types.SimpleNamespace(sigma_max=torch.tensor(1.0)))
+    """A BaseModel as calc_cond_batch gets it (a torch module, as a ModelPatcher holds it): its diffusion model's
+    embedder, sigma_max 1."""
+    model = torch.nn.Module()
+    model.diffusion_model = module(name)
+    model.model_sampling = ModelSamplingDiscreteFlow()  # core's flow sampling at shift 1: sigma_max 1
+    return model
 
 
 class ControlModel(torch.nn.Module):
@@ -207,9 +209,10 @@ class ControlModel(torch.nn.Module):
 
 
 def control(name, own, previous=None, clones=()):
-    """A ControlBase: its control model, its chain and its multi-GPU copies."""
-    return types.SimpleNamespace(control_model=ControlModel(name, own), previous_controlnet=previous,
-                                 multigpu_clones={f"cuda:{i}": c for i, c in enumerate(clones)})
+    """Core's ControlNet on the CPU around a scripted control model: its chain and its multi-GPU copies."""
+    net = ControlNet(ControlModel(name, own), load_device=torch.device("cpu")).set_previous_controlnet(previous)
+    net.multigpu_clones = {torch.device(f"cuda:{i}"): c for i, c in enumerate(clones)}
+    return net
 
 
 def latent(height, width):
@@ -218,9 +221,11 @@ def latent(height, width):
 
 
 class Step:
-    """core's _calc_cond_batch: runs `calls` in order, each ("model", x): a model call through the APPLY_MODEL wrapper
-    (the model computing with its diffusion model's embedder), ("control", control, x): its control model's forward,
-    or ("other", module): a module's embedder called outside both; -> what each computed."""
+    """A scripted step at the end of the CALC_COND_BATCH chain, in place of core's _calc_cond_batch: runs `calls` in
+    order, each ("model", x): a model call through the APPLY_MODEL wrapper, run by core's WrapperExecutor as
+    BaseModel.apply_model runs it (the model computing with its diffusion model's embedder), ("control", control, x):
+    its control model's forward, or ("other", module): a module's embedder called outside both; -> what each
+    computed."""
 
     def __init__(self, wrapper, calls, fail=False):
         self.wrapper = wrapper
@@ -233,7 +238,8 @@ class Step:
         out = []
         for call in self.calls:
             if call[0] == "model":
-                out.append(self.wrapper.apply_model(lambda x, t: model.diffusion_model.rope_embedder(None), call[1], timestep))
+                out.append(WrapperExecutor.new_class_executor(lambda x, t: model.diffusion_model.rope_embedder(None), model,
+                                                              [self.wrapper.apply_model]).execute(call[1], timestep))
             elif call[0] == "control":
                 out.append(call[1].control_model(x=call[2], base_model=model.diffusion_model))
             else:
@@ -243,53 +249,63 @@ class Step:
         return out
 
 
-def step(dype, mode, size, calls=None, sigma=0.5, cfg=None, conds=None, model=None, options=None, watched=(), fail=False):
-    """One step of a `size` (height, width) px latent -> what each call computed (`calls`: by default one model call at
-    the latent's size); every embedder checked back after it."""
-    (w,) = dype.patch(Patcher(), mode, 0.7, cfg).wrappers[CALC][KEY]
-    model = model or base_model()
-    x_in = latent(*size)
-    ex = Step(w, calls if calls is not None else [("model", x_in)], fail)
-    t = torch.tensor([sigma, sigma], dtype=torch.float64)
-    conds = conds if conds is not None else [[{"model_conds": {}}], None]
-    options = options if options is not None else {"transformer_options": {}}
-    held = [(m, m.rope_embedder) for m in (model.diffusion_model, *watched)]
-    out = w(ex, model, conds, x_in, t, options)
-    assert ex.args is not None, "the wrapper never called the step"
-    assert ex.args[0] is model and ex.args[1] is conds and ex.args[2] is x_in and ex.args[3] is t and ex.args[4] is options
-    assert all(m.rope_embedder is rope for m, rope in held)  # put back
-    return out
+def calc_cond_batch(w, ex, *args):
+    """The CALC_COND_BATCH wrapper `w` run by core's WrapperExecutor around `ex`, as calc_cond_batch runs its wrappers
+    (model, conds, x_in, timestep, model_options) -> what the chain returns."""
+    return WrapperExecutor.new_executor(ex, [w]).execute(*args)
+
+
+@pytest.fixture
+def step(dype, patcher):
+    """step(mode, size, ...): one step of a `size` (height, width) px latent -> what each call computed (`calls`: by
+    default one model call at the latent's size); every embedder checked back after it."""
+    def run(mode, size, calls=None, sigma=0.5, cfg=None, conds=None, model=None, options=None, watched=(), fail=False):
+        (w,) = dype.patch(patcher(), mode, 0.7, cfg).wrappers[CALC][KEY]
+        model = model or base_model()
+        x_in = latent(*size)
+        ex = Step(w, calls if calls is not None else [("model", x_in)], fail)
+        t = torch.tensor([sigma, sigma], dtype=torch.float64)
+        conds = conds if conds is not None else [[{"model_conds": {}}], None]
+        options = options if options is not None else {"transformer_options": {}}
+        held = [(m, m.rope_embedder) for m in (model.diffusion_model, *watched)]
+        out = calc_cond_batch(w, ex, model, conds, x_in, t, options)
+        assert ex.args is not None, "the wrapper never called the step"
+        assert ex.args[0] is model and ex.args[1] is conds and ex.args[2] is x_in and ex.args[3] is t and ex.args[4] is options
+        assert all(m.rope_embedder is rope for m, rope in held)  # put back
+        return out
+
+    return run
 
 
 def on(name, height, width, scale, sigma=0.5, exponent=1.0, method="vision_yarn", alt=False):
     return ("embedder", name, method, height, width, scale, sigma, 0.7, 2.0, exponent, alt)
 
 
-def test_a_latent_at_or_below_base_resolution_is_left_alone(dype):
-    assert step(dype, "enable", (1024, 1024)) == [("own", "dm")]  # the adapter's base_resolution
-    assert step(dype, "enable", (768, 1024)) == [("own", "dm")]
-    assert step(dype, "enable", (1536, 1536), cfg=config(base_resolution=1536)) == [("own", "dm")]
+def test_a_latent_at_or_below_base_resolution_is_left_alone(step):
+    assert step("enable", (1024, 1024)) == [("own", "dm")]  # the adapter's base_resolution
+    assert step("enable", (768, 1024)) == [("own", "dm")]
+    assert step("enable", (1536, 1536), cfg=config(base_resolution=1536)) == [("own", "dm")]
 
 
-def test_above_it_a_call_computes_with_the_adapters_embedder(dype):
-    assert step(dype, "enable", (2048, 3072), sigma=0.6) == [on("dm", 2048, 3072, 3.0, 0.6)]  # scale 3, exponent 1.0
+def test_above_it_a_call_computes_with_the_adapters_embedder(step):
+    assert step("enable", (2048, 3072), sigma=0.6) == [on("dm", 2048, 3072, 3.0, 0.6)]  # scale 3, exponent 1.0
     # just over base_resolution; a sigma over sigma_max clamped
-    assert step(dype, "enable", (1024, 1040), sigma=1.4) == [on("dm", 1024, 1040, 1040 / 1024, 1.0, 0.5)]
-    assert step(dype, "enable", (1280, 1280), cfg=config(dype_exponent=3.0, base_resolution=512, yarn_alt_scaling=True)) == [
+    assert step("enable", (1024, 1040), sigma=1.4) == [on("dm", 1024, 1040, 1040 / 1024, 1.0, 0.5)]
+    assert step("enable", (1280, 1280), cfg=config(dype_exponent=3.0, base_resolution=512, yarn_alt_scaling=True)) == [
         on("dm", 1280, 1280, 2.5, exponent=3.0, alt=True)]
-    assert step(dype, "enable", (4096, 1024)) == [on("dm", 4096, 1024, 4.0, exponent=2.0)]
+    assert step("enable", (4096, 1024)) == [on("dm", 4096, 1024, 4.0, exponent=2.0)]
 
 
-def test_each_call_is_sized_from_its_own_input(dype):
+def test_each_call_is_sized_from_its_own_input(step):
     full = latent(2048, 2048)
     calls = [("model", full), ("model", latent(1024, 2048)), ("model", latent(1024, 1024)), ("other", None)]
     model = base_model()
     calls[3] = ("other", model.diffusion_model)  # a call nothing sizes: the step's latent
-    assert step(dype, "enable", (2048, 2048), calls, model=model) == [
+    assert step("enable", (2048, 2048), calls, model=model) == [
         on("dm", 2048, 2048, 2.0), on("dm", 1024, 2048, 2.0), ("own", "dm"), on("dm", 2048, 2048, 2.0)]
 
 
-def test_a_controlnet_computes_at_its_own_inputs_size(dype):
+def test_a_controlnet_computes_at_its_own_inputs_size(step):
     plain = control("plain", own=False)   # reads the diffusion model's embedder (the Fun ControlNet)
     copy = control("copy", own=True)
     chained = control("chained", own=True, previous=plain, clones=[copy])
@@ -299,52 +315,54 @@ def test_a_controlnet_computes_at_its_own_inputs_size(dype):
     calls = [("control", first, latent(2048, 2048)), ("control", plain, crop), ("control", chained, crop),
              ("control", copy, latent(1024, 1024)), ("model", crop)]
     watched = [c.control_model for c in (first, chained, plain, copy)]
-    assert step(dype, "enable", (2048, 2048), calls, conds=conds, watched=watched) == [
+    assert step("enable", (2048, 2048), calls, conds=conds, watched=watched) == [
         on("first", 2048, 2048, 2.0), on("dm", 1024, 2048, 2.0), on("chained", 1024, 2048, 2.0), ("own", "copy"),
         on("dm", 1024, 2048, 2.0)]
     assert plain.control_model.rope_embedder.name == "plain" and isinstance(plain.control_model.rope_embedder, Own)
     assert all(not c.control_model._forward_pre_hooks and not c.control_model._forward_hooks for c in (first, chained, plain, copy))
-    assert step(dype, "enable", (1024, 1024), [("control", first, latent(1024, 1024))], conds=conds) == [("own", "first")]
+    assert step("enable", (1024, 1024), [("control", first, latent(1024, 1024))], conds=conds) == [("own", "first")]
 
 
-def test_a_control_model_given_no_x_keeps_the_size_it_is_called_in(dype):
+def test_a_control_model_given_no_x_keeps_the_size_it_is_called_in(step):
     first = control("first", own=True)
-    assert step(dype, "enable", (2048, 2048), [("control", first, None)], conds=[[{"control": first}]],
+    assert step("enable", (2048, 2048), [("control", first, None)], conds=[[{"control": first}]],
                 watched=[first.control_model]) == [on("first", 2048, 2048, 2.0)]
 
 
-def test_each_multi_gpu_clone_takes_it_once(dype):
+def test_each_multi_gpu_clone_takes_it_once(dype, patcher, step, model_patcher):
     model = base_model()
     other = base_model("dm1")
-    options = {"multigpu_clones": {"cuda:0": types.SimpleNamespace(model=model), "cuda:1": types.SimpleNamespace(model=other)}}
-    assert step(dype, "enable", (2048, 2048), [("model", latent(2048, 2048)), ("other", other.diffusion_model)], model=model,
+    options = {"multigpu_clones": {torch.device("cuda:0"): model_patcher(model), torch.device("cuda:1"): model_patcher(other)}}
+    assert step("enable", (2048, 2048), [("model", latent(2048, 2048)), ("other", other.diffusion_model)], model=model,
                 options=options, watched=[other.diffusion_model]) == [on("dm", 2048, 2048, 2.0), on("dm1", 2048, 2048, 2.0)]
-    w = dype.patch(Patcher(), "enable", 1.0, None).wrappers[CALC][KEY][0]
+    w = dype.patch(patcher(), "enable", 1.0, None).wrappers[CALC][KEY][0]
     assert w.modules(model, [], options) == ([model.diffusion_model, other.diffusion_model], [])
 
 
-def test_every_embedder_is_back_and_every_hook_gone_after_a_failed_step(dype):
+def test_every_embedder_is_back_and_every_hook_gone_after_a_failed_step(step):
     model, first = base_model(), control("first", own=True)
     with pytest.raises(RuntimeError, match="the step failed"):
-        step(dype, "enable", (2048, 2048), [("control", first, latent(2048, 2048))], conds=[[{"control": first}]],
+        step("enable", (2048, 2048), [("control", first, latent(2048, 2048))], conds=[[{"control": first}]],
              model=model, watched=[first.control_model], fail=True)
     assert isinstance(model.diffusion_model.rope_embedder, Own) and isinstance(first.control_model.rope_embedder, Own)
     assert not first.control_model._forward_pre_hooks and not first.control_model._forward_hooks
 
 
-def test_the_model_call_outside_a_step_runs_as_it_is(dype):
-    (w,) = dype.patch(Patcher(), "enable", 1.0, None).wrappers[CALC][KEY]
-    assert w.apply_model(lambda x, t, *a, **k: (x, t, a, k), "x", "t", 1, extra=2) == ("x", "t", (1,), {"extra": 2})
+def test_the_model_call_outside_a_step_runs_as_it_is(dype, patcher):
+    (w,) = dype.patch(patcher(), "enable", 1.0, None).wrappers[CALC][KEY]
+    original = lambda x, t, *a, **k: (x, t, a, k)
+    assert WrapperExecutor.new_class_executor(original, base_model(), [w.apply_model]).execute("x", "t", 1, extra=2) == (
+        "x", "t", (1,), {"extra": 2})
 
 
-def test_no_start_sigma_takes_each_runs_first(dype):
-    (w,) = dype.patch(Patcher(), "enable", None, None).wrappers[CALC][KEY]
+def test_no_start_sigma_takes_each_runs_first(dype, patcher):
+    (w,) = dype.patch(patcher(), "enable", None, None).wrappers[CALC][KEY]
     assert w.settings.start_sigma is None
     model, x_in = base_model(), latent(2048, 2048)
 
     def one(sigma, run):
         ex = Step(w, [("model", x_in)])
-        return w(ex, model, [[{}]], x_in, torch.tensor([sigma]), {"transformer_options": {"sample_sigmas": run}})[0]
+        return calc_cond_batch(w, ex, model, [[{}]], x_in, torch.tensor([sigma]), {"transformer_options": {"sample_sigmas": run}})[0]
 
     first, second = torch.tensor([0.83, 0.5, 0.0]), torch.tensor([0.83, 0.5, 0.0])
     assert one(0.83, first)[7] == pytest.approx(0.83) and one(0.5, first)[7] == pytest.approx(0.83)  # the run's first
@@ -353,16 +371,17 @@ def test_no_start_sigma_takes_each_runs_first(dype):
     assert w.settings.start_sigma is None
 
 
-def test_the_console_line_shows_each_runs_own_start_sigma(dype, caplog):
+def test_the_console_line_shows_each_runs_own_start_sigma(dype, patcher, caplog):
     """A cached DyPE Patcher output keeps its wrapper across queued runs: a run at another denoise (another first
     sigma) at a size already logged gets its own line, with the start sigma it uses; a run with the same values none."""
-    (w,) = dype.patch(Patcher(), "enable", None, None).wrappers[CALC][KEY]
+    (w,) = dype.patch(patcher(), "enable", None, None).wrappers[CALC][KEY]
     model, x_in = base_model(), latent(2048, 2048)
 
     def run(first):
         sigmas = torch.tensor([first, first / 2, 0.0])
         for sigma in (first, first / 2):
-            w(Step(w, [("model", x_in)]), model, [[{}]], x_in, torch.tensor([sigma]), {"transformer_options": {"sample_sigmas": sigmas}})
+            calc_cond_batch(w, Step(w, [("model", x_in)]), model, [[{}]], x_in, torch.tensor([sigma]),
+                            {"transformer_options": {"sample_sigmas": sigmas}})
 
     with caplog.at_level("INFO"):
         run(1.0)

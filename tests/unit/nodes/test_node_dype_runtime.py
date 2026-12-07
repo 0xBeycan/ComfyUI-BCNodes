@@ -18,7 +18,7 @@ import math
 
 import pytest
 
-from _prompt import N
+from _prompt import N, node_class
 
 QWEN_UNET = {"image_model": "qwen_image", "in_channels": 64, "out_channels": 16, "num_layers": 1, "attention_head_dim": 128,
              "num_attention_heads": 1, "joint_attention_dim": 32}
@@ -580,13 +580,12 @@ def run_start(comfy_runtime, stand_in_vae, sampling_test_nodes):
     size); there the start sigma DyPE uses must equal the sigma that call is given. -> label -> (what the hook saw, the
     first sigma of core's KSampler schedule outside the run, the grid)."""
     import comfy.samplers
-    import nodes
     import torch
 
     qwen = tiny_qwen_image()
     seen = {}
     hook = qwen.model.diffusion_model.register_forward_pre_hook(stop_at_the_second_pass(seen), with_kwargs=True)
-    shift = nodes.NODE_CLASS_MAPPINGS["BC_QwenImageShift"]()
+    shift = node_class("BC_QwenImageShift")()
     out = {}
     try:
         for label, mode, terminal in (("dynamic", "dynamic", True), ("fixed 3, no terminal", "fixed", False),
@@ -702,7 +701,7 @@ def start_modes(bcnodes, comfy_runtime, log_lines, tiny_zimage, stand_in_vae, sa
     qwen = tiny_qwen_image()
     seen = {}
     hook = qwen.model.diffusion_model.register_forward_pre_hook(stop_at_the_second_pass(seen), with_kwargs=True)
-    shifted = nodes.NODE_CLASS_MAPPINGS["BC_QwenImageShift"]().patch(qwen, "dynamic", 3.0, 1.0, True, 0.02, 256, 8192, 0.5, 0.9)[0]
+    shifted = node_class("BC_QwenImageShift")().patch(qwen, "dynamic", 3.0, 1.0, True, 0.02, 256, 8192, 0.5, 0.9)[0]
     try:
         with pytest.MonkeyPatch.context() as mp, log_lines() as lines:
             base = sampling_test_nodes(mp, shifted, torch.zeros(1, 8, 32), stand_in_vae(frames=True), {})

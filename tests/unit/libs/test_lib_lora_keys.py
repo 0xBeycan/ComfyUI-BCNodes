@@ -6,7 +6,8 @@ The key map is written out by hand as core builds it for a Wan model (comfy/lora
 model_lora_keys_unet; Wan has no branch of its own there): each `diffusion_model.<module>.weight`
 gives the entries `diffusion_model.<module>` and `lora_unet_<module, dots as underscores>`, each other
 parameter (a block's or the head's `modulation`) its own name. That the renamed keys load in core and
-the original ones do not is checked against core itself in tests/test_runtime.py.
+the original ones do not is checked against core itself in
+tests/unit/nodes/test_node_lora_key_fix_runtime.py.
 """
 
 import pytest

@@ -7,48 +7,19 @@ own and its user folder a temporary one (no saved setting):
     prompt worker (500); with a thread standing in for main.py's prompt worker (waiting in the real PromptQueue.get, on
     its free flags ComfyUI's own unload and executor reset), ComfyUI's own free runs on it and the pack's full-clear hook
     has its row in the report.
-What a client sees of the clear and the monitor's routes on the real server: tests/execution/test_process_monitor.py."""
+What a client sees of the clear and the monitor's routes on the real server: tests/execution/test_process_monitor.py.
+The module's import here is the pack_monitor fixture (tests/unit/nodes/conftest.py)."""
 
 import copy
-import importlib
 import json
-import sys
 import threading
 
 import pytest
 
-import _harness
 from _prompt import N
 
 PROMPT = {"1": N("EmptyImage", width=64, height=48, batch_size=2, color=0), "2": N("ImageInvert", image=["1", 0]),
           "3": N("PreviewImage", images=["2", 0])}
-
-
-@pytest.fixture
-def pack_monitor(bcnodes, comfy_runtime, comfy_folders, monkeypatch):
-    """nodes/process_monitor.py imported anew with the server here, as the pack's load imports it: on a route table, an
-    app and a full-clear hook list of its own, in a user folder with no saved setting. -> (the module, its routes by
-    (method, path)); its monitor stopped and the module dropped after the test."""
-    from aiohttp import web
-
-    server = comfy_runtime.server
-    name = f"{_harness.PKG_NAME}.nodes.process_monitor"
-    parent = sys.modules[f"{_harness.PKG_NAME}.nodes"]
-    routes = web.RouteTableDef()
-    monkeypatch.setattr(server, "routes", routes)
-    monkeypatch.setattr(server, "app", web.Application())
-    monkeypatch.setattr(server, "bc_full_clear_hooks", None, raising=False)  # the pack creates the list
-    # an import of the module before (without a server) holds its MONITOR None: this test imports it again
-    monkeypatch.delitem(sys.modules, name, raising=False)
-    monkeypatch.delattr(parent, "process_monitor", raising=False)
-    module = importlib.import_module(name)
-    try:
-        yield module, {(route.method, route.path): route.handler for route in routes}
-    finally:
-        if module.MONITOR is not None:
-            module.MONITOR.stop()
-        sys.modules.pop(name, None)
-        parent.__dict__.pop("process_monitor", None)
 
 
 def test_the_monitor_is_on_by_default_started_at_load_with_its_hook_installed(bcnodes, pack_monitor):

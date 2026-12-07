@@ -4,7 +4,8 @@ for every reference case, step counts that do not divide 1000 and token counts p
 the stretch on a schedule's tail (denoise below 1) equal to the stretch of the whole.
 
 The flow shift here is written out (S t / (1 + (S - 1) t), core's time_snr_shift); the node applies
-core's own function, checked against ModelSamplingAuraFlow in tests/test_runtime.py (qwen_image_shift).
+core's own function, checked against ModelSamplingAuraFlow in
+tests/unit/nodes/test_node_qwen_image_shift_runtime.py.
 """
 
 import math

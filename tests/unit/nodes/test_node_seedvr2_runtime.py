@@ -5,14 +5,13 @@ comfy.model_management.get_total_memory."""
 
 import uuid
 
-from _prompt import N
+from _prompt import N, node_class
 
 
 def test_framing_downscale_factor_into_seedvr2_resize_and_face_fraction_into_preview_any_validate(comfy_runtime):
     import execution
-    import nodes
 
-    framing = nodes.NODE_CLASS_MAPPINGS["BC_SeedVR2FramingDownscale"].INPUT_TYPES()["required"]
+    framing = node_class("BC_SeedVR2FramingDownscale").INPUT_TYPES()["required"]
     prompt = {
         "1": N("EmptyImage", width=96, height=64, batch_size=1, color=0),
         "2": N("BC_SeedVR2FramingDownscale", image=["1", 0],

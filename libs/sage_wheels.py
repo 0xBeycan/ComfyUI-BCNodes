@@ -88,10 +88,14 @@ _manifest = {}
 
 def manifest_once():
     """The manifest, fetched once per session; a failed fetch raises the same error every time."""
+    import urllib.error
+
     if "value" not in _manifest:
         try:
             _manifest["value"] = fetch_manifest()
         except Exception as e:  # no network, a proxy, a moved file: the caller reports it
+            if isinstance(e, urllib.error.HTTPError):
+                e.close()  # kept for the session: the server's response it holds is not
             _manifest["value"] = e
     if isinstance(_manifest["value"], Exception):
         raise _manifest["value"]

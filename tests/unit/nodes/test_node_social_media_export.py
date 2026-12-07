@@ -88,7 +88,7 @@ def test_a_prefix_that_leads_out_of_the_output_directory_stops_before_any_write(
     assert sorted(p.name for p in tmp_path.rglob("*") if p.is_file()) == []
 
 
-def test_a_file_name_that_is_a_link_out_stops(sme, output, tmp_path):
+def test_a_file_name_that_is_a_link_out_is_written_as_the_next_one_never_through_the_link(sme, output, tmp_path):
     (tmp_path / "elsewhere").mkdir()
     os.symlink(tmp_path / "elsewhere" / "planted.jpg", output / "x_instagram_feed_00001_.jpg")
     sme.SocialMediaExport().export(torch.rand(1, 8, 8, 3), "crop", 92, False, "x", instagram_feed=True)

@@ -12,7 +12,7 @@ import os
 
 import pytest
 
-from _prompt import N
+from _prompt import N, node_class
 
 FILE = "Qwen3.5-9B_int8_convrot.safetensors"
 
@@ -20,10 +20,9 @@ FILE = "Qwen3.5-9B_int8_convrot.safetensors"
 def test_the_qwen_lm_folder_is_registered_with_the_safetensors_filter(comfy_runtime, comfy_folders, monkeypatch):
     """models/Qwen-LM, registered when ComfyUI reads the node's inputs."""
     import folder_paths
-    import nodes
 
     monkeypatch.delitem(folder_paths.folder_names_and_paths, "Qwen-LM", raising=False)
-    nodes.NODE_CLASS_MAPPINGS["BC_QwenLM"].INPUT_TYPES()
+    node_class("BC_QwenLM").INPUT_TYPES()
     paths, exts = folder_paths.folder_names_and_paths.get("Qwen-LM", ([], set()))
     assert os.path.join(folder_paths.models_dir, "Qwen-LM") in paths and exts == {".safetensors"}, (paths, exts)
 
@@ -46,7 +45,6 @@ def runs(bcnodes, comfy_runtime, tmp_path_factory):
     second ran); the run with thinking on Qwen3-VL; the run with a linked LM Config field. An empty file at the model's
     name in a Qwen-LM folder put first."""
     import folder_paths
-    import nodes
 
     registry = bcnodes["models.common.registry"]
     qwen = tmp_path_factory.mktemp("qwen_lm")
@@ -69,7 +67,7 @@ def runs(bcnodes, comfy_runtime, tmp_path_factory):
 
     r = {"calls": calls, "folder": str(qwen)}
     with pytest.MonkeyPatch.context() as mp:
-        nodes.NODE_CLASS_MAPPINGS["BC_QwenLM"].INPUT_TYPES()  # registers the Qwen-LM folder
+        node_class("BC_QwenLM").INPUT_TYPES()  # registers the Qwen-LM folder
         paths, extensions = folder_paths.folder_names_and_paths["Qwen-LM"]
         mp.setitem(folder_paths.folder_names_and_paths, "Qwen-LM", ([str(qwen), *paths], extensions))
         mp.setitem(registry._FAMILIES[registry.LM_BACKEND], "core", StandIn())

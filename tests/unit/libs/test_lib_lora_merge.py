@@ -3,7 +3,8 @@ one of the two values of that dtype around it (exactly representable ones unchan
 seed; in steps of CHUNK elements, the same result at any step size. _non_leaf, the test of the merge's console line: a
 parameter of a module with child layers (Wan's modulation), which ComfyUI 0.47.0's load leaves out, and no other.
 Merged and the merge itself (core's ModelPatcher, LowVramPatch, dynamic VRAM, the modulation patch left out by
-ModelPatcher.load() and the line) are tests/test_runtime.py's lora_merge.
+ModelPatcher.load() and the line) are
+tests/unit/libs/test_lib_lora_merge_runtime.py.
 """
 
 import pytest

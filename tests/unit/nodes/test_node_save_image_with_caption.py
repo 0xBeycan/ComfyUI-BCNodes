@@ -83,7 +83,7 @@ def test_the_surface(module):
 
 
 def test_each_image_gets_the_caption_under_its_name(node, output, calls):
-    from PIL import Image
+    from PIL import Image, PngImagePlugin
 
     images = torch.rand(2, 6, 5, 3) * 1.2 - 0.1  # out of range on both sides: clipped
     prompt = {"1": {"class_type": "EmptyImage", "inputs": {"width": 5}}}
@@ -96,6 +96,7 @@ def test_each_image_gets_the_caption_under_its_name(node, output, calls):
     for i in range(2):
         assert (folder / f"shot_0000{i + 1}_.txt").read_bytes() == CAPTION.encode("utf-8")
         with Image.open(folder / f"shot_0000{i + 1}_.png") as img:
+            assert isinstance(img, PngImagePlugin.PngImageFile)
             assert np.array_equal(np.array(img), np.clip(255.0 * images[i].numpy(), 0, 255).astype(np.uint8))
             assert img.text == {"prompt": json.dumps(prompt), "workflow": json.dumps(workflow)}
 
@@ -106,14 +107,14 @@ def test_no_caption_saves_the_images_only(node, output):
 
 
 def test_disable_metadata_leaves_the_prompt_out(node, output, monkeypatch):
-    from PIL import Image
+    from PIL import Image, PngImagePlugin
 
     import comfy.cli_args
 
     monkeypatch.setattr(comfy.cli_args.args, "disable_metadata", True)
     node.save_images(torch.rand(1, 4, 4, 3), "shot", "output", prompt={"1": {}}, extra_pnginfo={"workflow": {}})
     with Image.open(output / "shot_00001_.png") as img:
-        assert img.text == {}
+        assert isinstance(img, PngImagePlugin.PngImageFile) and img.text == {}
 
 
 def test_an_existing_file_is_never_overwritten(node, output):

@@ -111,7 +111,8 @@ def test_builtin_values_have_their_types(load):
 
 
 def test_each_defaults_block_names_its_source(family):
-    lines = open(family.catalog_path, encoding="utf-8").read().splitlines()
+    with open(family.catalog_path, encoding="utf-8") as f:
+        lines = f.read().splitlines()
     starts = {line.strip()[:-1]: i for i, line in enumerate(lines) if re.match(r"^  \S.*:$", line)}
     assert list(starts) == list(SOURCES)
     for name, comment in SOURCES.items():
@@ -354,7 +355,8 @@ def test_a_value_yaml_cannot_convert(load, user, value):
 
 
 def test_builtin_errors(load, tmp_path, family):
-    text = open(family.catalog_path, encoding="utf-8").read()
+    with open(family.catalog_path, encoding="utf-8") as f:
+        text = f.read()
     path = tmp_path / "models.yaml"
     path.write_text(text.replace(', url: "https://huggingface.co/beycanai/Qwen-LM/resolve/main/Qwen3.5-4B_bf16.safetensors"', "", 1))
     error(load, path, "models.Qwen3.5-4B.precisions.BF16", "a built-in precision needs its url", builtin=path)

@@ -28,8 +28,9 @@
 4. A whole-batch IMAGE or MASK output among two or more outputs (or on an output node) is heavy,
    and so is a CONDITIONING output that needs an encode of its own: `HEAVY_OUTPUTS`,
    `"hidden": dict(LINK_INPUTS)`, `heavy_wanted` and `drop_unwanted` (`nodes/common.py`); a row in
-   the `HEAVY` table of `tests/layers/nodes/test_node_unused_outputs.py`.
-5. Its tests under `tests/layers/<layer>/` (Testing, below); its frontend under `src/` (built into `web/js/`).
+   the `HEAVY` table of `tests/unit/nodes/test_node_unused_outputs.py`.
+5. Its tests under `tests/unit/<layer>/` and `tests/execution/` (Testing, below); its frontend under `src/`
+   (built into `web/js/`).
 
 ### Adding a model
 
@@ -53,7 +54,7 @@
    `pipelines/lm`. A backend registers under `LM_BACKEND`.
 5. Matting has one implementation; a second one needs the maintainer's decision on how a node
    picks it.
-6. Tiny-config CPU tests under `tests/layers/models/`.
+6. Tiny-config CPU tests under `tests/unit/models/`.
 
 ## Node interface
 
@@ -73,22 +74,27 @@ How anyone (agent or human) understands what the running node did and why it fai
 
 The rules are in `AGENTS.md` §3 (Test-first, Root cause, Tests); this is how the suite is built.
 
-- **The runner** — pytest with pytest-testmon, beside the script gates and Node's test runner.
-  Their commands live in `AGENTS.md` §6 and `.github/workflows/tests.yml`; what they need:
+- **The runner** — pytest with pytest-testmon, beside the import-time gate and Playwright. Their
+  commands live in `AGENTS.md` §6 and `.github/workflows/tests.yml`; what they need:
   [Development](../development.md).
-- **Where a case lives:** in `tests/layers/<layer>/` of the code it calls directly; a case entered
-  through a node method in `tests/layers/nodes/`. Basenames carry the layer prefix (`test_node_`,
-  `test_pipe_`, `test_model_`, `test_lib_`). Never a `tests/nodes/` or `tests/models/`: pytest
-  would make it an importable top-level `nodes` / `models`.
+- **Where a case lives:** a case that reads what a client sees (the outputs, the prompt as the
+  server ran it, the nodes run or cached, an error, a log line) is an execution test,
+  `tests/execution/test_<node or topic>.py`; one that reads inside ComfyUI or replaces one function
+  is a unit test, in `tests/unit/<layer>/` of the code it calls directly (a case entered through a
+  node method in `tests/unit/nodes/`). Unit basenames carry the layer prefix (`test_node_`,
+  `test_pipe_`, `test_model_`, `test_lib_`). The layer folders hold no `__init__.py`: pytest imports
+  each test by its basename, so none becomes an importable `nodes` / `models` package.
 - **Levels:**
-  - **Unit** — a module's logic on small CPU tensors, ComfyUI stubbed where it is not needed. The
-    bulk of the suite.
-  - **Integration** — nodes through ComfyUI's real validate_prompt and PromptExecutor
-    (`tests/test_runtime.py`, in sections); core's own ModelPatcher and LoadedModel; the `web/js`
-    extensions on ComfyUI's real frontend in Playwright, both renderers (`tests/ui/`).
-  - **Contract** — the layers (`tests/unit/test_layers.py`), the import time and the registered keys
-    (`tests/test_import_time.py`), every node with None / empty inputs (`tests/test_nodes.py`), the
-    unused heavy outputs (`tests/layers/nodes/test_node_unused_outputs.py`).
+  - **Unit** — a module's logic on small CPU tensors, in process on the real ComfyUI; through its
+    real executor where the case needs a prompt run (`comfy_runtime`). The bulk of the suite.
+  - **Execution** — the real ComfyUI server with the pack, real prompts over its HTTP API
+    (`tests/execution/`); the `web/js` extensions on ComfyUI's real frontend in Playwright, both
+    renderers (`tests/ui/`).
+  - **Contract** — the layers (`tests/unit/test_layers.py`), no ComfyUI module stood in for
+    (`tests/unit/test_comfyui_stand_ins.py`), the import time and the registered keys
+    (`tests/test_import_time.py`), every node with None / empty inputs
+    (`tests/unit/nodes/test_node_empty_inputs.py`), the unused heavy outputs
+    (`tests/unit/nodes/test_node_unused_outputs.py`).
 - **Coverage is not measured:** the behaviour users rely on is covered, not a percentage.
 
 ## Commits & branches

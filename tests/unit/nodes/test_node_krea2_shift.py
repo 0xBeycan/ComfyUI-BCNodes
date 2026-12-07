@@ -7,23 +7,28 @@ size, turbo is mu 1.15 at every size, manual the input, auto turbo below cfg 2.0
 without a cfg: turbo, named in the log). model_sampling is at the run's mu for the run and back at 0 after it, also
 when the run fails; a model_sampling another node put after it stops the run.
 
-The patcher is a stand-in with ModelPatcher's clone semantics for wrappers and object patches; model_sampling is
-core's, its set_parameters calls recorded (the model_sampling_calls fixture).
+The model is core's ModelPatcher around a torch module holding a model config of core's and its model_sampling, core's
+(model_patcher), the set_parameters calls recorded (the model_sampling_calls fixture). The wrapper runs in core's
+WrapperExecutor for core's CFGGuider at the run's cfg, as CFGGuider.sample runs it, ending in a recording function in
+place of the guider's outer_sample (which samples a real diffusion model); a guider without a cfg is another pack's
+(OtherPacksGuider), since every guider of core's has one.
 """
 
 import logging
 import math
-import types
 
 import pytest
 import torch
-from comfy.model_sampling import CONST, ModelSamplingFlux, flux_time_shift
+from comfy.model_sampling import CONST, ModelSamplingDiscreteFlow, ModelSamplingFlux, flux_time_shift
+from comfy.patcher_extension import WrapperExecutor
+from comfy.samplers import CFGGuider
+from comfy.supported_models_base import BASE
 
 pytestmark = pytest.mark.usefixtures("model_sampling_calls")
 
 KEY = "bcnodes_krea2_shift"
 OUTER = "outer_sample"
-CONFIG = types.SimpleNamespace(sampling_settings={})  # the model's config: core's defaults
+CONFIG = BASE({})  # the model's config: core's defaults
 
 
 def official_timesteps(seq_len, steps, x1, x2, y1=0.5, y2=1.15, sigma=1.0, mu=None):
@@ -40,59 +45,47 @@ def official_timesteps(seq_len, steps, x1, x2, y1=0.5, y2=1.15, sigma=1.0, mu=No
 X1, X2 = (256 // (8 * 2)) ** 2, (1280 // (8 * 2)) ** 2
 
 
-class Patcher:
-    def __init__(self, own=None):
-        own = {"shift": 1.15} if own is None else own
-        self.model = types.SimpleNamespace(model_config=CONFIG, model_sampling=types.SimpleNamespace(**own))
-        self.object_patches = {}
-        self.wrappers = {}
-
-    def clone(self):
-        n = Patcher()
-        n.model = self.model
-        n.object_patches = dict(self.object_patches)
-        n.wrappers = {k: {k1: list(w) for k1, w in v.items()} for k, v in self.wrappers.items()}
-        return n
-
-    def get_model_object(self, name):
-        return self.object_patches.get(name, getattr(self.model, name))
-
-    def add_object_patch(self, name, obj):
-        self.object_patches[name] = obj
-
-    def add_wrapper_with_key(self, wrapper_type, key, wrapper):
-        self.wrappers.setdefault(wrapper_type, {}).setdefault(key, []).append(wrapper)
-
-    def remove_wrappers_with_key(self, wrapper_type, key):
-        self.wrappers.get(wrapper_type, {}).pop(key, None)
+def model_sampling(bases=(ModelSamplingFlux, CONST), **settings):
+    """A model_sampling built as core's model_base builds it, on a config with these sampling settings: by default
+    Krea 2's own (ModelSamplingFlux + CONST, shift 1.15, no noise_scale)."""
+    config = BASE({})
+    config.sampling_settings = settings
+    return type("ModelSampling", bases, {})(config)
 
 
-class Guider:
-    """CFGGuider as the OUTER_SAMPLE executor's class_obj: its model_patcher and cfg."""
-
-    def __init__(self, patcher, cfg):
-        self.model_patcher = patcher
-        self.cfg = cfg
-
-
-class BasicGuider:
-    def __init__(self, patcher):
-        self.model_patcher = patcher
+@pytest.fixture
+def patcher(model_patcher):
+    """patcher(own=None) -> core's ModelPatcher of a model with CONFIG and the model_sampling `own` (Krea 2's own by
+    default)."""
+    return lambda own=None: model_patcher(model_config=CONFIG, model_sampling=own if own is not None else model_sampling())
 
 
-class Executor:
-    """The OUTER_SAMPLE executor: records each call and the model_sampling shift it ran with."""
+def guided(guider, fail=False):
+    """(core's WrapperExecutor for `guider` ending in a recording outer_sample, the calls that reached it: each its
+    args, kwargs and the model_sampling shift it ran with)."""
+    calls = []
 
-    def __init__(self, guider, fail=False):
-        self.class_obj = guider
-        self.fail = fail
-        self.calls = []
-
-    def __call__(self, *args, **kwargs):
-        self.calls.append((args, kwargs, self.class_obj.model_patcher.get_model_object("model_sampling").shift))
-        if self.fail:
+    def outer_sample(*args, **kwargs):
+        calls.append((args, kwargs, guider.model_patcher.get_model_object("model_sampling").shift))
+        if fail:
             raise RuntimeError("the sampler failed")
         return "out"
+
+    return WrapperExecutor.new_class_executor(outer_sample, guider, [wrapper(guider.model_patcher)]), calls
+
+
+def cfg_guider(patcher, cfg):
+    guider = CFGGuider(patcher)
+    guider.set_cfg(cfg)
+    return guider
+
+
+class OtherPacksGuider:
+    """Another pack's guider, which keeps no cfg: every guider of core's is a CFGGuider (cfg 1.0 until set), so none of
+    core's can stand for this case."""
+
+    def __init__(self, patcher):
+        self.model_patcher = patcher
 
 
 @pytest.fixture
@@ -111,14 +104,15 @@ def grid(steps):
 
 
 def sample(out, sigmas, latent=(1, 16, 1, 128, 128), cfg=1.0, fail=False, guider=None):
-    """-> (the executor, the sigmas it got). The args as CFGGuider.sample hands them to OUTER_SAMPLE."""
-    ex = Executor(guider or Guider(out, cfg), fail)
+    """-> (the calls that reached the end of the chain, the sigmas the first got). The args as CFGGuider.sample hands
+    them to OUTER_SAMPLE; the guider a CFGGuider of `out` at `cfg` unless given."""
+    ex, calls = guided(guider or cfg_guider(out, cfg), fail)
     noise, latent_image = torch.randn(latent, generator=torch.Generator().manual_seed(0)), torch.zeros(latent)
-    wrapper(out)(ex, noise, latent_image, "sampler", sigmas, None, None, False, 7, latent_shapes=[latent])
-    args, kwargs, _ = ex.calls[0]
+    ex.execute(noise, latent_image, "sampler", sigmas, None, None, False, 7, latent_shapes=[latent])
+    args, kwargs, _ = calls[0]
     assert args[0] is noise and args[1] is latent_image and args[2:3] + args[4:] == ("sampler", None, None, False, 7)
     assert kwargs == {"latent_shapes": [latent]}
-    return ex, args[3]
+    return calls, args[3]
 
 
 def test_widgets_and_defaults(node):
@@ -138,12 +132,14 @@ def test_none_model(node):
         node.patch(None, "auto", 1.15)
 
 
-@pytest.mark.parametrize("own, kept", [({"shift": 1.15}, None), ({"shift": 1.15, "noise_scale": 0.5}, 0.5)])
-def test_the_clone_holds_flux_sampling_at_mu_0(node, own, kept):
-    model = Patcher(own)
+@pytest.mark.parametrize("own, kept", [(model_sampling(), None),
+                                       (model_sampling((ModelSamplingDiscreteFlow, CONST), noise_scale=0.5), 0.5)])
+def test_the_clone_holds_flux_sampling_at_mu_0(node, patcher, own, kept):
+    shift = own.shift
+    model = patcher(own)
     out = node.patch(model, "raw", 1.15)[0]
     assert out is not model and model.object_patches == {} and model.wrappers == {}
-    assert vars(model.model.model_sampling) == own
+    assert model.model.model_sampling is own and own.shift == shift and getattr(own, "noise_scale", None) == kept
     sampling = out.object_patches["model_sampling"]
     assert type(sampling).__bases__ == (ModelSamplingFlux, CONST) and sampling.model_config is CONFIG
     assert sampling.calls == [0.0] and getattr(sampling, "noise_scale", None) == kept
@@ -151,8 +147,8 @@ def test_the_clone_holds_flux_sampling_at_mu_0(node, own, kept):
     assert w.sampling is sampling and (w.mode, w.manual) == ("raw", 1.15)
 
 
-def test_a_second_node_replaces_the_first_and_keeps_other_wrappers(node):
-    model = Patcher()
+def test_a_second_node_replaces_the_first_and_keeps_other_wrappers(node, patcher):
+    model = patcher()
     model.add_wrapper_with_key(OUTER, "other", "theirs")
     once = node.patch(model, "turbo", 1.15)[0]
     twice = node.patch(once, "manual", 0.7)[0]
@@ -163,76 +159,75 @@ def test_a_second_node_replaces_the_first_and_keeps_other_wrappers(node):
 
 @pytest.mark.parametrize("width, height", [(256, 256), (1024, 1024), (1280, 1280), (2048, 2048), (832, 1216)])
 @pytest.mark.parametrize("steps", [28, 52])
-def test_raw_is_the_official_schedule(node, width, height, steps):
-    out = node.patch(Patcher(), "raw", 1.15)[0]
+def test_raw_is_the_official_schedule(node, patcher, width, height, steps):
+    out = node.patch(patcher(), "raw", 1.15)[0]
     _, got = sample(out, grid(steps), latent=(1, 16, 1, height // 8, width // 8))
     want = official_timesteps((height // 16) * (width // 16), steps, X1, X2)
     assert torch.allclose(got, torch.tensor(want), atol=1e-6)
 
 
 @pytest.mark.parametrize("latent", [(1, 16, 1, 32, 32), (1, 16, 128, 128), (2, 16, 1, 256, 192)])
-def test_turbo_is_mu_1_15_at_every_size(node, latent):
-    out = node.patch(Patcher(), "turbo", 0.3)[0]
+def test_turbo_is_mu_1_15_at_every_size(node, patcher, latent):
+    out = node.patch(patcher(), "turbo", 0.3)[0]
     _, got = sample(out, grid(8), latent=latent, cfg=4.0)
     assert torch.allclose(got, torch.tensor(official_timesteps(0, 8, X1, X2, mu=1.15)), atol=1e-6)
 
 
-def test_manual_takes_the_input(node):
-    out = node.patch(Patcher(), "manual", 0.8)[0]
-    ex, got = sample(out, grid(10), cfg=4.0)
+def test_manual_takes_the_input(node, patcher):
+    out = node.patch(patcher(), "manual", 0.8)[0]
+    calls, got = sample(out, grid(10), cfg=4.0)
     assert torch.allclose(got, torch.tensor(official_timesteps(0, 10, X1, X2, mu=0.8)), atol=1e-6)
-    assert ex.calls[0][2] == 0.8
+    assert calls[0][2] == 0.8
 
 
 @pytest.mark.parametrize("cfg, side", [(1.0, "turbo"), (1.99, "turbo"), (2.0, "raw"), (4.5, "raw")])
-def test_auto_switches_at_cfg_2(node, cfg, side, bcnodes):
-    out = node.patch(Patcher(), "auto", 0.3)[0]
-    ex, _ = sample(out, grid(8), latent=(1, 16, 1, 96, 64), cfg=cfg)
+def test_auto_switches_at_cfg_2(node, patcher, cfg, side, bcnodes):
+    out = node.patch(patcher(), "auto", 0.3)[0]
+    calls, _ = sample(out, grid(8), latent=(1, 16, 1, 96, 64), cfg=cfg)
     want = 1.15 if side == "turbo" else bcnodes["models.krea2.shift"].raw_mu(96, 64)
-    assert ex.calls[0][2] == want
+    assert calls[0][2] == want
 
 
-def test_auto_without_a_cfg_is_turbo_and_says_so(node, caplog):
-    out = node.patch(Patcher(), "auto", 0.3)[0]
+def test_auto_without_a_cfg_is_turbo_and_says_so(node, patcher, caplog):
+    out = node.patch(patcher(), "auto", 0.3)[0]
     with caplog.at_level(logging.INFO):
-        ex, _ = sample(out, grid(8), guider=BasicGuider(out))
-    assert ex.calls[0][2] == 1.15
-    assert "auto -> turbo (the guider BasicGuider has no cfg)" in caplog.text
+        calls, _ = sample(out, grid(8), guider=OtherPacksGuider(out))
+    assert calls[0][2] == 1.15
+    assert "auto -> turbo (the guider OtherPacksGuider has no cfg)" in caplog.text
 
 
-def test_the_rewrite_is_flux_time_shift(node):
+def test_the_rewrite_is_flux_time_shift(node, patcher):
     t = torch.tensor([1.0, 0.97, 0.8, 0.51, 0.3, 0.05, 0.001])
     for mode, mu in (("turbo", 1.15), ("manual", 0.42), ("manual", 2.3)):
-        out = node.patch(Patcher(), mode, mu)[0]
+        out = node.patch(patcher(), mode, mu)[0]
         _, got = sample(out, t.clone())
         assert torch.allclose(got, torch.tensor([flux_time_shift(mu, 1.0, float(x)) for x in t]), atol=1e-6), mode
 
 
-def test_the_run_at_its_mu_then_back_at_0(node, caplog):
-    out = node.patch(Patcher(), "auto", 0.3)[0]
+def test_the_run_at_its_mu_then_back_at_0(node, patcher, caplog):
+    out = node.patch(patcher(), "auto", 0.3)[0]
     sampling = out.object_patches["model_sampling"]
     with caplog.at_level(logging.INFO):
-        ex, _ = sample(out, grid(28), latent=(1, 16, 1, 128, 128), cfg=4.0)
+        calls, _ = sample(out, grid(28), latent=(1, 16, 1, 128, 128), cfg=4.0)
     mu = 0.5 + 0.65 * (4096 - 256) / (6400 - 256)
-    assert ex.calls[0][2] == pytest.approx(mu) and sampling.calls == [0.0, pytest.approx(mu), 0.0]
+    assert calls[0][2] == pytest.approx(mu) and sampling.calls == [0.0, pytest.approx(mu), 0.0]
     assert (f"[BCNodes] Krea 2 Shift: auto -> raw (cfg 4), latent 128x128, tokens 4096, mu {mu:.4f}, "
             f"e^mu {math.exp(mu):.4f}") in caplog.text
 
 
-def test_back_at_0_when_the_run_fails(node):
-    out = node.patch(Patcher(), "turbo", 1.15)[0]
+def test_back_at_0_when_the_run_fails(node, patcher):
+    out = node.patch(patcher(), "turbo", 1.15)[0]
     sampling = out.object_patches["model_sampling"]
     with pytest.raises(RuntimeError, match="the sampler failed"):
         sample(out, grid(8), fail=True)
     assert sampling.calls == [0.0, 1.15, 0.0] and sampling.shift == 0.0
 
 
-def test_a_replaced_model_sampling_stops_the_run(node):
-    out = node.patch(Patcher(), "turbo", 1.15)[0]
+def test_a_replaced_model_sampling_stops_the_run(node, patcher):
+    out = node.patch(patcher(), "turbo", 1.15)[0]
     out.add_object_patch("model_sampling", ModelSamplingFlux())  # ModelSamplingAuraFlow or another shift node after it
-    ex = Executor(Guider(out, 1.0))
+    ex, calls = guided(cfg_guider(out, 1.0))
     with pytest.raises(ValueError, match=r"^\[BCNodes\] Krea 2 Shift: a node after it replaced the model's "
                                          r"model_sampling"):
-        wrapper(out)(ex, torch.zeros(1), torch.zeros(1), "sampler", grid(8), None, None, False, 0,
-                     latent_shapes=[(1, 16, 1, 8, 8)])
-    assert ex.calls == []
+        ex.execute(torch.zeros(1), torch.zeros(1), "sampler", grid(8), None, None, False, 0, latent_shapes=[(1, 16, 1, 8, 8)])
+    assert calls == []

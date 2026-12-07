@@ -10,6 +10,8 @@ leaves every row estimated, the label saying why.
 import pytest
 import torch
 
+from _prompt import N as prompt_node
+
 GIB = 1 << 30
 LOADER_TYPES = ["IMAGE", "INT", "AUDIO", "VHS_VIDEOINFO"]
 
@@ -90,7 +92,8 @@ class Env:
 
 
 def N(class_type, title=None, **inputs):
-    node = {"class_type": class_type, "inputs": inputs}
+    """_prompt.N, with the node's title in _meta when one is given, as the UI saves it."""
+    node = prompt_node(class_type, **inputs)
     if title:
         node["_meta"] = {"title": title}
     return node

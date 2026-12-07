@@ -75,7 +75,7 @@ A pattern of 2-pixel period is three components: columns alternating (+/- along 
 - **Correct.** That share is subtracted, each pixel's change clamped to `limit` (`manual`), or to 3 × the grid's RMS where it dominates, never above `limit` (`auto`); the result is clamped to [0, 1]. Alpha passes unchanged.
 - **Skip.** With `skip_when_clean`, an image whose measured grid is below a quarter of an 8-bit level on every axis comes back unchanged, bit for bit; a batch of clean images is the input itself. `enabled` off passes every image unchanged.
 
-Near the image edges the shading is extended outwards (reflected, its slope continued), so a grid there is removed to within half a level. On synthetic images (`tests/layers/libs/test_lib_degrid.py`): a grid of 1–2 levels per component on smooth shading comes back within 0.05 levels RMS of the image without it; 2–3 px textures, noise, edges and one-pixel lines without a grid change by less than a quarter of a level. Not yet checked on real Krea 2 or Qwen-Image decodes. A 1024 × 1024 image takes about 0.3 s on a CPU (Apple M-series). Images need at least 27 px a side.
+Near the image edges the shading is extended outwards (reflected, its slope continued), so a grid there is removed to within half a level. On synthetic images (`tests/unit/libs/test_lib_degrid.py`): a grid of 1–2 levels per component on smooth shading comes back within 0.05 levels RMS of the image without it; 2–3 px textures, noise, edges and one-pixel lines without a grid change by less than a quarter of a level. Not yet checked on real Krea 2 or Qwen-Image decodes. A 1024 × 1024 image takes about 0.3 s on a CPU (Apple M-series). Images need at least 27 px a side.
 
 ## `BC_JoinImageLists` — Join Image Lists
 

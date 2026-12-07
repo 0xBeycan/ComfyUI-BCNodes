@@ -2,7 +2,7 @@
 
 Film-emulation looks from the [`postfx`](https://github.com/0xBeycan/postfx) package: film stocks, cinematic grades and `.cube` LUTs defined in YAML, running on the CPU. A look, a shooting condition and a strength are applied to every image of a batch.
 
-The nodes need `postfx>=1.1.0`, in the pack's `requirements.txt`. Without it, PostFx Apply, PostFx Theme and PostFx Signature Sheet are missing from the node list, because their dropdowns come from postfx (the console logs the error), and PostFx Custom Look and PostFx LUT stay listed but stop with the install message (`pip install 'postfx>=1.1.0'`) when run.
+The nodes need `postfx>=1.2.0`, in the pack's `requirements.txt`. Without it, PostFx Apply, PostFx Theme and PostFx Signature Sheet are missing from the node list, because their dropdowns come from postfx (the console logs the error), and PostFx Custom Look and PostFx LUT stay listed but stop with the install message (`uv pip install 'postfx>=1.2.0'`) when run.
 
 Half-precision input (float16 or bfloat16, e.g. BCVideoNodes' Load Video or SeedVR2 PostProcess): PostFx Apply reads it a frame at a time, and PostFx Signature Sheet only its first frame, as float32; postfx works in float32 and the output takes the input's dtype; float32 input works as before. A float16 frame whose values all lie within 1/16 of an 8-bit level is 8-bit data and is read as those levels, exactly its float32 source; any other half frame as its exact values.
 

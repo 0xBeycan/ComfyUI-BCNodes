@@ -5,12 +5,14 @@ description = "Utility nodes for ComfyUI, mostly for image work: prepare, genera
 authors = [{ name = "0xBeycan" }]
 license = { text = "MIT" }
 readme = "README.md"
-requires-python = ">=3.10"
+# 3.11, one above ComfyUI's floor: Pillow (through postfx and ComfyUI) fixes its known vulnerabilities from 13.0.0
+# on, which needs 3.11; on 3.10 the newest Pillow is 12.3.0 and the dependency audit (uv audit) finds them.
+requires-python = ">=3.11"
 # The four packages the pack uses that ComfyUI does not ship (the same as requirements.txt): postfx the
 # PostFx nodes; caption-audit the Caption Audit node; opencv-python MaskGrow, Mask Fill Holes, Image
 # Quality Gate and the PostFx mask resize; anthropic (Anthropic's official SDK) Claude and Claude Chat.
 # Everything else ships with ComfyUI; the optional packages are listed in README.md.
-dependencies = ["postfx>=1.1.0", "caption-audit>=1.3", "opencv-python", "anthropic>=2.12"]
+dependencies = ["postfx>=1.2.0", "caption-audit>=1.3", "opencv-python", "anthropic>=2.12"]
 
 [project.urls]
 Homepage = "https://github.com/0xBeycan/ComfyUI-BCNodes"
@@ -32,10 +34,10 @@ ignore = ["E501", "E722", "E731", "E712", "E402", "E741"]
 "tests/**" = ["T201"]
 "install.py" = ["T201"]
 
-# Typecheck: ty takes the Python version from requires-python (3.10, the floor ComfyUI supports); a second pass at
+# Typecheck: ty takes the Python version from requires-python (3.11, the pack's floor); a second pass at
 # 3.14 catches what newer Pythons deprecate. ComfyUI loads the repo folder as a package and the pack's modules import
 # each other relatively, so ty resolves them only when the folder's name is a Python identifier and its parent is the
-# import root: the check runs on a checkout or mount named `bcnodes` (CLAUDE.md, Tests and gates).
+# import root: the check runs on a checkout or mount named `bcnodes` (docs/development.md, Install).
 [tool.ty.environment]
 root = [".."]
 
@@ -47,17 +49,22 @@ allowed-unresolved-imports = ["pynvml", "nvvfx"]
 [tool.ty.rules]
 unused-ignore-comment = "error"
 
-# The tests build ComfyUI stand-ins as plain modules and set their attributes at run time, which ty cannot follow.
-[[tool.ty.overrides]]
-include = ["tests"]
-
-[tool.ty.overrides.rules]
-missing-attribute = "ignore"
-
 # Tests: the repo root is pytest's rootdir, so pytest-testmon, which traces only files under the rootdir, sees the
 # pack's modules and not only tests/. tests/conftest.py keeps pytest from importing the root __init__.py as a package.
+# Every output of the tests goes to tests/results/ (git-ignored): pytest's cache here, testmon's data file through
+# tests/conftest.py, Playwright's through tests/playwright.config.ts.
 [tool.pytest]
 testpaths = ["tests"]
+cache_dir = "tests/results/pytest-cache"
+# A warning fails the test that raised it. The ones kept come from code the pack cannot change: ComfyUI core's own
+# call of a function Python 3.14 deprecates (comfy_api/internal/__init__.py), and torchsde's Brownian tree under core's
+# SDE samplers, which rounds its interval's ends to 6 decimals (tol 1e-6) but compares a query unrounded, so a query at
+# a schedule's lowest or highest sigma warns and is moved onto the rounded end, less than 1e-6 away.
+filterwarnings = [
+    "error",
+    "ignore:'asyncio.iscoroutinefunction' is deprecated:DeprecationWarning:comfy_api.internal",
+    "ignore:Should have t:UserWarning:torchsde._brownian.brownian_interval",
+]
 
 # ComfyUI Registry metadata (https://docs.comfy.org/registry/publishing)
 [tool.comfy]

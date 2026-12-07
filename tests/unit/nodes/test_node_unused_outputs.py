@@ -17,11 +17,12 @@
   Sampler's decodes, VAE DeGrid's removed grid);
   Face Detailer computes both (its mask reads the detailed image) and drops the unlinked one at return.
 
-The full run is the same node call without a stamp. The runtime behaviour through ComfyUI's
-executor is in tests/test_runtime.py.
+The full run is the same node call without a stamp. The handler and the startup hook run on the real PromptServer
+(prompt_server: comfy_runtime's, with an on_prompt handler list and an aiohttp app of its own for the test), its app
+started as ComfyUI's main.py starts it (start_server). The runtime behaviour through ComfyUI's executor is in
+tests/unit/nodes/test_node_unused_outputs_executor.py and tests/execution/test_unused_outputs.py.
 """
 
-import asyncio
 import logging
 import sys
 import types
@@ -135,29 +136,9 @@ def test_the_pass_through_outputs_are_the_inputs(bcnodes):
 
 # --- the on_prompt handler -------------------------------------------------------------------------
 
-class FakeServer:
-    """What the handler reads of ComfyUI's PromptServer instance: the handler list, and its aiohttp app. It stands in
-    for the instance (PromptServer.instance), whose app the tests freeze and start."""
-
-    def __init__(self):
-        from aiohttp import web
-
-        self.on_prompt_handlers = []
-        self.app = web.Application()
-
-    def add_on_prompt_handler(self, handler):
-        self.on_prompt_handlers.append(handler)
-
-    def start(self):
-        """What aiohttp's AppRunner.setup does to the app when ComfyUI starts its server."""
-        self.app.on_startup.freeze()
-        asyncio.run(self.app.startup())
-
-    def trigger(self, prompt, client_id="client"):
-        json_data = {"prompt": prompt, "client_id": client_id}
-        for handler in self.on_prompt_handlers:
-            json_data = handler(json_data)
-        return json_data["prompt"]
+def trigger(server, prompt, client_id="client"):
+    """`prompt` through the server's on_prompt handlers, as POST /prompt hands it to them -> the prompt they give."""
+    return server.trigger_on_prompt({"prompt": prompt, "client_id": client_id})["prompt"]
 
 
 def a_prompt():
@@ -172,10 +153,9 @@ def a_prompt():
 
 
 @pytest.fixture
-def server(common, mappings):
-    server = FakeServer()
-    server.add_on_prompt_handler(common.LinkStamp(mappings, server))
-    return server
+def server(common, mappings, prompt_server):
+    prompt_server.add_on_prompt_handler(common.LinkStamp(mappings, prompt_server))
+    return prompt_server
 
 
 def stamps(common, prompt):
@@ -184,14 +164,14 @@ def stamps(common, prompt):
 
 def test_the_handler_stamps_the_linked_heavy_outputs(common, server, caplog):
     caplog.set_level(logging.WARNING)
-    assert stamps(common, server.trigger(a_prompt())) == {"1": "IMAGE", "2": "MASK,MASK_IMAGE", "3": None, "4": None}
+    assert stamps(common, trigger(server, a_prompt())) == {"1": "IMAGE", "2": "MASK,MASK_IMAGE", "3": None, "4": None}
     assert caplog.text == ""
 
 
 def test_the_handler_overwrites_a_stale_stamp(common, server):
     prompt = a_prompt()
     prompt["1"]["inputs"][common.STAMP] = "IMAGE,mask"
-    assert stamps(common, server.trigger(prompt))["1"] == "IMAGE"
+    assert stamps(common, trigger(server, prompt))["1"] == "IMAGE"
 
 
 def test_the_handler_leaves_other_payloads_alone(server):
@@ -209,7 +189,7 @@ def test_another_packs_handler_after_ours_turns_it_off_and_says_so(common, serve
     prompt = a_prompt()
     prompt["1"]["inputs"][common.STAMP] = ""  # a stamp left from an earlier run goes too
     caplog.set_level(logging.WARNING)
-    assert stamps(common, server.trigger(prompt, client_id="abc")) == {"1": None, "2": None, "3": None, "4": None}
+    assert stamps(common, trigger(server, prompt, client_id="abc")) == {"1": None, "2": None, "3": None, "4": None}
     assert [r.getMessage() for r in caplog.records] == [
         "BCNodes: RAM saving of unused outputs is off for this run: test_node_unused_outputs changes the prompt after it."]
 
@@ -226,7 +206,7 @@ def test_a_handler_before_ours_and_a_stamping_handler_after_it_keep_it_on(common
     server.on_prompt_handlers.insert(0, another_pack_handler)
     server.add_on_prompt_handler(BCVideoNodesStamp())
     caplog.set_level(logging.WARNING)
-    assert stamps(common, server.trigger(a_prompt()))["1"] == "IMAGE"
+    assert stamps(common, trigger(server, a_prompt()))["1"] == "IMAGE"
     assert caplog.text == ""
 
 
@@ -240,65 +220,63 @@ def test_the_pack_is_named_by_its_folder(server, monkeypatch, caplog):
     handler.__module__ = name + ".hooks"
     server.add_on_prompt_handler(handler)
     caplog.set_level(logging.WARNING)
-    server.trigger(a_prompt())
+    trigger(server, a_prompt())
     assert "some.pack changes the prompt" in caplog.records[0].getMessage()
     del module.__file__
-    server.trigger(a_prompt())
+    trigger(server, a_prompt())
     assert "some.pack changes the prompt" in caplog.records[1].getMessage()
 
 
-def test_registration_reads_the_server_from_sys_modules(common, mappings, monkeypatch, caplog):
+def test_registration_reads_the_server_from_sys_modules(common, mappings, monkeypatch, caplog, prompt_server):
     import server  # ComfyUI's, in sys.modules
 
     monkeypatch.delattr(server.PromptServer, "instance", raising=False)  # no PromptServer made: not a running server
     caplog.set_level(logging.INFO)
     assert common.register_link_stamp(mappings) is None
     assert "no ComfyUI server" in caplog.text
-    fake = FakeServer()
-    monkeypatch.setattr(server.PromptServer, "instance", fake, raising=False)
+    monkeypatch.setattr(server.PromptServer, "instance", prompt_server, raising=False)
     handler = common.register_link_stamp(mappings)
-    assert fake.on_prompt_handlers == [handler] and handler.bc_link_stamp is True
+    assert prompt_server.on_prompt_handlers == [handler] and handler.bc_link_stamp is True
 
 
 def other_pack_handler(json_data):
     return json_data
 
 
-def test_at_startup_the_stamps_move_after_every_other_handler(common, mappings, monkeypatch, caplog):
+def test_at_startup_the_stamps_move_after_every_other_handler(common, mappings, monkeypatch, caplog, prompt_server,
+                                                             start_server):
     # packs load in folder order: one before ours, ours, BCVideoNodes', two after; then the server starts
     import server
 
-    fake = FakeServer()
-    monkeypatch.setattr(server.PromptServer, "instance", fake, raising=False)
-    fake.add_on_prompt_handler(another_pack_handler)
+    monkeypatch.setattr(server.PromptServer, "instance", prompt_server, raising=False)
+    prompt_server.add_on_prompt_handler(another_pack_handler)
     ours = common.register_link_stamp(mappings)
     theirs = BCVideoNodesStamp()
-    fake.add_on_prompt_handler(theirs)
-    fake.add_on_prompt_handler(other_pack_handler)
-    fake.add_on_prompt_handler(another_pack_handler)
+    prompt_server.add_on_prompt_handler(theirs)
+    prompt_server.add_on_prompt_handler(other_pack_handler)
+    prompt_server.add_on_prompt_handler(another_pack_handler)
     caplog.set_level(logging.INFO)
-    fake.start()
-    assert fake.on_prompt_handlers == [another_pack_handler, other_pack_handler, another_pack_handler, ours, theirs]
+    start_server()
+    assert prompt_server.on_prompt_handlers == [another_pack_handler, other_pack_handler, another_pack_handler, ours, theirs]
     assert "the link stamps now run after the on_prompt handlers of test_node_unused_outputs" in caplog.text
     caplog.clear()
-    assert stamps(common, fake.trigger(a_prompt()))["1"] == "IMAGE"  # on, no warning
+    assert stamps(common, trigger(prompt_server, a_prompt()))["1"] == "IMAGE"  # on, no warning
     assert "RAM saving" not in caplog.text
-    common.stamps_last(fake)  # BCVideoNodes' own startup hook does the same: nothing changes
-    assert fake.on_prompt_handlers == [another_pack_handler, other_pack_handler, another_pack_handler, ours, theirs]
+    common.stamps_last(prompt_server)  # BCVideoNodes' own startup hook does the same: nothing changes
+    assert prompt_server.on_prompt_handlers == [another_pack_handler, other_pack_handler, another_pack_handler, ours, theirs]
     assert caplog.text == ""
 
 
-def test_a_stamp_registered_after_startup_moves_at_once(common, mappings, monkeypatch):
+def test_a_stamp_registered_after_startup_moves_at_once(common, mappings, monkeypatch, prompt_server, start_server):
     import server
 
-    fake = FakeServer()
-    monkeypatch.setattr(server.PromptServer, "instance", fake, raising=False)
+    monkeypatch.setattr(server.PromptServer, "instance", prompt_server, raising=False)
     theirs = BCVideoNodesStamp()
-    fake.add_on_prompt_handler(theirs)
-    fake.add_on_prompt_handler(another_pack_handler)
-    fake.start()
+    prompt_server.add_on_prompt_handler(theirs)
+    prompt_server.add_on_prompt_handler(another_pack_handler)
+    start_server()
     ours = common.register_link_stamp(mappings)
-    assert fake.on_prompt_handlers == [another_pack_handler, theirs, ours]
+    assert prompt_server.on_prompt_handlers == [another_pack_handler, theirs, ours]
 
 
 # --- the node side ---------------------------------------------------------------------------------
@@ -533,14 +511,13 @@ def test_dual_sampler_decodes_only_the_linked_images(bcnodes, common, monkeypatc
 
 
 @pytest.mark.parametrize("linked", [(), ("stage1_image",), ("final_image",), ("stage1_image", "final_image")])
-def test_krea_stage_samplers_decode_only_the_linked_images(bcnodes, common, monkeypatch, linked):
-    """carry_leftover: stage 1's x0 run and each decode only for a linked image; the latent as the full run's."""
-    import types as types_
+def test_krea_stage_samplers_decode_only_the_linked_images(bcnodes, common, monkeypatch, linked, model_patcher):
+    """carry_leftover: stage 1's x0 run and each decode only for a linked image; the latent as the full run's. The model
+    is core's ModelPatcher with Krea 2's latent format (Wan 2.1's, 8 px per cell)."""
+    import comfy.latent_formats
 
     flow = bcnodes["pipelines.krea2_stages"]
-    model = types_.SimpleNamespace(load_device="cpu", model_options={},
-                                   get_model_object=lambda name: types_.SimpleNamespace(spacial_downscale_ratio=8),
-                                   get_wrappers=lambda kind, key: [])
+    model = model_patcher(latent_format=comfy.latent_formats.Wan21())
     monkeypatch.setattr(flow, "schedule", lambda stage, shape: torch.linspace(1, 0, stage.steps + 1))
     runs = []
     # a sampler run adds 1, the x0 run (euler) 10: stage 2 continues stage 1's latent, not the x0
@@ -597,7 +574,7 @@ def test_krea2_sampler_decodes_and_encodes_only_what_is_linked(sampler, common, 
     calls = sampler.calls
     assert emptied(out[0], full[0]) if "image" not in linked else same(out[0], full[0])
     assert len(calls["decode"]) == len(calls["degrid"]) == ("image" in linked)
-    assert torch.equal(out[1]["samples"], full[1]["samples"]) and out[2].patches == full[2].patches
+    assert torch.equal(out[1]["samples"], full[1]["samples"]) and sampler.state[out[2]].patches == sampler.state[full[2]].patches
     encoded = [c for c in calls["encode"] if c[1] == POSITIVE]
     assert len(encoded) == 1 + ("positive" in linked or (cfg < 2 and "negative" in linked))
     for index, name in ((3, "positive"), (4, "negative")):
