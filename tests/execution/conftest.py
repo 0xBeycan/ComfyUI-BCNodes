@@ -221,3 +221,23 @@ def run_twice(comfy_server):
         return first, sorted(second.executed)
 
     return run
+
+
+# --- tests-d: a POST over the server's HTTP API ---
+
+
+@pytest.fixture
+def post(comfy_server):
+    """-> a function: post(path, body) sends `body` as JSON -> (the status, the JSON answer), an error status
+    included."""
+
+    def send(path, body):
+        request = urllib.request.Request(comfy_server.url + path, data=json.dumps(body).encode(),
+                                         headers={"Content-Type": "application/json"}, method="POST")
+        try:
+            with urllib.request.urlopen(request, timeout=RUN_SECONDS) as response:
+                return response.status, json.loads(response.read())
+        except urllib.error.HTTPError as error:
+            return error.code, json.loads(error.read())
+
+    return send
