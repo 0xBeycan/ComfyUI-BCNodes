@@ -8,7 +8,7 @@ counts, wherever it sits; one with a function or lambda around it is lazy, one i
 import-time rule does not), any other is module-level. The vendored BiRefNet code lives in
 models/birefnet/arch/; a root birefnet/ must not come back, and the walk fails if it does.
 
-    python -m pytest tests/test_layers.py
+    PYTHONPATH="$COMFYUI_DIR" python -m pytest tests/unit/test_layers.py
 """
 
 import ast
