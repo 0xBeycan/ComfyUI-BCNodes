@@ -187,3 +187,37 @@ def comfy_server(tmp_path_factory):
             except subprocess.TimeoutExpired:
                 process.kill()
                 process.wait()
+
+
+# --- tests-c: a prompt queued twice; the log's messages ---
+
+LEVEL_TAG = re.compile(r"^\[(?:DEBUG|INFO|WARNING|ERROR|CRITICAL)\] ")
+ANSI = re.compile(r"\x1b\[[0-9;]*m")
+
+
+@pytest.fixture
+def log_messages():
+    """-> a function: a Result's log lines as the messages logged, without the level tag and the colours ComfyUI's
+    console formatter (app/logger.py) puts around each."""
+
+    def messages(result):
+        return [LEVEL_TAG.sub("", ANSI.sub("", line)) for line in result.log]
+
+    return messages
+
+
+@pytest.fixture
+def run_twice(comfy_server):
+    """Queues a prompt twice -> (the first run's Result, the node ids the second run executed, sorted). The server's
+    cache lives for the session, so the first run must execute something (inputs no other test uses): else an empty
+    second run would mean nothing."""
+
+    def run(prompt, extra_data=None):
+        first = comfy_server.run(prompt, extra_data)
+        assert first.error is None, first.error
+        assert first.executed, "the first run executed nothing: another test queued the same nodes"
+        second = comfy_server.run(prompt, extra_data)
+        assert second.error is None, second.error
+        return first, sorted(second.executed)
+
+    return run
