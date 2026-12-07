@@ -1,0 +1,828 @@
+import type { IBaseWidget, ISerialisedNode, LGraph, LGraphNode } from "@comfyorg/comfyui-frontend-types";
+import { app } from "../../../scripts/app.js";
+import { api } from "../../../scripts/api.js";
+import { callJson } from "./bcnodes_api.js";
+import { after, widget } from "./edited_fields.js";
+import { errorText, isRecord, isString, list, num, prop, str, text } from "./narrow.js";
+
+// Auto Model Downloader — the frontend half of nodes/downloader.py.
+//
+// On the node: two token boxes (Hugging Face, Civitai), one line per model
+// (URL + directory under models/ + "token required"), an "Add line" /
+// "Remove last line" pair, a download button whose label follows the state of
+// the files on disk, and a status row. The lines are UI only; their content
+// lives in the hidden `entries` widget as JSON, which is what gets saved with
+// the workflow and sent to the backend. Tokens are saved on the server and
+// never written back into the UI or the workflow.
+//
+// On first open of a workflow whose models are missing, one modal asks to
+// download them (progress bars inside). The answer is remembered server side.
+// Downloads started from the node button report to the console and to the
+// node's status row instead, and end with a small "done" modal. A queued run
+// of the node that fetched files refreshes every node ("downloaded").
+
+const NODE_TYPE = "BC_AutoModelDownloader";
+const ENTRIES = "entries";
+const EVENT = "bcnodes.downloader";
+const LINE_RE = /^(model|dir|hf|civitai)_(\d+)$/;
+const LINE_KEYS = ["model", "dir", "hf", "civitai"] as const;
+const SERVICES = [
+	{ id: "huggingface", name: "Hugging Face", widget: "hf_token", label: "HF token" },
+	{ id: "civitai", name: "Civitai", widget: "civitai_token", label: "Civitai token" },
+] as const;
+type Service = (typeof SERVICES)[number];
+
+// The routes' answers (nodes/downloader.py), checked as they arrive.
+type Entry = { url: string; dir: string; hf: boolean; civitai: boolean };
+type Item = {
+	url: string;
+	dir: string;
+	filename: string;
+	exists: boolean;
+	hf: boolean;
+	civitai: boolean;
+	error: string;
+};
+type Tokens = Record<string, boolean>;
+type Info = {
+	items: Item[];
+	key: string;
+	seen: boolean;
+	missing: number;
+	tokens: Tokens | null;
+	missingTokens: Record<string, string[]>;
+	running: boolean;
+};
+type Start = { started: boolean; running: boolean; id: string; count: number; files: string[] };
+
+function tokensOf(value: unknown): Tokens | null {
+	if (!isRecord(value)) return null;
+	const tokens: Tokens = {};
+	for (const [service, present] of Object.entries(value)) tokens[service] = !!present;
+	return tokens;
+}
+
+function infoOf(data: unknown): Info {
+	const missingTokens: Record<string, string[]> = {};
+	const needs = prop(data, "missing_tokens");
+	if (isRecord(needs))
+		for (const [service, files] of Object.entries(needs))
+			missingTokens[service] = Array.isArray(files) ? files.filter(isString) : [];
+	return {
+		items: list(data, "items").map((i) => ({
+			url: str(i, "url") ?? "",
+			dir: str(i, "dir") ?? "",
+			filename: str(i, "filename") ?? "",
+			exists: !!prop(i, "exists"),
+			hf: !!prop(i, "hf"),
+			civitai: !!prop(i, "civitai"),
+			error: str(i, "error") ?? "",
+		})),
+		key: str(data, "key") ?? "",
+		seen: !!prop(data, "seen"),
+		missing: num(data, "missing") ?? 0,
+		tokens: tokensOf(prop(data, "tokens")),
+		missingTokens,
+		running: !!prop(prop(data, "job"), "running"),
+	};
+}
+
+function startOf(data: unknown): Start {
+	const job = prop(data, "job");
+	return {
+		started: !!prop(data, "started"),
+		running: !!prop(job, "running"),
+		id: str(job, "id") ?? "",
+		count: num(job, "count") ?? 0,
+		files: list(job, "files").filter(isString),
+	};
+}
+
+// ---------------------------------------------------------------------------
+// Backend
+// ---------------------------------------------------------------------------
+
+function call(route: string, body?: unknown): Promise<unknown> {
+	return callJson(`/bcnodes/downloader/${route}`, body);
+}
+
+// ---------------------------------------------------------------------------
+// Graph helpers
+// ---------------------------------------------------------------------------
+
+function allGraphs(): LGraph[] {
+	const root = app.rootGraph ?? app.graph?.rootGraph ?? app.graph;
+	if (!root) return [];
+	const graphs: LGraph[] = [root];
+	if (root.subgraphs?.values) for (const sg of root.subgraphs.values()) graphs.push(sg);
+	return graphs;
+}
+
+function downloaderNodes(): LGraphNode[] {
+	const nodes: LGraphNode[] = [];
+	for (const g of allGraphs()) {
+		for (const n of g.nodes ?? g._nodes ?? []) if (n.type === NODE_TYPE) nodes.push(n);
+	}
+	return nodes;
+}
+
+// The node's lines as `entries` holds them, sent to the routes as they are (an older line's `token` flag included).
+function nodeEntries(node: LGraphNode): Record<string, unknown>[] {
+	const w = widget(node, ENTRIES);
+	try {
+		const data: unknown = JSON.parse(text(w?.value || "[]"));
+		return Array.isArray(data)
+			? data.filter(isRecord).filter((e) => str(e, "url")?.trim() || str(e, "dir")?.trim())
+			: [];
+	} catch {
+		return [];
+	}
+}
+
+function mergeEntries(nodes: readonly LGraphNode[]): Entry[] {
+	const seen = new Set<string>();
+	const out: Entry[] = [];
+	for (const n of nodes) {
+		for (const e of nodeEntries(n)) {
+			const url = str(e, "url")?.trim();
+			const dir = str(e, "dir")?.trim();
+			const key = `${url}\n${dir}`;
+			if (seen.has(key)) continue;
+			seen.add(key);
+			out.push({ url: url ?? "", dir: dir ?? "", hf: !!e.hf, civitai: !!e.civitai });
+		}
+	}
+	return out;
+}
+
+// ---------------------------------------------------------------------------
+// Node widgets
+// ---------------------------------------------------------------------------
+
+// The node's own widgets and state, kept beside the node.
+type Bc = {
+	entries: IBaseWidget;
+	tokens: IBaseWidget[];
+	controls: IBaseWidget[];
+	button: IBaseWidget;
+	status: IBaseWidget;
+	info: Info | null;
+	refreshTimer: ReturnType<typeof setTimeout> | undefined;
+};
+const bcs = new WeakMap<LGraphNode, Bc>();
+
+function uiOnly(widget: IBaseWidget): IBaseWidget {
+	widget.serialize = false; // not in widgets_values
+	widget.options = widget.options ?? {};
+	widget.options.serialize = false; // not in the prompt
+	return widget;
+}
+
+// A display-only text row. `disabled` would hide the value in current
+// frontends, so the click is swallowed instead (onClick: the frontend's widget classes, not their interface).
+function readOnly(widget: IBaseWidget): IBaseWidget {
+	Object.assign(widget, { onClick: () => {} });
+	widget.mouse = () => true;
+	return widget;
+}
+
+function hideWidget(widget: IBaseWidget): void {
+	widget.hidden = true;
+	widget.computeSize = () => [0, -4];
+}
+
+type Line = Partial<Record<(typeof LINE_KEYS)[number], IBaseWidget>>;
+
+function lineWidgets(node: LGraphNode): Line[] {
+	const lines = new Map<string, Line>();
+	for (const w of node.widgets ?? []) {
+		const m = LINE_RE.exec(w.name ?? "");
+		const key = LINE_KEYS.find((k) => k === m?.[1]);
+		const n = m?.[2];
+		if (!key || n === undefined) continue;
+		const line = lines.get(n) ?? {};
+		line[key] = w;
+		lines.set(n, line);
+	}
+	return [...lines.entries()].sort((a, b) => Number(a[0]) - Number(b[0])).map(([, l]) => l);
+}
+
+function syncEntries(node: LGraphNode): void {
+	const bc = bcs.get(node);
+	if (!bc) return;
+	const entries = lineWidgets(node)
+		.map((l) => ({
+			url: text(l.model?.value ?? "").trim(),
+			dir: text(l.dir?.value ?? "").trim(),
+			hf: !!l.hf?.value,
+			civitai: !!l.civitai?.value,
+		}))
+		.filter((e) => e.url || e.dir);
+	bc.entries.value = JSON.stringify(entries);
+	scheduleRefresh(node);
+}
+
+function addLine(node: LGraphNode, model = "", dir = "", hf = false, civitai = false): void {
+	const n = lineWidgets(node).length + 1;
+	const modelW = uiOnly(node.addWidget("text", `model_${n}`, model, () => syncEntries(node), {}));
+	const dirW = uiOnly(node.addWidget("text", `dir_${n}`, dir, () => syncEntries(node), {}));
+	const hfW = uiOnly(node.addWidget("toggle", `hf_${n}`, !!hf, () => syncEntries(node), { on: "yes", off: "no" }));
+	const civW = uiOnly(
+		node.addWidget("toggle", `civitai_${n}`, !!civitai, () => syncEntries(node), { on: "yes", off: "no" }),
+	);
+	modelW.options.placeholder = "https://huggingface.co/owner/repo/resolve/main/model.safetensors";
+	dirW.options.placeholder = "diffusion_models";
+	hfW.label = "HF token needed?";
+	civW.label = "Civitai token needed?";
+	reorder(node);
+}
+
+function removeLastLine(node: LGraphNode): void {
+	const lines = lineWidgets(node);
+	if (lines.length <= 1) return;
+	const last = lines[lines.length - 1];
+	for (const w of [last?.model, last?.dir, last?.hf, last?.civitai]) if (w) node.removeWidget(w);
+	reorder(node);
+	syncEntries(node);
+}
+
+// Through the frontend's removeWidget: it also drops the widget's value from the frontend's widget store, where a
+// line added later under the same name would otherwise find the removed line's value.
+function clearLines(node: LGraphNode): void {
+	for (const w of (node.widgets ?? []).filter((w) => LINE_RE.test(w.name ?? ""))) node.removeWidget(w);
+}
+
+// In place: the frontend may hold a reference to the widgets array.
+function replaceWidgets(node: LGraphNode, widgets: IBaseWidget[]): void {
+	node.widgets?.splice(0, node.widgets.length, ...widgets);
+}
+
+// entries (hidden), lines..., then the controls — and the size follows.
+function reorder(node: LGraphNode): void {
+	const bc = bcs.get(node);
+	if (!bc) return;
+	const { entries, tokens, controls } = bc;
+	const lines = lineWidgets(node).flatMap((l) => [l.model, l.dir, l.hf, l.civitai].filter((w) => w !== undefined));
+	replaceWidgets(node, [entries, ...tokens, ...lines, ...controls]);
+	const width = node.size[0];
+	const computed = node.computeSize();
+	node.setSize([Math.max(width, computed[0]), computed[1]]);
+	node.setDirtyCanvas?.(true, true);
+}
+
+function setStatus(node: LGraphNode, text: string): void {
+	const bc = bcs.get(node);
+	if (!bc) return;
+	bc.status.value = text;
+	node.setDirtyCanvas?.(true, false);
+}
+
+function setButton(node: LGraphNode, label: string, disabled: boolean): void {
+	const bc = bcs.get(node);
+	if (!bc) return;
+	bc.button.label = label;
+	bc.button.disabled = disabled;
+	node.setDirtyCanvas?.(true, false);
+}
+
+// ---------------------------------------------------------------------------
+// Tokens — typed on the node or in the dialog, stored on the server; the box
+// is emptied again after saving so the secret never sits in the canvas.
+// ---------------------------------------------------------------------------
+
+let tokensPresent: Tokens = { huggingface: false, civitai: false };
+
+function applyTokenLabels(node: LGraphNode): void {
+	const bc = bcs.get(node);
+	if (!bc) return;
+	for (const [i, s] of SERVICES.entries()) {
+		const w = bc.tokens[i];
+		if (w) w.label = tokensPresent[s.id] ? `${s.label} (saved)` : s.label;
+	}
+	node.setDirtyCanvas?.(true, false);
+}
+
+async function saveTokens(update: Record<string, string>): Promise<void> {
+	const res = await call("tokens", update);
+	tokensPresent = tokensOf(prop(res, "tokens")) ?? tokensPresent;
+	for (const n of downloaderNodes()) {
+		applyTokenLabels(n);
+		scheduleRefresh(n);
+	}
+}
+
+function addTokenWidget(node: LGraphNode, service: Service): IBaseWidget {
+	const w = uiOnly(
+		node.addWidget(
+			"text",
+			service.widget,
+			"",
+			(value) => {
+				const token = text(value ?? "").trim();
+				setTimeout(() => {
+					w.value = "";
+					node.setDirtyCanvas?.(true, false);
+				}, 0);
+				if (!token) return;
+				saveTokens({ [service.id]: token }).catch((e: unknown) => setStatus(node, `token not saved: ${errorText(e)}`));
+			},
+			{},
+		),
+	);
+	w.options.placeholder = "paste and press enter — kept on the server";
+	w.label = service.label;
+	return w;
+}
+
+// ---------------------------------------------------------------------------
+// State from the backend
+// ---------------------------------------------------------------------------
+
+function scheduleRefresh(node: LGraphNode): void {
+	const bc = bcs.get(node);
+	if (!bc) return;
+	clearTimeout(bc.refreshTimer);
+	bc.refreshTimer = setTimeout(() => refreshStatus(node), 500);
+}
+
+async function refreshStatus(node: LGraphNode): Promise<Info | null> {
+	const bc = bcs.get(node);
+	if (!bc) return null;
+	const entries = nodeEntries(node);
+	if (!entries.length) {
+		setButton(node, "Download all models", true);
+		setStatus(node, "no models listed");
+		return null;
+	}
+	let info: Info;
+	try {
+		info = infoOf(await call("check", { entries }));
+	} catch (e) {
+		setButton(node, "Download all models", false);
+		setStatus(node, `check failed: ${errorText(e)}`);
+		return null;
+	}
+	bc.info = info;
+	if (info.tokens) {
+		tokensPresent = info.tokens;
+		applyTokenLabels(node);
+	}
+	const bad = info.items.filter((i) => i.error);
+	const missing = info.items.filter((i) => !i.error && !i.exists);
+	const needsToken = tokenNeeds(info);
+	if (bad[0]) {
+		setStatus(node, bad[0].error);
+	} else if (needsToken) {
+		setStatus(node, needsToken);
+	} else if (missing.length) {
+		setStatus(node, `missing: ${missing.map((i) => i.filename).join(", ")}`);
+	} else {
+		setStatus(node, `${info.items.length} model(s) present`);
+	}
+	if (info.running) {
+		setButton(node, "Downloading...", true);
+	} else if (!missing.length && !bad.length) {
+		setButton(node, "All models downloaded", true);
+	} else if (missing.length === info.items.length - bad.length) {
+		setButton(node, "Download all models", !!needsToken);
+	} else {
+		setButton(node, `Download missing models (${missing.length})`, !!needsToken);
+	}
+	return info;
+}
+
+function refreshAll(): void {
+	for (const n of downloaderNodes()) void refreshStatus(n);
+}
+
+// "needs Hugging Face token: a, b; needs Civitai token: c" or "".
+function tokenNeeds(info: Info): string {
+	const needs = info.missingTokens;
+	return SERVICES.filter((s) => needs[s.id]?.length)
+		.map((s) => `needs ${s.name} token: ${(needs[s.id] ?? []).join(", ")}`)
+		.join("; ");
+}
+
+async function downloadFromNode(node: LGraphNode): Promise<void> {
+	const entries = nodeEntries(node);
+	if (!entries.length) return;
+	let res: Start;
+	try {
+		res = startOf(await call("start", { entries }));
+	} catch (e) {
+		setStatus(node, `start failed: ${errorText(e)}`);
+		return;
+	}
+	if (!res.started) {
+		if (res.running) {
+			setStatus(node, "a download is already running");
+			setButton(node, "Downloading...", true);
+		} else {
+			void refreshStatus(node);
+		}
+		return;
+	}
+	consoleJobs.add(res.id);
+	console.log(`[BCNodes] downloading ${res.count} file(s): ${res.files.join(", ")}`);
+	for (const n of downloaderNodes()) setButton(n, "Downloading...", true);
+}
+
+// ---------------------------------------------------------------------------
+// Progress events
+// ---------------------------------------------------------------------------
+
+// The events nodes/downloader.py sends (EVENT): a job's progress, file_done, file_error and done, and a queued
+// run's downloaded.
+type Progress = {
+	event: string;
+	job: string | undefined;
+	index: number;
+	count: number;
+	filename: string;
+	downloaded: number;
+	total: number;
+	error: string;
+	errors: { filename: string; error: string }[];
+};
+
+function progressOf(detail: unknown): Progress {
+	return {
+		event: str(detail, "event") ?? "",
+		job: str(detail, "job"),
+		index: num(detail, "index") ?? 0,
+		count: num(detail, "count") ?? 0,
+		filename: str(detail, "filename") ?? "",
+		downloaded: num(detail, "downloaded") ?? 0,
+		total: num(detail, "total") ?? 0,
+		error: str(detail, "error") ?? "",
+		errors: list(detail, "errors").map((e) => ({ filename: str(e, "filename") ?? "", error: str(e, "error") ?? "" })),
+	};
+}
+
+type ActiveModal = { job: string; update: (d: Progress) => void };
+
+const consoleJobs = new Set<string>(); // jobs started from a node button: log, no modal
+const lastLogged = new Map<string, number>(); // filename -> last logged 5% step
+let activeModal: ActiveModal | null = null;
+
+function fmtMB(bytes: number): string {
+	return `${(bytes / 1e6).toFixed(0)} MB`;
+}
+
+function onEvent(ev: Event): void {
+	const d = progressOf(ev instanceof CustomEvent ? ev.detail : undefined);
+	if (activeModal && activeModal.job === d.job) activeModal.update(d); // "downloaded" has no job
+
+	if (d.event === "progress") {
+		const pct = d.total ? Math.floor((100 * d.downloaded) / d.total) : 0;
+		const text = d.total
+			? `${d.filename} ${pct}% (${fmtMB(d.downloaded)} / ${fmtMB(d.total)})`
+			: `${d.filename} ${fmtMB(d.downloaded)}`;
+		for (const n of downloaderNodes()) setStatus(n, `downloading ${d.index + 1}/${d.count}: ${text}`);
+		const step = Math.floor(pct / 5);
+		if (d.job !== undefined && consoleJobs.has(d.job) && lastLogged.get(d.filename) !== step) {
+			lastLogged.set(d.filename, step);
+			console.log(`[BCNodes] ${d.index + 1}/${d.count} ${text}`);
+		}
+	} else if (d.event === "file_done") {
+		if (d.job !== undefined && consoleJobs.has(d.job)) console.log(`[BCNodes] done: ${d.filename}`);
+	} else if (d.event === "file_error") {
+		console.error(`[BCNodes] failed: ${d.filename}: ${d.error}`);
+	} else if (d.event === "done") {
+		lastLogged.clear();
+		if (d.job !== undefined && consoleJobs.has(d.job)) {
+			consoleJobs.delete(d.job);
+			const errors = d.errors;
+			console.log(`[BCNodes] finished: ${d.count - errors.length}/${d.count} downloaded`);
+			showDoneModal(d.count, errors);
+		}
+		refreshAll();
+	} else if (d.event === "downloaded") {
+		refreshAll(); // a queued run of the node fetched files (nodes/downloader.py)
+	}
+}
+
+// ---------------------------------------------------------------------------
+// Modals — plain DOM so they work in every frontend version.
+// ---------------------------------------------------------------------------
+
+const STYLE = `
+.bcnodes-backdrop{position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:10000;display:flex;align-items:center;justify-content:center;font-family:system-ui,sans-serif}
+.bcnodes-modal{background:#1e1e1e;color:#e6e6e6;border:1px solid #3a3a3a;border-radius:10px;min-width:460px;max-width:720px;max-height:80vh;overflow:auto;padding:18px 20px;box-shadow:0 12px 40px rgba(0,0,0,.6)}
+.bcnodes-modal h3{margin:0 0 6px;font-size:16px}
+.bcnodes-modal p{margin:0 0 12px;color:#bdbdbd;font-size:13px}
+.bcnodes-row{padding:8px 0;border-top:1px solid #2c2c2c;font-size:13px}
+.bcnodes-row .name{font-weight:600}
+.bcnodes-row .dir{color:#9a9a9a;margin-left:6px}
+.bcnodes-row .pct{float:right;color:#9a9a9a}
+.bcnodes-bar{height:6px;background:#2c2c2c;border-radius:3px;margin-top:6px;overflow:hidden}
+.bcnodes-bar>div{height:100%;width:0;background:#4a90e2;transition:width .2s}
+.bcnodes-row.done .bcnodes-bar>div{background:#3cb371;width:100%}
+.bcnodes-row.error .bcnodes-bar>div{background:#d9534f;width:100%}
+.bcnodes-row .err{color:#e08585;font-size:12px;margin-top:4px;white-space:pre-wrap}
+.bcnodes-actions{display:flex;gap:8px;justify-content:flex-end;margin-top:14px}
+.bcnodes-actions button{padding:7px 14px;border-radius:6px;border:1px solid #3a3a3a;background:#2a2a2a;color:#e6e6e6;cursor:pointer;font-size:13px}
+.bcnodes-actions button.primary{background:#4a90e2;border-color:#4a90e2;color:#fff}
+.bcnodes-actions button:disabled{opacity:.5;cursor:default}
+.bcnodes-tokens{margin:0 0 12px;padding:10px 12px;background:#242424;border:1px solid #333;border-radius:8px}
+.bcnodes-tokens label{display:block;font-size:12px;color:#bdbdbd;margin:6px 0 3px}
+.bcnodes-tokens label b{color:#e6e6e6}
+.bcnodes-tokens .need{color:#e0b060}
+.bcnodes-tokens input{width:100%;box-sizing:border-box;padding:6px 8px;border-radius:5px;border:1px solid #3a3a3a;background:#1a1a1a;color:#e6e6e6;font-size:13px}
+.bcnodes-row .tag{margin-left:6px;font-size:11px;color:#e0b060}
+`;
+
+function ensureStyle(): void {
+	if (document.getElementById("bcnodes-downloader-style")) return;
+	const style = document.createElement("style");
+	style.id = "bcnodes-downloader-style";
+	style.textContent = STYLE;
+	document.head.appendChild(style);
+}
+
+function el<K extends keyof HTMLElementTagNameMap>(
+	tag: K,
+	cls?: string | null,
+	text?: string,
+): HTMLElementTagNameMap[K] {
+	const e = document.createElement(tag);
+	if (cls) e.className = cls;
+	if (text !== undefined) e.textContent = text;
+	return e;
+}
+
+type ModalParts = { backdrop: HTMLDivElement; list: HTMLDivElement; actions: HTMLDivElement; close: () => void };
+
+function openModal(title: string, text?: string): ModalParts {
+	ensureStyle();
+	const backdrop = el("div", "bcnodes-backdrop");
+	const modal = el("div", "bcnodes-modal");
+	modal.appendChild(el("h3", null, title));
+	if (text) modal.appendChild(el("p", null, text));
+	const list = el("div");
+	const actions = el("div", "bcnodes-actions");
+	modal.appendChild(list);
+	modal.appendChild(actions);
+	backdrop.appendChild(modal);
+	document.body.appendChild(backdrop);
+	return { backdrop, list, actions, close: () => backdrop.remove() };
+}
+
+function addButton(actions: HTMLElement, label: string, primary: boolean, onClick: () => void): HTMLButtonElement {
+	const b = el("button", primary ? "primary" : null, label);
+	b.onclick = onClick;
+	actions.appendChild(b);
+	return b;
+}
+
+function showDoneModal(count: number, errors: readonly { filename: string; error: string }[]): void {
+	const ok = count - errors.length;
+	const m = openModal(
+		errors.length ? "Download finished with errors" : "All models downloaded",
+		`${ok}/${count} file(s) downloaded.`,
+	);
+	for (const e of errors) {
+		const row = el("div", "bcnodes-row error");
+		row.appendChild(el("span", "name", e.filename));
+		row.appendChild(el("div", "err", e.error));
+		m.list.appendChild(row);
+	}
+	addButton(m.actions, "Close", true, m.close);
+}
+
+// The first-open dialog on the screen until its download starts; `pressed` while its Download press is under way.
+// One at a time, for the graph loaded last: a graph loaded while it is unanswered replaces it.
+type Asking = { pressed: boolean; close: () => void };
+let asking: Asking | null = null;
+let askTimer: ReturnType<typeof setTimeout> | undefined;
+let askRun = 0;
+
+// The first-open prompt: lists what is missing, downloads with progress bars.
+function showAskModal(entries: Entry[], info: Info): Asking {
+	const missing = info.items.filter((i) => !i.error && !i.exists);
+	const m = openModal("Auto Model Downloader", "This workflow needs models that are not installed yet:");
+	const dialog: Asking = {
+		pressed: false,
+		close() {
+			m.close();
+			if (asking === dialog) asking = null;
+		},
+	};
+
+	// Token boxes, shown when any missing file is marked as needing one.
+	const inputs: Record<string, HTMLInputElement> = {};
+	if (missing.some((i) => i.hf || i.civitai)) {
+		const box = el("div", "bcnodes-tokens");
+		for (const s of SERVICES) {
+			const flag = s.id === "huggingface" ? "hf" : "civitai";
+			const files = missing.filter((i) => i[flag]).map((i) => i.filename);
+			const label = el("label");
+			label.appendChild(el("b", null, `${s.name} token`));
+			if (files.length) label.appendChild(el("span", "need", ` — required for ${files.join(", ")}`));
+			if (info.tokens?.[s.id]) label.appendChild(el("span", null, " (saved; leave empty to keep)"));
+			box.appendChild(label);
+			const input = el("input");
+			input.type = "password";
+			input.placeholder = info.tokens?.[s.id] ? "saved" : `paste your ${s.name} token`;
+			box.appendChild(input);
+			inputs[s.id] = input;
+		}
+		m.list.appendChild(box);
+	}
+
+	// Each missing file's row, with its bar and its percentage.
+	const rows = new Map<string, { row: HTMLDivElement; fill: HTMLDivElement; pct: HTMLSpanElement }>();
+	for (const item of missing) {
+		const row = el("div", "bcnodes-row");
+		row.appendChild(el("span", "name", item.filename));
+		row.appendChild(el("span", "dir", `→ models/${item.dir}`));
+		const needs = [item.hf ? "Hugging Face" : null, item.civitai ? "Civitai" : null].filter(Boolean);
+		if (needs.length) row.appendChild(el("span", "tag", `${needs.join(" + ")} token required`));
+		const pct = el("span", "pct", "");
+		row.appendChild(pct);
+		const bar = el("div", "bcnodes-bar");
+		const fill = el("div");
+		bar.appendChild(fill);
+		row.appendChild(bar);
+		m.list.appendChild(row);
+		rows.set(item.filename, { row, fill, pct });
+	}
+	const bad = info.items.filter((i) => i.error);
+	for (const item of bad) {
+		const row = el("div", "bcnodes-row error");
+		row.appendChild(el("span", "name", item.url || "(empty)"));
+		row.appendChild(el("div", "err", item.error));
+		m.list.appendChild(row);
+	}
+
+	const later = addButton(m.actions, "Not now", false, async () => {
+		dialog.close();
+		try {
+			await call("dismiss", { key: info.key });
+		} catch (e) {
+			console.warn("[BCNodes] could not remember the answer:", e);
+		}
+	});
+	let errorRow: HTMLDivElement | null = null;
+	const showError = (text: string) => {
+		errorRow?.remove();
+		errorRow = el("div", "bcnodes-row error", text);
+		m.list.appendChild(errorRow);
+	};
+	const go = addButton(m.actions, "Download", true, async () => {
+		go.disabled = true;
+		later.disabled = true;
+		dialog.pressed = true;
+		const unpress = (text: string) => {
+			go.disabled = false;
+			later.disabled = false;
+			dialog.pressed = false;
+			showError(text);
+		};
+		const typed: Record<string, string> = {};
+		for (const [id, input] of Object.entries(inputs)) if (input.value.trim()) typed[id] = input.value.trim();
+		try {
+			if (Object.keys(typed).length) await saveTokens(typed);
+		} catch (e) {
+			unpress(`token not saved: ${errorText(e)}`);
+			return;
+		}
+		for (const input of Object.values(inputs)) input.value = "";
+		let res: Start;
+		try {
+			res = startOf(await call("start", { entries }));
+		} catch (e) {
+			unpress(errorText(e));
+			return;
+		}
+		errorRow?.remove();
+		if (!res.started && !res.running) {
+			dialog.close();
+			refreshAll();
+			return;
+		}
+		if (asking === dialog) asking = null; // answered: the download runs in it
+		for (const n of downloaderNodes()) setButton(n, "Downloading...", true);
+		activeModal = {
+			job: res.id,
+			update(d) {
+				const r = rows.get(d.filename);
+				if (r && d.event === "progress") {
+					const pct = d.total ? Math.floor((100 * d.downloaded) / d.total) : 0;
+					r.fill.style.width = `${pct}%`;
+					r.pct.textContent = d.total ? `${pct}%  ${fmtMB(d.downloaded)} / ${fmtMB(d.total)}` : fmtMB(d.downloaded);
+				} else if (r && d.event === "file_done") {
+					r.row.classList.add("done");
+					r.pct.textContent = "done";
+				} else if (r && d.event === "file_error") {
+					r.row.classList.add("error");
+					r.pct.textContent = "failed";
+					r.row.appendChild(el("div", "err", d.error));
+				} else if (d.event === "done") {
+					activeModal = null;
+					later.remove();
+					go.remove();
+					addButton(m.actions, d.errors.length ? "Close" : "Done", true, m.close);
+				}
+			},
+		};
+	});
+	return dialog;
+}
+
+async function askOnFirstOpen(): Promise<void> {
+	const run = ++askRun;
+	if (asking?.pressed) return; // its Download is starting: it stays, and no other dialog opens
+	asking?.close();
+	const nodes = downloaderNodes();
+	if (!nodes.length) return;
+	const entries = mergeEntries(nodes);
+	if (!entries.length) return;
+	let info: Info;
+	try {
+		info = infoOf(await call("check", { entries }));
+	} catch (e) {
+		console.warn("[BCNodes] downloader check failed:", e);
+		return;
+	}
+	if (run !== askRun) return; // a graph loaded meanwhile asks for itself
+	if (!info.missing || info.seen || info.running || activeModal) return;
+	asking = showAskModal(entries, info);
+}
+
+// ---------------------------------------------------------------------------
+// Extension
+// ---------------------------------------------------------------------------
+
+// Added when this module loads, not in setup(): ComfyUI opens its socket before it runs setup(), and an
+// event that comes before its listener (a page opened while a download runs) is lost and logged as
+// "Unknown message type". The pack's event is not one of the frontend's typed events: it is added through the
+// EventTarget the api is.
+const events: EventTarget = api;
+events.addEventListener(EVENT, onEvent);
+
+app.registerExtension({
+	name: "BCNodes.AutoModelDownloader",
+
+	setup() {
+		call("tokens")
+			.then((res) => {
+				tokensPresent = tokensOf(prop(res, "tokens")) ?? tokensPresent;
+				for (const n of downloaderNodes()) applyTokenLabels(n);
+			})
+			.catch(() => {});
+	},
+
+	beforeRegisterNodeDef(nodeType, nodeData) {
+		if (nodeData?.name !== NODE_TYPE) return;
+
+		after(nodeType.prototype, "onNodeCreated", function (this: LGraphNode) {
+			const entries = widget(this, ENTRIES);
+			if (!entries) throw new Error(`${NODE_TYPE} has no ${ENTRIES} widget`);
+			hideWidget(entries);
+			// The only socket is the hidden entries widget's, so no slot row is
+			// drawn; without this computeSize would still reserve one and leave
+			// a blank strip under the last widget.
+			this.widgets_start_y = 6;
+
+			const tokens = SERVICES.map((s) => addTokenWidget(this, s));
+
+			const add = uiOnly(this.addWidget("button", "add_line", undefined, () => addLine(this)));
+			add.label = "Add line";
+			const remove = uiOnly(this.addWidget("button", "remove_line", undefined, () => removeLastLine(this)));
+			remove.label = "Remove last line";
+			const button = uiOnly(this.addWidget("button", "download", undefined, () => downloadFromNode(this)));
+			button.label = "Download all models";
+			const status = readOnly(uiOnly(this.addWidget("text", "status", "", () => {}, {})));
+
+			bcs.set(this, {
+				entries,
+				tokens,
+				controls: [add, remove, button, status],
+				button,
+				status,
+				info: null,
+				refreshTimer: undefined,
+			});
+			addLine(this);
+			applyTokenLabels(this);
+			scheduleRefresh(this); // a node just added shows its state as the same node loaded does
+		});
+
+		// The saved workflow only carries `entries`; rebuild the lines from it.
+		after(nodeType.prototype, "onConfigure", function (this: LGraphNode, _data: ISerialisedNode) {
+			if (!bcs.has(this)) return;
+			clearLines(this);
+			const entries = nodeEntries(this);
+			if (entries.length) for (const e of entries) addLine(this, str(e, "url"), str(e, "dir"), !!e.hf, !!e.civitai);
+			else addLine(this);
+			scheduleRefresh(this);
+		});
+	},
+
+	// Graphs loaded in quick succession (the startup restore, then a workflow opened at once) are asked once.
+	afterConfigureGraph() {
+		clearTimeout(askTimer);
+		askTimer = setTimeout(askOnFirstOpen, 300);
+	},
+});

@@ -13,6 +13,7 @@ from ..libs.download import SERVICE_NAMES, read_tokens, service_of, user_file
 from ..libs.files import inside
 
 MODEL_EXTS = (".safetensors", ".sft", ".ckpt", ".pt", ".pth", ".bin", ".gguf", ".onnx", ".pkl", ".msgpack", ".yaml", ".json")
+ENDINGS = ", ".join(MODEL_EXTS[:-1]) + " or " + MODEL_EXTS[-1]  # the endings, as the messages list them
 
 
 class ResolvedEntry(TypedDict):
@@ -89,13 +90,21 @@ def resolve_entry(entry) -> ResolvedEntry:
 
     import folder_paths
 
-    # "dir/name.safetensors" renames the file; "dir" keeps the name from the URL.
+    # "dir/name.safetensors" renames the file; "dir" keeps the name from the URL. A URL file with another ending is
+    # not a model: advice to write a name after the directory would save it under a model's name. A last part with
+    # no ending is either no name (Civitai's links, whose name comes only with the download) or a file such as
+    # LICENSE, which the URL alone cannot tell apart: the message gives the way out of each.
     if target.lower().endswith(MODEL_EXTS):
         rel_dir, filename = os.path.split(target)
     else:
         rel_dir, filename = target, filename_from_url(url)
-    if not filename.lower().endswith(MODEL_EXTS):
-        raise ValueError(f"cannot tell the file name from {url}; write it after the directory, e.g. {target}/model.safetensors")
+        if os.path.splitext(filename)[1] and not filename.lower().endswith(MODEL_EXTS):
+            raise ValueError(f"{filename!r} ({url}) is not a model file: the downloader saves only names ending in "
+                             f"{ENDINGS}. Link the model file itself, or put this file into models/ by hand")
+        if not filename.lower().endswith(MODEL_EXTS):
+            raise ValueError(f"{url} names no model file: when the link carries no file name (Civitai's download "
+                             f"links), write one after the directory, ending in {ENDINGS}, e.g. "
+                             f"{target}/model.safetensors; otherwise link the model file itself")
     # The URL name is decoded after the split, so "%2F" or "%5C" can smuggle a separator in.
     if "/" in filename or "\\" in filename or ".." in filename:
         raise ValueError(f"invalid file name {filename!r} from {url}")

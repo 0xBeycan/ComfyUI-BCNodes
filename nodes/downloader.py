@@ -7,7 +7,8 @@ flags: "HF token needed" (gated Hugging Face repos) and "Civitai token needed".
 The node has two halves:
 
   * the node itself — when the prompt runs it fetches whatever is missing, so
-    a workflow queued through the API (no browser) still gets its models;
+    a workflow queued through the API (no browser) still gets its models, and
+    tells every open browser which files it fetched (EVENT, "downloaded");
   * HTTP routes the frontend (web/js/auto_model_downloader.js) uses to check
     what is missing, start a download job, follow it and remember that the
     first-open prompt was already answered.
@@ -220,17 +221,25 @@ class AutoModelDownloader:
             mark_seen(entries_key(items))
 
         pbar = ProgressBar(max(len(missing), 1))
-        for item in missing:
-            state = {"pct": -1}
+        fetched = []
+        try:
+            for item in missing:
+                state = {"pct": -1}
 
-            def on_progress(downloaded, total, item=item, state=state):
-                pct = int(100 * downloaded / total) if total else 0
-                if pct // 10 != state["pct"] // 10:
-                    state["pct"] = pct
-                    logging.info("[BCNodes] %s %d%% (%.0f/%.0f MB)", item["filename"], pct, downloaded / 1e6, total / 1e6)
+                def on_progress(downloaded, total, item=item, state=state):
+                    pct = int(100 * downloaded / total) if total else 0
+                    if pct // 10 != state["pct"] // 10:
+                        state["pct"] = pct
+                        logging.info("[BCNodes] %s %d%% (%.0f/%.0f MB)", item["filename"], pct, downloaded / 1e6, total / 1e6)
 
-            _download_item(item, on_progress, interrupt=comfy.model_management.throw_exception_if_processing_interrupted)
-            pbar.update(1)
+                _download_item(item, on_progress, interrupt=comfy.model_management.throw_exception_if_processing_interrupted)
+                fetched.append(item["filename"])
+                pbar.update(1)
+        finally:
+            # The files on disk changed: every open browser checks its nodes again, as after the job's "done" (a run
+            # stopped by a failure or Cancel names the files it finished first).
+            if fetched:
+                _send({"event": "downloaded", "files": fetched})
         if not missing:
             pbar.update(1)
 
