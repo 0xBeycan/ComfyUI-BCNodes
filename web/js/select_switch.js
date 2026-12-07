@@ -93,29 +93,41 @@ function refresh(node) {
 	}
 }
 
+// The canvas's prompt opens where the pointer event it is given happened. The Vue renderer calls a button's
+// callback without one (WidgetButton), so there the frontend's own prompt dialog asks.
+function askName(title, value, event, done) {
+	if (event) {
+		app.canvas.prompt(title, value, done, event);
+		return;
+	}
+	app.extensionManager.dialog
+		.prompt({ title: "Select Switch", message: title, defaultValue: value })
+		.then((answer) => answer != null && done(answer));
+}
+
 function addOption(node, event) {
 	const taken = new Set(optionNames(node));
 	let n = taken.size + 1;
 	while (taken.has(`option_${n}`)) n++;
-	app.canvas.prompt("Option name", `option_${n}`, (value) => {
+	askName("Option name", `option_${n}`, event, (value) => {
 		const name = checkName(node, value, null);
 		if (name == null) return;
 		node.addInput(name, followedType(node, optionSlots(node)));
 		refresh(node);
-	}, event);
+	});
 }
 
 function renameOption(node, slot, event) {
 	const input = node.inputs[slot];
 	const old = input.name;
-	app.canvas.prompt("Rename option", old, (value) => {
+	askName("Rename option", old, event, (value) => {
 		const name = checkName(node, value, old);
 		if (name == null || name === old) return;
 		input.name = name;
 		const combo = selectedWidget(node);
 		if (combo && combo.value === old) combo.value = name;
 		refresh(node);
-	}, event);
+	});
 }
 
 function removeOption(node, slot) {
