@@ -5,6 +5,7 @@ class is never patched.
 
 import asyncio
 import json
+import logging
 
 import pytest
 
@@ -92,6 +93,39 @@ def test_drop_stale_error_turns_it_off_not_the_prompt(ds):
     asyncio.run(cache.set_prompt(None, ["a"], None))
     assert cache.calls == 1 and not hook.active and "drop stale outputs stopped" in hook.error
     hook.uninstall()
+
+
+def test_drop_stale_turned_on_again_keeps_a_later_wrapper_chain(ds):
+    """On again after off, the wrapper another pack put around set_prompt stays: the hook only turns itself on again
+    inside the chain."""
+    lru, _ = cache_classes()
+    hook = ds.DropStale(lru)
+    hook.install()
+    ours, passed = hook.wrapper, []
+
+    async def other_pack(cache, *args, **kwargs):
+        passed.append(1)
+        return await ours(cache, *args, **kwargs)
+    lru.set_prompt = other_pack
+    hook.uninstall()
+    hook.install()
+    assert lru.__dict__["set_prompt"] is other_pack and hook.active
+    cache = filled(lru)
+    asyncio.run(cache.set_prompt(None, ["a", "b"], None))
+    assert passed == [1] and set(cache.cache) == {"ka", "kb", "kc"}
+
+
+def test_a_prompt_that_drops_outputs_logs_no_info_line(ds, caplog):
+    """Dropping is the setting doing its job on every prompt: a debug line, not an info line each time."""
+    lru, _ = cache_classes()
+    hook = ds.DropStale(lru)
+    hook.install()
+    try:
+        with caplog.at_level(logging.DEBUG):
+            asyncio.run(filled(lru).set_prompt(None, ["a"], None))
+    finally:
+        hook.uninstall()
+    assert [r.levelno for r in caplog.records if "cached output(s) of earlier prompts freed" in r.getMessage()] == [logging.DEBUG]
 
 
 def test_drop_stale_hook_detection(ds, monkeypatch):

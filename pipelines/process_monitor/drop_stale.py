@@ -14,6 +14,8 @@ import functools
 import inspect
 import logging
 
+from .hook import in_chain
+
 _ORIGINAL = "__bcnodes_drop_stale_original__"
 
 
@@ -50,22 +52,34 @@ class DropStale:
         self.active = False
         self.error = None
         self.wrapper = self._wrap()
+        self.placed = False  # the wrapper is on set_prompt, or in another pack's chain there
+        self.left_under = None  # that pack's wrapper, when uninstall left this one in its chain
 
     def describe(self):
         return "drop stale outputs on: each prompt frees the cached outputs it does not use"
 
     def install(self):
+        """Puts the wrapper on set_prompt; when it is still in another pack's chain (uninstall left it
+        there), only turns it on again."""
         self.error = None
         self.active = True
-        if self.cache_class.__dict__.get("set_prompt") is not self.wrapper:
+        if not in_chain(self.cache_class.__dict__.get("set_prompt"), self.wrapper, self.left_under):
             self.cache_class.set_prompt = self.wrapper
+        self.placed = True
 
     def uninstall(self):
         """Restores the original; when another pack wrapped set_prompt after this one, the wrapper
-        stays in its chain as a plain pass-through."""
+        stays in its chain as a plain pass-through. Again after that, or before any install, it changes
+        nothing."""
         self.active = False
-        if self.cache_class.__dict__.get("set_prompt") is self.wrapper:
+        if not self.placed:
+            return
+        current = self.cache_class.__dict__.get("set_prompt")
+        if current is self.wrapper:
             self.cache_class.set_prompt = self.original
+            self.placed, self.left_under = False, None
+        else:
+            self.left_under = current
 
     def _wrap(self):
         original, hook = self.original, self
@@ -76,8 +90,8 @@ class DropStale:
             if hook.active:
                 try:
                     dropped = drop_stale(cache)
-                    if dropped:
-                        logging.info("[BCNodes] drop stale outputs: %d cached output(s) of earlier prompts freed", dropped)
+                    if dropped:  # the setting at work on every prompt: no info line each time
+                        logging.debug("[BCNodes] drop stale outputs: %d cached output(s) of earlier prompts freed", dropped)
                 except Exception as e:  # ours, never the prompt's
                     hook.active = False
                     hook.error = f"drop stale outputs stopped after an error ({e!r}); turn the setting off and on to retry"

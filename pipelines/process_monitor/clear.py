@@ -30,8 +30,9 @@ on the clear's thread), and no prompt may start while ComfyUI's cast buffers and
 reset, which ComfyUI itself does only between nodes on its worker. A POST /prompt meanwhile waits
 until the steps end (seconds).
 
-Last, with the queue still held, one census of the live tensors (libs/tensor_census.census): what
-something still references after the clear. What a restart would free and the clear cannot: memory held by another pack's own
+Before malloc_trim, with the queue still held, one census of the live tensors (libs/tensor_census.census):
+what something still references after the clear; the trim then gives back what the census itself
+allocated and freed. What a restart would free and the clear cannot: memory held by another pack's own
 cache (it shows in the census), libraries and kernels loaded during the run (the CUDA context grows on
 first use). Page cache (files read or mapped, the cgroup's `file`) is reported, not dropped: the
 kernel reclaims it under pressure, and a restart of the process does not free it either.
@@ -93,7 +94,7 @@ def _gb(n):
 
 def reading(ram, gpu):
     """Everything the clear compares, in bytes: the monitor's RAM and VRAM (what the bars show: the
-    cgroup's working set in a container, else the process RSS) and what the RAM is made of (the
+    memory the kernel cannot take back, memory_sources) and what the RAM is made of (the
     process's own memory and its mapped files, the cgroup's anon / file split, glibc's free blocks,
     pinned host memory). None where this system has no such counter."""
     import comfy.model_management as mm
@@ -269,10 +270,10 @@ class FullClear:
                                   freed=_freed(last, now), detail=detail))
                 last = now
 
-            (name, text, fn), *rest = STEPS
+            (name, text, fn), *rest, trim = STEPS
             t0 = time.perf_counter()
             found, detail = fn(self)  # ComfyUI's free, on its worker: the queue open
-            with self.probe.hold():  # the worker cannot take a prompt until the census is taken
+            with self.probe.hold():  # the worker cannot take a prompt until the last step ends
                 message = self.probe.busy()
                 if message:
                     raise Busy(f"a prompt was queued during ComfyUI's free; the clear stopped after it. {message}")
@@ -280,7 +281,10 @@ class FullClear:
                 for name, text, fn in rest:
                     t0 = time.perf_counter()
                     measured(name, text, t0, *fn(self))
-                remaining = census(top=12)
+                remaining = census(top=12)  # before the trim: what it allocates and frees goes back with the rest
+                name, text, fn = trim
+                t0 = time.perf_counter()
+                measured(name, text, t0, *fn(self))
             return Report(baseline=self.baseline, before=before, after=last, steps=steps, remaining=remaining)
         finally:
             self._lock.release()

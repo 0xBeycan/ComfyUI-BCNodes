@@ -2,7 +2,7 @@
 fixture): the module imported as ComfyUI's loader imports it, the PromptServer there, its routes on a route table of their
 own and its user folder a temporary one (no saved setting):
   - the pack's MONITOR is on by default: started at load with its sampler thread and its executor hook; stopped,
-    ComfyUI's executor is back;
+    ComfyUI's executor is back; a damaged line in an earlier run's log does not stop the load;
   - POST /bcnodes/monitor/clear on the real prompt queue: refused while a prompt runs (409); an error without ComfyUI's
     prompt worker (500); with a thread standing in for main.py's prompt worker (waiting in the real PromptQueue.get, on
     its free flags ComfyUI's own unload and executor reset), ComfyUI's own free runs on it and the pack's full-clear hook
@@ -12,6 +12,7 @@ The module's import here is the pack_monitor fixture (tests/unit/nodes/conftest.
 
 import copy
 import json
+import os
 import threading
 
 import pytest
@@ -29,6 +30,24 @@ def test_the_monitor_is_on_by_default_started_at_load_with_its_hook_installed(bc
     execution, reason = bcnodes["pipelines.process_monitor.hook"].find()
     assert monitor is not None and monitor.settings.enabled and monitor.enabled and execution is not None \
         and execution.execute is monitor.hook.wrapper, (monitor and monitor.status(), reason)
+
+
+@pytest.fixture
+def damaged_run_log(comfy_folders):
+    """The log of a run an earlier process was killed in, with a damaged line, in the user folder the pack's monitor
+    reads at its load (request it before pack_monitor)."""
+    import folder_paths
+
+    runs = os.path.join(folder_paths.get_user_directory(), "BCNodes", "process_monitor", "runs")
+    os.makedirs(runs)
+    with open(os.path.join(runs, "20260101-000000-000-killed.jsonl"), "w", encoding="utf-8") as f:
+        f.write(json.dumps({"type": "start", "v": 1, "session": "earlier", "prompt_id": "killed", "t": 1.0}) + "\nnot json\n"
+                + json.dumps({"type": "sample", "t": 1.1, "ram": 1}) + "\n")
+
+
+def test_a_damaged_run_log_does_not_stop_the_packs_load(damaged_run_log, pack_monitor):
+    module, _ = pack_monitor
+    assert module.MONITOR is not None and module.MONITOR.enabled and module.MONITOR.status()["crash"] == "killed"
 
 
 def test_stopped_comfyuis_executor_is_back(bcnodes, pack_monitor):

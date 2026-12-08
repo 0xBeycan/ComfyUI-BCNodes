@@ -7,6 +7,11 @@ the file pages of the RSS; the RSS through psutil elsewhere). Host RAM is never 
 container: it hides the limit the kernel kills at. A cgroup's identity (boot id, the inode of its
 directory) tells whether its oom_kill counter is the one a run started with.
 
+The RAM reading ("ram") is the memory the kernel cannot take back: in a cgroup its usage minus the page
+cache, shared memory (tmpfs, which the page cache's figure counts) added back, that is anon + kernel +
+shmem; in the process reading on Linux RssAnon + RssShmem. Page cache, active or inactive, is reclaimed
+before an OOM kill, so files read or mapped (model weights) do not move it.
+
 VRAM comes from torch's allocator counters (CUDA, or MPS on Apple silicon); NVML adds the
 device-wide use (every process) and the GPU load when a binding (`pynvml`) is importable.
 
@@ -20,6 +25,7 @@ The full clear reads more: what the RAM is made of (the cgroup's memory.stat, th
 
 import ctypes
 import os
+import re
 import sys
 
 import torch
@@ -104,16 +110,22 @@ class CgroupMemory:
     def __init__(self, directory, version, limit):
         self.directory, self.version, self.limit = directory, version, limit
         self._files = {k: os.path.join(directory, v) for k, v in _FILES[version].items()}
+        # memory.stat's page cache and shmem lines, found without parsing the ~50 lines around them (read 10 times a
+        # second); a line such as file_mapped or shmem_thp is another key
+        self._cache_keys = tuple(re.compile(rf"^{_STAT[version][name]}[ \t]+(\d+)[ \t]*$", re.MULTILINE)
+                                 for name in ("file", "shmem"))
 
     def describe(self):
         return f"cgroup v{self.version} at {self.directory}"
 
     def read(self):
-        """{"ram": working set (usage minus inactive file cache, what the kill is decided on and what
-        docker stats shows), "ram_raw": usage with every cache, "ram_limit"}."""
+        """{"ram": the memory the kernel cannot take back: usage minus the page cache (memory.stat's file, v1's
+        total_cache), plus the shared memory that figure counts (shmem: tmpfs, which reclaim cannot drop), "ram_raw": usage
+        with every cache, "ram_limit"}. A key memory.stat lacks counts 0."""
         usage = _int(self._files["usage"])
-        inactive = _keyed(_read(self._files["stat"])).get(_STAT[self.version]["inactive_file"]) or 0
-        return {"ram": None if usage is None else max(0, usage - inactive), "ram_raw": usage, "ram_limit": self.limit}
+        stat = _read(self._files["stat"]) or ""
+        cache, shmem = (int(found[1]) if found else 0 for found in (key.search(stat) for key in self._cache_keys))
+        return {"ram": None if usage is None else max(0, usage - cache + shmem), "ram_raw": usage, "ram_limit": self.limit}
 
     def breakdown(self):
         """{"anon", "file", "active_file", "inactive_file", "shmem"} in bytes from memory.stat (None for a

@@ -66,7 +66,9 @@ class ServerProbe:
         return getattr(self.server, "last_node_id", None)
 
     def push(self, payload):
-        self.server.send_sync(EVENT, payload)
+        """The live sample to every browser on ComfyUI's websocket; with none connected, nothing is sent."""
+        if self.server.sockets:
+            self.server.send_sync(EVENT, payload)
 
     def busy(self):
         """Why a full clear must wait (a prompt runs or waits in the queue), or None."""

@@ -10,9 +10,12 @@ tests/unit/pipelines/test_pipe_process_monitor_hook_runtime.py.
 """
 
 import asyncio
+import builtins
 import collections
 import contextlib
+import functools
 import gc
+import os
 import sys
 import threading
 import time
@@ -52,7 +55,7 @@ class FakeRam:
 
 
 class RawPeak:
-    """memory.peak through a descriptor: usage with page cache, above the working set."""
+    """memory.peak through a descriptor: usage with page cache, above the RAM reading."""
 
     def __init__(self, raw):
         self.raw = raw
@@ -250,6 +253,44 @@ def test_hook_stays_in_a_later_wrapper_chain(hk):
     assert module.execute is other_pack and not hook.active  # a pass-through inside the other pack's chain
 
 
+@pytest.mark.parametrize("third_pack", [False, True])
+def test_hook_turned_on_again_keeps_a_later_wrapper_chain(hk, third_pack):
+    """On again after off, the wrapper another pack put around it (and, through functools.wraps, a wrapper put around
+    that one meanwhile) stays: the hook only turns itself on again inside the chain; put on top again it would cut the
+    other pack out."""
+    module = fake_execution(produce)
+    started = []
+
+    class Recorder:
+        def node_start(self, call):
+            started.append(call.current_item)
+
+        def node_end(self, token, call, result, seconds):
+            pass
+
+    hook = hk.Hook(module, Recorder())
+    hook.install()
+    later, passed = hook.wrapper, []
+
+    async def other_pack(*a, **k):
+        passed.append("other")
+        return await later(*a, **k)
+    module.execute = other_pack
+    hook.uninstall()
+    if third_pack:
+        @functools.wraps(other_pack)
+        async def third(*a, **k):
+            passed.append("third")
+            return await other_pack(*a, **k)
+        module.execute = third
+    top = module.execute
+    hook.install()
+    assert module.execute is top and hook.active
+    caches, executed, el = types.SimpleNamespace(outputs=Cache()), set(), types.SimpleNamespace(execution_cache={})
+    assert call_execute(module, "1", caches, executed, el)[0] is Result.SUCCESS
+    assert passed == ["third", "other"][not third_pack:] and started == ["1"]
+
+
 def test_armed_run_records_nodes(mon, hk, bcnodes, tmp_path):
     m = make_monitor(mon, tmp_path)
     module = fake_execution(produce)
@@ -295,9 +336,9 @@ def test_a_measurement_file_that_is_a_link_out_is_refused(mon, tmp_path, name):
         m.measurement("wf-1")
 
 
-def test_node_ram_peak_is_the_working_set_and_memory_peak_stays_apart(mon, hk, bcnodes, tmp_path):
-    """ram_start, ram_end and the sampled RAM are the working set; cgroup memory.peak also counts page cache,
-    so the node's ram_peak is the working set's peak and memory.peak is ram_peak_raw. Emulate's transient
+def test_node_ram_peak_is_the_ram_reading_and_memory_peak_stays_apart(mon, hk, bcnodes, tmp_path):
+    """ram_start, ram_end and the sampled RAM are the RAM reading, page cache out; cgroup memory.peak also counts page
+    cache, so the node's ram_peak is the reading's peak and memory.peak is ram_peak_raw. Emulate's transient
     (ram_peak - ram_start - outputs) then counts no page cache."""
     ram = FakeRam(100)
     ram.open_peak_window = lambda: RawPeak(5000)  # files read during the node filled the page cache
@@ -986,3 +1027,260 @@ def test_a_run_the_sampler_started_lists_the_models_at_its_first_node(mon, hk, b
     assert nodes[0]["models_at_start"] == [{"name": "Identity", "bytes": 1}] and "models_at_start" not in nodes[1]
     report = bcnodes["pipelines.process_monitor.blackbox"].run_report(recs)
     assert report["profile"].startswith("repeat run: 1 model(s) were already loaded at the start (Identity)")
+
+
+# -- switching, the crash check and the monitor's own time -------------------------------------------
+
+
+def started(mon, tmp_path, monkeypatch, module=None, ram=None, probe=None):
+    """A Monitor in tmp_path started for real: its sampler thread ticking every millisecond on `probe` (a
+    TickingProbe), `ram` (a FakeRam) its RAM source, no GPU, `module` its hook point (None: no hook point)."""
+    monkeypatch.setattr(mon, "PERIOD", 0.001)
+    monkeypatch.setattr(mon, "find", lambda: (module, None) if module is not None else (None, "no hook in this test"))
+    monkeypatch.setattr(mon.memory_sources, "ram_source", lambda: ram or FakeRam())
+    monkeypatch.setattr(mon.memory_sources, "gpu_source", lambda: None)
+    m = mon.Monitor(str(tmp_path), probe or TickingProbe(), platform="linux")
+    m.start()
+    return m
+
+
+def killed_run(mon, tmp_path, prompt="p-dead"):
+    """The run log an earlier process left when it was killed during `prompt`: no end record."""
+    earlier = make_monitor(mon, tmp_path)
+    earlier.probe.prompt = prompt
+    earlier._tick(live=False)
+    earlier._tick(live=False)
+    return earlier.run.log.path
+
+
+def test_the_status_reads_no_run_file(mon, tmp_path, monkeypatch):
+    """The frontend asks for the status after every prompt, in every open tab: the crash flag is read once, when the
+    monitor is made (the runs of an earlier process do not change while this one runs), never from the files again."""
+    killed_run(mon, tmp_path)
+    m = make_monitor(mon, tmp_path)  # the next process
+    opened, real = [], builtins.open
+    monkeypatch.setattr(builtins, "open", lambda file, *a, **k: opened.append(str(file)) or real(file, *a, **k))
+    crashes = [m.status()["crash"] for _ in range(3)]
+    monkeypatch.setattr(builtins, "open", real)
+    assert crashes == ["p-dead"] * 3 and [p for p in opened if p.startswith(m.runs_dir)] == []
+
+
+def test_the_crash_warning_is_logged_once_per_session(mon, tmp_path, monkeypatch, caplog):
+    killed_run(mon, tmp_path)
+    m = started(mon, tmp_path, monkeypatch)
+    m.stop()
+    m.start()  # turned off and on again
+    m.stop()
+    warned = [r for r in caplog.records if "ended without an end record" in r.getMessage()]
+    assert len(warned) == 1 and "p-dead" in warned[0].getMessage()
+
+
+def test_a_damaged_run_log_stops_neither_the_start_nor_the_reports(mon, tmp_path, monkeypatch):
+    """The crash check runs at the pack's import (start()): a damaged line in an earlier run's log is skipped and
+    counted in the report, never raised on."""
+    path = killed_run(mon, tmp_path)
+    with open(path, "a", encoding="utf-8") as f:
+        f.write('not json\n{"type":"sample","t":1e10,"ram":1}\n')
+    finished = os.path.join(os.path.dirname(path), "20000101-000000-000-older.jsonl")
+    with open(finished, "w", encoding="utf-8") as f:
+        f.write('{"type":"start","session":"x","prompt_id":"older","t":1}\n{"type":"samp\n'
+                '{"type":"end","t":2,"status":"success","seconds":1,"monitor":{}}\n')
+    m = started(mon, tmp_path, monkeypatch)
+    try:
+        assert m.crash_flag() == "p-dead" and m.crash()["bad_lines"] == 1
+        assert m.last_run()["prompt_id"] == "older" and m.last_run()["bad_lines"] == 1
+    finally:
+        m.stop()
+
+
+@pytest.mark.parametrize("off_first", [False, True])
+def test_a_dead_sampler_reports_the_monitor_off_and_turning_it_on_starts_a_new_one(mon, tmp_path, monkeypatch, off_first):
+    """A sampler that died of an error serves no sample: the monitor is off (the live route then serves none) until
+    it is turned on again, with its hook, whether it was turned off first or not."""
+    ram, module = FakeRam(), fake_execution(produce)
+    m = started(mon, tmp_path, monkeypatch, module=module, ram=ram)
+    good = ram.read
+
+    def broken():
+        raise OSError("cgroup file gone")
+    ram.read = broken
+    m._thread.join(5)
+    try:
+        assert "cgroup file gone" in m.error and not m.enabled and m.status()["enabled"] is False
+        assert module.execute is not m.hook.wrapper  # no run starts without the sampler that ends it
+        ram.read = good
+        if off_first:
+            m.set_enabled(False)
+        m.set_enabled(True)
+        assert m.enabled and m.error is None and module.execute is m.hook.wrapper
+    finally:
+        m.stop()
+
+
+def test_a_sampler_that_outlives_stop_is_not_brought_back_by_the_next_start(mon, tmp_path, monkeypatch):
+    """stop() waits a while for the sampler; one still inside a slow read stops after it, and a start() meanwhile
+    does not bring it back: one sampler runs, never two."""
+    monkeypatch.setattr(mon, "STOP_TIMEOUT_S", 0.05, raising=False)
+    m = started(mon, tmp_path, monkeypatch)
+    inside, gate, tick = threading.Event(), threading.Event(), m.probe.running
+
+    def slow_read():
+        inside.set()
+        gate.wait(30)
+        return tick()
+    m.probe.running = slow_read
+    assert inside.wait(5)
+    old = m._thread
+    m.stop()  # gives up waiting: the old sampler is inside its read
+    assert old.is_alive()
+    m.probe.running = tick
+    m.start()
+    try:
+        gate.set()
+        old.join(5)
+        assert not old.is_alive() and m._thread.is_alive() and m.enabled
+    finally:
+        m.stop()
+
+
+def test_two_starts_at_once_start_one_sampler(mon, tmp_path, monkeypatch):
+    """The /enable route runs on a pool thread: two requests at once start the monitor once."""
+    entered, go = threading.Event(), threading.Event()
+
+    def slow_ram_source():
+        entered.set()
+        go.wait(5)
+        return FakeRam()
+
+    class Samplers(TickingProbe):
+        """Records the threads that tick."""
+        def __init__(self):
+            super().__init__()
+            self.threads = set()
+
+        def running(self):
+            self.threads.add(threading.get_ident())
+            return super().running()
+
+    monkeypatch.setattr(mon, "PERIOD", 0.001)
+    monkeypatch.setattr(mon, "find", lambda: (None, "no hook in this test"))
+    monkeypatch.setattr(mon.memory_sources, "ram_source", slow_ram_source)
+    monkeypatch.setattr(mon.memory_sources, "gpu_source", lambda: None)
+    m = mon.Monitor(str(tmp_path), Samplers(), platform="linux")
+    first = threading.Thread(target=m.start)
+    first.start()
+    assert entered.wait(5)
+    second = threading.Thread(target=m.start)
+    second.start()
+    second.join(0.2)  # inside start() too, or waiting for the first
+    go.set()
+    first.join(5)
+    second.join(5)
+    try:
+        for _ in range(5):
+            m.probe.sampled()
+        assert len(m.probe.threads) == 1
+    finally:
+        m.stop()
+
+
+def test_a_reading_taken_before_a_node_starts_is_not_that_nodes_peak(mon, hk, bcnodes, tmp_path):
+    """The sampler reads RAM during one node, and the next node starts before the sampler folds that reading into the
+    node's peak: the next node's peak does not get it."""
+    class HeldReading(FakeRam):
+        """The next read returns the RAM of the moment it is taken, while `meanwhile` (the next node's start) runs before
+        it returns; RAM is back at 100 by then."""
+        meanwhile = None
+
+        def read(self):
+            if self.meanwhile is None:
+                return super().read()
+            meanwhile, self.meanwhile = self.meanwhile, None
+            held, self.value = self.value, 100
+            meanwhile()
+            return {"ram": held, "ram_limit": self.limit}
+
+    ram = HeldReading(100)
+    m = make_monitor(mon, tmp_path, ram)
+    module = fake_execution(produce)
+    m.hook = hk.Hook(module, m)
+    m.hook.install()
+    m.arm(True)
+    m.probe.prompt = "p1"
+    caches, executed, el = types.SimpleNamespace(outputs=Cache()), set(), types.SimpleNamespace(execution_cache={})
+    call_execute(module, "1", caches, executed, el)
+    second = hk.Call(DynamicPrompt(PROMPT), caches, "2", {}, executed, "p1", el)
+    tokens = []
+    ram.value, ram.meanwhile = 800, lambda: tokens.append(m.node_start(second))  # node 1's RAM; node 2 starts meanwhile
+    m._tick(live=False)
+    ram.value = 150
+    m.node_end(tokens[0], second, (produce("2", caches, executed, el), None, None), 0.01)
+    with m._lock:
+        m._end_run("success")
+    end = [r for r in records(bcnodes, tmp_path) if r["type"] == "node_end"][1]
+    assert (end["node"], end["ram_start"], end["ram_peak"]) == ("2", 100, 150)
+
+
+def test_the_ram_bar_stays_when_page_cache_grows(mon, tmp_path):
+    """The bar shows the RAM the kernel cannot take back, as the threshold and Emulate read it: a container's page
+    cache growing (model weights read or mapped, active file pages) does not move it."""
+    cg = tmp_path / "cgroup"
+    cg.mkdir()
+    m = make_monitor(mon, tmp_path, mon.memory_sources.CgroupMemory(str(cg), 2, 4 << 30))
+
+    def bar(page_cache):  # anon 1000, kernel 200, shmem 50 (counted in file too), the page cache all active
+        (cg / "memory.current").write_text(f"{1250 + page_cache}\n")
+        (cg / "memory.stat").write_text(f"anon 1000\nfile {50 + page_cache}\nkernel 200\nshmem 50\n"
+                                        f"active_file {page_cache}\ninactive_file 0\n")
+        m._tick(live=True)
+        return m.probe.pushed[-1]["ram"]
+
+    assert bar(0) == bar(3 << 30) == 1250
+
+
+def _keep_measurement_taking(mon, monkeypatch, spend):
+    """Monitor._keep_measurement made to take `spend()` first: the end work of an armed run, made long."""
+    keep = mon.Monitor._keep_measurement
+    monkeypatch.setattr(mon.Monitor, "_keep_measurement", lambda self, *a: spend() or keep(self, *a))
+
+
+def test_the_end_work_of_a_run_the_sampler_ends_is_that_runs_time(mon, hk, bcnodes, tmp_path, monkeypatch):
+    """The sampler ends an armed run and keeps its measurement for Emulate: that is the run's sampler time, in its
+    end record, not the idle sampler's."""
+    def burn():  # 0.2 s of the calling thread's CPU time, as the sampler counts its own
+        t0 = time.thread_time()
+        while time.thread_time() - t0 < 0.2:
+            pass
+    _keep_measurement_taking(mon, monkeypatch, burn)
+    module = fake_execution(produce)
+    m = started(mon, tmp_path, monkeypatch, module=module)
+    try:
+        m.arm(True)
+        m.probe.prompt = "p1"
+        caches, executed, el = types.SimpleNamespace(outputs=Cache()), set(), types.SimpleNamespace(execution_cache={})
+        call_execute(module, "1", caches, executed, el)
+        m.probe.prompt = None
+        m.probe.sampled()  # the sampler ends the run
+    finally:
+        m.stop()
+    end = records(bcnodes, tmp_path)[-1]
+    assert end["type"] == "end" and end["monitor"]["sampler_s"] >= 0.2 and m.idle_sampler_s < 0.2
+
+
+def test_a_run_ended_at_the_next_runs_first_node_is_not_the_next_runs_time(mon, hk, bcnodes, tmp_path, monkeypatch):
+    """The next prompt's first node can start before the sampler saw the run before it end: the hook ends that run
+    there, and that work is the ended run's hook time, not the next run's."""
+    _keep_measurement_taking(mon, monkeypatch, lambda: time.sleep(0.2))
+    m = make_monitor(mon, tmp_path)
+    module = fake_execution(produce)
+    m.hook = hk.Hook(module, m)
+    m.hook.install()
+    m.arm(True)
+    caches, executed, el = types.SimpleNamespace(outputs=Cache()), set(), types.SimpleNamespace(execution_cache={})
+    call_execute(module, "1", caches, executed, el, prompt_id="p1")
+    call_execute(module, "2", caches, executed, el, prompt_id="p2")  # ends p1 first
+    with m._lock:
+        m._end_run("success")
+    bb = bcnodes["pipelines.process_monitor.blackbox"]
+    hook_s = {recs[0]["prompt_id"]: recs[-1]["monitor"]["hook_s"] for recs in map(bb.read_records, bb.run_files(m.runs_dir))}
+    assert hook_s["p1"] >= 0.2 and hook_s["p2"] < 0.2

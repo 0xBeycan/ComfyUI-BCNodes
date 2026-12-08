@@ -1,6 +1,6 @@
 """The black box (pipelines/process_monitor/blackbox.py) and the settings file: the writer and its
-reader, rotation, crash detection from a log without an end record, the oom_kill confirmation, the
-macOS "fell into swap" note, and the Last run report. A run file is named inside the runs folder: a
+reader (one pass, a damaged line skipped and counted), rotation, crash detection from a log without an
+end record, the oom_kill confirmation, the macOS "fell into swap" note, and the Last run report. A run file is named inside the runs folder: a
 client's prompt id brings no path, and a link there that leads out is refused.
 """
 
@@ -78,14 +78,42 @@ def test_lines_reach_the_file_before_close(bb, tmp_path):
     assert len(bb.read_records(str(path))) == 1
 
 
-def test_a_line_cut_by_the_kill_is_dropped_but_a_bad_middle_line_raises(bb, tmp_path):
+def test_a_line_cut_by_the_kill_is_dropped_and_a_damaged_line_is_skipped_and_counted(bb, tmp_path):
+    """A log is read back after the fact, at the pack's import too (the crash check): a damaged line (a disk error, a
+    value that is not a record) is skipped and counted, never raised on, and a byte that is not UTF-8 is read as U+FFFD;
+    the last line cut by the kill is expected and not counted."""
     path = tmp_path / "run.jsonl"
     write(bb, path, [start(), sample(100.1, GIB)], cut_last=True)
-    assert [r["type"] for r in bb.read_records(str(path))] == ["start", "sample"]
-    with open(path, "w") as f:
-        f.write('{"type":"start"}\nnot json\n{"type":"end"}\n')
-    with pytest.raises(ValueError):
-        bb.read_records(str(path))
+    log = bb.RunFile(str(path))
+    assert [r["type"] for r in log] == ["start", "sample"] and log.bad == 0
+    with open(path, "wb") as f:
+        f.write(b'{"type":"start"}\nnot json\n7\n{"type":"sample","line":"\xff"}\n{"type":"end"}\n{"type":"sam')
+    log = bb.RunFile(str(path))
+    assert [r["type"] for r in log] == ["start", "sample", "end"] and log.bad == 2
+    assert [r["type"] for r in bb.read_records(str(path))] == ["start", "sample", "end"]
+
+
+def test_the_crash_check_never_raises_on_a_damaged_log(bb, tmp_path):
+    """A first or last line that is JSON but not a record, or an empty file: the file is passed over, not raised on."""
+    runs = tmp_path / "runs"
+    runs.mkdir()
+    write(bb, runs / "20260101-000001-000-p.jsonl", [start(session="old"), sample(100.1, GIB)])  # the crash
+    (runs / "20260101-000002-000-q.jsonl").write_text("[1]\n")  # no start record
+    (runs / "20260101-000003-000-r.jsonl").write_text("")
+    found = bb.latest_crash(str(runs), session="new")
+    assert found is not None and os.path.basename(found).startswith("20260101-000001")
+    assert bb.start_record(found)["prompt_id"] == "p-1" and bb.start_record(str(runs / "20260101-000002-000-q.jsonl")) is None
+    (runs / "20260101-000004-000-s.jsonl").write_text(json.dumps(start(session="old")) + '\n"end"\n')  # a last line that is no record
+    assert os.path.basename(bb.latest_crash(str(runs), session="new")).startswith("20260101-000004")
+
+
+def test_the_reports_read_a_log_in_one_pass(bb):
+    """A run log is megabytes: the reports take the records as they are read (a RunFile is iterated once), and give
+    what they give from the whole list."""
+    crashed = crashed_run(bb, oom_kills=2, platform="darwin", swap=GIB, ram_last=int(1.9 * GIB))
+    assert bb.crash_report(iter(crashed), 3, "boot:1", "darwin") == bb.crash_report(crashed, 3, "boot:1", "darwin")
+    finished = crashed + [{"type": "end", "t": 104.0, "status": "success", "seconds": 4.0, "monitor": {"total_s": 0.1}}]
+    assert bb.run_report(iter(finished)) == bb.run_report(finished)
 
 
 def test_rotation_keeps_the_newest(bb, tmp_path):
@@ -141,7 +169,7 @@ def test_crash_detected_only_for_another_session_without_end(bb, tmp_path):
     write(bb, runs / "20260101-000002-000-q.jsonl", [start(session="new"), {"type": "end", "t": 1, "status": "success",
                                                                             "seconds": 1, "monitor": {}}])
     assert bb.latest_crash(str(runs), session="newer") is None
-    assert bb.latest_finished(str(runs))[0]["session"] == "new"
+    assert bb.start_record(bb.latest_finished(str(runs)))["session"] == "new"
 
 
 def test_a_crash_stays_visible_for_the_whole_next_session(bb, tmp_path):

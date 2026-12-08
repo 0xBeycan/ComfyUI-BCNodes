@@ -136,7 +136,7 @@ def estimate(prompt, env, scenario=None, measured=None, weight_cache=None):
             # the measured node replaces the formula; downstream profiles keep the formula shapes
             added = m.get("new_bytes", m["output_bytes"])
             out_bytes = int(added * ratio)
-            # ram_peak and ram_start are the working set (page cache out: memory.peak is ram_peak_raw)
+            # ram_peak and ram_start are the RAM reading (page cache out: memory.peak is ram_peak_raw)
             transient = int(max(0, m["ram_peak"] - m["ram_start"] - added) * ratio)
             row["status"], row["note"] = "measured", measured_note
         if unreadable:  # its tensors are counted, the weights not: the node is listed with the not counted ones

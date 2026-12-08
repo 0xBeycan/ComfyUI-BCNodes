@@ -45,8 +45,8 @@ def test_v2_container_root(ms, tmp_path):
     root, proc = tree(tmp_path, "0::/", V2_FILES)
     cg = ms.find_cgroup(16 * GIB, root, proc)
     assert (cg.version, cg.limit, cg.directory) == (2, 2 * GIB, root)
-    # working set = usage - inactive_file, as docker stats and the kernel's reclaim see it
-    assert cg.read() == {"ram": 1400000000, "ram_raw": 1500000000, "ram_limit": 2 * GIB}
+    # what the kernel cannot take back: usage - file (the page cache, active and inactive) + shmem (none here)
+    assert cg.read() == {"ram": 1300000000, "ram_raw": 1500000000, "ram_limit": 2 * GIB}
     assert cg.oom_kills() == 1
 
 
@@ -73,15 +73,64 @@ def test_v1_memory_controller(ms, tmp_path):
     files = {
         "memory/memory.limit_in_bytes": f"{GIB}\n",
         "memory/memory.usage_in_bytes": "900000000\n",
-        "memory/memory.stat": "cache 300000000\ntotal_inactive_file 50000000\n",
+        "memory/memory.stat": "cache 300000000\ntotal_cache 300000000\ntotal_shmem 20000000\ntotal_inactive_file 50000000\n",
         "memory/memory.oom_control": "oom_kill_disable 0\nunder_oom 0\noom_kill 3\n",
     }
     root, proc = tree(tmp_path, "12:cpu,cpuacct:/docker/x\n4:memory:/docker/x", files)
     cg = ms.find_cgroup(16 * GIB, root, proc)
     assert cg.version == 1 and cg.limit == GIB
-    assert cg.read() == {"ram": 850000000, "ram_raw": 900000000, "ram_limit": GIB}
+    # usage - total_cache (the hierarchy's page cache, shmem in it) + total_shmem
+    assert cg.read() == {"ram": 620000000, "ram_raw": 900000000, "ram_limit": GIB}
     assert cg.oom_kills() == 3
     assert cg.open_peak_window() is None  # v1 has no per-reader reset
+
+
+def test_the_reading_takes_the_page_cache_keys_of_its_cgroup_version(ms, tmp_path):
+    """memory.stat as the kernel writes it: v1 has the cgroup's own cache and shmem before the hierarchy's total_cache
+    and total_shmem, which the reading takes; v2 has file and shmem among many keys (file_mapped, shmem_thp... are
+    others); without them nothing is taken off or added."""
+    v1 = {
+        "memory/memory.limit_in_bytes": f"{GIB}\n",
+        "memory/memory.usage_in_bytes": "900000000\n",
+        "memory/memory.stat": "cache 100000000\nrss 500000000\nshmem 1000\ninactive_file 10000000\nactive_file 2\n"
+                              "hierarchical_memory_limit 1073741824\ntotal_cache 300000000\ntotal_rss 550000000\n"
+                              "total_shmem 20000000\ntotal_inactive_file 50000000\ntotal_active_file 3\n",
+    }
+    root, proc = tree(tmp_path / "v1", "4:memory:/docker/x", v1)
+    assert ms.find_cgroup(16 * GIB, root, proc).read()["ram"] == 620000000
+    stat = "anon 1\nfile 300000000\nkernel 3\nkernel_stack 4\nshmem 50000000\nzswap 0\nfile_mapped 5\nfile_dirty 6\n" \
+           "shmem_thp 7\ninactive_anon 6\nactive_anon 7\ninactive_file 100000000\nactive_file 150000000\nunevictable 0\n" \
+           "workingset_refault_file 9\n"
+    root, proc = tree(tmp_path / "v2", "0::/", dict(V2_FILES, **{"memory.stat": stat}))
+    assert ms.find_cgroup(16 * GIB, root, proc).read()["ram"] == 1250000000
+    root, proc = tree(tmp_path / "none", "0::/", dict(V2_FILES, **{"memory.stat": "anon 1\n"}))
+    assert ms.find_cgroup(16 * GIB, root, proc).read()["ram"] == 1500000000
+
+
+@pytest.mark.parametrize("version", [2, 1])
+def test_page_cache_that_grows_leaves_the_reading_where_it_is(ms, tmp_path, version):
+    """The reading is the memory the kernel cannot take back: files read or mapped (model weights) grow the active
+    file pages and the cgroup's usage alike, and the reading stays; shared memory (tmpfs) counts, page cache does not."""
+    if version == 2:
+        names, line = ("memory.current", "file", "active_file", "shmem"), "0::/"
+        files = {"memory.max": f"{2 * GIB}\n"}
+    else:
+        names, line = ("memory.usage_in_bytes", "total_cache", "total_active_file", "total_shmem"), "4:memory:/docker/x"
+        files = {"memory/memory.limit_in_bytes": f"{2 * GIB}\n"}
+    usage, file_key, active_key, shmem_key = names
+    root, proc = tree(tmp_path, line, files)
+    cg = ms.find_cgroup(16 * GIB, root, proc)
+
+    def reading(grown):
+        # anon 1.0 GB, kernel 0.1 GB, page cache 0.2 GB + grown (active), shmem 0.05 GB counted in the cache's figure too
+        with open(os.path.join(cg.directory, usage), "w") as f:
+            f.write(f"{1_350_000_000 + grown}\n")
+        with open(os.path.join(cg.directory, "memory.stat"), "w") as f:
+            f.write(f"anon 1000000000\n{file_key} {250_000_000 + grown}\n{shmem_key} 50000000\n"
+                    f"{active_key} {150_000_000 + grown}\ninactive_file 50000000\ntotal_inactive_file 50000000\n")
+        return cg.read()["ram"]
+
+    assert reading(0) == reading(8 * GIB) == 1_150_000_000
 
 
 def test_a_limit_equal_to_the_ram_the_container_shows_is_found(ms, tmp_path, monkeypatch):

@@ -121,6 +121,18 @@ def test_report_baseline_before_after_and_each_step(cl):
     assert probe.requested == 1
 
 
+def test_the_census_of_what_remains_is_taken_before_malloc_trim(cl, monkeypatch):
+    """The census walks every object of the process; what it allocates and frees stays in glibc's arenas unless the
+    trim comes after it."""
+    order, census = [], cl.census
+    monkeypatch.setattr(cl, "census", lambda **kwargs: order.append("census") or census(**kwargs))
+    monkeypatch.setattr(cl, "STEPS", tuple((n, t, lambda clear, n=n, f=f: order.append(n) or f(clear)) for n, t, f in cl.STEPS))
+    report = full_clear(cl).run()
+    assert order == ["comfyui_free", "pack_models", "garbage", "torch_caches", "census", "malloc_trim"]
+    assert [s["name"] for s in report["steps"]] == ["comfyui_free", "pack_models", "garbage", "torch_caches", "malloc_trim"]
+    assert set(report["remaining"]) >= {"groups", "by_device"}
+
+
 def test_the_steps_after_comfyuis_free_run_with_the_queue_held(cl, monkeypatch):
     """ComfyUI's free runs on its prompt worker, so the queue is open then; every later step runs with
     the queue held, so no prompt starts while the caches are reset."""

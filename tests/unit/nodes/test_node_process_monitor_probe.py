@@ -1,6 +1,7 @@
 """The Process Monitor's ServerProbe (nodes/process_monitor.py) on the real PromptServer (comfy_runtime's) with a
 prompt queue of its own for the test, ComfyUI's PromptQueue (execution.py: an RLock, a Condition on it, flags), and a
-prompt worker thread shaped like main.py's: ComfyUI's free asked for and waited for, and the queue held."""
+prompt worker thread shaped like main.py's: ComfyUI's free asked for and waited for, and the queue held; the live
+push, sent only to a connected browser."""
 
 import threading
 import time
@@ -75,3 +76,16 @@ def test_no_prompt_starts_while_the_queue_is_held(worker):
         assert putter.is_alive() and worker.taken == []
     putter.join(5)
     assert wait_for(lambda: worker.taken == [(0, "prompt")])
+
+
+def test_the_live_push_goes_out_only_to_a_connected_browser(process_monitor, comfy_runtime, monkeypatch):
+    """The sampler pushes the live sample once a second, idle too: with no browser on ComfyUI's websocket, nothing is
+    sent."""
+    sent = []
+    monkeypatch.setattr(comfy_runtime.server, "send_sync", lambda event, data, sid=None: sent.append((event, data)))
+    monkeypatch.setattr(comfy_runtime.server, "sockets", {})
+    probe = process_monitor.ServerProbe(comfy_runtime.server)
+    probe.push({"ram": 1})
+    comfy_runtime.server.sockets["a-browser"] = object()
+    probe.push({"ram": 2})
+    assert sent == [("bcnodes.monitor", {"ram": 2})]

@@ -852,13 +852,18 @@ const RENDER: Record<Tab, () => HTMLElement | Promise<HTMLElement>> = {
 // Extension
 // ---------------------------------------------------------------------------
 
+// A refresh fails while the server is away (a restart, a reconnect): the console says so once per page, not at every
+// reconnect.
+let statusFailureTold = false;
+
 async function refreshStatus(): Promise<void> {
 	try {
 		state.status = await call("status");
 		const live = await call("live");
 		state.sample = prop(state.status, "enabled") ? prop(live, "sample") : null; // off: no stale numbers
 	} catch (e) {
-		console.warn("[BCNodes] Process Monitor status failed:", e);
+		if (!statusFailureTold) console.warn("[BCNodes] Process Monitor status failed (later failures are not logged):", e);
+		statusFailureTold = true;
 	}
 	renderBar();
 }
