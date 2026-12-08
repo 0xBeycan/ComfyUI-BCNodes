@@ -169,7 +169,7 @@ Optional; without it Pose Detection runs with the measured defaults, which are t
 
 | Widget | Default | Range | Meaning |
 | --- | --- | --- | --- |
-| `model` | `kandinsky_imagesr_2.0_int8_convrot.safetensors` | a file under `models/diffusion_models` | The transformer. The default is downloaded when missing; the official bfloat16 file runs too. |
+| `model` | `kandinsky_imagesr_2.0_int8_convrot.safetensors` | a file under `models/diffusion_models` (or ComfyUI's legacy `models/unet`) | The transformer. The default is downloaded into `models/diffusion_models` when it is in neither; the official bfloat16 file runs too. |
 | `vae` | `kandinsky_imagesr_2.0_vae.safetensors` | a file under `models/vae` | The FLUX.1 VAE the model was trained with; downloaded when missing. Another VAE than a 16-channel 8x one stops the run. |
 | `scale` | `x4` | `x1` / `x2` / `x4` | The output's size: 2 or 4 times the input's width and height, or `x1`, the image enhanced at its own size. |
 | `creativity` | `4` | 0–8 | How much detail the model adds: the official calibrated levels (below). |
