@@ -5,7 +5,7 @@ one-to-one head and the top-k post-processing baked in: it returns [N, 300, 6] r
 x1, y1, x2, y2 in input pixels, score and class id, best first. This module computes the
 same rows from the same weights.
 
-Backbone and neck are built from blocks.py: SiLU
+Backbone and neck are built from pose_blocks.py: SiLU
 convolutions, residual convolution chains (the bottleneck, the CIB and SCDown are all
 `ConvChain`), an SPPF pyramid and the PAFPN neck, here without the reduce convolutions.
 What is YOLO's own is the C2f merge layer, the PSA attention block at the end of the
@@ -24,7 +24,7 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
-from .blocks import PAFPN, Conv, ConvChain, SPPBottleneck, conv_chains, parameter
+from .pose_blocks import PAFPN, Conv, ConvChain, SPPBottleneck, conv_chains, parameter
 
 
 class _SplitInput(nn.Module):

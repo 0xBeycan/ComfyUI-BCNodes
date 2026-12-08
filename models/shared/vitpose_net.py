@@ -8,7 +8,7 @@ The architecture - depth, width, heads, attention scale, LayerNorm epsilon, the 
 embedding and the deconvolution head - is read out of the export once, offline (ComfyUI-BCVideoNodes'
 scripts/convert_models.py), and stored as this module's config next to its weights.
 
-config: input_size [h, w], patch_embed (Conv config, see blocks.Conv), num_tokens, dim,
+config: input_size [h, w], patch_embed (Conv config, see pose_blocks.Conv), num_tokens, dim,
 depth, heads, scale (attention scale), mlp_hidden, eps (LayerNorm), gelu ("none" for the
 erf GELU, "tanh" for the approximation), head (list of layer configs, each with a "type":
 "deconv", "conv", "bn" or "relu").
@@ -17,7 +17,7 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
-from .blocks import Conv, parameter
+from .pose_blocks import Conv, parameter
 
 
 class Linear(nn.Module):

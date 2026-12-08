@@ -43,6 +43,15 @@ How things are done in this pack. Code-shape rules live in `skills/clean-code` a
 
 ### Adding a model
 
+One copy per file: a model both BC packs load (ComfyUI-BCVideoNodes names the same file) is loaded
+through `models/shared/` (its file name, its module, its load), held by the model center
+(`models/shared/center.py` `load`, keyed by kind and the file's real path) and never by a slot of
+the pack's own; `release_pack_models` drops it with `center.drop`. `models/shared/` is the same byte
+for byte in both packs and imports neither: a change to it goes into both in the same job, and
+`center.VERSION` moves with a change to what an entry holds or how it is built.
+`tools/check_shared_models.py` ([Commands](commands.md)) fails when the two folders differ or a file
+both packs name is defined outside it.
+
 1. Its download: a model only the pack's nodes load or apply (their own loader; a LoRA a node
    applies itself) is downloaded when its file is missing, from the maintainer's `beycanai/*`
    Hugging Face repositories (an upstream model is copied there first, never fetched upstream),

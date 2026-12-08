@@ -1,12 +1,12 @@
 # Copyright 2024-2025 The Alibaba Wan Team Authors. All rights reserved.
 """The detector and pose models as the pose pipeline calls them: each wraps a native torch module loaded from its
 safetensors file, in a ModelPatcher ComfyUI's model management loads and offloads like any other model, and decodes
-the raw output into boxes or keypoints in frame coordinates. The wrappers are vitpose.py and yolo.py; this module
-holds what they share."""
+the raw output into boxes or keypoints in frame coordinates. The module and its ModelPatcher come from the model
+center (models/shared/pose_checkpoint.patcher: one per file in the process, ComfyUI-BCVideoNodes' pose nodes
+included); a wrapper holds only its own settings. The wrappers are vitpose.py and yolo.py; this module holds what
+they share."""
 import numpy as np
 import torch
-
-from . import checkpoint
 
 
 def load_models(*models):
@@ -19,27 +19,23 @@ def load_models(*models):
 class NativeModel:
     """A native module loaded from a model file and managed by ComfyUI like any other model."""
 
-    # which module the file has to hold: its architecture name (checkpoint._architectures)
+    # which module the file has to hold: its architecture name (models/shared/pose_checkpoint.architectures)
     architecture = None
 
     def __init__(self, path):
-        from comfy import model_management as mm
-        from comfy.model_patcher import CoreModelPatcher
+        from ..shared.pose_checkpoint import patcher
+
         self.path = path
-        self.net, self.input_dtype = self.load_net(path)
+        self.patcher = patcher(path, self.architecture)
+        self.net = self.patcher.model
+        # The module runs in its weights' precision; float frames are cast to it (ViTPose-H: fp16, where Wan and
+        # Kijai run fp32 - see vitpose.py).
+        self.input_dtype = next(self.net.parameters()).dtype
         self.config = self.net.config
         # (height, width) of the model input, and the [N, C, H, W] shape the preprocess
         # reads the crop resolution from
         self.input_size = tuple(self.config["input_size"])
         self.input_shape = [1, 3, *self.input_size]
-        self.patcher = CoreModelPatcher(self.net, load_device=mm.get_torch_device(), offload_device=mm.unet_offload_device())
-
-    def load_net(self, path):
-        """(the module in `path`, the dtype its input is cast to). The module runs in its weights'
-        precision; float frames are cast to it (ViTPose-H: fp16, where Wan and Kijai run fp32 - see
-        vitpose.py)."""
-        net = checkpoint.load(path, self.architecture)
-        return net, next(net.parameters()).dtype
 
     def __call__(self, *args, **kwargs):
         return self.forward(*args, **kwargs)

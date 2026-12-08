@@ -1,5 +1,7 @@
 """Layer rule: nodes/ -> pipelines/ -> models/ -> libs/, each layer importing only the layers
-to its right, plus the lazy-import rule, checked statically.
+to its right, plus the lazy-import rule, checked statically. Inside models/, a package imports its
+own modules, models/common/ and models/shared/; models/shared/ (the same in ComfyUI-BCVideoNodes)
+imports only itself.
 
 Every .py file of the four layers and the root __init__.py is parsed with ast, never imported,
 so modules the import gate never reaches cold are covered too. Every Import/ImportFrom in a file
@@ -118,13 +120,15 @@ def _allowed(src, tgt):
             return len(s) > 1 and len(t) > 1 and s[1] == t[1]
         return tl in ("models", "libs")
     if sl == "models":
+        if len(s) > 1 and s[1] == "shared":  # the same in both BC packs: it imports nothing of either
+            return tl == "models" and len(t) > 1 and t[1] == "shared"
         if tl == "libs":
             return True
         if tl != "models" or len(t) < 2:
             return False
         if src == "models":  # the registration hub imports its children
             return True
-        return t[1] == "common" or (s[1] != "common" and t[1] == s[1])
+        return t[1] in ("common", "shared") or (s[1] != "common" and t[1] == s[1])
     if sl == "libs":
         return tl == "libs"
     return False

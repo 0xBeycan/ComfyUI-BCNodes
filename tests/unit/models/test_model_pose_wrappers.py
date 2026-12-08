@@ -1,4 +1,5 @@
-"""The runtime wrappers and the loader's cache, on ComfyUI's real modules."""
+"""The runtime wrappers and the loader, on ComfyUI's real modules: a wrapper is built on every load, its module from
+the model center (models/shared/center.py), one per file."""
 import inspect
 
 import numpy as np
@@ -107,22 +108,24 @@ def test_yolo_keeps_the_whole_frame_box_on_a_frame_without_a_person():
 
 # -- the loader ------------------------------------------------------------------------------
 
-def test_the_loader_builds_a_model_file_once(monkeypatch):
-    loader, weights = Module("models.pose.loader"), Module("models.pose.weights")
-
-    class Model:
-        def __init__(self, path):
-            self.path = path
-
+def test_the_loader_builds_a_model_file_once_and_unload_drops_it(tmp_path, monkeypatch):
     import importlib
+    import weakref
+
+    import comfy.model_management as mm
 
     from _harness import PKG_NAME
 
-    monkeypatch.setattr(loader._Loaded, "models", {})
-    monkeypatch.setattr(importlib.import_module(f"{PKG_NAME}.models.pose.weights"), "weights_path",
-                        lambda filename: f"<detection>/{filename}")
-    first = loader._load(Model, "a.safetensors")
-    again = loader._load(Model, "a.safetensors")
-    other = loader._load(Model, "b.safetensors")
-    assert first is again and other is not first and first.path == "<detection>/a.safetensors"
+    loader, weights = Module("models.pose.loader"), Module("models.pose.weights")
+    monkeypatch.setattr(mm, "get_torch_device", lambda: torch.device("cpu"))
+    path = write(tmp_path, "vitpose", tiny_vitpose())
+    monkeypatch.setattr(importlib.import_module(f"{PKG_NAME}.models.pose.weights"), "weights_path", lambda filename: path)
+    first = loader._load(wrappers.ViTPose, "a.safetensors")
+    again = loader._load(wrappers.ViTPose, "a.safetensors")
+    assert again is not first and again.patcher is first.patcher and again.net is first.net  # one module per file
+    net = weakref.ref(first.net)
+    size = sum(t.numel() * 4 for t in first.net.state_dict().values())
+    del first, again
+    assert loader.unload() == {"model.safetensors": size}
+    assert net() is None and loader.unload() == {}  # the center held the module's only reference
     assert weights.FOLDER == "detection"

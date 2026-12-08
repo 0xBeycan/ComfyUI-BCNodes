@@ -17,7 +17,8 @@ nodes/       the ComfyUI surface: INPUT_TYPES, ComfyUI types <-> library types, 
 pipelines/   flows that combine models and libs; config and contract types
   ▼
 models/      one package per model: architecture, weights, a single-slot cache over core's
-  │          ModelPatcher; models/common/: the registry, the download, the LM runtime, DyPE
+  │          ModelPatcher; models/common/: the registry, the download, the LM runtime, DyPE;
+  │          models/shared/: the model center and the models both BC packs load
   ▼
 libs/        model-independent code
 
@@ -64,12 +65,19 @@ every use, so ComfyUI's free and its memory pressure can offload it. The full cl
 entry of `bc_full_clear_hooks`, this pack's `release_pack_models` among them, and the next node call
 loads the model again (`pipelines/process_monitor/clear.py`).
 
+A model both BC packs load (SAM 3, the pose detector and pose model) is held by the model center
+(`models/shared/center.py`) instead: one registry per process, keyed by the model's kind and the
+file's real path, so with ComfyUI-BCVideoNodes installed too each file is loaded once and both
+packs' nodes run the same object. `models/shared/` is byte for byte the same in both packs and
+imports neither; each pack works alone.
+
 ## Single sources of truth
 
 - The model families and their members: `models/common/registry.py`; a node's model list is the
   registry's.
 - The models the pack keeps between runs: `release_pack_models`
   (`pipelines/process_monitor/clear.py`).
+- A model both BC packs load: its file name, its module and its load, in `models/shared/`.
 - The tokens: the token store in `libs/download.py` (the downloader's tokens and the Claude
   node's Anthropic key).
 - The LM catalog: `models/common/lm/catalog.py` (the built-in `models.yaml` merged with the
@@ -87,7 +95,8 @@ Locked, because code outside this repository reads them; the detail is in the co
 
 - The stamp key `bc_linked_heavy`, part of every heavy node's cache key (`nodes/common.py`).
 - Shared with ComfyUI-BCVideoNodes, when both are installed: the `bc_link_stamp` marker and
-  `stamps_last` (`nodes/common.py`), and `bc_full_clear_hooks` (`nodes/process_monitor.py`).
+  `stamps_last` (`nodes/common.py`), `bc_full_clear_hooks` (`nodes/process_monitor.py`), and the
+  model center's registry, `bc_packs_model_center` in `sys.modules` (`models/shared/center.py`).
   ComfyUI-BCVideoNodes documents the same in its own repository.
 - The pose data and boxes Pose Detection gives, which ComfyUI-BCVideoNodes' nodes read as their
   own (`pipelines/pose.py`, `libs/pose/data.py`).

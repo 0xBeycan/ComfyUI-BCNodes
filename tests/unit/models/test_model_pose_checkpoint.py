@@ -19,13 +19,14 @@ from safetensors import safe_open
 
 from _pose_fakes import Module
 
-checkpoint = Module("models.pose.checkpoint")
+checkpoint = Module("models.shared.pose_checkpoint")
 pytestmark = pytest.mark.usefixtures("bcnodes")
 
 
 def save(net, architecture, path, dtype, extra=None):
-    """A model file as ComfyUI-BCVideoNodes' converter writes it (its models/common/checkpoint.save): `net`'s state
-    dict, floating tensors cast to `dtype`, the architecture and config in the metadata."""
+    """A model file as ComfyUI-BCVideoNodes' converter writes it (models/shared/pose_checkpoint.save, written out
+    here so the test does not read the format through the code under test): `net`'s state dict, floating tensors
+    cast to `dtype`, the architecture and config in the metadata."""
     tensors = {name: (t.to(dtype) if t.is_floating_point() else t).contiguous().cpu()
                for name, t in net.state_dict().items()}
     metadata = {"format_version": str(checkpoint.FORMAT_VERSION), "architecture": architecture,

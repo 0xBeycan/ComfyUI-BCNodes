@@ -1,11 +1,12 @@
-"""The pose model files: ComfyUI-BCVideoNodes' own, at its paths, so a machine with both packs downloads each once.
-Each is a file in ComfyUI's `detection` model folder, downloaded there when missing from the detection folder of
-beycanai/utility-models (checkpoint.py reads the format)."""
+"""The pose model files (models/shared/pose_checkpoint.py: the files both packs load, at the same paths, so a
+machine with both packs downloads each once): each in ComfyUI's `detection` model folder, downloaded there when
+missing from the detection folder of beycanai/utility-models."""
 
-FOLDER = "detection"
-URL = "https://huggingface.co/beycanai/utility-models/resolve/main/detection/"
-DETECTOR = "yolov10x_fp32.safetensors"
-POSE = "vitpose_h_wholebody_fp16.safetensors"
+from ..shared.pose_checkpoint import FOLDER, URL
+from ..shared.pose_checkpoint import VITPOSE_H as POSE
+from ..shared.pose_checkpoint import YOLOV10X as DETECTOR
+
+__all__ = ["DETECTOR", "POSE", "weights_path"]
 
 
 def weights_path(filename):

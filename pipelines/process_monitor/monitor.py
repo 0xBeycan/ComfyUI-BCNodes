@@ -201,21 +201,28 @@ def cached_nodes(dynprompt, outputs_cache):
 
 def loaded_models():
     """[{"id", "name", "bytes"}] of ComfyUI's loaded models (bytes on their device), [] outside
-    ComfyUI. Only on the execution thread between nodes, or with the prompt queue held and empty:
-    a LoadedModel holds its patcher by a weak reference, so the strong one taken here is the last when
-    the execution thread drops the patcher meanwhile, and the patcher, its weights and its finalizers
-    (cleanup_models) then go on the calling thread."""
+    ComfyUI. The name is the module's class; a model the BC packs' model center holds
+    (models/shared/center.py) adds its file and the pack that loaded it. Only on the execution thread
+    between nodes, or with the prompt queue held and empty: a LoadedModel holds its patcher by a weak
+    reference, so the strong one taken here is the last when the execution thread drops the patcher
+    meanwhile, and the patcher, its weights and its finalizers (cleanup_models) then go on the calling
+    thread."""
     try:
         import comfy.model_management as mm
     except ImportError:
         return []
+    from ...models.shared import center
+
     out = []
     for lm in list(mm.current_loaded_models):
         patcher = lm.model
         if patcher is None:
             continue
-        inner = getattr(patcher, "model", patcher)
-        out.append({"id": id(patcher), "name": type(inner).__name__, "bytes": lm.model_loaded_memory()})
+        name = type(getattr(patcher, "model", patcher)).__name__
+        held = center.find(patcher)
+        if held is not None:
+            name = f"{name} ({os.path.basename(held[0])}, {held[2]})"
+        out.append({"id": id(patcher), "name": name, "bytes": lm.model_loaded_memory()})
     return out
 
 

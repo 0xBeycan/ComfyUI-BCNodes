@@ -43,6 +43,16 @@ def bcnodes():
     return _harness.load_package()
 
 
+@pytest.fixture(autouse=True)
+def model_center():
+    """Every test starts and ends with an empty model center (models/shared/center.py): its registry is the
+    process's, so a model one test loads would otherwise serve the next."""
+    registry = "bc_packs_model_center"  # center.REGISTRY
+    sys.modules.pop(registry, None)
+    yield
+    sys.modules.pop(registry, None)
+
+
 def _folders_into(root, setattr):
     """Points ComfyUI's folder_paths (the real module) into `root`: each model folder under ComfyUI's models folder to
     the same place under root/models, input, output, temp and user to root/<name>, created; `setattr` is a

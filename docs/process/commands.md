@@ -37,6 +37,7 @@ pack's requirements installed and these:
 | `PYTHONPATH="$COMFYUI_DIR" python -m pytest tests/unit` | unit — full: every test passes, 0 skipped |
 | `COMFYUI_DIR=/path/to/ComfyUI python -m pytest tests/execution [file ...]` | execution: the real server, the prompts of the files named (all without a name); 0 skipped |
 | `python tests/test_import_time.py` | the import-time gate |
+| `python tools/check_shared_models.py /path/to/ComfyUI-BCVideoNodes` | the two packs' shared models, against a ComfyUI-BCVideoNodes checkout: `models/shared/` and the tool the same in both, every model file both packs name defined there (`docs/process/conventions.md`, Adding a model) |
 | `pnpm install`, `pnpm exec playwright install --with-deps chromium` | the web tooling the lockfile pins (pnpm 12, Node 26) |
 | `pnpm audit` | the lockfile's packages against the known vulnerabilities; a finding fails |
 | `pnpm typecheck` | tsc, `strict`, on `src/` and on the UI tests |
@@ -51,6 +52,7 @@ A change runs the tests it can affect: the affected unit tests by `--testmon`, p
 files of the nodes the change touches, by name (testmon cannot see the server process), the
 import-time gate when it changes an import, an extension's UI tests when it changes `src/`, and
 the lockfile's audit when it changes `uv.lock` or `pnpm-lock.yaml`. A docs-only change runs
-nothing. The full gate runs when `alpha` goes into `main` and wherever CI runs it (`tests.yml`: a
+nothing. A change to `models/shared/` or to a model file name also runs
+`tools/check_shared_models.py` with a ComfyUI-BCVideoNodes checkout. The full gate runs when `alpha` goes into `main` and wherever CI runs it (`tests.yml`: a
 pull request to `main`, or on demand), never after every change. CI is not part of a change: what
 a change runs, it runs locally, and CI runs everything on the pull request into `main`.
