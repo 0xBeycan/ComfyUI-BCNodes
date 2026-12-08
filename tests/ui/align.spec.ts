@@ -1,6 +1,9 @@
 // Align: with two or more items selected the selection toolbox gains align left / horizontal centers / right / top /
 // vertical centers / bottom, and from three items distribute horizontally / vertically. A group moves with its
 // contents. Each action is one undo step.
+//
+// The nodes stand from y 320 down: the selection toolbox is drawn above the selection, and the top bar, the Process
+// Monitor's readouts in it, covers the canvas's top strip and whatever toolbox button lies under it.
 import { type Comfy, expect, type NodeId, test } from "./fixtures.ts";
 import { groupTitlePoint } from "./group_a.ts";
 
@@ -42,9 +45,9 @@ async function press(comfy: Comfy, label: string) {
 const near = (a: number, b: number) => Math.abs(a - b) < 0.5;
 
 test("Align", async ({ comfy }) => {
-	const a = await comfy.addNode("EmptyImage", [100, 120]);
-	const b = await comfy.addNode("PreviewImage", [380, 300]);
-	const c = await comfy.addNode("EmptyLatentImage", [820, 180]);
+	const a = await comfy.addNode("EmptyImage", [100, 320]);
+	const b = await comfy.addNode("PreviewImage", [380, 500]);
+	const c = await comfy.addNode("EmptyLatentImage", [820, 380]);
 
 	await test.step("one node selected: no align buttons", async () => {
 		await selectNodes(comfy, [a]);
@@ -117,9 +120,9 @@ test("Align", async ({ comfy }) => {
 					if (!node) throw new Error(`no node ${id}`);
 					node.pos = [x, y];
 				};
-				set(a, 100, 120);
-				set(b, 300, 420);
-				set(c, 900, 180);
+				set(a, 100, 320);
+				set(b, 300, 620);
+				set(c, 900, 380);
 				window.app?.canvas.setDirty(true, true);
 			},
 			[a, b, c] as const,
@@ -146,8 +149,8 @@ test("Align", async ({ comfy }) => {
 });
 
 test("Align moves a group with its contents", async ({ comfy }) => {
-	const a = await comfy.addNode("EmptyImage", [100, 160]);
-	const b = await comfy.addNode("PreviewImage", [700, 400]);
+	const a = await comfy.addNode("EmptyImage", [100, 360]);
+	const b = await comfy.addNode("PreviewImage", [700, 600]);
 	// The group around a, made as a user does: select it, then Ctrl+G.
 	await selectNodes(comfy, [a]);
 	await comfy.page.keyboard.press("Control+g");
