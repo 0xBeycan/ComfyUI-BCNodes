@@ -385,8 +385,8 @@ CAPTION_EXTENSIONS = (".txt", ".caption", ".json", ".yaml", ".yml", ".md", ".csv
 CAPTION_NODE = "Save Image With Caption"
 OUTPUT_FOLDER = "output"  # an output_folder starting with it starts at ComfyUI's output directory
 BATCH_NUM = "%batch_num%"  # in the file name: the frame's index in the batch
-# write_image's PNG compression is quality / 10: level 4, ComfyUI's own Save Image level
-PNG_QUALITY = 40
+# write_image's PNG compression for quality 80-100: level 4, ComfyUI's own Save Image level
+PNG_QUALITY = 100
 
 
 def caption_folder(output_folder, output_dir):

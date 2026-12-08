@@ -58,7 +58,8 @@ class SaveImage:
                     "Encoder quality for JPEG / JXL / WebP / AVIF (100 = lossless for WebP / JXL; AVIF has no lossless mode, 100 is its "
                     "highest quality, with 4:4:4 chroma). JPEG 2000: below 100 lossy at "
                     "Pillow's default rate (every value below 100 gives the same file), 100 lossless. PNG maps it to compression level 0-4 "
-                    "(40 and above: 4; PNG is lossless at every level, a lower one writes faster and larger). TIFF, GIF and BMP do not use it. 0 = the default 90")}),
+                    "in steps of 20 (1-19: 0, 20-39: 1, 40-59: 2, 60-79: 3, 80-100: 4; PNG is lossless at every level, a "
+                    "lower one writes faster and larger). TIFF, GIF and BMP do not use it. 0 = the default 90")}),
                 "named_keys": ("BOOLEAN", {"default": False, "tooltip": "Prefix each value with its key: prefix-seed=123456-cfg=5.0-0001.webp"}),
             },
             "optional": {

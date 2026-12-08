@@ -92,6 +92,6 @@ def write_image(path, img, prompt, save_metadata, extra_pnginfo, quality):
     elif ext in (".png", ".gif"):
         if save_metadata:
             kwargs["pnginfo"] = png_info(prompt, extra_pnginfo)
-        # quality 0-40 -> compress_level 0-4; above 40 stays 4
-        kwargs["compress_level"] = min(round(quality / 10), PNG_MAX_COMPRESS_LEVEL)
+        # quality in steps of 20: 1-19 -> compress_level 0, 20-39 -> 1, 40-59 -> 2, 60-79 -> 3, 80-100 -> 4
+        kwargs["compress_level"] = min(quality // 20, PNG_MAX_COMPRESS_LEVEL)
     img.save(path, **kwargs)

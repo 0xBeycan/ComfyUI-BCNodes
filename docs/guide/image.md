@@ -291,7 +291,7 @@ A widget converted to an input and fed by a link takes the value the link brings
 | WebP, JXL | The encoder quality; `100` = lossless. |
 | AVIF | The encoder quality, with the writer's 4:2:0 chroma; `100` is its highest quality with full-resolution 4:4:4 chroma, the closest to lossless (the AVIF writers have no lossless mode). |
 | JPEG 2000 | Not read by Pillow's JPEG 2000 writer: below `100` the lossy (irreversible) wavelet at Pillow's default rate, so every value below `100` gives the same file; `100` lossless. |
-| PNG | Compression level `round(quality / 10)`, at most `4` (ComfyUI's own Save Image level), so level `0` takes a quality of 1–5. PNG is lossless at every level: a lower level writes faster and a larger file, and above `4` zlib takes many times longer for well under 1% smaller files (a 3328×4992 image: level 4 1.5 s, level 6 3.9 s). |
+| PNG | Compression level in steps of 20: quality 1–19 level `0`, 20–39 `1`, 40–59 `2`, 60–79 `3`, 80–100 `4` (ComfyUI's own Save Image level; the default 90 and 100 both). PNG is lossless at every level: a lower level writes faster and a larger file, and above `4` zlib takes many times longer for well under 1% smaller files (a 3328×4992 image: level 4 1.5 s, level 6 3.9 s). |
 | TIFF, GIF, BMP | Not used. |
 
 With `save_metadata` on (and ComfyUI not started with `--disable-metadata`, which turns it off with a console line), the prompt and workflow go into PNG text chunks or, for WebP, AVIF, JXL, JPEG and TIFF, into the EXIF `Make` and `ImageDescription` tags; JPEG 2000, GIF and BMP get neither. JPEG's EXIF holds at most 64 KB: a larger prompt and workflow stop the save with an error (turn `save_metadata` off or save as PNG / WebP). ComfyUI loads PNG and WebP back into the editor.
