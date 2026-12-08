@@ -7,11 +7,14 @@ import _harness
 # test_import_time.py is a script (it exits at import): not collected.
 collect_ignore = ["test_import_time.py"]
 
-# The tests' outputs go to tests/results/ (git-ignored), pytest-testmon's data file too. testmon joins the path to the
-# rootdir and reads it in its pytest_configure, after this conftest (an initial one: tests/ holds every test path).
-RESULTS = os.path.join(_harness.PKG_DIR, "tests", "results")
+# The tests' outputs, pytest-testmon's data file among them, go to $TEST_RESULTS_DIR/<the checkout's folder> when it is
+# set (ComfyUI-Docker's dev service sets it to its cache volume, so nothing lands in the checkout), else to
+# tests/results/ (git-ignored); tests/playwright.config.ts follows the same rule. testmon reads the path in its
+# pytest_configure, after this conftest (an initial one: tests/ holds every test path).
+RESULTS = (os.path.join(os.environ["TEST_RESULTS_DIR"], os.path.basename(_harness.PKG_DIR))
+           if os.environ.get("TEST_RESULTS_DIR") else os.path.join(_harness.PKG_DIR, "tests", "results"))
 os.makedirs(RESULTS, exist_ok=True)
-os.environ.setdefault("TESTMON_DATAFILE", os.path.join("tests", "results", "testmondata"))
+os.environ.setdefault("TESTMON_DATAFILE", os.path.join(RESULTS, "testmondata"))
 
 
 def pytest_addoption(parser, pluginmanager):

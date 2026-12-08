@@ -102,7 +102,7 @@ built.
   executor), `tests/execution/conftest.py` (the real server and its client; test-only nodes in
   `tests/execution/testing_nodes/`), `tests/_harness.py` (how the tests bind the pack),
   `tests/_prompt.py` (a prompt's nodes) and `tests/conftest.py` (collection; the outputs in
-  `tests/results/`). `tests/_krea2edit_original.py` is a test-only oracle, never imported by the
+  `tests/results/`, or under `$TEST_RESULTS_DIR` when set, as in ComfyUI-Docker's dev image). `tests/_krea2edit_original.py` is a test-only oracle, never imported by the
   pack.
 - **Outside the suite:** two scripts, each with its usage in its docstring:
   `tests/parity_seedvr2_video.py` (the SeedVR2 nodes against ComfyUI's own; a GPU for the VAE) and
