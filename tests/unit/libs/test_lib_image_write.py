@@ -1,5 +1,5 @@
-"""libs/image_write.py write_image's PNG compression level: quality 0-60 gives level 0-6 (quality / 10),
-anything above gives 6; quality 0 is DEFAULT_QUALITY (90), so 6; Save Image With Caption's
+"""libs/image_write.py write_image's PNG compression level: quality 0-40 gives level 0-4 (quality / 10),
+anything above gives 4; quality 0 is DEFAULT_QUALITY (90), so 4; Save Image With Caption's
 PNG_QUALITY (40) stays level 4. A TIFF written with save_metadata reads back with the prompt in EXIF
 `Make` and the workflow in `ImageDescription`, a workflow larger than JPEG's 64 KB too. JPEG 2000 does
 not use the value: every quality below 100 writes the same lossy file, 100 a lossless one. AVIF at 100
@@ -29,8 +29,8 @@ def png_level(image_write, quality):
     return img.kwargs["compress_level"]
 
 
-@pytest.mark.parametrize("quality, level", [(1, 0), (10, 1), (40, 4), (60, 6), (61, 6), (90, 6), (100, 6), (0, 6)])
-def test_png_level_follows_quality_up_to_six(image_write, quality, level):
+@pytest.mark.parametrize("quality, level", [(1, 0), (10, 1), (30, 3), (40, 4), (41, 4), (60, 4), (90, 4), (100, 4), (0, 4)])
+def test_png_level_follows_quality_up_to_four(image_write, quality, level):
     assert png_level(image_write, quality) == level
 
 
