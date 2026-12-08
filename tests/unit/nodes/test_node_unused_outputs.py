@@ -38,6 +38,7 @@ HEAVY = {
     "BC_BiRefNetRemoveBackground": ("IMAGE", "MASK", "MASK_IMAGE"),
     "BC_SeedVR2Resize": ("image", "reference"),
     "BC_SkinTexture": ("image", "skin_mask"),
+    "BC_SAM3Detect": ("masks",),
     "BC_Detailer": ("image", "mask"),
     "BC_FaceDetailer": ("image", "mask"),
     "BC_DualSampler": ("first_image", "second_image"),

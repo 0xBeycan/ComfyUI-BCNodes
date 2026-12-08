@@ -5,6 +5,7 @@
     BC_DrawMaskOnImage  (Draw Mask On Image)
     BC_BlockifyMask     (Blockify Mask)
     BC_RepeatMaskBatch  (Repeat Mask Batch)
+    BC_SAM3Detect       (SAM 3 Detect)
 
 Fill Holes and Grow work on 8-bit quantised masks and return (B, H, W). Every output keeps a half-
 precision input's dtype (float16 / bfloat16, read a frame at a time as float32 levels: libs/image.py)
@@ -16,7 +17,7 @@ PIL inside the functions that use them.
 
 import torch
 
-from .common import DEVICES, compute_device, require_input
+from .common import DEVICES, LINK_INPUTS, compute_device, drop_unwanted, heavy_wanted, require_input
 
 EMPTY_MASK_SHAPE = (1, 64, 64)
 
@@ -190,12 +191,77 @@ class RepeatMaskBatch:
         return (frames if amount == 1 else frames.repeat((amount, 1, 1)),)
 
 
+class SAM3Detect:
+    """SAM 3 detection, the checkpoint loaded inside (the BC packs' model center: one copy shared with every BC node
+    that uses it): core's SAM3_Detect with the text, box and point prompts it takes."""
+
+    @classmethod
+    def INPUT_TYPES(cls):
+        from ..models.sam3.checkpoint import DEFAULT_SAM3, choices
+
+        return {
+            "required": {
+                "image": ("IMAGE",),
+                "prompt": ("STRING", {"default": "", "tooltip": "What to find, in words (\"face\", \"person\", \"red "
+                                                                 "car\"). Empty: the boxes and points alone."}),
+                "sam3_model": (choices(), {"default": DEFAULT_SAM3,
+                                          "tooltip": "SAM 3 checkpoint under models/checkpoints; the default is "
+                                                     "downloaded when missing."}),
+                "threshold": ("FLOAT", {"default": 0.5, "min": 0.0, "max": 1.0, "step": 0.01,
+                                        "tooltip": "SAM 3 detection threshold."}),
+                "refine_iterations": ("INT", {"default": 2, "min": 0, "max": 5,
+                                              "tooltip": "SAM decoder refinement passes (0 = the detector's raw masks)."}),
+                "individual_masks": ("BOOLEAN", {"default": False,
+                                                 "tooltip": "One mask per detection, in the boxes' order, instead of "
+                                                            "one union mask per frame."}),
+            },
+            "optional": {
+                "bboxes": ("BOUNDING_BOX", {"forceInput": True, "tooltip": "Boxes to segment within."}),
+                "positive_coords": ("STRING", {"forceInput": True,
+                                               "tooltip": "Points on the object, as JSON [{\"x\": int, \"y\": int}, ...] "
+                                                          "in pixels (Points Editor's format)."}),
+                "negative_coords": ("STRING", {"forceInput": True,
+                                               "tooltip": "Points off the object, in the same format."}),
+            },
+            "hidden": dict(LINK_INPUTS),
+        }
+
+    RETURN_TYPES = ("MASK", "BOUNDING_BOX")
+    RETURN_NAMES = ("masks", "bboxes")
+    # nodes/common.py: masks are dropped at return when nothing links them
+    HEAVY_OUTPUTS = ("masks",)
+    FUNCTION = "detect"
+    CATEGORY = "BCNodes/mask"
+    SEARCH_ALIASES = ["BCNodes", "sam3", "sam 3", "segment anything", "text detection", "open vocabulary", "segment"]
+    DESCRIPTION = ("Finds what the prompt names, the boxes hold or the points mark, with SAM 3: its masks and boxes, "
+                   "as core's SAM3 Detect gives them. The SAM 3 checkpoint is picked here and loaded inside, once for "
+                   "every BC node that uses it; the default is downloaded when missing.")
+
+    def detect(self, image, prompt, sam3_model, threshold, refine_iterations, individual_masks, bboxes=None,
+               positive_coords=None, negative_coords=None, prompt_graph=None, unique_id=None):
+        from ..models.sam3.detect import detect, text_condition
+        from ..models.sam3.loader import load
+
+        image = require_input(image, "SAM 3 Detect", "image", "IMAGE")
+        text = (prompt or "").strip()
+        if not text and bboxes is None and not positive_coords and not negative_coords:
+            raise ValueError("SAM 3 Detect: nothing to find: write a prompt, or connect boxes or points.")
+        if image.shape[0] == 0:
+            return (torch.zeros((0, *image.shape[1:3])), [])
+        model, clip = load(sam3_model)
+        cond = text_condition(clip, text) if text else None
+        masks, boxes = detect(model, cond, image, threshold, refine_iterations, individual_masks, bboxes,
+                              positive_coords, negative_coords)
+        return drop_unwanted(type(self), (masks, boxes), heavy_wanted(type(self), prompt_graph, unique_id))
+
+
 NODE_CLASS_MAPPINGS = {
     "BC_MaskFillHoles": MaskFillHoles,
     "BC_MaskGrow": MaskGrow,
     "BC_DrawMaskOnImage": DrawMaskOnImage,
     "BC_BlockifyMask": BlockifyMask,
     "BC_RepeatMaskBatch": RepeatMaskBatch,
+    "BC_SAM3Detect": SAM3Detect,
 }
 
 NODE_DISPLAY_NAME_MAPPINGS = {
@@ -204,4 +270,5 @@ NODE_DISPLAY_NAME_MAPPINGS = {
     "BC_DrawMaskOnImage": "Draw Mask On Image",
     "BC_BlockifyMask": "Blockify Mask",
     "BC_RepeatMaskBatch": "Repeat Mask Batch",
+    "BC_SAM3Detect": "SAM 3 Detect",
 }

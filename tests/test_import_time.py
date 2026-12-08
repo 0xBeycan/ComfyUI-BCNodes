@@ -155,7 +155,7 @@ def main():
 
     expected = {
         "BC_LogicBoolean", "BC_IsMaskEmpty", "BC_MaskFillHoles", "BC_MaskGrow", "BC_DrawMaskOnImage", "BC_BlockifyMask",
-        "BC_RepeatMaskBatch", "BC_ImageScaleByAspectRatio", "BC_ImageResize", "BC_VAEDeGrid",
+        "BC_RepeatMaskBatch", "BC_SAM3Detect", "BC_ImageScaleByAspectRatio", "BC_ImageResize", "BC_VAEDeGrid",
         "BC_JoinImageLists", "BC_BiRefNetRemoveBackground", "BC_DepthAnythingV2", "BC_PoseConfig", "BC_PoseDetection", "BC_KandinskyImageUpscale", "BC_AutoModelDownloader",
         "BC_MathExpression", "BC_PromptList", "BC_AspectPromptList", "BC_AnySwitch", "BC_SelectSwitch", "BC_Seed", "BC_ShowText",
         "BC_QwenLM", "BC_LMConfig", "BC_LMLoader", "BC_Claude", "BC_ClaudeConfig",

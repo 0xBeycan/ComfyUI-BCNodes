@@ -34,6 +34,10 @@ Per mask: the bounding box of its pixels above `0` is cut into `side // block_si
 
 `mask` (`MASK`), `amount` (`1..4096`, default `1`) → `mask`. The whole batch repeated `amount` times in order (`m0 m1 m0 m1 …`), as ComfyUI's Repeat Image Batch does for images: one allocation, and `amount = 1` passes the input on without a copy. An empty mask returns `torch.zeros((1, 64, 64))`; no mask (`None` from the node before) stops the node with an error naming the input.
 
+## `BC_SAM3Detect` — SAM 3 Detect
+
+Core's SAM3 Detect with the checkpoint picked on the node and loaded inside: `sam3_model` lists `models/checkpoints` and downloads the default (`sam3.1_multiplex_fp16.safetensors`) when it is missing, and the model is the one every BC node that uses SAM 3 runs (Face Detailer, Skin Texture, SeedVR2 Framing Downscale, ComfyUI-BCVideoNodes' tracker): one copy in memory. The prompts are core's: the text in `prompt` (empty by default), and the optional `bboxes` (segment within them) and `positive_coords` / `negative_coords` (points on / off the object, JSON `[{"x": int, "y": int}, ...]` in pixels, Points Editor's format), links only; at least one of them. `threshold`, `refine_iterations` and `individual_masks` are core's. Outputs: `masks` (a union mask per frame, or one per detection) and `bboxes`, as core gives them.
+
 ## `BC_BiRefNetRemoveBackground` — BiRefNet Remove Background
 
 `image` (`IMAGE`), `model` (combo) → `IMAGE` (RGBA with alpha = matte, or RGB over a solid colour), `MASK` (the matte, `(B, H, W)`), `MASK_IMAGE` (the matte as an RGB image).

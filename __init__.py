@@ -15,6 +15,7 @@ Nodes:
     BC_DrawMaskOnImage           paint a colour through a mask onto an image
     BC_BlockifyMask              a mask as the blocks of its bounding box that hold it
     BC_RepeatMaskBatch           a mask batch repeated n times
+    BC_SAM3Detect                SAM 3: text / box / point prompts -> masks, boxes; the checkpoint loaded inside
     BC_ImageScaleByAspectRatio   scale image / mask to an aspect ratio and side length
     BC_ImageResize               resize image / mask: stretch, keep proportion, pad or crop
     BC_VAEDeGrid                 the faint 2-px grid a VAE leaves in flat areas, removed by a notch at the Nyquist frequency
