@@ -16,14 +16,15 @@ class Progress:
     interior ones, so the estimate is rough on a tiled run)."""
 
     def __init__(self, label, n_tiles, n_slices, t_frames, device):
+        """`n_slices` over all `n_tiles` tiles: each tile runs its own plan's slices."""
         from comfy.utils import ProgressBar
 
-        self.label, self.n_tiles, self.n_slices, self.t_frames, self.device = label, n_tiles, n_slices, t_frames, device
-        self.total = n_tiles * n_slices
+        self.label, self.n_tiles, self.t_frames, self.device = label, n_tiles, t_frames, device
+        self.total = n_slices
         self.bar = ProgressBar(self.total)
         self.done = self.tile = 0
         self.started = self.last_log = time.monotonic()
-        logging.info("%s: %d frames, %d tile(s) x %d slice(s)", label, t_frames, n_tiles, n_slices)
+        logging.info("%s: %d frames, %d tile(s), %d slice(s)", label, t_frames, n_tiles, n_slices)
 
     def begin_tile(self):
         self.tile += 1

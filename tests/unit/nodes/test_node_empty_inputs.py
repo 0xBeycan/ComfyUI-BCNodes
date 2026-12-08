@@ -380,16 +380,19 @@ def run_checks(m, tmp, monkeypatch, check):
         temporal_downsample_factor = 4
         spatial_downsample_factor = 8
         device = torch.device("cpu")
+        encoder = decoder = None  # the stages a compiled pass names; never compiled on the CPU
         calls = []
 
-        def _decode(self, z, tail_frames, memory_state=MemoryState.DISABLED, memory_cache=None):  # ComfyUI 0.47.0's signature
-            assert tail_frames is None
+        @staticmethod
+        def comfy_memory_used_encode(shape, dtype):
+            return 0
+
+        def _decode(self, z, tail_frames, memory_state=MemoryState.DISABLED, memory_cache=None):  # core's real ones: test_pipe_seedvr2_core_vae.py
             self.calls.append((tuple(z.shape), memory_state.value, memory_cache is not None))
             t = z.shape[2] * 4 - 3 if memory_state != MemoryState.ACTIVE else z.shape[2] * 4
             return torch.full((z.shape[0], 3, t, z.shape[3] * 8, z.shape[4] * 8), float(z.shape[2]), dtype=torch.float16)
 
-        def _encode(self, x, head_frames, memory_state=MemoryState.DISABLED, memory_cache=None):  # ComfyUI 0.47.0's signature
-            assert head_frames is None
+        def _encode(self, x, head_frames, memory_state=MemoryState.DISABLED, memory_cache=None):
             self.calls.append((tuple(x.shape), memory_state.value, memory_cache is not None))
             t = (x.shape[2] + 3) // 4 if memory_state != MemoryState.ACTIVE else x.shape[2] // 4
             h = torch.zeros((x.shape[0], 32, t, x.shape[3] // 8, x.shape[4] // 8), dtype=torch.float16)
@@ -427,9 +430,9 @@ def run_checks(m, tmp, monkeypatch, check):
           lambda: (VideoAutoencoderKLWrapper.calls.clear(), se.encode(torch.ones(9, 48, 64, 3), FakeVAE(), 32, 16),
                    [c[1] for c in VideoAutoencoderKLWrapper.calls] == [1, 2] * 6)[2] or _fail())
     caches = RecordedCache.made
-    check("SeedVR2VAEEncode tiled: core's CausalMemoryCache, one per tile, each freed",
+    check("SeedVR2VAEEncode tiled: core's CausalMemoryCache, its one tile size's plan's and one per tile, each freed",
           lambda: (caches.clear(), se.encode(torch.ones(9, 48, 64, 3), FakeVAE(), 32, 16),
-                   len(caches) == 6 and all(c.freed for c in caches))[2] or _fail())
+                   len(caches) == 7 and all(c.freed for c in caches))[2] or _fail())
 
     sd = m["seedvr2"].SeedVR2VAEDecode()
     check("SeedVR2VAEDecode 1 latent frame -> 1 frame, (B*T, H, W, 3) float16, even crop",
@@ -449,9 +452,10 @@ def run_checks(m, tmp, monkeypatch, check):
     check("SeedVR2VAEDecode tiled: 6 tiles x 2 slices, one cache per tile",
           lambda: (VideoAutoencoderKLWrapper.calls.clear(), sd.decode({"samples": torch.zeros(1, 16, 3, 6, 8)}, FakeVAE(), 32, 16),
                    [c[1] for c in VideoAutoencoderKLWrapper.calls] == [1, 2] * 6)[2] or _fail())
-    check("SeedVR2VAEDecode tiled: core's CausalMemoryCache, one per tile, each freed",
+    # 6 tiles of 4 sizes ((3, 2), (3, 4), (4, 2), (4, 4) latent cells): a plan per size, as core plans each tile
+    check("SeedVR2VAEDecode tiled: core's CausalMemoryCache, a plan's per tile size and one per tile, each freed",
           lambda: (caches.clear(), sd.decode({"samples": torch.zeros(1, 16, 3, 6, 8)}, FakeVAE(), 32, 16),
-                   len(caches) == 6 and all(c.freed for c in caches))[2] or _fail())
+                   len(caches) == 4 + 6 and all(c.freed for c in caches))[2] or _fail())
 
     pp = m["seedvr2"].SeedVR2PostProcess()
     dec = torch.rand(5, 34, 22, 3)

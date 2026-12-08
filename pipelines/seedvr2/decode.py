@@ -21,20 +21,20 @@ ones the full decode gives: every step after the decoder is per pixel, and the
 tile sum adds the same terms in the same order.
 """
 
+import functools
 import logging
 
 import torch
 
 from ...models.seedvr2.tiling import decode_axis, tile_plan, tile_weight
-from ...models.seedvr2.vae import LATENT_CHANNELS, cache_placement, make_room_for_vae, tile_for, vae_model, working_set
-from . import FRAMES_PER_CHUNK, TRIM_EVERY
+from ...models.seedvr2.vae import LATENT_CHANNELS, make_room_for_vae, outliving, plan_decode, run_pass, tile_for, vae_model, working_set
+from . import FRAMES_PER_CHUNK
 from .progress import Progress
 
 
 def decode(samples, vae, tile_size, overlap, keep=None):
     import comfy.model_management as mm
     from comfy.ldm.seedvr.constants import BYTEDANCE_VAE_SCALING_FACTOR, BYTEDANCE_VAE_SHIFTING_FACTOR
-    from comfy.ldm.seedvr.vae import CausalMemoryCache, MemoryState, _offload_caches_for
 
     model = vae_model(vae)
     z = samples["samples"]
@@ -49,10 +49,18 @@ def decode(samples, vae, tile_size, overlap, keep=None):
     (lat_h, ov_h), (lat_w, ov_w) = tile_for(tile_size, h * 8, w * 8, overlap, decode_axis, 8, fixed, per_pixel,
                                             vae.device, "SeedVR2 VAE Decode")
     single_tile = h <= lat_h and w <= lat_w
-    needed, caches_on_gpu = cache_placement(fixed, per_pixel, min(h, lat_h) * 8 * min(w, lat_w) * 8, vae.vae_dtype,
-                                            vae.device, "SeedVR2 VAE Decode")
-    make_room_for_vae(vae, needed)
+    make_room_for_vae(vae, fixed + per_pixel * min(h, lat_h) * 8 * min(w, lat_w) * 8)
     device = vae.device
+    ranges, ramp = ([(0, h, 0, w)], None) if single_tile else tile_plan(h, w, (lat_h, lat_w), (ov_h, ov_w), torch.device("cpu"))
+    # core's plan for each tile size, as its tiled_vae plans each tile (plan_decode: or the faster slice where it fits);
+    # slicing_decode: latent frame 0 rides with the first slice, then `split` latent frames per slice; a latent of at
+    # most 1 + split frames runs whole
+    plans = {}
+    for y0, y1, x0, x1 in ranges:
+        if (y1 - y0, x1 - x0) not in plans:
+            plan = plan_decode(model, vae, t_latent, y1 - y0, x1 - x0)
+            plans[y1 - y0, x1 - x0] = (plan, -(-(t_latent - 1) // plan.split) if (t_latent - 1) > plan.split else 1)
+    n_slices = sum(plans[y1 - y0, x1 - x0][1] for y0, y1, x0, x1 in ranges)
     out = None
 
     def finish(frames, t0):
@@ -70,38 +78,23 @@ def decode(samples, vae, tile_size, overlap, keep=None):
             out = torch.empty((b, out_t, height, width, frames.shape[-1]), dtype=torch.float16)
         out[:, t0:t0 + frames.shape[1]] = frames.to("cpu")
 
-    # slicing_decode: latent frame 0 rides with the first slice, then one slice per remaining frame.
-    # Core always slices past slicing_latent_min_size + 1 latent frames: 0.44 dropped the use_slicing switch.
-    n_slices = t_latent - 1 if (t_latent - 1) > model.slicing_latent_min_size else 1
-
     def on_device(latent):
         """A slice of the latent in RAM -> the VAE device and dtype, `/ scaling + shift` (vae.py wrapper.decode)
         in place. Always a copy: with a float32 VAE on the CPU `.to` would return the caller's latent itself."""
         return latent.to(device, vae.vae_dtype, copy=True).div_(BYTEDANCE_VAE_SCALING_FACTOR).add_(BYTEDANCE_VAE_SHIFTING_FACTOR)
 
     def decode_tile(latent, sink, progress):
-        """The slice loop of slicing_decode over one latent tile in RAM; each slice goes to the GPU when its
-        turn comes, every decoded slice goes to `sink` at once, and `sink` returns the frame the tile has
-        reached. A sliced tile's causal cache is core's, on the GPU when cache_placement says so, else where
-        core puts it for the tile's pixel area, and freed as slicing_decode does."""
-        if n_slices > 1:
-            offload = not caches_on_gpu and _offload_caches_for(latent.shape[-2] * latent.shape[-1] * model.spatial_downsample_factor ** 2)
-            memory_cache = CausalMemoryCache(offload=offload)
-            try:
-                z_slices = latent[:, :, 1:].split(split_size=model.slicing_latent_min_size, dim=2)
-                # tail_frames=None (ComfyUI 0.47.0's _decode): a slice runs through the decoder's spatial-only tail at
-                # once, as before 0.47.0; this flow sizes its own slices and tiles, as encode.py does
-                progress.step(sink(model._decode(on_device(torch.cat((latent[:, :, :1], z_slices[0]), dim=2)), tail_frames=None,
-                                                 memory_state=MemoryState.INITIALIZING, memory_cache=memory_cache)))
-                for i in range(1, len(z_slices)):
-                    if i % TRIM_EVERY == 0:
-                        mm.soft_empty_cache()  # see TRIM_EVERY in pipelines/seedvr2/__init__.py
-                    progress.step(sink(model._decode(on_device(z_slices[i]), tail_frames=None, memory_state=MemoryState.ACTIVE,
-                                                     memory_cache=memory_cache)))
-            finally:
-                memory_cache.free()
+        """The slice loop of slicing_decode over one latent tile in RAM (run_pass); each slice goes to the GPU when
+        its turn comes, every decoded slice goes to `sink` at once, inside its slice, and `sink` returns the frame
+        the tile has reached."""
+        plan, slices = plans[latent.shape[-2], latent.shape[-1]]
+        if slices > 1:
+            z_slices = latent[:, :, 1:].split(split_size=plan.split, dim=2)
+            parts = [(z_slices[0].shape[2] + 1, functools.partial(on_device, torch.cat((latent[:, :, :1], z_slices[0]), dim=2)))]
+            parts += [(z.shape[2], functools.partial(on_device, z)) for z in z_slices[1:]]
         else:
-            progress.step(sink(model._decode(on_device(latent), tail_frames=None)))
+            parts = [(latent.shape[2], functools.partial(on_device, latent))]
+        run_pass(model, "decode", plan, device, parts, slices > 1, lambda i, decoded: progress.step(sink(decoded)))
 
     with mm.cuda_device_context(device):
         model.device = device
@@ -124,9 +117,8 @@ def decode(samples, vae, tile_size, overlap, keep=None):
             # multiple of 8, so the even crop keeps all of it), normalised in place a chunk at a
             # time: the clip is in RAM once. It is summed in float16 (native: float32 on the GPU;
             # float32 was 22 GB for 30 s at 1080p). Interior pixels get one term with weight 1, so
-            # they are exact; on the overlap bands the float16 sum of up to four already-float16
+            # they are exact; on the overlap bands the float16 sum of up to four float16-rounded
             # terms is within ~1.5e-3, a fifth of an 8-bit step after (x + 1) / 2.
-            ranges, ramp = tile_plan(h, w, (lat_h, lat_w), (ov_h, ov_w), device)
             edge_h, edge_w = ov_h * 8, ov_w * 8  # tiled_vae decode: fades `ov_lat * 8` pixels wide, per axis
             out_h, out_w = (h * 8, w * 8) if keep is None else (min(h * 8, keep[1]), min(w * 8, keep[2]))
             out = torch.zeros((b, out_t, out_h, out_w, 3), dtype=torch.float16)
@@ -143,10 +135,12 @@ def decode(samples, vae, tile_size, overlap, keep=None):
                     nonlocal weight
                     th, tw = decoded.shape[3], decoded.shape[4]
                     if weight is None:
-                        weight = tile_weight(y0, y1, x0, x1, h, w, th, tw, edge_h, edge_w, ramp, device)
+                        with outliving():  # kept for the tile's every slice
+                            weight = tile_weight(y0, y1, x0, x1, h, w, th, tw, edge_h, edge_w, ramp, device)
                     t0 = sum(offsets)
                     decoded = decoded[:, :, : max(0, t_pixel - t0)]
-                    decoded.mul_(weight)  # tiled_vae: the fade is applied in the tile's own dtype
+                    # tiled_vae (0.47.0): the fade is applied in float32; the term is then stored as the float16 sum takes it
+                    decoded = decoded.float().mul_(weight).to(torch.float16)
                     kept = out[:, t0:t0 + decoded.shape[2], ys:ys + th, xs:xs + tw]  # the whole tile unless `keep` cuts it
                     kept += decoded[:, :, :kept.shape[1], :kept.shape[2], :kept.shape[3]].movedim(1, -1).contiguous().to("cpu")
                     if t0 == 0:

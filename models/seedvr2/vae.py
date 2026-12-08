@@ -1,8 +1,11 @@
 """The SeedVR2 VAE: its latent channels, its working set (core's figures), the check that a VAE is the
-SeedVR2 one, the tiling a tile_size runs (0, auto: the one computing the least that fits the card), where
-the causal caches stay, and the VRAM room made before it runs."""
+SeedVR2 one, the tiling a tile_size runs (0, auto: the one computing the least that fits the card), the VRAM
+room made before it runs, and the one place the pack reaches core's VAE internals (comfy/ldm/seedvr/vae.py,
+ComfyUI 0.47.0, which carry no version promise): a pass's plan (plan_encode, plan_decode) and its slice loop
+(run_pass). tests/unit/pipelines/test_pipe_seedvr2_core_vae.py runs them on core's real VAE."""
 
 import logging
+from typing import NamedTuple
 
 import torch
 
@@ -15,6 +18,123 @@ LATENT_CHANNELS = 16
 CONTEXT_BYTES = 768 * 2 ** 20
 TILE_STEP = 32  # the tile_size widget's step; an auto tile's sides are values it could hold
 MIN_TILE = 64  # the tile_size widget's smallest tile
+# Slices between allocator-pool trims in a pass whose caches are not compiled: fragmentation built up over
+# ~100 slices in the run that showed it; a trim costs a free/re-alloc of the working set. A compiled pass
+# needs none: its activations die with their slice.
+TRIM_EVERY = 16
+# A decode slice of one latent with the decoder's spatial-only tail run at once and the causal caches compiled on
+# the device: device memory measured on an RTX 5090 (ComfyUI 0.47.0, fp16, comfy compiler on, VAE weights
+# included): 7.40 GiB at 544x960, 27.04 GiB at 1088x1920 (453 frames; 26.6 at 61), flat in clip length. Core's
+# plan keeps the frame-at-a-time tail there on a 32 GB card (its figures ask ~30 GiB / 0.8 for this slice); the
+# one-latent slice decoded those 453 frames in 133 s against core's 154 s, nearer an fp32 decode (74.2 against
+# 72.6 dB PSNR).
+FAST_TAIL_FIXED_BYTES = 900 * 2 ** 20
+FAST_TAIL_BYTES_PER_PIXEL = 13_500
+FAST_TAIL_MARGIN_BYTES = 2 ** 30
+
+
+class Plan(NamedTuple):
+    """A pass's plan: `split` frames per slice (pixel frames for the encoder, latent frames for the decoder),
+    `chunk` frames per run through the spatial-only head (encoder) or tail (decoder), None for a slice at once,
+    and where the causal caches live: in host memory (`offload`), or on the device under core's memory compiler
+    (`compiled`), else on the device."""
+
+    split: int
+    chunk: int | None
+    offload: bool
+    compiled: bool
+
+    def describe(self, unit, part):
+        caches = "compiled on the GPU" if self.compiled else "in host memory" if self.offload else "on the GPU"
+        return f"{self.split} {unit} per slice, {part} {'at once' if self.chunk is None else 'a frame at a time'}, caches {caches}"
+
+
+def plan_encode(model, vae, frames, tile_h, tile_w):
+    """Core's slicing_encode plan for `frames` frames in tiles of tile_h x tile_w pixels, its own arithmetic on
+    core's figures and core's _plan_pass: the plan core's VAE Encode runs on such a tile, so the latent is core's."""
+    from comfy.ldm.seedvr import constants as K
+    from comfy.ldm.seedvr.vae import _eager_factor, _plan_pass
+
+    device, dtype, tdf = vae.device, vae.vae_dtype, model.temporal_downsample_factor
+    area = tile_h * tile_w
+    free = vae.patcher.get_free_memory(device)
+    slice_bytes = area * K.SEEDVR2_ENCODE_SLICE_BYTES_PER_PIXEL * _eager_factor(dtype, K.SEEDVR2_EAGER_ENCODE_FACTOR)
+    short_tail = (frames - 1) % tdf / tdf  # joins the slice before it
+    working = model.comfy_memory_used_encode((1, 3, frames, tile_h, tile_w), dtype) + short_tail * slice_bytes
+    slice_latents, cache = _plan_pass(device, free, area, -(-(frames - 1) // tdf), working, slice_bytes,
+                                      area * K.SEEDVR2_ENCODE_TAIL_BYTES_PER_PIXEL + K.SEEDVR2_ENCODE_TAIL_FIXED_BYTES, dtype)
+    cache.free()
+    plan = Plan(max(model.slicing_sample_min_size, tdf, slice_latents * tdf), None if slice_latents else 1, cache.offload,
+                cache.compiled)
+    logging.info("SeedVR2 VAE Encode: %s (%.1f GiB free)", plan.describe("frames", "head"), free / 2 ** 30)
+    return plan
+
+
+def plan_decode(model, vae, latents, tile_h, tile_w):
+    """Core's slicing_decode plan for `latents` latent frames in tiles of tile_h x tile_w latent cells, with one
+    change: where core would run the tail a frame at a time, a slice of one latent with the tail at once and the
+    caches compiled when its measured need (FAST_TAIL_*) fits the free memory, on the fp16 path core compiles."""
+    import comfy.model_management as mm
+    import comfy.model_prefetch
+    from comfy.ldm.seedvr import constants as K
+    from comfy.ldm.seedvr.vae import _eager_factor, _plan_pass
+
+    device, dtype = vae.device, vae.vae_dtype
+    area = tile_h * tile_w * model.spatial_downsample_factor ** 2
+    free = vae.patcher.get_free_memory(device)
+    factor = _eager_factor(dtype, K.SEEDVR2_EAGER_DECODE_FACTOR)
+    slice_latents, cache = _plan_pass(device, free, area, latents - 1,
+                                      (area * K.SEEDVR2_DECODE_BYTES_PER_FRAME_PIXEL + K.SEEDVR2_DECODE_FIXED_BYTES) * factor,
+                                      area * K.SEEDVR2_DECODE_SLICE_BYTES_PER_FRAME_PIXEL * factor,
+                                      area * K.SEEDVR2_DECODE_TAIL_BYTES_PER_FRAME_PIXEL + K.SEEDVR2_DECODE_TAIL_FIXED_BYTES, dtype)
+    cache.free()
+    plan = Plan(max(model.slicing_latent_min_size, slice_latents), None if slice_latents else 1, cache.offload, cache.compiled)
+    fast = FAST_TAIL_FIXED_BYTES + FAST_TAIL_BYTES_PER_PIXEL * area + FAST_TAIL_MARGIN_BYTES
+    if (slice_latents == 0 and dtype == torch.float16 and mm.vram_state not in (mm.VRAMState.LOW_VRAM, mm.VRAMState.NO_VRAM)
+            and comfy.model_prefetch.malloc_graph_enabled(device) and fast <= free - mm.extra_reserved_memory()):
+        plan = Plan(max(model.slicing_latent_min_size, 1), None, False, True)
+    logging.info("SeedVR2 VAE Decode: %s (%.1f GiB free)", plan.describe("latent(s)", "tail"), free / 2 ** 30)
+    return plan
+
+
+def run_pass(model, kind, plan, device, slices, sliced, sink):
+    """Core's slicing_encode / slicing_decode loop (`kind` "encode" or "decode") over `slices`, a list of (frames,
+    make): make() gives the slice on the device and `frames` is its length (pixel frames for the encoder, latent
+    frames for the decoder; the first slice's first frame counted). sink(i, output) takes each slice's output
+    inside its slice; a device tensor it keeps past the slice is made under outliving().
+
+    Unsliced, the one slice runs without a cache, as core runs a clip that fits a slice. Sliced, the slices share
+    one causal cache, the first INITIALIZING it; a compiled plan runs them under one compiler scope with a scope
+    per slice length (core's protocol); the cache is freed at the end."""
+    import comfy.model_management as mm
+    from comfy.ldm.seedvr.vae import CausalMemoryCache, MemoryState
+
+    stage, run = (model.encoder, model._encode) if kind == "encode" else (model.decoder, model._decode)
+    if not sliced:
+        ((_, make),) = slices
+        sink(0, run(make(), plan.chunk))
+        return
+    cache = CausalMemoryCache(offload=plan.offload, compiled=plan.compiled)
+    try:
+        with cache.scope(device):
+            for i, (frames, make) in enumerate(slices):
+                if not plan.compiled and i > 0 and i % TRIM_EVERY == 0:
+                    mm.soft_empty_cache()  # the slice loop fragments the allocator pool; hand freed blocks back now and then
+                cache.next_slice(device, stage, frames)
+                state = MemoryState.INITIALIZING if i == 0 else MemoryState.ACTIVE
+                sink(i, run(make(), plan.chunk, memory_state=state, memory_cache=cache))
+            cache.next_slice(device)
+    finally:
+        cache.free()
+
+
+def outliving():
+    """The context a device tensor that outlives its slice (a tile's blend weight) is made in: outside core's memory
+    compiler, which hands a slice's memory to the next slice, as core keeps a slice's output (vae.py
+    slicing_encode). Nothing changes outside a compiled pass."""
+    import comfy.model_prefetch
+
+    return comfy.model_prefetch.pause_malloc_graph()
 
 
 def working_set(kind, dtype):
@@ -42,24 +162,6 @@ def vram_budget(device):
     import comfy.model_management as mm
 
     return mm.get_total_memory(device) - CONTEXT_BYTES
-
-
-def cache_placement(fixed, per_pixel, tile_pixels, dtype, device, label):
-    """(the VRAM to make room for, whether the causal caches stay on the GPU) for a pass over tiles of `tile_pixels`.
-
-    Core 0.44 parks the caches in pinned host memory whenever it can pin them (vae.py _offload_caches_for), and every
-    slice then copies them over PCIe: at 1088x1920 on an RTX 5090 the decode ran 0.54 s per frame against 0.34 with
-    the caches on the GPU (the encode 0.24 against 0.15), the output identical, for about 8 GiB more VRAM. They stay
-    on the GPU when the working set with them (core's cache bytes per pixel on top) fits vram_budget, on the fp16
-    path that figure is fitted on; otherwise core's choice stands."""
-    from comfy.ldm.seedvr.constants import SEEDVR2_CACHE_BYTES_PER_FRAME_PIXEL
-
-    budget = vram_budget(device)
-    with_caches = fixed + (per_pixel + SEEDVR2_CACHE_BYTES_PER_FRAME_PIXEL) * tile_pixels
-    on_gpu = dtype == torch.float16 and with_caches <= budget
-    logging.info("%s: causal caches %s (%.1f GiB with them on the GPU, %.1f GiB budget)", label,
-                 "on the GPU" if on_gpu else "where core puts them", with_caches / 2 ** 30, budget / 2 ** 30)
-    return (with_caches if on_gpu else fixed + per_pixel * tile_pixels), on_gpu
 
 
 def vae_model(vae):

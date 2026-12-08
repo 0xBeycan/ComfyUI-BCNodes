@@ -53,11 +53,12 @@ def tile_plan(h, w, tile, overlap, device):
 
 
 def tile_weight(y, y_end, x, x_end, h, w, th, tw, edge_h, edge_w, ramp, device):
-    """tiled_vae lines 182-207: cosine fades on interior edges only, separable."""
+    """tiled_vae lines 182-207: cosine fades on interior edges only, separable; made where `ramp` was (the CPU, as
+    tiled_vae makes them on its intermediate device: a GPU's cos rounds otherwise in the last bit), on `device`."""
     cur_ov_h = max(0, min(edge_h, th // 2))
     cur_ov_w = max(0, min(edge_w, tw // 2))
-    w_h = torch.ones((th,), device=device)
-    w_w = torch.ones((tw,), device=device)
+    w_h = torch.ones((th,))
+    w_w = torch.ones((tw,))
     if cur_ov_h > 0:
         r = ramp(cur_ov_h)
         if y > 0:
@@ -70,4 +71,4 @@ def tile_weight(y, y_end, x, x_end, h, w, th, tw, edge_h, edge_w, ramp, device):
             w_w[:cur_ov_w] = r
         if x_end < w:
             w_w[-cur_ov_w:] = 1.0 - r
-    return w_h.view(1, 1, 1, -1, 1) * w_w.view(1, 1, 1, 1, -1)
+    return (w_h.view(1, 1, 1, -1, 1) * w_w.view(1, 1, 1, 1, -1)).to(device)

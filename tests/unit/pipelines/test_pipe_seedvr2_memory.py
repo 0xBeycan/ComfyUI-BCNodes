@@ -19,6 +19,7 @@ that buffer per frame, so the bounds below are a fraction of one frame.
 import json
 import os
 import tempfile
+import types
 
 import numpy as np
 import pytest
@@ -31,16 +32,20 @@ CPU = torch.device("cpu")
 
 
 class VideoAutoencoderKLWrapper:
-    """8 x 8 pixels <-> one latent cell, 4 frames <-> one latent frame (the first frame alone)."""
+    """8 x 8 pixels <-> one latent cell, 4 frames <-> one latent frame (the first frame alone). Local in time, so
+    how the head / tail chunks a slice changes nothing; the real VAE's calls are tested in test_pipe_seedvr2_core_vae.py."""
 
     slicing_sample_min_size = 4
     slicing_latent_min_size = 1
     temporal_downsample_factor = 4
     spatial_downsample_factor = 8
+    encoder = decoder = None  # the stages a compiled pass names; never compiled on the CPU
 
-    # ComfyUI 0.47.0's signatures: head_frames / tail_frames are required; the pack runs a slice at once (None)
+    @staticmethod
+    def comfy_memory_used_encode(shape, dtype):
+        return 0
+
     def _encode(self, x, head_frames, memory_state=0, memory_cache=None):
-        assert head_frames is None
         if memory_state != ACTIVE:  # the first frame alone makes the first latent frame
             x = torch.cat((x[:, :, :1].expand(-1, -1, 3, -1, -1), x), dim=2)
         mean = torch.nn.functional.avg_pool3d(x.float(), (4, 8, 8))
@@ -49,7 +54,6 @@ class VideoAutoencoderKLWrapper:
         return torch.cat((mean, torch.zeros_like(mean)), dim=1).to(x.dtype)
 
     def _decode(self, z, tail_frames, memory_state=0, memory_cache=None):
-        assert tail_frames is None
         x = z[:, :3].repeat_interleave(4, dim=2).repeat_interleave(8, dim=3).repeat_interleave(8, dim=4)
         if memory_state != ACTIVE:  # the first latent frame makes one frame
             x = x[:, :, 3:]
@@ -60,7 +64,7 @@ class VAE:
     first_stage_model = VideoAutoencoderKLWrapper()
     vae_dtype = torch.float16
     device = CPU
-    patcher = None
+    patcher = types.SimpleNamespace(get_free_memory=lambda device: 0)
     disable_offload = True
     process_output = staticmethod(lambda image: image.add_(1.0).div_(2.0).clamp_(0.0, 1.0))  # comfy/sd.py
 
@@ -181,7 +185,7 @@ def _encode_whole_clip(bcnodes, pixels, tile, overlap):
             part = _encoded_whole(model, pixels[:, y0:y1, x0:x1])[:, :, :target_t]
             th, tw = part.shape[3], part.shape[4]
             weight = tiling.tile_weight(y0, y1, x0, x1, height, width, th, tw, overlap[0] // 8, overlap[1] // 8, ramp, CPU)
-            result[:, :, :, y0 // 8:y0 // 8 + th, x0 // 8:x0 // 8 + tw] += part.mul_(weight).float()
+            result[:, :, :, y0 // 8:y0 // 8 + th, x0 // 8:x0 // 8 + tw] += part.float().mul_(weight)
             count[:, :, :, y0 // 8:y0 // 8 + th, x0 // 8:x0 // 8 + tw] += weight
         z = (result / count.clamp(min=1e-6)).to(torch.float16)
     return z[:, :, :target_t, :target_h, :target_w].to(torch.float32).contiguous() * SCALE
@@ -254,7 +258,7 @@ def _decode_whole_clip(bcnodes, z, tile, overlap):
         decoded = model._decode(latent[:, :, :, y0:y1, x0:x1], tail_frames=None)
         th, tw = decoded.shape[3], decoded.shape[4]
         weight = tiling.tile_weight(y0, y1, x0, x1, h, w, th, tw, overlap[0] * 8, overlap[1] * 8, ramp, CPU)
-        result[:, :, :, y0 * 8:y0 * 8 + th, x0 * 8:x0 * 8 + tw] += decoded.mul_(weight)
+        result[:, :, :, y0 * 8:y0 * 8 + th, x0 * 8:x0 * 8 + tw] += decoded.float().mul_(weight).to(torch.float16)
         count[:, :, :, y0 * 8:y0 * 8 + th, x0 * 8:x0 * 8 + tw] += weight
     out = (result.float() / count.clamp(min=1e-6)).to(torch.float16)
     out = VAE.process_output(out.float()).to(torch.float16).movedim(1, -1)
@@ -315,26 +319,3 @@ def test_decode_leaves_the_latent_untouched(stubbed, tile):
     given = z.clone()
     stubbed["pipelines.seedvr2.decode"].decode({"samples": z}, vae, tile, 16)
     assert torch.equal(z, given)
-
-
-def test_the_causal_caches_stay_on_the_gpu_when_they_fit(stubbed, monkeypatch):
-    """Core would park them in host memory (its _offload_caches_for says so here): on a card that holds the
-    working set with them they are made on the GPU; on one that holds it only without them, core's choice stands.
-    Core's CausalMemoryCache, each one made recorded."""
-    import comfy.ldm.seedvr.vae as vae_mod
-
-    made = []
-
-    class Recorded(vae_mod.CausalMemoryCache):
-        def __init__(self, *args, **kwargs):
-            super().__init__(*args, **kwargs)
-            made.append(self)
-
-    monkeypatch.setattr(vae_mod, "_offload_caches_for", lambda frame_pixels: True)
-    monkeypatch.setattr(vae_mod, "CausalMemoryCache", Recorded)
-    stubbed["pipelines.seedvr2.decode"].decode({"samples": _latent(5, 12, 24)}, VAE(), 0, 16)
-    assert made and not any(cache.offload for cache in made)
-    made.clear()
-    card_for(monkeypatch, stubbed, *stubbed["models.seedvr2.vae"].working_set("decode", VAE.vae_dtype), 96 * 192)
-    stubbed["pipelines.seedvr2.decode"].decode({"samples": _latent(5, 12, 24)}, VAE(), 0, 16)
-    assert made and all(cache.offload for cache in made)
