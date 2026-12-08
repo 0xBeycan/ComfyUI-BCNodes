@@ -10,7 +10,8 @@ folders in a temporary folder:
     inside luts/, ComfyUI's folders or postfx's own themes, as the file system resolves it. A look is a dict an API
     prompt can give any POSTFX_LOOK input as a literal, so apply_look checks its LUT before postfx reads it; lut_look
     checks lut_path before it looks for the file (a missing file elsewhere is not told). Refusals name the path as
-    given, never where a link leads;
+    given, never where a link leads. A relative path starts at ComfyUI's base directory (--base-directory), never at
+    the process's working directory, and postfx is handed that file;
   - a widget value that names a file (theme, condition, the sheet's category, lut) is one of its list, linked too:
     ComfyUI checks a value against the list only when it is typed in, so a link (a String primitive through Any
     Switch) could bring a path, which postfx would load. Refused before anything is loaded or listed.
@@ -148,6 +149,26 @@ def test_a_lut_path_outside_them_stops_before_it_is_read(fx, luts, comfy_folders
                                                              "folders a LUT is read from (")) as refused:
             lut_file(fx, lut_path=str(path))
         assert "elsewhere" not in str(refused.value).replace(str(path), "")  # never where a link leads
+
+
+def test_a_relative_lut_starts_at_comfyuis_base_directory_not_the_working_directory(fx, luts, comfy_folders, tmp_path,
+                                                                                      monkeypatch):
+    """A server started with --base-directory from another folder: output/warm.cube is the one under the base
+    directory, for lut_path and for a look's literal LUT, and postfx reads that one."""
+    import folder_paths
+
+    monkeypatch.setattr(folder_paths, "base_path", str(comfy_folders))
+    in_base = cube(comfy_folders / "output" / "warm.cube")
+    cwd = tmp_path / "process_cwd"
+    cube(cwd / "output" / "warm.cube")  # same name under the working directory, outside ComfyUI's folders
+    monkeypatch.chdir(cwd)
+    relative = os.path.join("output", "warm.cube")
+    assert lut_file(fx, lut_path=relative) == str(in_base)
+    read = []
+    monkeypatch.setattr(postfx, "process", lambda src, look, cond, strength, seed: read.append(look["lut"]["file"]) or src)
+    look = look_with_lut(fx, relative)
+    fx.apply_look(torch.full((1, 4, 4, 3), 0.5), "none", "neutral", 1.0, 0, "fixed", look, None)
+    assert read == [str(in_base)] and look["lut"]["file"] == relative  # the look connected is left as it is
 
 
 def test_a_lut_not_in_the_list_stops_the_lut_node(fx, luts, tmp_path):

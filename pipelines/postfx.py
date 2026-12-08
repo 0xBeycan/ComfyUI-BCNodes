@@ -24,7 +24,7 @@ import uuid
 import numpy as np
 import torch
 
-from ..libs.files import check_in_roots, comfy_roots
+from ..libs.files import check_in_roots, comfy_path, comfy_roots
 from ..libs.image import float_frame, output_dtype
 from ..libs.resize import is_placeholder
 
@@ -108,13 +108,16 @@ def builtin_theme(theme, node):
 
 
 def check_lut(path, what):
-    """`path`, the .cube file a look names (`what`: the node and where the path comes from), when a LUT is read from
-    there: a .cube file of luts/ that lut_files() lists (a link the host put there followed, as the lut dropdown
-    follows it), or a file inside luts/, ComfyUI's own folders (libs/files.comfy_roots) or postfx's themes (the LUTs
-    of its own themes, luts/punch_overlay), as the file system resolves it (check_in_roots). Else a ValueError naming
-    it as given, before the file is touched; a path that is not a string (a file number opens a descriptor) too."""
+    """The .cube file a look names, `path` (`what`: the node and where the path comes from), as the pack reads it
+    (libs/files.comfy_path: a relative path under ComfyUI's base directory), when a LUT is read from there: a .cube
+    file of luts/ that lut_files() lists (a link the host put there followed, as the lut dropdown follows it), or a
+    file inside luts/, ComfyUI's own folders (libs/files.comfy_roots) or postfx's themes (the LUTs of its own themes,
+    luts/punch_overlay), as the file system resolves it (check_in_roots). Else a ValueError naming it as given (a
+    relative one under the base directory), before the file is touched; a path that is not a string (a file number
+    opens a descriptor) too."""
     if not isinstance(path, str):
         raise ValueError(f"{what} {path!r} is not a path: a look names its .cube file by its path.")
+    path = comfy_path(path)
     if os.path.abspath(path) in {os.path.join(LUTS_DIR, name) for name in lut_files()}:
         return path
     from postfx.theme import THEMES_DIR
@@ -166,12 +169,12 @@ def apply_look(image, theme, condition, strength, seed, batch_seed, look, mask):
     blended through the mask when one is set (core's mask semantics: a mask that selects
     nothing applies the look nowhere). The theme and condition are of their lists (listed), and
     the look's LUT, which postfx.process opens, is checked first (check_lut): the look may be an
-    API prompt's literal."""
+    API prompt's literal. postfx gets a copy of the look with the file check_lut checked."""
     postfx = postfx_package()
     look_cfg = look if look is not None else builtin_theme(theme, "PostFx Apply")
     lut = look_cfg.get("lut") if isinstance(look_cfg, dict) else None
     if isinstance(lut, dict) and lut.get("file"):
-        check_lut(lut["file"], "PostFx Apply: the look's LUT")
+        look_cfg = {**look_cfg, "lut": {**lut, "file": check_lut(lut["file"], "PostFx Apply: the look's LUT")}}
     cond_cfg = postfx.get_condition(listed(condition, condition_names(), "PostFx Apply: condition"))
 
     count, h, w = image.shape[:3]
@@ -230,12 +233,13 @@ def custom_look(temp, tint, exposure, contrast, vibrance, saturation,
 
 def lut_look(lut, intensity, lut_path, look):
     """-> (look,): the base look with a .cube LUT from lut_path or luts/ attached. lut_path is checked (check_lut)
-    before the file is looked for, so a missing file elsewhere is not told; `lut` is one of the lut list."""
+    before the file is looked for, so a missing file elsewhere is not told, and the look names the file checked (a
+    relative lut_path under ComfyUI's base directory); `lut` is one of the lut list."""
     base = _base_look(look)
 
     path = lut_path.strip()
     if path:
-        check_lut(path, "PostFx LUT: lut_path")
+        path = check_lut(path, "PostFx LUT: lut_path")
     elif lut != "none":
         path = os.path.join(LUTS_DIR, listed(lut, ["none", *lut_files()], "PostFx LUT: lut"))
 

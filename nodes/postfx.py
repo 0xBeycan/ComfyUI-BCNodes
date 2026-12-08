@@ -185,7 +185,9 @@ class PostFxLut:
             "optional": {
                 "lut_path": ("STRING", {"default": "",
                                         "tooltip": "Path to a .cube inside the pack's luts/ folder or ComfyUI's "
-                                                   "folder (overrides the dropdown); a path elsewhere stops the run."}),
+                                                   "folder (overrides the dropdown); a relative path starts at "
+                                                   "ComfyUI's base directory (its root, or --base-directory). A path "
+                                                   "elsewhere stops the run."}),
                 "look": (POSTFX_LOOK, {"tooltip": "Base look to layer the LUT on top of."}),
             },
         }

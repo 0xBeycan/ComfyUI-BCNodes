@@ -1,7 +1,8 @@
 """PostFx on the real server: the POSTFX_LOOK socket links and validates through a whole chain (Theme -> LUT -> Custom
 Look -> Apply), every node deterministic; the Signature Sheet; and PostFx reading only the files a workflow may name:
 ComfyUI passes a JSON literal on a POSTFX_LOOK input through as the look, and a link from Any Switch reaches a list
-widget unchecked (it validates only typed values)."""
+widget unchecked (it validates only typed values). A relative lut_path is read under the server's base directory, not
+the folder the server runs from (ComfyUI's own, as a container runs it with --base-directory elsewhere)."""
 
 import os
 from pathlib import Path
@@ -101,3 +102,12 @@ def test_a_path_a_workflow_may_not_name_passes_validation_and_stops_at_the_node_
     # validated (queued), then stopped at the node
     assert result.prompt_id is not None and result.error is not None
     assert result.error["exception_message"].startswith(message), result.error
+
+
+def test_a_relative_lut_path_is_read_under_the_servers_base_directory(comfy_server):
+    (comfy_server.base / "input" / "postfx_relative.cube").write_text("LUT_3D_SIZE 2\n" + "1 0 0\n" * 8)
+    result = comfy_server.run({"1": IMAGE, "2": N("BC_PostFxLut", lut="none", intensity=1.0,
+                                                  lut_path="input/postfx_relative.cube"),
+                               "3": N("BC_PostFxApply", **APPLY, look=["2", 0]), "9": width_of("3")})
+    assert result.error is None, result.error
+    assert result.outputs["9"]["value"] == [8]

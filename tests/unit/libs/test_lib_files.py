@@ -15,7 +15,8 @@ names the path as given: nothing in an error tells where a link outside the root
 check_in_folder (a link in the folder that leads out, the first of several) say the same, in their own words.
 
 comfy_roots: ComfyUI's root, input, output, temp and user folders, each resolved, a folder two of them share
-named once."""
+named once. comfy_path: a relative path a workflow names starts at ComfyUI's base directory (--base-directory), never at
+the process's working directory; an absolute one is kept, "" is the base directory."""
 
 import os
 import re
@@ -116,6 +117,19 @@ def test_comfy_roots_are_comfyuis_folders_resolved_once(files, comfy_folders, mo
     real = os.path.realpath
     assert files.comfy_roots() == [real(folder_paths.base_path), real(moved), real(comfy_folders / "temp"),
                                    real(comfy_folders / "user")]
+
+
+def test_a_relative_path_starts_at_comfyuis_base_directory_never_the_working_directory(files, tmp_path, monkeypatch):
+    import folder_paths
+
+    base, cwd = tmp_path / "base", tmp_path / "process_cwd"
+    cwd.mkdir()
+    monkeypatch.setattr(folder_paths, "base_path", str(base))  # --base-directory
+    monkeypatch.chdir(cwd)
+    assert files.comfy_base() == str(base)
+    assert files.comfy_path(os.path.join("output", "set")) == os.path.join(str(base), "output", "set")
+    assert files.comfy_path(str(tmp_path / "x.cube")) == str(tmp_path / "x.cube")
+    assert files.comfy_path("") == str(base)
 
 
 def test_check_in_folder_names_the_first_file_that_is_a_link_out(files, tmp_path):

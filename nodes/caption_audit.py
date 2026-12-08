@@ -80,7 +80,9 @@ class CaptionAudit:
                 "directory": ("STRING", {"default": "", "multiline": False,
                     "tooltip": "Folder holding the caption set: images plus "
                                ".txt sidecars sharing each image's basename. "
-                               "Empty = ComfyUI's working directory."}),
+                               "A relative path starts at ComfyUI's base "
+                               "directory (its root, or --base-directory), "
+                               "e.g. input/my_set; empty = that directory."}),
                 "trigger": ("STRING", {"default": "", "multiline": False,
                     "tooltip": "The trigger word this LoRA is supposed to own. "
                                "Leave empty to have it inferred from the "
@@ -128,8 +130,9 @@ class CaptionAudit:
             "optional": {
                 "images_dir": ("STRING", {"default": "", "multiline": False,
                     "tooltip": "Where the images live, when captions are kept "
-                               "in a separate folder. Empty = alongside the "
-                               "captions; with no images anywhere the audit "
+                               "in a separate folder (a relative path starts "
+                               "at ComfyUI's base directory). Empty = alongside "
+                               "the captions; with no images anywhere the audit "
                                "runs in caption-only mode."}),
             },
         }

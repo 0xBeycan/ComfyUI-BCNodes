@@ -4,7 +4,8 @@ of `images_dir`, dot-files left out, and with `recursive` the subfolders but not
 
 run_audit reads a caption only inside the allowed roots, as the file system resolves it: a caption that is a link
 leading out of them stops the audit, naming it, before any caption is read. resolve_dir refuses a folder outside them.
-Both name the path as given, never where a link leads.
+Both name the path as given, never where a link leads. A relative folder, and an empty one, start at ComfyUI's base
+directory (--base-directory), never at the process's working directory.
 """
 
 import os
@@ -106,3 +107,19 @@ def test_a_folder_outside_the_roots_is_named_as_given(audit, tmp_path, monkeypat
             audit.resolve_dir(given)
         assert "hidden_target" not in str(refused.value).replace(given, "")
     assert audit.resolve_dir(f"  {root / 'sub' / '..'} ") == os.path.realpath(root)
+
+
+def test_a_relative_folder_starts_at_comfyuis_base_directory_not_the_working_directory(audit, comfy_folders, tmp_path,
+                                                                                         monkeypatch):
+    """A server started with --base-directory from another folder (a container's install folder) reads output/set
+    under its base directory, where the output folder is; the working directory's output/set is not read."""
+    import folder_paths
+
+    monkeypatch.setattr(folder_paths, "base_path", str(comfy_folders))
+    dataset = comfy_folders / "output" / "set"
+    dataset.mkdir()
+    cwd = tmp_path / "process_cwd"
+    (cwd / "output" / "set").mkdir(parents=True)  # same name under the working directory, outside ComfyUI's folders
+    monkeypatch.chdir(cwd)
+    assert audit.resolve_dir(os.path.join("output", "set")) == os.path.realpath(dataset)
+    assert audit.resolve_dir("  ") == os.path.realpath(comfy_folders)

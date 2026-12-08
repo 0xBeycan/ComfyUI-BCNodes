@@ -4,7 +4,7 @@ resolve_dir, build_args, run_audit, the text/JSON reports and the dataset finger
 
 import os
 
-from ...libs.files import check_in_roots, comfy_roots
+from ...libs.files import check_in_roots, comfy_path, comfy_roots
 
 
 def _ca():
@@ -74,15 +74,16 @@ def allowed_roots():
 
 
 def resolve_dir(path):
-    """Expand ~ and relative paths; '' means the ComfyUI process cwd.
+    """Expand ~; a relative path starts at ComfyUI's base directory and ''
+    is that directory (libs/files.comfy_path), never the process's cwd.
 
     The path is checked against allowed_roots() as the file system resolves
     it ('..' segments and symlinks collapsed: check_in_roots), and returned
-    resolved. A path outside them raises ValueError naming it as given (never
-    where a link leads) and the roots, which the node draws as an error card
-    like any other audit failure.
+    resolved. A path outside them raises ValueError naming it as given (a
+    relative one under the base directory; never where a link leads) and the
+    roots, which the node draws as an error card like any other audit failure.
     """
-    given = os.path.expanduser(str(path or "").strip()) or os.getcwd()
+    given = comfy_path(os.path.expanduser(str(path or "").strip()))
     roots = allowed_roots()
     check_in_roots(given, roots,
                    "%s is outside the folders this node may read (%s). Put the dataset "

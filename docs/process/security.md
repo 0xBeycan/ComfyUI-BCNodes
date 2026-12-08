@@ -25,7 +25,9 @@ any custom-type input.
 - A value that reaches the file system stays, by `os.path.realpath` and `os.path.commonpath`,
   inside the one folder it may use, links followed, before anything is read, written, renamed,
   deleted or listed. The check runs at the sink, on the same string the sink opens, with the
-  helpers in `libs/files.py`. A folder outside comes only from a setting the machine's owner sets
+  helpers in `libs/files.py`. A relative path starts at ComfyUI's base directory (`comfy_path`),
+  never at the server process's working directory, which `--base-directory` does not move. A
+  folder outside comes only from a setting the machine's owner sets
   at startup (an environment variable), never from a workflow or a request. A refusal names the
   path as given, never where it resolves.
 - A dropdown value that becomes a path, a file name or a loader's argument is checked against its

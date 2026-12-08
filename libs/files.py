@@ -2,7 +2,7 @@
 that follows links and ends on link loops; whether a path lies inside a folder as the file system
 resolves both (and the error of a path outside the folders a node may use: ComfyUI's output directory,
 the folder of a file that is a link leading out of it, any set of roots); ComfyUI's own folders, the
-ones a path a workflow names may be read from."""
+ones a path a workflow names may be read from, and where a relative one starts: ComfyUI's base directory."""
 
 import os
 import re
@@ -90,15 +90,34 @@ def check_in_folder(paths, folder, what):
                                         "link.")
 
 
-def comfy_roots():
-    """ComfyUI's own folders, the ones a path a workflow names may be read from (each caller checks it with
-    check_in_roots): its root, input/, output/, temp/ and user/ (a command-line flag can move each of the last four out of
-    the root), resolved and de-duplicated. Outside ComfyUI (a bare import): the working directory."""
+def comfy_base():
+    """ComfyUI's base directory: its root, or the folder --base-directory names (folder_paths.base_path). Outside
+    ComfyUI (a bare import): the working directory."""
     try:
         import folder_paths
     except ImportError:
-        return [os.path.realpath(os.getcwd())]
-    roots = [getattr(folder_paths, "base_path", None) or os.path.dirname(folder_paths.models_dir)]
+        return os.getcwd()
+    return getattr(folder_paths, "base_path", None) or os.path.dirname(folder_paths.models_dir)
+
+
+def comfy_path(path):
+    """`path`, a file or folder a workflow names, as the pack reads it: an absolute path as it is, a relative one under
+    ComfyUI's base directory (comfy_base), "" that directory itself. Never under the process's working directory: a
+    server started with --base-directory elsewhere (a container's, beside the folder it is installed in) would read the
+    path from another folder than its own."""
+    base = comfy_base()
+    return os.path.join(base, path) if path else base
+
+
+def comfy_roots():
+    """ComfyUI's own folders, the ones a path a workflow names may be read from (each caller checks it with
+    check_in_roots): its root (comfy_base), input/, output/, temp/ and user/ (a command-line flag can move each of the
+    last four out of the root), resolved and de-duplicated. Outside ComfyUI (a bare import): the working directory."""
+    roots = [comfy_base()]
+    try:
+        import folder_paths
+    except ImportError:
+        return [os.path.realpath(roots[0])]
     for getter in ("get_input_directory", "get_output_directory", "get_temp_directory", "get_user_directory"):
         fn = getattr(folder_paths, getter, None)
         if fn is not None:
