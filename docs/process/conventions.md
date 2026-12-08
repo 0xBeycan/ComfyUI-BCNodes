@@ -20,17 +20,24 @@ How things are done in this pack. Code-shape rules live in `skills/clean-code` a
 ### Adding a node
 
 1. Its section on its topic page, approved first (`skills/comfyui-pack`, The node surface).
-2. Its class in `nodes/<domain>.py`: key, display name, category, a literal `INPUT_TYPES`. The
-   file holds the surface only; the work goes to a pipeline (or straight to `libs/` or `models/`
-   when there is no flow).
+2. Its class in `nodes/<domain>.py`, a V3 node (ComfyUI's APIs, below): key (`node_id`), display
+   name, category, a literal schema. The file holds the surface only; the work goes to a pipeline
+   (or straight to `libs/` or `models/` when there is no flow).
 3. Registered: the module imported in the root `__init__.py` and added to its registration loop
    (the order is the menu order), with its line in the root docstring's node list; the module in
    `NODE_MODULES` and its keys in `expected` (`tests/test_import_time.py`, which fails on a
-   missing one); the module in the eager tuple of `tests/_harness.py` `load_package`.
+   missing one); the module in the eager tuple of `tests/_harness.py` `load_package`. A V3 class
+   is listed in its module's `NODE_CLASS_MAPPINGS` like a V1 one, under its `node_id`: ComfyUI
+   calls a pack's `comfy_entrypoint` only when its `__init__.py` has no `NODE_CLASS_MAPPINGS`
+   (`nodes.py`, `load_custom_node`), and serves a V3 class the same from either (`server.py`,
+   `execution.py`); `comfy_entrypoint` replaces the mappings once no V1 node is left. The first V3
+   node also adds the pinned `comfy_api` to the module-level imports `skills/comfyui-pack` allows
+   and `tests/test_import_time.py` checks: ComfyUI's `nodes.py` imports it before any pack.
 4. A whole-batch IMAGE or MASK output among two or more outputs (or on an output node) is heavy,
    and so is a CONDITIONING output that needs an encode of its own: `HEAVY_OUTPUTS`,
-   `"hidden": dict(LINK_INPUTS)`, `heavy_wanted` and `drop_unwanted` (`nodes/common.py`); a row in
-   the `HEAVY` table of `tests/unit/nodes/test_node_unused_outputs.py`.
+   `"hidden": dict(LINK_INPUTS)` (a V3 node: `io.Hidden.prompt` and `io.Hidden.unique_id` in its
+   schema's `hidden`, read from `cls.hidden`), `heavy_wanted` and `drop_unwanted`
+   (`nodes/common.py`); a row in the `HEAVY` table of `tests/unit/nodes/test_node_unused_outputs.py`.
 5. Its tests under `tests/unit/<layer>/` and `tests/execution/` (Testing, below); its frontend under `src/`
    (built into `web/js/`).
 
@@ -57,6 +64,34 @@ How things are done in this pack. Code-shape rules live in `skills/clean-code` a
 5. Matting has one implementation; a second one needs the maintainer's decision on how a node
    picks it.
 6. Tiny-config CPU tests under `tests/unit/models/`.
+
+## ComfyUI's APIs
+
+The pack stays as stable as it can and goes where ComfyUI goes, so it does not age.
+
+- New code (a new node or feature, the lines a change writes into existing code; Python or
+  TypeScript) is written on ComfyUI's public, versioned APIs, never the old way out of habit: a
+  node on the V3 node API from `comfy_api.v0_0_2` (`io.ComfyNode`, `define_schema`, `execute`,
+  `io.NodeOutput`; hidden inputs declared in the schema and read from `cls.hidden`;
+  `fingerprint_inputs` and `validate_inputs`), never `comfy_api.latest`; a web extension on the
+  frontend's public API (`skills/comfyui-pack/references/frontend.md`). That is the default, not
+  an absolute: where it cannot do what a node or feature needs, the old way (a V1 node, a frontend
+  path outside the public API) is used, and its line says why after `deprecated-kept:`.
+- Existing code is not rewritten to fit: it stays until it breaks or is refactored anyway, and then
+  moves. A V1 node moved to V3 keeps its surface (`skills/comfyui-pack`, The node surface): its key
+  is the schema's `node_id`, its `INPUT_TYPES` names are the input ids, in the same order, with the
+  same types, defaults and ranges; its outputs and `OUTPUT_NODE` stay.
+- `v0_0_2` is the newest numbered version ComfyUI 0.47.0 ships (`v0_0_1` is a template without the
+  node API), but not a frozen one yet: ComfyUI marks it unstable, hands out `latest`'s own `io` and
+  `ui` through it, and says it changes without warning until `v0_0_3` takes `latest`'s place
+  ([V3 migration](https://docs.comfy.org/custom-nodes/v3_migration), Core Concepts;
+  `comfy_api/v0_0_2/__init__.py`). Until then the gate on the CI image is what catches a change.
+  The pin stays when a newer version appears; moving to one is a step of its own.
+- ComfyUI's internals (`comfy.ldm.*`, `comfy.model_patcher`, `comfy.ops`, any underscore member,
+  such as the SeedVR2 VAE's `_encode`, whose signature changed in 0.47.0) carry no version promise.
+  They are reached only for what the public API does not offer, each from one place, and that call
+  is tested against ComfyUI's real code (its class at a tiny size, or at least its real signature),
+  never only against a stand-in that restates the signature.
 
 ## Node interface
 
