@@ -4,18 +4,28 @@ import { callJson } from "./bcnodes_api.js";
 import { errorText, isRecord, list, num, prop, str, text } from "./narrow.js";
 // Process Monitor — the frontend half of nodes/process_monitor.py.
 //
-// One ComfyUI setting turns it on and off, live. The top bar shows RAM against its limit, VRAM
-// and the GPU load while it is on; next to them the Full clear button (RAM and VRAM back to the
+// One ComfyUI setting turns it on and off, live. The top bar shows RAM against its limit, VRAM, the CPU load,
+// the GPU load and the GPU's power draw against the limit in force while it is on, each hidden by a setting of its
+// own (Show RAM, Show VRAM, Show CPU, Show GPU: load and power together); the power meter marks a limit the host set
+// below the card's default, or a card default below NVIDIA's figure, and its tooltip and the GPU's give what the card
+// reports (name, clocks, cores, bandwidth, power limits) and NVIDIA's AI TOPS for the model. Next to them the Full clear button (RAM and VRAM back to the
 // reading taken when ComfyUI started, no restart; its outcome in a ComfyUI toast, the details in
 // the button's tooltip), and a button that opens the modal. Both buttons are always there: the full
 // clear, Emulate and the crash report work with the monitor off; the full clear is disabled while a prompt
 // runs or waits in the queue (ComfyUI's status event). The modal button turns red when the last
-// run was killed. Modal tabs: Live, Emulate, Last run (a row click selects and centres the node),
+// run was killed, or when the GPU runs below its power (powerFlags). Modal tabs: Live, Emulate, Last run (a row click selects and centres the node),
 // Crash, Settings.
 //
 // The routes' answers (the status, a sample, the reports) are read field by field, each checked where it is
 // read (narrow.js): a missing field reads as "–", as an unknown reading does.
 const SETTING = "BCNodes.ProcessMonitor.Enabled";
+// Which meters the top bar shows; the monitor measures them either way.
+const SHOW = {
+    ram: "BCNodes.ProcessMonitor.ShowRAM",
+    vram: "BCNodes.ProcessMonitor.ShowVRAM",
+    cpu: "BCNodes.ProcessMonitor.ShowCPU",
+    gpu: "BCNodes.ProcessMonitor.ShowGPU",
+};
 const EVENT = "bcnodes.monitor";
 const TABS = ["Live", "Emulate", "Last run", "Crash", "Settings"];
 // the tensor census's "backing" of cpu memory (none on a GPU)
@@ -97,6 +107,7 @@ function ensureStyle() {
 .bcpm-meter{position:relative;min-width:70px;padding:0 6px;height:16px;border-radius:4px;background:var(--comfy-input-bg,#333);overflow:hidden}
 .bcpm-meter>div{position:absolute;inset:0 auto 0 0;background:#3b82f6}
 .bcpm-meter>span{position:relative;display:block;text-align:center;line-height:16px;white-space:nowrap}
+.bcpm-meter.bcpm-lowered>span{color:#f59e0b;font-weight:bold}
 .bcpm-btn{cursor:pointer;border:1px solid var(--border-color,#555);border-radius:4px;padding:1px 6px;background:var(--comfy-input-bg,#333);color:inherit}
 .bcpm-btn.bcpm-red{background:#b91c1c;border-color:#ef4444;color:#fff}
 .bcpm-btn:disabled{opacity:.6;cursor:default}
@@ -124,14 +135,16 @@ function buildBar() {
     ensureStyle();
     const ram = meter("RAM");
     const vram = meter("VRAM");
+    const cpu = meter("CPU");
     const gpu = meter("GPU");
-    const meters = el("div", { class: "bcpm-bar" }, ram.root, vram.root, gpu.root);
+    const power = meter("W");
+    const meters = el("div", { class: "bcpm-bar" }, ram.root, vram.root, cpu.root, gpu.root, power.root);
     const clear = el("button", { class: "bcpm-btn", title: CLEAR_TITLE }, "Full clear");
     clear.onclick = fullClear;
     const button = el("button", { class: "bcpm-btn", title: "Process Monitor" }, "PM");
     button.onclick = openModal;
     const root = el("div", { class: "bcpm-bar" }, meters, clear, button);
-    state.bar = { root, meters, button, clear, ram, vram, gpu };
+    state.bar = { root, meters, button, clear, ram, vram, cpu, gpu, power };
     renderClear();
     // The frontend rebuilds the top menu, action bar included, whenever its layout changes (the
     // right side panel opened or closed, focus mode, the app builder), so an element put into the
@@ -143,10 +156,89 @@ function buildBar() {
     else
         console.warn("[BCNodes] Process Monitor: this ComfyUI frontend has no top menu (app.menu); the bar is not shown. Update the frontend.");
 }
-function setMeter(m, value, total, text) {
+// red past `warn` of the total; null: never (a GPU at its power limit under load is normal)
+function setMeter(m, value, total, text, warn = 0.85) {
     m.fill.style.width = total ? `${Math.min(100, (100 * (value ?? NaN)) / total)}%` : "0";
-    m.fill.style.background = total && (value ?? NaN) / total > 0.85 ? "#ef4444" : "#3b82f6";
+    m.fill.style.background = warn != null && total && (value ?? NaN) / total > warn ? "#ef4444" : "#3b82f6";
     m.text.textContent = text;
+}
+// A Show setting through the extension API (getSettingValue takes only the frontend's own ids in its types); on
+// when it cannot be read
+function shown(key) {
+    try {
+        return app.extensionManager.setting.get(SHOW[key]) !== false;
+    }
+    catch {
+        return true;
+    }
+}
+const watts = (w) => (w == null ? "–" : `${Math.round(w)} W`);
+// The GPU's figures from the status (they do not change while the server runs): NVML's and NVIDIA's (spec)
+function gpuInfo() {
+    return prop(state.status, "gpu");
+}
+// What holds the GPU below its power, each a sentence: the host's limit below the card's own default, the card's own
+// default below NVIDIA's figure for the model (a lowered VBIOS); without NVML's default, the limit against NVIDIA's
+// figure. Any of them turns PM red, whatever the Show settings, so a limited GPU is seen without looking for it.
+function powerFlags(s) {
+    const info = gpuInfo();
+    const limit = num(s, "power_limit_w");
+    const def = num(info, "power_default_w");
+    const nvidia = num(prop(info, "spec"), "power_w");
+    const flags = [];
+    if (def != null) {
+        if (limit != null && limit < def - 0.5)
+            flags.push(`the host limits the GPU to ${watts(limit)}; the card's default is ${watts(def)} (${Math.round(def - limit)} W less)`);
+        if (nvidia != null && def < nvidia - 0.5)
+            flags.push(`the card's own default is ${watts(def)}, below NVIDIA's ${watts(nvidia)} for this model`);
+    }
+    else if (limit != null && nvidia != null && limit < nvidia - 0.5)
+        flags.push(`the host limits the GPU to ${watts(limit)}; NVIDIA's figure for this model is ${watts(nvidia)}`);
+    return flags;
+}
+function hostLimit(s) {
+    const flags = powerFlags(s);
+    return flags.length ? flags.join("; ") : null;
+}
+// Lines on the power: the draw against the limit in force, the card's default and range, NVIDIA's figure, the flags
+function powerLines(s) {
+    const info = gpuInfo();
+    const min = num(info, "power_min_w");
+    const max = num(info, "power_max_w");
+    const def = num(info, "power_default_w");
+    const nvidia = num(prop(info, "spec"), "power_w");
+    const lines = [`Power ${watts(num(s, "power_w"))} of a ${watts(num(s, "power_limit_w"))} limit in force`];
+    if (def != null)
+        lines.push(`Card default ${watts(def)}${min != null && max != null ? ` (settable ${min}–${max} W)` : ""}`);
+    if (nvidia != null)
+        lines.push(`NVIDIA's figure for this model: ${watts(nvidia)}`);
+    for (const flag of powerFlags(s))
+        lines.push(flag.charAt(0).toUpperCase() + flag.slice(1));
+    return lines;
+}
+// Lines on the GPU, all read from the card but AI TOPS: its name and load, its clock and the FP32 TFLOPS it gives
+// (CUDA cores x 2 x clock) now and at the top clock, its memory bandwidth, NVIDIA's AI TOPS for the model
+function gpuLines(s) {
+    const info = gpuInfo();
+    const lines = [`${str(info, "name") ?? "GPU"}: load ${num(s, "gpu_util") ?? "–"}%`];
+    const clock = num(s, "clock_mhz");
+    const top = num(info, "clock_max_mhz");
+    const cores = num(info, "cores");
+    if (clock != null) {
+        const tflops = (mhz) => ((cores ?? 0) * 2 * mhz) / 1e6;
+        const fp32 = cores != null
+            ? `; ${cores} CUDA cores: FP32 ${tflops(clock).toFixed(0)} TFLOPS now${top != null ? `, ${tflops(top).toFixed(0)} at the top clock` : ""}`
+            : "";
+        lines.push(`Clock ${clock}${top != null ? ` of ${top}` : ""} MHz${fp32}`);
+    }
+    const bandwidth = num(info, "bandwidth_gbs");
+    if (bandwidth != null)
+        lines.push(`Memory bandwidth ${bandwidth} GB/s`);
+    const spec = prop(info, "spec");
+    const tops = num(spec, "ai_tops");
+    if (tops != null)
+        lines.push(`AI ${tops} TOPS (${text(prop(spec, "ai_tops_at"))}; NVIDIA's figure for this model)`);
+    return lines;
 }
 function renderBar() {
     const bar = state.bar;
@@ -156,19 +248,41 @@ function renderBar() {
     const on = !!prop(state.status, "enabled");
     bar.meters.style.display = on && s ? "" : "none";
     const crash = !!prop(state.status, "crash");
-    bar.button.classList.toggle("bcpm-red", crash);
-    bar.button.title = crash ? "Process Monitor: the last run was killed (open the Crash tab)" : "Process Monitor";
+    const limited = on && s ? hostLimit(s) : null;
+    bar.button.classList.toggle("bcpm-red", crash || limited != null);
+    const reasons = [crash ? "the last run was killed (open the Crash tab)" : null, limited].filter(Boolean);
+    bar.button.title = reasons.length ? `Process Monitor: ${reasons.join("; ")}` : "Process Monitor";
     if (!on || !s)
         return;
+    bar.ram.root.style.display = shown("ram") ? "" : "none";
     setMeter(bar.ram, num(s, "ram"), num(s, "ram_limit"), `RAM ${gb(num(s, "ram"))}`);
     bar.ram.root.title = `RAM ${gb(num(s, "ram"))} of ${gb(num(s, "ram_limit"))}`;
+    bar.vram.root.style.display = shown("vram") ? "" : "none";
     const vramTotal = num(s, "vram_total") ?? null;
     const vram = num(s, "vram_device") ?? num(s, "vram");
     setMeter(bar.vram, vram, vramTotal, `VRAM ${gb(vram)}`);
+    bar.vram.root.title = `VRAM ${gb(vram)} of ${gb(vramTotal)}`;
+    const cpu = num(s, "cpu");
+    bar.cpu.root.style.display = shown("cpu") && cpu != null ? "" : "none";
+    if (cpu != null) {
+        setMeter(bar.cpu, cpu, 100, `CPU ${Math.round(cpu)}%`);
+        bar.cpu.root.title = `CPU ${cpu}% of ${num(s, "cpu_cores") ?? "–"} CPUs\n${str(prop(state.status, "sources"), "cpu") ?? ""}`;
+    }
     const gpuUtil = num(s, "gpu_util");
-    bar.gpu.root.style.display = gpuUtil == null ? "none" : "";
-    if (gpuUtil != null)
+    bar.gpu.root.style.display = shown("gpu") && gpuUtil != null ? "" : "none";
+    if (gpuUtil != null) {
         setMeter(bar.gpu, gpuUtil, 100, `GPU ${gpuUtil}%`);
+        bar.gpu.root.title = gpuLines(s).join("\n");
+    }
+    const draw = num(s, "power_w");
+    const limit = num(s, "power_limit_w");
+    bar.power.root.style.display = shown("gpu") && draw != null ? "" : "none";
+    if (draw != null) {
+        const flagged = powerFlags(s).length > 0;
+        setMeter(bar.power, draw, limit, `${Math.round(draw)}${limit != null ? ` / ${Math.round(limit)}` : ""} W${flagged ? " ↓" : ""}`, null);
+        bar.power.root.classList.toggle("bcpm-lowered", flagged);
+        bar.power.root.title = powerLines(s).join("\n");
+    }
 }
 // The Full clear button: disabled while a clear runs or a prompt runs or waits; the tooltip says why
 function renderClear() {
@@ -306,6 +420,10 @@ function focusNode(id) {
     app.canvas.centerOnNode?.(node);
     app.canvas.setDirty(true, true);
 }
+// One table cell of several lines
+function lines(items) {
+    return el("div", { style: "white-space:pre-line" }, items.join("\n"));
+}
 function liveTab() {
     const s = state.sample;
     const st = state.status ?? {};
@@ -313,6 +431,7 @@ function liveTab() {
     const rows = [
         ["RAM source", str(prop(st, "sources"), "ram") ?? "–"],
         ["VRAM source", str(prop(st, "sources"), "vram") ?? "–"],
+        ["CPU source", str(prop(st, "sources"), "cpu") ?? "–"],
         ["Per-node measurement", prop(hook, "available") ? "available" : (str(hook, "message") ?? "–")],
     ];
     const error = prop(st, "error");
@@ -331,9 +450,13 @@ function liveTab() {
         const vramDevice = num(s, "vram_device");
         if (vramDevice != null)
             rows.push(["VRAM (device, every process)", `${gb(vramDevice)} of ${gb(num(s, "vram_total"))}`]);
-        const gpuUtil = num(s, "gpu_util");
-        if (gpuUtil != null)
-            rows.push(["GPU load", `${gpuUtil}%`]);
+        const cpu = num(s, "cpu");
+        if (cpu != null)
+            rows.push(["CPU", `${cpu}% of ${num(s, "cpu_cores") ?? "–"} CPUs`]);
+        if (num(s, "gpu_util") != null)
+            rows.push(["GPU", lines(gpuLines(s))]);
+        if (num(s, "power_w") != null)
+            rows.push(["GPU power", lines(powerLines(s))]);
         const run = prop(s, "run");
         if (run)
             rows.push([
@@ -344,9 +467,10 @@ function liveTab() {
         if (line)
             rows.push(["Line", text(line)]);
     }
+    const limited = s && prop(st, "enabled") ? hostLimit(s) : null;
     return el("div", {}, prop(st, "enabled")
         ? null
-        : el("div", { class: "bcpm-warn" }, `The monitor is off. Turn it on in Settings > BCNodes > Process Monitor.`), table(["", ""], rows.map((r) => ({ cells: r }))), el("div", { class: "bcpm-note" }, `Idle sampler time this session: ${secs(num(st, "idle_sampler_s"))}`));
+        : el("div", { class: "bcpm-warn" }, `The monitor is off. Turn it on in Settings > BCNodes > Process Monitor.`), limited ? el("div", { class: "bcpm-bad" }, `GPU power: ${limited}.`) : null, table(["", ""], rows.map((r) => ({ cells: r }))), el("div", { class: "bcpm-note" }, `Idle sampler time this session: ${secs(num(st, "idle_sampler_s"))}`));
 }
 async function emulateTab() {
     const box = el("div", {});
@@ -699,6 +823,20 @@ app.registerExtension({
             defaultValue: true,
             onChange: (value) => setEnabled(value),
         },
+        ...[
+            ["ram", "RAM", "RAM against its limit"],
+            ["vram", "VRAM", "the card's VRAM"],
+            ["cpu", "CPU", "the CPU load of the container (or the machine)"],
+            ["gpu", "GPU", "the GPU load and its power draw against the limit in force"],
+        ].map(([key, label, what]) => ({
+            id: SHOW[key],
+            category: ["BCNodes", "Process Monitor", `Show ${label}`],
+            name: `Show ${label} in the top bar`,
+            tooltip: `The top bar's ${label} meter: ${what}. Off hides it; the monitor still measures it.`,
+            type: "boolean",
+            defaultValue: true,
+            onChange: () => renderBar(),
+        })),
     ],
     setup() {
         buildBar();

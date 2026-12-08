@@ -1,4 +1,5 @@
-// Process Monitor (docs/guide/process-monitor.md): the top bar shows RAM, VRAM and the GPU load while the monitor is on, the
+// Process Monitor (docs/guide/process-monitor.md): the top bar shows RAM, VRAM, the CPU load (and on a GPU with NVML its
+// load and power) while the monitor is on, each meter hidden by its Show setting; the
 // Full clear button and PM, which opens the modal (Live, Emulate, Last run, Crash, Settings). The setting turns the
 // monitor on and off live; Full clear reports in a toast; Emulate estimates the workflow on the canvas and a row click
 // selects its node; Measure next run arms one run; Settings saves to the server.
@@ -13,14 +14,14 @@ async function monitorStatus(comfy: Comfy): Promise<Record<string, unknown>> {
 	return status;
 }
 
-// The Process Monitor setting switched in ComfyUI's settings dialog, as a user does.
-async function switchSetting(comfy: Comfy, on: boolean) {
+// A Process Monitor setting switched in ComfyUI's settings dialog, as a user does.
+async function switchSetting(comfy: Comfy, on: boolean, id = SETTING) {
 	const { page } = comfy;
 	await page.keyboard.press("Control+Comma");
 	const dialog = page.getByRole("dialog");
 	await dialog.getByPlaceholder(/Search/i).fill("Process Monitor");
 	// The frontend's setting row gives its control the setting's id (FormItem.vue).
-	const toggle = dialog.locator(`[id="${SETTING}"]`);
+	const toggle = dialog.locator(`[id="${id}"]`);
 	await expect(toggle).toBeVisible();
 	if ((await toggle.isChecked()) !== on) await toggle.click();
 	await page.keyboard.press("Escape");
@@ -41,6 +42,18 @@ test("Process Monitor: the top bar, the modal's tabs and the setting", async ({ 
 		await expect(bar.locator(".bcpm-meter").first()).toHaveText(/^RAM \d+\.\d+ GiB$/);
 		await expect(bar.locator(".bcpm-meter").nth(1)).toHaveText(/^VRAM /);
 		await expect(bar.getByRole("button", { name: "Full clear" })).toBeEnabled();
+		// the CPU meter: an average over a second, there once the first second has passed
+		await expect(bar.locator(".bcpm-meter").filter({ hasText: /^CPU \d+%$/ })).toBeVisible();
+	});
+
+	await test.step("Show RAM off hides the RAM meter, on shows it again; the monitor stays on", async () => {
+		const ramMeter = bar.locator(".bcpm-meter").filter({ hasText: /^RAM / });
+		await switchSetting(comfy, false, "BCNodes.ProcessMonitor.ShowRAM");
+		await expect(ramMeter).toBeHidden();
+		await expect(bar.locator(".bcpm-meter").filter({ hasText: /^VRAM / })).toBeVisible();
+		expect((await monitorStatus(comfy)).enabled).toBe(true);
+		await switchSetting(comfy, true, "BCNodes.ProcessMonitor.ShowRAM");
+		await expect(ramMeter).toBeVisible();
 	});
 
 	await test.step("PM opens the modal on Live, with the server's sources", async () => {
@@ -128,7 +141,8 @@ test("Process Monitor: the top bar, the modal's tabs and the setting", async ({ 
 		expect((await monitorStatus(comfy)).enabled).toBe(false);
 		await expect(bar.getByRole("button", { name: "Full clear" })).toBeVisible();
 		await switchSetting(comfy, true);
-		expect((await monitorStatus(comfy)).enabled).toBe(true);
+		// the setting's switch posts to the server without the dialog waiting for it
+		await expect.poll(async () => (await monitorStatus(comfy)).enabled).toBe(true);
 		await expect(bar.locator(".bcpm-meter").first()).toBeVisible();
 	});
 

@@ -463,3 +463,118 @@ def test_cuda_enter_thread_switches_the_calling_thread_to_relaxed_capture(ms, mo
         ms.CudaMemory(None).enter_thread()
     assert opened[-1] == "nvcuda.dll"
     ms.MpsMemory().enter_thread()  # nothing to do
+
+
+# --- CPU ---------------------------------------------------------------------------------------------------
+
+
+def cpu_at(ms, monkeypatch, root, clock):
+    """cpu_source over the fake tree at root, as on Linux, its clock the list's first item."""
+    monkeypatch.setattr(ms.sys, "platform", "linux")
+    monkeypatch.setattr(ms.time, "monotonic", lambda: clock[0])
+    return ms.cpu_source(root)
+
+
+def test_cpu_of_a_v2_container_against_its_quota_averaged_over_a_second(ms, monkeypatch, tmp_path):
+    root, _ = tree(tmp_path, "0::/", {"cpu.stat": "usage_usec 10000000\nuser_usec 1\n", "cpu.max": "400000 100000\n"})
+    clock = [100.0]
+    cpu = cpu_at(ms, monkeypatch, root, clock)
+    assert cpu.cores == 4 and "against its CPU quota" in cpu.describe()
+    assert cpu.read() == {"cpu": None, "cpu_cores": 4}  # no window has passed yet
+    (tmp_path / "cg" / "cpu.stat").write_text("usage_usec 11000000\n")
+    clock[0] = 100.5  # a sampler tick inside the window: the window goes on
+    assert cpu.read()["cpu"] is None
+    (tmp_path / "cg" / "cpu.stat").write_text("usage_usec 13000000\n")
+    clock[0] = 101.0  # 3 CPU-seconds in 1 s on 4 CPUs
+    assert cpu.read() == {"cpu": 75.0, "cpu_cores": 4}
+    clock[0] = 101.4  # the next window has not passed: the last average stays
+    assert cpu.read()["cpu"] == 75.0
+
+
+def test_cpu_of_a_v2_cgroup_without_a_quota_is_of_the_cpus_it_may_run_on(ms, monkeypatch, tmp_path):
+    root, _ = tree(tmp_path, "0::/", {"cpu.stat": "usage_usec 0\n", "cpu.max": "max 100000\n"})
+    monkeypatch.setattr(ms.os, "sched_getaffinity", lambda pid: {0, 1, 2, 3, 4, 5, 6, 7}, raising=False)
+    cpu = cpu_at(ms, monkeypatch, root, [0.0])
+    assert cpu.cores == 8 and "no CPU quota" in cpu.describe()
+
+
+def test_cpu_of_a_v1_container(ms, monkeypatch, tmp_path):
+    root, _ = tree(tmp_path, "4:cpu,cpuacct:/", {"cpu,cpuacct/cpuacct.usage": "0\n", "cpu,cpuacct/cpu.cfs_quota_us": "200000\n",
+                                                 "cpu,cpuacct/cpu.cfs_period_us": "100000\n"})
+    clock = [0.0]
+    cpu = cpu_at(ms, monkeypatch, root, clock)
+    assert cpu.cores == 2 and cpu.describe().startswith("cgroup v1")
+    cpu.read()
+    (tmp_path / "cg" / "cpu,cpuacct" / "cpuacct.usage").write_text(f"{10**9}\n")  # 1 CPU-second, in ns
+    clock[0] = 2.0
+    assert cpu.read()["cpu"] == 25.0
+
+
+def test_cpu_off_linux_is_the_machines_through_psutil(ms, monkeypatch, tmp_path):
+    monkeypatch.setattr(ms.sys, "platform", "darwin")
+    cpu = ms.cpu_source(str(tmp_path / "none"))
+    assert "psutil" in cpu.describe() and cpu.cores >= 1 and cpu.read()["cpu_cores"] == cpu.cores
+
+
+# --- NVML's power, clock and the card's figures ---------------------------------------------------------------
+
+
+def full_nvml(power=lambda h: 412_000):
+    """A pynvml stand-in for an RTX 5090 a host limited to 500 W: every call the monitor makes."""
+    nvml = types.ModuleType("pynvml")
+    vars(nvml).update(
+        nvmlInit=lambda: None, nvmlDeviceGetHandleByUUID=lambda uuid: uuid,
+        nvmlDeviceGetMemoryInfo=lambda h: types.SimpleNamespace(used=7 * GIB, total=32 * GIB),
+        nvmlDeviceGetUtilizationRates=lambda h: types.SimpleNamespace(gpu=87),
+        nvmlDeviceGetPowerUsage=power, nvmlDeviceGetEnforcedPowerLimit=lambda h: 500_000,
+        nvmlDeviceGetClockInfo=lambda h, kind: {1: 2610}[kind],
+        nvmlDeviceGetPowerManagementDefaultLimit=lambda h: 600_000,
+        nvmlDeviceGetPowerManagementLimitConstraints=lambda h: (400_000, 600_000),
+        nvmlDeviceGetMaxClockInfo=lambda h, kind: {1: 3135, 2: 14001}[kind],
+        nvmlDeviceGetNumGpuCores=lambda h: 21760, nvmlDeviceGetMemoryBusWidth=lambda h: 512)
+    return nvml
+
+
+class Named(FakeCuda):
+    def get_device_name(self, d):
+        return "NVIDIA GeForce RTX 5090"
+
+
+def test_nvml_gives_power_clock_and_the_cards_figures(ms, monkeypatch):
+    monkeypatch.setattr(ms.torch, "cuda", Named())
+    monkeypatch.setitem(sys.modules, "pynvml", full_nvml())
+    gpu = ms.gpu_source()
+    r = gpu.read()
+    assert (r["gpu_util"], r["power_w"], r["power_limit_w"], r["clock_mhz"]) == (87, 412, 500, 2610)
+    info = gpu.info()
+    assert info["name"] == "NVIDIA GeForce RTX 5090"
+    assert (info["power_default_w"], info["power_min_w"], info["power_max_w"]) == (600, 400, 600)
+    # 512-bit bus x 14001 MHz x 2: NVIDIA's 1792 GB/s for the card
+    assert (info["clock_max_mhz"], info["cores"], info["bandwidth_gbs"]) == (3135, 21760, 1792)
+    assert info["spec"] == {"power_w": 575, "ai_tops": 3352, "ai_tops_at": "FP4, sparse"}
+
+
+def test_a_reading_the_gpu_does_not_give_is_left_out_and_not_asked_again(ms, monkeypatch):
+    """Power on a GPU that does not report it: left out from its first failure, the load and the rest kept."""
+    calls = []
+
+    def power(h):
+        calls.append(1)
+        raise RuntimeError("Not Supported")
+
+    nvml = full_nvml(power)
+    del nvml.nvmlDeviceGetNumGpuCores  # an older binding without it
+    monkeypatch.setattr(ms.torch, "cuda", Named())
+    monkeypatch.setitem(sys.modules, "pynvml", nvml)
+    gpu = ms.gpu_source()
+    first, second = gpu.read(), gpu.read()
+    assert "power_w" not in first and "power_w" not in second and len(calls) == 1
+    assert first["gpu_util"] == 87 and first["power_limit_w"] == 500 and gpu.nvml is not None
+    assert "cores" not in gpu.info()  # a figure NVML does not give is left out of the info
+
+
+def test_a_card_without_nvml_still_gets_its_figures_by_name(ms, monkeypatch):
+    monkeypatch.setattr(ms.torch, "cuda", Named())
+    monkeypatch.setitem(sys.modules, "pynvml", None)
+    info = ms.gpu_source().info()
+    assert info == {"name": "NVIDIA GeForce RTX 5090", "spec": info["spec"]} and info["spec"]["ai_tops"] == 3352

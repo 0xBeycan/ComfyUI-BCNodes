@@ -1,4 +1,4 @@
-"""RAM and VRAM readers for the Process Monitor.
+"""RAM, VRAM, CPU and GPU readers for the Process Monitor.
 
 RAM comes from the container's cgroup when one limits this process at or below the RAM the
 process sees (v2 `memory.current` / `memory.max` / `memory.peak` / `memory.events`, or the v1 files of
@@ -16,6 +16,10 @@ VRAM comes from torch's allocator counters (CUDA, or MPS on Apple silicon); NVML
 device-wide use (every process) and the GPU load through `pynvml` (nvidia-ml-py, a dependency of the
 pack), while it starts and answers: a read it fails drops it for cudaMemGetInfo, with one warning.
 
+CPU comes from the cgroup at the mount root on Linux (in a container the container, on a host the machine)
+against its CPU quota, else from the machine's CPU time (psutil). NVML also gives the GPU's power draw, its power
+limit and the card's default, and its clock; the GPU's name picks NVIDIA's published figures (gpu_specs).
+
 Every read is a counter: a few bytes from a cgroup file or an allocator statistic, never a tensor.
 psutil and pynvml are imported inside the functions that use them. The cgroup root and
 /proc/self/cgroup are arguments, so tests run against fake trees.
@@ -29,6 +33,7 @@ import logging
 import os
 import re
 import sys
+import time
 
 import torch
 
@@ -37,6 +42,7 @@ PROC_SELF_CGROUP = "/proc/self/cgroup"
 PROC_SELF_STATUS = "/proc/self/status"
 BOOT_ID = "/proc/sys/kernel/random/boot_id"
 CU_STREAM_CAPTURE_MODE_RELAXED = 2  # CUstreamCaptureMode (cuda.h)
+NVML_CLOCK_SM, NVML_CLOCK_MEM = 1, 2  # nvmlClockType_t (nvml.h)
 
 # The same counters under cgroup v2 and v1. v1's oom_kill line lives in memory.oom_control
 # (kernel 4.13+).
@@ -304,6 +310,81 @@ def ram_source(root=CGROUP_ROOT, proc_self_cgroup=PROC_SELF_CGROUP):
     return find_cgroup(process.limit, root, proc_self_cgroup) or process
 
 
+class CpuLoad:
+    """The CPU in use as a percentage of the CPUs this process may run on, averaged over at least WINDOW seconds
+    (the sampler reads every 100 ms; a 100 ms slice of CPU time is noise). usage() gives CPU-seconds used so far,
+    cores the CPUs the percentage is of."""
+
+    WINDOW = 1.0
+
+    def __init__(self, usage, cores, source):
+        self._usage, self.cores, self.source = usage, cores, source
+        self._base = None  # (monotonic time, CPU-seconds) the current window started at
+        self._last = None
+
+    def describe(self):
+        return f"{self.source}, {self.cores:g} CPUs"
+
+    def read(self):
+        """{"cpu": percent of `cores` over the last window (None until one has passed), "cpu_cores"}."""
+        used, now = self._usage(), time.monotonic()
+        if used is not None and (self._base is None or now - self._base[0] >= self.WINDOW):
+            if self._base is not None:
+                t0, u0 = self._base
+                self._last = round(min(100.0, max(0.0, 100 * (used - u0) / ((now - t0) * self.cores))), 1)
+            self._base = (now, used)
+        return {"cpu": self._last, "cpu_cores": self.cores}
+
+
+def _cgroup_cpu(root):
+    """(usage, quota cores or None, version) of the cgroup at the mount root, or None. In a container the mount root
+    is the container's own cgroup (every process in it); on a host it is the whole machine."""
+    stat = os.path.join(root, "cpu.stat")
+    if os.path.isfile(stat):  # v2: usage_usec; cpu.max "<quota> <period>" or "max <period>"
+        def usage():
+            found = re.search(r"^usage_usec[ \t]+(\d+)", _read(stat) or "", re.MULTILINE)
+            return int(found[1]) / 1e6 if found else None
+
+        quota, _, period = (_read(os.path.join(root, "cpu.max")) or "").strip().partition(" ")
+        cores = int(quota) / int(period) if quota.isdigit() and period.isdigit() and int(period) > 0 else None
+        return usage, cores, 2
+    for controller in ("cpuacct", "cpu,cpuacct"):  # v1: cpuacct.usage in ns; the CFS quota beside it or under cpu/
+        acct = os.path.join(root, controller, "cpuacct.usage")
+        if os.path.isfile(acct):
+            def usage(acct=acct):
+                ns = _int(acct)
+                return ns / 1e9 if ns is not None else None
+
+            cores = None
+            for folder in ("cpu", "cpu,cpuacct"):
+                quota = _int(os.path.join(root, folder, "cpu.cfs_quota_us"))
+                period = _int(os.path.join(root, folder, "cpu.cfs_period_us"))
+                if quota is not None and quota > 0 and period:
+                    cores = quota / period
+                    break
+            return usage, cores, 1
+    return None
+
+
+def cpu_source(root=CGROUP_ROOT):
+    """CpuLoad of the cgroup at the mount root on Linux (the container, or the machine), against its CPU quota or,
+    without one, the CPUs this process may run on; elsewhere the machine's busy time through psutil."""
+    found = _cgroup_cpu(root) if sys.platform.startswith("linux") else None
+    if found is not None:
+        usage, cores, version = found
+        if cores is None:
+            cores = len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else (os.cpu_count() or 1)
+            return CpuLoad(usage, cores, f"cgroup v{version} CPU usage, no CPU quota: of the CPUs it may run on")
+        return CpuLoad(usage, cores, f"cgroup v{version} CPU usage against its CPU quota")
+    import psutil
+
+    def busy():
+        t = psutil.cpu_times()
+        return sum(t) - t.idle - getattr(t, "iowait", 0.0)
+
+    return CpuLoad(busy, psutil.cpu_count() or 1, "the machine's CPU time (psutil)")
+
+
 class CudaMemory:
     """torch's CUDA allocator counters of the current device, plus NVML when importable."""
 
@@ -324,6 +405,17 @@ class CudaMemory:
         else:
             extra = "NVML not installed (PyPI package nvidia-ml-py): no GPU load, device use from cudaMemGetInfo"
         return f"CUDA {name}: torch allocator counters; {extra}"
+
+    def info(self):
+        """What does not change while the process runs: the GPU's name, NVML's power and clock figures for it (none
+        without NVML) and NVIDIA's published figures for its model (gpu_specs; None for a model it does not list)."""
+        from . import gpu_specs
+
+        out = {"name": torch.cuda.get_device_name(self.device)}
+        if self.nvml is not None:
+            out.update({k: v for k, v in self.nvml.info.items() if v is not None})
+        out["spec"] = gpu_specs.spec_for(out["name"])
+        return out
 
     def enter_thread(self):
         """Lets the calling thread read these counters while another thread captures a CUDA graph.
@@ -377,6 +469,9 @@ class MpsMemory:
     def enter_thread(self):
         pass  # no graph capture to keep out of
 
+    def info(self):
+        return None  # no NVML, no published figures for Apple's GPUs here
+
     def describe(self):
         return "MPS (unified memory): torch.mps allocator counters, no device-wide use or GPU load"
 
@@ -397,15 +492,55 @@ class MpsMemory:
 
 
 class Nvml:
-    """Device-wide memory and load of one GPU through pynvml."""
+    """Device-wide memory, load, power and clock of one GPU through pynvml. Memory and load are the reading: their
+    failure is the caller's (CudaMemory drops NVML). Power and clock are extras: one this GPU does not give (power on
+    some virtual GPUs) is left out from its first failure on, the rest kept."""
 
     def __init__(self, pynvml, handle):
         self._nvml, self._handle = pynvml, handle
+        n = pynvml
+        self._extras = [
+            ("power_w", lambda: n.nvmlDeviceGetPowerUsage(handle) / 1000),  # milliwatts
+            ("power_limit_w", lambda: n.nvmlDeviceGetEnforcedPowerLimit(handle) / 1000),  # the limit in force
+            ("clock_mhz", lambda: n.nvmlDeviceGetClockInfo(handle, NVML_CLOCK_SM)),
+        ]
+        self.info = self._info()
+
+    def _get(self, name, *args):
+        """pynvml's `name`(handle, *args), or None when this binding lacks it or the GPU does not give it."""
+        fn = getattr(self._nvml, name, None)
+        try:
+            return fn(self._handle, *args) if fn is not None else None
+        except Exception:  # NVMLError_NotSupported and the rest of its family
+            return None
+
+    def _info(self):
+        """The figures that do not change while the process runs: the card's default power limit (its VBIOS's) and the
+        range it may be set in, its top SM clock, its CUDA cores, and its memory bandwidth (bus width x the top
+        memory clock x 2: NVML gives GDDR and HBM clocks at half their data rate; 1792 GB/s on an RTX 5090, NVIDIA's
+        figure). A figure NVML does not give is None."""
+        watts = lambda mw: round(mw / 1000) if mw is not None else None
+        limits = self._get("nvmlDeviceGetPowerManagementLimitConstraints") or (None, None)
+        bus, mem_clock = self._get("nvmlDeviceGetMemoryBusWidth"), self._get("nvmlDeviceGetMaxClockInfo", NVML_CLOCK_MEM)
+        return {"power_default_w": watts(self._get("nvmlDeviceGetPowerManagementDefaultLimit")),
+                "power_min_w": watts(limits[0]), "power_max_w": watts(limits[1]),
+                "clock_max_mhz": self._get("nvmlDeviceGetMaxClockInfo", NVML_CLOCK_SM),
+                "cores": self._get("nvmlDeviceGetNumGpuCores"),
+                "bandwidth_gbs": round(bus / 8 * mem_clock * 2 / 1000) if bus and mem_clock else None}
 
     def read(self):
         mem = self._nvml.nvmlDeviceGetMemoryInfo(self._handle)
         util = self._nvml.nvmlDeviceGetUtilizationRates(self._handle)
-        return {"vram_device": mem.used, "vram_total": mem.total, "gpu_util": util.gpu}
+        out = {"vram_device": mem.used, "vram_total": mem.total, "gpu_util": util.gpu}
+        kept = []
+        for key, fn in self._extras:
+            try:
+                out[key] = round(fn())
+            except Exception:  # this GPU does not give it: not asked again
+                continue
+            kept.append((key, fn))
+        self._extras = kept
+        return out
 
 
 def open_nvml(device):

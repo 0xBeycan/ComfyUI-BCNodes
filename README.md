@@ -24,7 +24,7 @@ Needs ComfyUI 0.47.0 or later on Python 3.11 or later.
 | `anthropic` (Anthropic's official SDK) | Claude, Claude Chat | Claude stops with Python's import error when run; a Claude Chat message shows that error |
 | [`postfx`](https://github.com/0xBeycan/postfx) | the five PostFx nodes | PostFx Apply, PostFx Theme and PostFx Signature Sheet are missing from the node list (the console logs why); PostFx Custom Look and PostFx LUT stop with an install message when run |
 | [`caption-audit`](https://github.com/0xBeycan/caption-audit) | Caption Audit | Caption Audit draws an error card that names the package and returns `critical` 1 |
-| `nvidia-ml-py` (NVIDIA's NVML binding) | the Process Monitor's GPU load meter and the card's VRAM as nvidia-smi sees it | no GPU load meter; on CUDA the card's VRAM comes from `cudaMemGetInfo` |
+| `nvidia-ml-py` (NVIDIA's NVML binding) | the Process Monitor's GPU load and power meters, the card's VRAM as nvidia-smi sees it, its power limit and clock | no GPU load or power meter; on CUDA the card's VRAM comes from `cudaMemGetInfo` |
 
 Optional packages, in no requirements file:
 
@@ -57,7 +57,7 @@ Each node has a section in the page of its menu category, under a heading with i
 - [SeedVR2](docs/guide/seedvr2.md) — the downscale factor from the framing, the SeedVR2 input stage, streaming VAE encode / decode, the chunk size and the VAE tile for the card, post-processing
 - [Workflow](docs/guide/workflow.md) — image comparer, Anything Everywhere, group bypass, the conditioning pipe, Auto Bypass, and the Align buttons in the selection toolbox (not a node)
 - [Unused outputs](docs/guide/unused-outputs.md) — a whole-batch image or mask output that nothing is connected to comes out empty, and its step does not run where it is a step of its own
-- [Process Monitor](docs/guide/process-monitor.md) — not a node: RAM / VRAM live in the top bar, an estimate before a run, per-node measurement, the report of a killed run, the full clear back to the startup memory, and the drop stale outputs setting
+- [Process Monitor](docs/guide/process-monitor.md) — not a node: RAM, VRAM, CPU and GPU (load, power against the host's limit) live in the top bar, an estimate before a run, per-node measurement, the report of a killed run, the full clear back to the startup memory, and the drop stale outputs setting
 
 ## Contributing
 

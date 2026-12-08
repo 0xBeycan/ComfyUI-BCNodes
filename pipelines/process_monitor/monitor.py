@@ -283,7 +283,7 @@ class Monitor:
         self.runs_dir = os.path.join(directory, "runs")
         self.measure_dir = os.path.join(directory, "measurements")
         self.settings = settings_mod.load(self.settings_path)
-        self.ram = self.gpu = None
+        self.ram = self.gpu = self.cpu = None
         self.hook = None
         self.hook_reason = None
         self.run = None
@@ -325,6 +325,7 @@ class Monitor:
                 return
             self.ram = memory_sources.ram_source()
             self.gpu = memory_sources.gpu_source()
+            self.cpu = memory_sources.cpu_source()
             module, self.hook_reason = find()
             if module is not None and self.hook is None:
                 self.hook = Hook(module, self)
@@ -443,6 +444,8 @@ class Monitor:
 
     def _read(self):
         out = dict(self._ram_source().read())
+        if self.cpu is not None:
+            out.update(self.cpu.read())
         if self.gpu is not None:
             out.update(self.gpu.read())
         return out
@@ -764,7 +767,9 @@ class Monitor:
             "hook": {"available": self.hook is not None and not self.hook.error, "message": self.hook_message(),
                      "min_version": MIN_COMFYUI},
             "sources": {"ram": ram.describe() if ram else None,
-                        "vram": self.gpu.describe() if self.gpu is not None else "no CUDA or MPS device"},
+                        "vram": self.gpu.describe() if self.gpu is not None else "no CUDA or MPS device",
+                        "cpu": self.cpu.describe() if self.cpu is not None else None},
+            "gpu": self.gpu.info() if self.gpu is not None else None,
             "error": self.error, "crash": self.crash_flag(), "running": run.prompt_id if run else None,
             "idle_sampler_s": round(self.idle_sampler_s, 4),
             "node_cost_s": self.node_cost_s(),

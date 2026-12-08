@@ -61,6 +61,11 @@ Open items only: a finished item is removed in the commit that finishes it
   download resumes only when its `.part` comes with the record of its URL and file: one v2.1.1
   left is downloaded again from the start. `nvidia-ml-py` is a dependency now: the Process
   Monitor shows the GPU load and the card's VRAM as nvidia-smi sees it without an extra install.
+  The Process Monitor's top bar also shows the CPU load and the GPU's power draw against the
+  limit in force; a limit the host set below the card's default, or a card default below NVIDIA's
+  figure, turns PM red. The GPU's tooltip names the card's edition and gives its clock, FP32 and
+  bandwidth from the card, and NVIDIA's AI TOPS (`libs/gpu_specs.py`). Show RAM /
+  VRAM / CPU / GPU settings hide a meter.
 - The re-review ping on #3277, once this release and ComfyUI-BCVideoNodes' are out:
   ComfyUI-Manager installs each repo's `main`, so the fixes have to be there. The first two
   items, Save Image's and Save Image With Caption's paths, are fixed here; the third ships in
