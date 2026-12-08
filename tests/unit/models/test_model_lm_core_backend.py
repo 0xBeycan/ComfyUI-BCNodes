@@ -256,10 +256,18 @@ def test_unload(backend, backend_params, core):
     assert kinds(core)[-1] == "load_clip", "unloaded: the next load reads the file again"
 
 
-@pytest.mark.parametrize("mtp, expected", [("auto", True), ("off", False), ("2", 2), ("3", 3), ("4", 4), ("5", 5)])
+@pytest.mark.parametrize("mtp, expected", [("auto", True), ("off", False), ("2", "2"), ("3", "3"), ("4", "4"), ("5", "5")])
 def test_core_mtp(cb, mtp, expected):
     got = cb.core_mtp(mtp)
     assert got == expected and type(got) is type(expected)
+
+
+@pytest.mark.parametrize("mtp", ["2", "3", "4", "5"])
+def test_a_fixed_mtp_depth_is_a_key_of_cores_mtp_modes(cb, mtp):
+    # core looks the fixed depth up in MTP_MODES (an int there was a KeyError at generate on ComfyUI 0.47.0)
+    from comfy.text_encoders.qwen35 import MTP_MODES
+
+    assert cb.core_mtp(mtp) in MTP_MODES
 
 
 @pytest.mark.parametrize("bad", ["1", "6", "on", "", True, 3])
@@ -286,7 +294,7 @@ def test_generate(backend, backend_params, core):
     assert decode == ("decode", [65, 66, IM_END], {"skip_special_tokens": True})
 
 
-@pytest.mark.parametrize("mtp, expected", [("off", False), ("4", 4)])
+@pytest.mark.parametrize("mtp, expected", [("off", False), ("4", "4")])
 def test_generate_greedy_still_gets_the_seed(backend, backend_params, core, mtp, expected):
     clip = backend.load("/m/a.safetensors", None)
     backend.generate(clip, "<|im_start|>user\nx<|im_end|>\n", None, params(backend_params, do_sample=False, seed=0, mtp=mtp))

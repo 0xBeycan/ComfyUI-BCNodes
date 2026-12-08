@@ -55,14 +55,15 @@ _cudnn_attention_off = False
 
 
 def core_mtp(value):
-    """core's generate takes mtp=True (auto: core adapts the draft depth), False (off) or a fixed depth 2..5;
+    """core's generate takes mtp=True (auto: core adapts the draft depth), False (off) or a fixed depth as its key in
+    comfy/text_encoders/qwen35.py MTP_MODES, the strings "2".."5" (ComfyUI 0.47.0; an int there is a KeyError);
     'auto' given as it is raises there."""
     if value == "auto":
         return True
     if value == "off":
         return False
     if value in ("2", "3", "4", "5"):
-        return int(value)
+        return value
     raise ValueError(f"mtp {value!r}: use auto, off, 2, 3, 4 or 5")
 
 
