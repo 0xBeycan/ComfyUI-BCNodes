@@ -133,6 +133,12 @@ def core(monkeypatch):
     monkeypatch.setattr(comfy.model_prefetch, "cleanup_prefetch_queues",
                         lambda: rec.events.append(("cleanup_prefetch_queues",)))
     monkeypatch.setattr(mm, "reset_cast_buffers", lambda: rec.events.append(("reset_cast_buffers",)))
+    # core sets SDPA_BACKEND_PRIORITY (cuDNN in it) wherever CUDA is available, --cpu or not: without this the stand-in
+    # attention raises its cuDNN error on a GPU host and the fallback runs where a test expects none (the sdpa
+    # fixture sets the list for the fallback tests)
+    import comfy.ops
+
+    monkeypatch.delattr(comfy.ops, "SDPA_BACKEND_PRIORITY", raising=False)
     return rec
 
 

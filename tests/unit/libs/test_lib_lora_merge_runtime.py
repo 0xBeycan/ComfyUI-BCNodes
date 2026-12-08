@@ -231,8 +231,12 @@ def wan():
                                             operations=comfy.ops.disable_weight_init)
             self.requires_grad_(False)
 
-    torch.manual_seed(0)
     model = Base()
+    # disable_weight_init leaves every parameter as torch.empty made it (Wan's modulation is torch.empty itself): fill
+    # them from a seeded generator, so no test reads memory left over from earlier tests (a NaN there fails equal())
+    g = torch.Generator().manual_seed(0)
+    for p in model.parameters():
+        p.data.copy_(torch.randn(p.shape, generator=g) * 0.02)
     original = modulation(model).clone()
     return types.SimpleNamespace(model=model, original=original,
                                  diff=torch.randn(original.shape, generator=torch.Generator().manual_seed(6)))

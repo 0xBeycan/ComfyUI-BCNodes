@@ -21,6 +21,9 @@ import pytest
 import torch
 
 H, V, R = 6, 10, 2  # hidden size, vocab, rank
+# the deltas against the math written out multiply the same float32 factors in another order: an element where two
+# terms cancel rounds differently on another CPU's matmul path (seen: 2e-8 apart on an AVX2 host, rtol's 1e-8 there)
+ATOL = 1e-6
 P = "base_model.model."
 CORE = "text_encoders.transformer.model."
 # adapter_config.json as PEFT 0.21.2 writes it for LoraConfig(r=16, lora_alpha=32): every feature at its default
@@ -87,8 +90,8 @@ def test_peft_causal_lm_folder(lm, tmp_path):
     scaling = 8 / R
     q = P + "model.layers.0.self_attn.q_proj"
     assert torch.allclose(core_delta(plan, CORE + "layers.0.self_attn.q_proj"),
-                          scaling * tensors[q + ".lora_B.weight"] @ tensors[q + ".lora_A.weight"])
-    assert torch.allclose(core_delta(plan, CORE + "embed_tokens"), scaling * (emb_b @ emb_a).T)
+                          scaling * tensors[q + ".lora_B.weight"] @ tensors[q + ".lora_A.weight"], atol=ATOL)
+    assert torch.allclose(core_delta(plan, CORE + "embed_tokens"), scaling * (emb_b @ emb_a).T, atol=ATOL)
     assert core_delta(plan, CORE + "embed_tokens").shape == (V, H)
     assert any("left out: 2 full base weights" in n for n in plan.notes)
     assert "rank 2, alpha 8 from adapter_config.json (scale alpha / rank 4)" in plan.notes[0]
@@ -111,7 +114,7 @@ def test_peft_language_model_embed_tokens_with_the_adapter_name_kept(lm, tmp_pat
                P + "model.language_model.embed_tokens.lora_embedding_B.default": emb_b}
     plan = lm.plan_lora(lm.read_lora(peft_folder(tmp_path, tensors, {"r": R, "lora_alpha": 4})))
     assert plan.modules == (CORE + "embed_tokens",)
-    assert torch.allclose(core_delta(plan, CORE + "embed_tokens"), 4 / R * (emb_b @ emb_a).T)
+    assert torch.allclose(core_delta(plan, CORE + "embed_tokens"), 4 / R * (emb_b @ emb_a).T, atol=ATOL)
 
 
 def test_a_new_format_is_one_entry(lm, tmp_path, monkeypatch):
@@ -271,7 +274,7 @@ def test_rslora_scale_is_alpha_over_sqrt_rank(lm, tmp_path):
     plan = lm.plan_lora(lm.read_lora(peft_folder(tmp_path, tensors, {"r": 4, "lora_alpha": 8, "use_rslora": True})))
     assert plan.tensors[CORE + "layers.0.mlp.up_proj.alpha"].item() == 16.0
     assert torch.allclose(core_delta(plan, CORE + "layers.0.mlp.up_proj"),
-                          8 / math.sqrt(4) * tensors[m + ".lora_B.weight"] @ tensors[m + ".lora_A.weight"])
+                          8 / math.sqrt(4) * tensors[m + ".lora_B.weight"] @ tensors[m + ".lora_A.weight"], atol=ATOL)
 
 
 def test_rslora_with_rank_and_alpha_patterns(lm, tmp_path):
@@ -283,7 +286,8 @@ def test_rslora_with_rank_and_alpha_patterns(lm, tmp_path):
     plan = lm.plan_lora(lm.read_lora(peft_folder(tmp_path, tensors, config)))
     for module, scaling in ((up, 8 / 2), (down, 6 / 3)):
         assert torch.allclose(core_delta(plan, CORE + module[len(P + "model."):]),
-                              scaling * tensors[module + ".lora_B.weight"] @ tensors[module + ".lora_A.weight"])
+                              scaling * tensors[module + ".lora_B.weight"] @ tensors[module + ".lora_A.weight"],
+                              atol=ATOL)
 
 
 @pytest.mark.parametrize("field, key", [
