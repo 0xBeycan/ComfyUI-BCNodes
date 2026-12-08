@@ -1,7 +1,7 @@
-// Helpers of the UI tests of Comparer, Power Lora Loader, LM, Seed, Math Expression, Show Text, DyPE Config and
-// Krea 2 Sampler that the fixture does not offer: errors from any frame, the folders ComfyUI reads models from, the
-// text and the pixels the canvases show, a node output handed to the frontend as a run hands it, and a run queued
-// as a user queues it.
+// Helpers of the UI tests of Comparer, Power Lora Loader, LM, Seed, Math Expression, Show Text, DyPE Config, Krea 2
+// Sampler and the Process Monitor's node times that the fixture does not offer: errors from any frame, the folders
+// ComfyUI reads models from, the text and the pixels the canvases show, a node output handed to the frontend as a run
+// hands it, and a run queued as a user queues it.
 import type { LGraphNode } from "@comfyorg/comfyui-frontend-types";
 import type { Page } from "@playwright/test";
 import type { Comfy, NodeId, Point, Rect } from "./fixtures.ts";
@@ -29,8 +29,8 @@ export async function modelFolders(page: Page, kind: string): Promise<string[]> 
 	return folders;
 }
 
-// A text a canvas shows, where it was drawn on the page.
-export type Drawn = { text: string; x: number; y: number };
+// A text a canvas shows, where it was drawn on the page (the point fillText was given), in its colour.
+export type Drawn = { text: string; x: number; y: number; color: string };
 
 declare global {
 	interface Window {
@@ -40,61 +40,86 @@ declare global {
 }
 
 // Records the text every canvas draws (fillText), as a user reads it: a canvas shows the texts of its last drawing,
-// one synchronous run of drawing calls (the node canvas draws a frame, the Vue renderer's widget canvas a widget).
-// The page's own drawing is left as it is.
+// one synchronous run of drawing calls (the node canvas draws a frame, the Vue renderer's widget canvas a widget), and
+// none after it is cleared whole (the overlay canvas above the Vue nodes, cleared on every frame, drawn on only when
+// something is to be shown). The page's own drawing is left as it is.
 export async function watchCanvasText(page: Page): Promise<void> {
 	await page.evaluate(() => {
 		if (window.bcCanvasText) return;
 		const drawn = new Map<HTMLCanvasElement, { pass: object; texts: Drawn[] }>();
 		window.bcCanvasText = drawn;
 		let pass: object | null = null;
-		type Calls = { fillText: CanvasRenderingContext2D["fillText"] };
+		const currentPass = (): object => {
+			if (pass) return pass;
+			const current = {};
+			pass = current;
+			queueMicrotask(() => {
+				if (pass === current) pass = null;
+			});
+			return current;
+		};
+		type Calls = { fillText: CanvasRenderingContext2D["fillText"]; clearRect: CanvasRenderingContext2D["clearRect"] };
 		const proto: Calls = CanvasRenderingContext2D.prototype;
 		const fillText = proto.fillText;
+		const clearRect = proto.clearRect;
 		proto.fillText = function (this: CanvasRenderingContext2D, text: string, x: number, y: number, maxWidth?: number) {
 			const canvas = this.canvas;
 			if (canvas instanceof HTMLCanvasElement) {
-				if (!pass) {
-					const current = {};
-					pass = current;
-					queueMicrotask(() => {
-						if (pass === current) pass = null;
-					});
-				}
+				const now = currentPass();
 				const point = this.getTransform().transformPoint(new DOMPoint(x, y));
 				const r = canvas.getBoundingClientRect();
 				const entry = drawn.get(canvas);
-				const texts = entry?.pass === pass ? entry.texts : [];
+				const texts = entry?.pass === now ? entry.texts : [];
 				texts.push({
 					text: String(text),
 					x: r.left + (point.x * r.width) / (canvas.width || 1),
 					y: r.top + (point.y * r.height) / (canvas.height || 1),
+					color: typeof this.fillStyle === "string" ? this.fillStyle : "a gradient or pattern",
 				});
-				drawn.set(canvas, { pass, texts });
+				drawn.set(canvas, { pass: now, texts });
 			}
 			if (maxWidth === undefined) fillText.call(this, text, x, y);
 			else fillText.call(this, text, x, y, maxWidth);
 		};
+		proto.clearRect = function (this: CanvasRenderingContext2D, x: number, y: number, w: number, h: number) {
+			clearRect.call(this, x, y, w, h);
+			const canvas = this.canvas;
+			if (!(canvas instanceof HTMLCanvasElement)) return;
+			const transform = this.getTransform();
+			const a = transform.transformPoint(new DOMPoint(x, y));
+			const b = transform.transformPoint(new DOMPoint(x + w, y + h));
+			const whole =
+				Math.min(a.x, b.x) <= 0 &&
+				Math.min(a.y, b.y) <= 0 &&
+				Math.max(a.x, b.x) >= canvas.width &&
+				Math.max(a.y, b.y) >= canvas.height;
+			if (whole) drawn.set(canvas, { pass: currentPass(), texts: [] });
+		};
 	});
 }
 
-// The texts the canvases on the page show inside `rect`. The node canvas is drawn once more first, as any pointer
-// move draws it; a Vue node's widget canvas shows what its widget last drew.
-export async function canvasText(comfy: Comfy, rect: Rect): Promise<string[]> {
+// The texts the canvases on the page show inside `rect`, with where and in which colour. The node canvas is drawn once
+// more first, as any pointer move draws it; a Vue node's widget canvas shows what its widget last drew.
+export async function canvasDrawn(comfy: Comfy, rect: Rect): Promise<Drawn[]> {
 	return comfy.page.evaluate(async (rect) => {
 		const { app } = window;
 		if (!app || !window.bcCanvasText) throw new Error("the canvas text is not watched");
 		app.canvas.setDirty(true, true);
 		await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-		const texts: string[] = [];
+		const texts: Drawn[] = [];
 		for (const [canvas, { texts: drawn }] of window.bcCanvasText) {
 			if (!canvas.isConnected) continue;
 			for (const d of drawn) {
-				if (d.x >= rect.x && d.x <= rect.x + rect.w && d.y >= rect.y && d.y <= rect.y + rect.h) texts.push(d.text);
+				if (d.x >= rect.x && d.x <= rect.x + rect.w && d.y >= rect.y && d.y <= rect.y + rect.h) texts.push(d);
 			}
 		}
 		return texts;
 	}, rect);
+}
+
+// The texts the canvases on the page show inside `rect` (canvasDrawn).
+export async function canvasText(comfy: Comfy, rect: Rect): Promise<string[]> {
+	return (await canvasDrawn(comfy, rect)).map((d) => d.text);
 }
 
 // A node's rectangle on the page, its title bar included: its element in Vue nodes, its bounds on the node canvas.

@@ -2,6 +2,7 @@ import { app } from "../../../scripts/app.js";
 import { api } from "../../../scripts/api.js";
 import { callJson } from "./bcnodes_api.js";
 import { errorText, isRecord, list, num, prop, str, text } from "./narrow.js";
+import { clearNodeTimes, nodeTimesGraphLoaded, startNodeTimes } from "./node_times.js";
 
 // Process Monitor — the frontend half of nodes/process_monitor.py.
 //
@@ -15,7 +16,8 @@ import { errorText, isRecord, list, num, prop, str, text } from "./narrow.js";
 // clear, Emulate and the crash report work with the monitor off; the full clear is disabled while a prompt
 // runs or waits in the queue (ComfyUI's status event). The modal button turns red when the last
 // run was killed, or when the GPU runs below its power (powerFlags). Modal tabs: Live, Emulate, Last run (a row click selects and centres the node),
-// Crash, Settings.
+// Crash, Settings. While it is on, each node's time in the last run is drawn in its title bar (node_times.js); turned
+// off, the times disappear.
 //
 // The routes' answers (the status, a sample, the reports) are read field by field, each checked where it is
 // read (narrow.js): a missing field reads as "–", as an unknown reading does.
@@ -1004,6 +1006,7 @@ async function refreshStatus(): Promise<void> {
 		state.status = await call("status");
 		const live = await call("live");
 		state.sample = prop(state.status, "enabled") ? prop(live, "sample") : null; // off: no stale numbers
+		if (!prop(state.status, "enabled")) clearNodeTimes();
 	} catch (e) {
 		if (!statusFailureTold) console.warn("[BCNodes] Process Monitor status failed (later failures are not logged):", e);
 		statusFailureTold = true;
@@ -1017,7 +1020,10 @@ async function setEnabled(enabled: unknown): Promise<void> {
 	} catch (e) {
 		console.warn("[BCNodes] Process Monitor could not be switched:", e);
 	}
-	if (!enabled) state.sample = null;
+	if (!enabled) {
+		state.sample = null;
+		clearNodeTimes();
+	}
 	renderBar();
 }
 
@@ -1074,11 +1080,16 @@ app.registerExtension({
 
 	setup() {
 		buildBar();
+		startNodeTimes();
 		// A finished run clears the crash flag; the monitor notices the end within 100 ms. A reconnect
 		// can be a server that was restarted after a killed run: its crash turns the button red.
 		const later = () => setTimeout(refreshStatus, 500);
 		for (const ev of ["execution_success", "execution_error", "execution_interrupted", "reconnected"] as const)
 			api.addEventListener(ev, later);
 		void refreshStatus();
+	},
+
+	afterConfigureGraph() {
+		nodeTimesGraphLoaded();
 	},
 });

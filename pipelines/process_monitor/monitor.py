@@ -4,9 +4,10 @@ Off: no thread, no hook, no file write. On: one sampler thread wakes every 100 m
 looks whether a prompt runs and reads RAM / VRAM once a second for the live bars. During a run it
 reads every tick and, with the black box on, logs a line (RAM, VRAM, the executing node, the line
 the execution thread is on). With the hook, every node start is logged too; an armed run adds the
-per-node measurement. When RAM crosses the threshold, the execution thread's stack is logged at once,
-and the census of the live tensors when the running node ends (on the execution thread, through the
-hook).
+per-node measurement. Every run with the hook, armed or not, also tells the browsers each node's time
+as the node ends (_tell_times). When RAM crosses the threshold, the execution thread's stack is logged
+at once, and the census of the live tensors when the running node ends (on the execution thread,
+through the hook).
 
 The sampler thread frees nothing of another thread: whatever it held of another thread's objects (a
 frame, a tensor, a model patcher) would become the last reference when that thread dropped its own,
@@ -26,7 +27,8 @@ process was killed during a run is read once, when the monitor is made: the runs
 do not change while this one runs.
 
 The probe is the node layer's adapter over ComfyUI's server: running() -> (prompt_id, extra_data)
-or None, status(prompt_id) -> str, last_node() -> node id or None, push(payload).
+or None, status(prompt_id) -> str, last_node() -> node id or None, push(payload) (the live sample),
+push_times(payload) (node times).
 """
 
 import ast
@@ -266,6 +268,7 @@ class Run:
         self.census_due = None  # the threshold's stack record, until the execution thread adds the census
         self.models_known = False  # ComfyUI's loaded models at the start are in the log
         self.cached_listed = False
+        self.times_told = False  # the browsers were told the run started (_tell_start)
         self.pending = {}  # node id -> seconds of its PENDING execute calls
         self.prompt = None  # an armed run's workflow ({node id: {"class_type", "inputs"}}), copied at its first node
         self.measured = []  # an armed run's node and node_end records, as logged: its measurement, never read back
@@ -628,11 +631,29 @@ class Monitor:
 
     # -- the hook's recorder ---------------------------------------------------------------------
 
+    def _tell_times(self, run, nodes):
+        """Node times, for the browsers to draw on the nodes (web/js/node_times.js): the run's prompt and workflow
+        ids, and [{"id": the node's id in the prompt, "node": its id as the frontend knows it (its display id: a node
+        that another node expanded into shows on that node), "state": "executed" | "cached" | "failed", "seconds":
+        the time it ran, None when served from the cache}]. A new prompt id tells the browsers to drop the last run's times.
+        On the execution thread, between two nodes: one small message, handed to the server's loop."""
+        self.probe.push_times({"prompt_id": run.prompt_id, "workflow": run.workflow_id, "nodes": nodes})
+
+    def _tell_start(self, run, call):
+        """At the run's first node start: the run to the browsers, with the nodes the output cache serves (ComfyUI
+        never calls execute for most of them: only an output node is served through it)."""
+        run.times_told = True
+        outputs = call.caches.outputs
+        self._tell_times(run, [{"id": nid, "node": nid, "state": "cached", "seconds": None}
+                               for nid in call.dynprompt.get_original_prompt() if outputs.get_local(nid) is not None])
+
     def node_start(self, call) -> Optional[NodeToken]:
         run = self._ensure_run(call.prompt_id, call.extra_data)
         node = call.dynprompt.get_node(call.current_item)
         run.node, run.class_type = call.current_item, node["class_type"]
         self.exec_thread = threading.get_ident()
+        if not run.times_told:
+            self._tell_start(run, call)
         if run.log is None:
             return None
         if run.census_due is not None:
@@ -664,14 +685,15 @@ class Monitor:
         return {"run": run, "record": record, "window": self._ram_source().open_peak_window(), "models": loaded_models()}
 
     def node_end(self, token: Optional[NodeToken], call, result, seconds):
-        """After every node; token is node_start's (None when it measures nothing)."""
+        """After every node; token is node_start's (None when it measures nothing). A node's last call (not a PENDING
+        one: it runs again later) tells the browsers its time, its PENDING calls' time added (_tell_times); an armed
+        run also records it."""
         run = self.run if token is None else token["run"]
-        if run is not None and run.census_due is not None:
-            self._census(run, f"when node {call.current_item} ended")
-        if token is None:
+        if run is None:  # the monitor was turned off while the node ran
             return
-        run = token["run"]  # the run _ensure_run returned to node_start: never None
-        start, window = token["record"], token["window"]
+        if run.census_due is not None:
+            self._census(run, f"when node {call.current_item} ended")
+        window = None if token is None else token["window"]
         state = getattr(result[0], "name", "FAILURE") if result else "FAILURE"
         uid = call.current_item
         if state == "PENDING":  # runs again later (lazy inputs, subgraph expansion, async): time adds up
@@ -681,6 +703,13 @@ class Monitor:
             return
         seconds += run.pending.pop(uid, 0.0)
         executed = uid in call.executed
+        cached = state == "SUCCESS" and not executed
+        self._tell_times(run, [{"id": uid, "node": call.dynprompt.get_display_node_id(uid),
+                                "state": "cached" if cached else "executed" if state == "SUCCESS" else "failed",
+                                "seconds": None if cached else round(seconds, 4)}])
+        if token is None:
+            return
+        start = token["record"]
         record = {"type": "node_end", "t": time.time(), "node": uid, "display": start["display"],
                   "class_type": start["class_type"], "ram_start": start["ram"]}
         entry = call.caches.outputs.get_local(uid)

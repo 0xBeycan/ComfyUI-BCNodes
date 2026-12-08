@@ -5,8 +5,6 @@ Open items only: a finished item is removed in the commit that finishes it
 
 ## Phase 2 — Features
 
-- The time the Process Monitor measures for a node, shown on the node after a run (ms / s /
-  min), beside its BC badge.
 - The pack's own `torch.compile` node: works with dynamic VRAM, finds a compile cache warmed for
   the GPU, keeps int8 ConvRot weights intact (core's TorchCompileModel turns dynamic VRAM off).
   Its spec first.

@@ -1,10 +1,11 @@
-"""Process Monitor: server half (no node). The frontend half is web/js/process_monitor.js.
+"""Process Monitor: server half (no node). The frontend half is web/js/process_monitor.js, with
+web/js/node_times.js for the node times.
 
 This module is the ComfyUI surface of pipelines/process_monitor: its HTTP routes under
-/bcnodes/monitor/, the `bcnodes.monitor` live event, and the adapters that hand the pipeline
-ComfyUI's prompt queue, folders and node classes. It registers only inside a running ComfyUI
-server (PromptServer.instance exists); `server`, `aiohttp`, `folder_paths`, PIL and PyAV are
-imported inside the functions that use them.
+/bcnodes/monitor/, the `bcnodes.monitor` live event and the `bcnodes.monitor.times` node times, and
+the adapters that hand the pipeline ComfyUI's prompt queue, folders and node classes. It registers
+only inside a running ComfyUI server (PromptServer.instance exists); `server`, `aiohttp`,
+`folder_paths`, PIL and PyAV are imported inside the functions that use them.
 
 At startup the monitor runs when its saved setting says so (user/BCNodes/process_monitor/
 settings.json, written by the ComfyUI setting "BCNodes.ProcessMonitor.Enabled"; on when there is no
@@ -34,6 +35,7 @@ from .common import _pack_of
 FULL_CLEAR_HOOKS = "bc_full_clear_hooks"  # the attribute on PromptServer.instance (locked)
 
 EVENT = "bcnodes.monitor"
+TIMES_EVENT = "bcnodes.monitor.times"
 
 
 class ServerProbe:
@@ -69,6 +71,12 @@ class ServerProbe:
         """The live sample to every browser on ComfyUI's websocket; with none connected, nothing is sent."""
         if self.server.sockets:
             self.server.send_sync(EVENT, payload)
+
+    def push_times(self, payload):
+        """Node times (Monitor._tell_times) to every browser on ComfyUI's websocket, from the execution thread as
+        ComfyUI's own executing / executed messages are; with none connected, nothing is sent."""
+        if self.server.sockets:
+            self.server.send_sync(TIMES_EVENT, payload)
 
     def busy(self):
         """Why a full clear must wait (a prompt runs or waits in the queue), or None."""

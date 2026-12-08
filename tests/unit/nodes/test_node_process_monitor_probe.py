@@ -79,13 +79,15 @@ def test_no_prompt_starts_while_the_queue_is_held(worker):
 
 
 def test_the_live_push_goes_out_only_to_a_connected_browser(process_monitor, comfy_runtime, monkeypatch):
-    """The sampler pushes the live sample once a second, idle too: with no browser on ComfyUI's websocket, nothing is
-    sent."""
+    """The sampler pushes the live sample once a second, idle too, and the hook each node's time: with no browser on
+    ComfyUI's websocket, nothing is sent."""
     sent = []
     monkeypatch.setattr(comfy_runtime.server, "send_sync", lambda event, data, sid=None: sent.append((event, data)))
     monkeypatch.setattr(comfy_runtime.server, "sockets", {})
     probe = process_monitor.ServerProbe(comfy_runtime.server)
     probe.push({"ram": 1})
+    probe.push_times({"prompt_id": "p1", "nodes": []})
     comfy_runtime.server.sockets["a-browser"] = object()
     probe.push({"ram": 2})
-    assert sent == [("bcnodes.monitor", {"ram": 2})]
+    probe.push_times({"prompt_id": "p2", "nodes": []})
+    assert sent == [("bcnodes.monitor", {"ram": 2}), ("bcnodes.monitor.times", {"prompt_id": "p2", "nodes": []})]

@@ -1,5 +1,5 @@
-"""The monitor controller and the execution.py hook (pipelines/process_monitor/{monitor,hook}.py)
-against fakes: a fake execution module with ComfyUI's execute signature, fake caches and execution
+"""The monitor controller and the execution.py hook (pipelines/process_monitor/{monitor,hook}.py), the node times
+included, against fakes: a fake execution module with ComfyUI's execute signature, fake caches and execution
 list, a fake RAM reader and a fake prompt queue; core's DynamicPrompt, its ExecutionResult, and ComfyUI's loaded models
 as core's LoadedModel of core's ModelPatcher; the hook point found on core's execution module, each condition it
 refuses set by replacing core's execute or taking away the class or method it reads. The fake execute and its caches
@@ -93,7 +93,7 @@ class FakeGpu:
 
 class Probe:
     def __init__(self):
-        self.prompt, self.pushed = None, []
+        self.prompt, self.pushed, self.times = None, [], []
 
     def running(self):
         return (self.prompt, {"extra_pnginfo": {"workflow": {"id": "wf-1"}}}) if self.prompt else None
@@ -106,6 +106,9 @@ class Probe:
 
     def push(self, payload):
         self.pushed.append(payload)
+
+    def push_times(self, payload):
+        self.times.append(payload)
 
 
 class Cache:
@@ -468,6 +471,88 @@ def test_cached_and_pending_nodes(mon, hk, bcnodes, tmp_path):
     ends = [r for r in records(bcnodes, tmp_path) if r["type"] == "node_end"]
     assert [(e["node"], e["state"]) for e in ends] == [("1", "cached"), ("2", "executed")]
     assert "seconds" not in ends[0] and ends[0]["output_bytes"] == 12  # from cache, not measured
+
+
+# -- node times ------------------------------------------------------------------------------------
+
+
+def told(m):
+    """[(prompt id, workflow id, [(id, node, state, seconds)])] of the node times the monitor told the browsers."""
+    return [(t["prompt_id"], t["workflow"], [(n["id"], n["node"], n["state"], n["seconds"]) for n in t["nodes"]])
+            for t in m.probe.times]
+
+
+def test_every_node_of_an_unarmed_run_tells_its_time(mon, hk, tmp_path):
+    """No run armed and the black box off: nothing is measured or logged, yet every node tells its time as it ends.
+    The run's first node start tells the run first, with the nodes the output cache serves (none in the first run,
+    both in the second)."""
+    m = make_monitor(mon, tmp_path)
+    m.update_settings({"black_box": False})
+    module = fake_execution(produce)
+    m.hook = hk.Hook(module, m)
+    m.hook.install()
+    m.probe.prompt = "p1"
+    caches, executed, el = types.SimpleNamespace(outputs=Cache()), set(), types.SimpleNamespace(execution_cache={})
+    for uid in ("1", "2"):
+        call_execute(module, uid, caches, executed, el)
+    m.probe.prompt = "p2"
+    call_execute(module, "2", caches, set(), el, prompt_id="p2")
+    times = told(m)
+    assert [(p, w, [(i, n, s) for i, n, s, _ in nodes]) for p, w, nodes in times] == [
+        ("p1", "wf-1", []), ("p1", "wf-1", [("1", "1", "executed")]), ("p1", "wf-1", [("2", "2", "executed")]),
+        ("p2", "wf-1", [("1", "1", "cached"), ("2", "2", "cached")]), ("p2", "wf-1", [("2", "2", "executed")])]
+    assert all(isinstance(s, float) and s >= 0 for t in (times[1], times[2], times[4]) for *_, s in t[2])
+    assert [s for *_, s in times[3][2]] == [None, None]  # served from the cache: no time
+    assert not (tmp_path / "runs").exists()  # nothing logged
+
+
+def test_node_times_of_cached_failed_pending_and_expanded_nodes(mon, hk, tmp_path):
+    """A node served from the cache tells `cached` with no time (its call only fetched the outputs); a node that runs
+    again (PENDING: lazy inputs, an expansion, an async node) tells the sum of its calls once, at its last; a node
+    another node expanded into tells its time on that node (its display id); a node that failed, or whose call raised,
+    tells `failed` with its time."""
+    m = make_monitor(mon, tmp_path)
+    m.update_settings({"black_box": False})
+    dynprompt = DynamicPrompt(PROMPT)
+    dynprompt.add_ephemeral_node("2.0.0.1", {"class_type": "Grow", "inputs": {}}, "2", "2")
+    caches, executed, el = types.SimpleNamespace(outputs=Cache()), set(), types.SimpleNamespace(execution_cache={})
+    extra = {"extra_pnginfo": {"workflow": {"id": "wf-1"}}}
+
+    def node(uid, result, seconds, prompt_id="p1"):
+        m.probe.prompt = prompt_id
+        call = hk.Call(dynprompt, caches, uid, extra, executed, prompt_id, el)
+        m.node_end(m.node_start(call), call, None if result is None else (result, None, None), seconds)
+
+    node("1", Result.SUCCESS, 0.001)  # not in executed: from the cache
+    node("2", Result.PENDING, 1.25)  # expands into 2.0.0.1, then runs again
+    executed.add("2.0.0.1")
+    node("2.0.0.1", Result.SUCCESS, 0.5)
+    executed.add("2")
+    node("2", Result.SUCCESS, 0.25)
+    node("1", Result.FAILURE, 2.0, "p2")
+    node("2", None, 0.75, "p3")
+    assert [n for _, _, nodes in told(m) for n in nodes] == [
+        ("1", "1", "cached", None), ("2.0.0.1", "2", "executed", 0.5), ("2", "2", "executed", 1.5),
+        ("1", "1", "failed", 2.0), ("2", "2", "failed", 0.75)]
+    assert [p for p, _, nodes in told(m) if not nodes] == ["p1", "p2", "p3"]  # each run told at its first node start
+
+
+def test_no_node_time_is_told_while_the_monitor_is_off(mon, tmp_path, monkeypatch):
+    module = fake_execution(produce)
+    monkeypatch.setattr(mon, "find", lambda: (module, None))
+    m = mon.Monitor(str(tmp_path / "pm"), Probe())
+    m.probe.prompt = "p1"
+    caches, executed, el = types.SimpleNamespace(outputs=Cache()), set(), types.SimpleNamespace(execution_cache={})
+    call_execute(module, "1", caches, executed, el)  # never started
+    m.set_enabled(True)
+    try:
+        call_execute(module, "2", caches, executed, el)
+    finally:
+        m.set_enabled(False)
+    m.probe.prompt = "p2"
+    call_execute(module, "2", caches, set(), el, prompt_id="p2")  # turned off
+    assert [(p, [(i, s) for i, _, s, _ in nodes]) for p, _, nodes in told(m)] == [
+        ("p1", [("1", "cached")]), ("p1", [("2", "executed")])]
 
 
 def test_sampler_runs_and_threshold_snapshot(mon, bcnodes, tmp_path, monkeypatch):

@@ -1,9 +1,11 @@
 """The Process Monitor's hook (pipelines/process_monitor/hook.py) on the real ComfyUI's executor, in this process (the
 comfy_runtime fixture): the execution.py hook point found on this ComfyUI and wrapped around the real executor for one
 armed run, then the same prompt queued again and served from the cache; a Monitor of its own in a temporary folder
-(pipelines/process_monitor/monitor.py), its black box read back (blackbox.py)."""
+(pipelines/process_monitor/monitor.py), its black box read back (blackbox.py). Then the node times it tells the
+browsers in unarmed runs with the black box off: a run, the same prompt served from the cache, a node that fails."""
 
 import copy
+import os
 
 import pytest
 
@@ -15,6 +17,29 @@ PROMPT = {
     "3": N("BC_MathExpression", expression="a.width", a=["2", 0]),
     "4": N("PreviewImage", images=["2", 0]),
 }
+
+
+class Probe:
+    """What the monitor reads from ComfyUI's server: no prompt runs as the sampler would see it (no sampler runs here);
+    the node times it tells, kept."""
+
+    def __init__(self):
+        self.times = []
+
+    def running(self):
+        return None
+
+    def status(self, prompt_id):
+        return "success"
+
+    def last_node(self):
+        return None
+
+    def push(self, payload):
+        pass
+
+    def push_times(self, payload):
+        self.times.append(payload)
 
 
 def test_the_execution_hook_point_is_found(bcnodes, comfy_runtime):
@@ -31,19 +56,6 @@ def armed(bcnodes, comfy_runtime, tmp_path_factory):
     blackbox = bcnodes["pipelines.process_monitor.blackbox"]
     module, reason = hook.find()
     assert module is not None, reason
-
-    class Probe:
-        def running(self):
-            return None
-
-        def status(self, prompt_id):
-            return "success"
-
-        def last_node(self):
-            return None
-
-        def push(self, payload):
-            pass
 
     original = module.execute
     m = mon.Monitor(str(tmp_path_factory.mktemp("process_monitor")), Probe())
@@ -98,3 +110,62 @@ def test_the_second_queue_is_from_cache_not_measured(bcnodes, armed):
 def test_the_run_keeps_its_own_time_and_the_measurement_for_emulate(armed):
     _, _, _, m, _, first = armed
     assert first[-1]["type"] == "end" and first[-1]["monitor"]["hook_s"] > 0 and m.measurement("wf-test") is not None
+
+
+# -- node times ------------------------------------------------------------------------------------
+
+TIMED = {
+    "1": N("EmptyImage", width=64, height=48, batch_size=1, color=0),
+    "7:2": N("ImageInvert", image=["1", 0]),  # a node inside subgraph node 7, as the frontend names it in a prompt
+    "4": N("PreviewImage", images=["7:2", 0]),
+}
+FAILING = {"5": N("BC_MathExpression", expression="1 / 0")}  # a ValueError when it runs
+
+
+@pytest.fixture(scope="module")
+def timed(bcnodes, comfy_runtime, tmp_path_factory):
+    """The node times an unarmed monitor with the black box off tells on the real executor, by run: TIMED queued twice
+    (the second served from the cache), then FAILING. -> [(workflow id, [node time])], one per run."""
+    hook = bcnodes["pipelines.process_monitor.hook"]
+    mon = bcnodes["pipelines.process_monitor.monitor"]
+    module, reason = hook.find()
+    assert module is not None, reason
+    m = mon.Monitor(str(tmp_path_factory.mktemp("process_monitor")), Probe())
+    m.ram, m.gpu = mon.memory_sources.ram_source(), None
+    m.update_settings({"black_box": False})
+    m.hook = hook.Hook(module, m)
+    m.hook.install()
+    executor = comfy_runtime.executor()
+    try:
+        for prompt in (TIMED, TIMED, FAILING):
+            executor, valid = comfy_runtime.run(copy.deepcopy(prompt), executor,
+                                                {"extra_pnginfo": {"workflow": {"id": "wf-times"}}})
+            assert valid[0], valid[1]
+    finally:
+        m.hook.uninstall()
+    runs = {}
+    for told in m.probe.times:
+        runs.setdefault(told["prompt_id"], (told["workflow"], []))[1].extend(told["nodes"])
+    assert not os.path.exists(m.runs_dir)  # nothing logged
+    return list(runs.values())
+
+
+def test_every_node_of_an_unarmed_run_tells_its_time(timed):
+    workflow, nodes = timed[0]
+    assert workflow == "wf-times"
+    assert sorted((n["id"], n["node"], n["state"]) for n in nodes) == [
+        ("1", "1", "executed"), ("4", "4", "executed"), ("7:2", "7:2", "executed")], nodes
+    assert all(isinstance(n["seconds"], float) and n["seconds"] >= 0 for n in nodes), nodes
+
+
+def test_a_run_served_from_the_cache_tells_every_node_cached(timed):
+    """Every node is in the cache when the run starts (its first node start tells them); the output node, the only one
+    ComfyUI calls, tells it again."""
+    nodes = timed[1][1]
+    assert {(n["node"], n["state"], n["seconds"]) for n in nodes} == {
+        ("1", "cached", None), ("7:2", "cached", None), ("4", "cached", None)}, nodes
+
+
+def test_a_node_that_fails_tells_its_time_as_failed(timed):
+    nodes = timed[2][1]
+    assert [(n["node"], n["state"]) for n in nodes] == [("5", "failed")] and nodes[0]["seconds"] >= 0, nodes
