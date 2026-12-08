@@ -16,9 +16,9 @@ nodes/       the ComfyUI surface: INPUT_TYPES, ComfyUI types <-> library types, 
   ▼
 pipelines/   flows that combine models and libs; config and contract types
   ▼
-models/      one package per model: architecture, weights, a single-slot cache over core's
-  │          ModelPatcher; models/common/: the registry, the download, the LM runtime, DyPE;
-  │          models/shared/: the model center and the models both BC packs load
+models/      one package per model: architecture, weights, its loader into the model center
+  │          over core's ModelPatcher; models/common/: the registry, the download, the LM runtime,
+  │          DyPE; models/shared/: the model center and the models both BC packs load
   ▼
 libs/        model-independent code
 
@@ -60,23 +60,25 @@ other as an empty tensor (`nodes/common.py`, [Unused outputs](../guide/unused-ou
 
 ### A model
 
-A loader's single slot holds the model in core's ModelPatcher, which `load_models_gpu` loads before
-every use, so ComfyUI's free and its memory pressure can offload it. The full clear calls every
-entry of `bc_full_clear_hooks`, this pack's `release_pack_models` among them, and the next node call
-loads the model again (`pipelines/process_monitor/clear.py`).
-
-A model both BC packs load (SAM 3, the pose detector and pose model) is held by the model center
-(`models/shared/center.py`) instead: one registry per process, keyed by the model's kind and the
-file's real path, so with ComfyUI-BCVideoNodes installed too each file is loaded once and both
-packs' nodes run the same object. `models/shared/` is byte for byte the same in both packs and
-imports neither; each pack works alone.
+Every model the pack keeps between runs is held by the model center (`models/shared/center.py`): one
+registry per process, keyed by the model's kind and the file's real path, its entry the only
+reference between runs. The model is in core's ModelPatcher (a CLIP's or a VAE's own), which
+`load_models_gpu` loads before every use, so ComfyUI's free and its memory pressure can offload it. A
+model only this pack loads has a kind of its own (`bcnodes/...`), one file of it held at a time (the
+LM nodes' LoRA clone stays with the LM backend, `models/common/lm/core_backend.py`). A model both BC
+packs load (SAM 3, the pose detector and pose model) is loaded through `models/shared/`, so with
+ComfyUI-BCVideoNodes installed too each file is loaded once and both packs' nodes run the same
+object. `models/shared/` is byte for byte the same in both packs and imports neither; each pack works
+alone. The full clear calls every entry of `bc_full_clear_hooks`, this pack's `release_pack_models`
+among them, which drops them from the center, and the next node call loads the model again
+(`pipelines/process_monitor/clear.py`).
 
 ## Single sources of truth
 
 - The model families and their members: `models/common/registry.py`; a node's model list is the
   registry's.
-- The models the pack keeps between runs: `release_pack_models`
-  (`pipelines/process_monitor/clear.py`).
+- The models the pack keeps between runs: the model center's entries; the loaders that drop them,
+  `release_pack_models` (`pipelines/process_monitor/clear.py`).
 - A model both BC packs load: its file name, its module and its load, in `models/shared/`.
 - The tokens: the token store in `libs/download.py` (the downloader's tokens and the Claude
   node's Anthropic key).

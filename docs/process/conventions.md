@@ -43,11 +43,13 @@ How things are done in this pack. Code-shape rules live in `skills/clean-code` a
 
 ### Adding a model
 
-One copy per file: a model both BC packs load (ComfyUI-BCVideoNodes names the same file) is loaded
-through `models/shared/` (its file name, its module, its load), held by the model center
-(`models/shared/center.py` `load`, keyed by kind and the file's real path) and never by a slot of
-the pack's own; `release_pack_models` drops it with `center.drop`. `models/shared/` is the same byte
-for byte in both packs and imports neither: a change to it goes into both in the same job, and
+A model the pack keeps between runs is held by the model center ([overview](../architecture/overview.md#a-model)),
+never by a slot of a loader's own: a model only this pack loads under a kind of its own, `bcnodes/<name>` (a
+variant `bcnodes/<name>:<variant>`); a model both BC packs load (ComfyUI-BCVideoNodes names the same file)
+through `models/shared/` (its file name, its module, its load). Outside the center stay a loader node's output
+(ComfyUI's cache holds it, as core's loaders) and a file read for one run (a LoRA, metadata):
+`tests/unit/test_model_center_rule.py` fails on any other module that loads a model file. `models/shared/` is
+the same byte for byte in both packs and imports neither: a change to it goes into both in the same job, and
 `center.VERSION` moves with a change to what an entry holds or how it is built.
 `tools/check_shared_models.py` ([Commands](commands.md)) fails when the two folders differ or a file
 both packs name is defined outside it.
@@ -62,10 +64,14 @@ both packs name is defined outside it.
    `models/common/registry.py`, each member registered in its package with
    `register(FAMILY, name, entry)`, and one import line in `models/__init__.py`.
 3. Its package, `models/<name>/`: the architecture, the weights (a file in a ComfyUI model folder
-   through `models/common/download.model_file`), a single-slot cache as `models/birefnet/loader.py`
-   (the module in core's ModelPatcher; `unload()` returns {name: bytes of its weights}, {} when
-   empty, and is added to `release_pack_models` in `pipelines/process_monitor/clear.py`), its
-   pre/post-processing. **New code** (a model loader, a `ModelPatcher` of the pack's own, a node that picks and
+   through `models/common/download.model_file`), its pre/post-processing and its loader, as
+   `models/birefnet/loader.py`: the module in core's ModelPatcher, held by the model center under the
+   package's kind, one file at a time. The loader's build, which the center runs only for a file it
+   does not hold, first drops the kind's held file (`unload()`) and, when there was one, frees
+   ComfyUI's cache (`mm.soft_empty_cache`); a loader with nothing to do after that drop passes
+   `single=True` instead. `unload()` drops the kind with `center.drop` and returns {name: bytes of its
+   weights}, {} when empty, and is added to `release_pack_models` in
+   `pipelines/process_monitor/clear.py`. **New code** (a model loader, a `ModelPatcher` of the pack's own, a node that picks and
    loads a model): the model is held in core's `ModelPatcher` with an `ON_DETACH` callback (`comfy/patcher_extension.py` `CallbacksMP.ON_DETACH`, run
    by `ModelPatcher.detach` when ComfyUI unloads the model) that drops the pack's own reference, so ComfyUI's
    RAM / VRAM management and `/free` unload it like a core model, never in the pack's
@@ -147,7 +153,8 @@ built.
   - **Execution** — the real ComfyUI server with the pack, real prompts over its HTTP API
     (`tests/execution/`); the `web/js` extensions on ComfyUI's real frontend in Playwright, both
     renderers (`tests/ui/`).
-  - **Contract** — the layers (`tests/unit/test_layers.py`), no ComfyUI module stood in for
+  - **Contract** — the layers (`tests/unit/test_layers.py`), the model center rule
+    (`tests/unit/test_model_center_rule.py`), no ComfyUI module stood in for
     (`tests/unit/test_comfyui_stand_ins.py`), the import time and the registered keys
     (`tests/test_import_time.py`), every node with None / empty inputs
     (`tests/unit/nodes/test_node_empty_inputs.py`), the unused heavy outputs

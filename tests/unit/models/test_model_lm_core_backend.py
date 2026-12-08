@@ -1,13 +1,13 @@
 """models/common/lm/core_backend.py on ComfyUI core, its loader calls replaced by recording stand-ins (no weights):
 
   - load: core's comfy.sd.load_clip(ckpt_paths=[path], embedding_directory=None,
-    clip_type=CLIPType.STABLE_DIFFUSION); one slot: the base kept by path, a LoRA clone by its key; another
-    file unloads everything (through core) before it loads;
+    clip_type=CLIPType.STABLE_DIFFUSION); one base at a time, held by the model center by path, a LoRA clone by its
+    key; another file unloads everything (through core) before it loads;
   - LoRA: the spec's build gets core's CLIP key map of the base's cond_stage_model and its weight shapes,
     core's load_lora_for_models(None, base, tensors, 0, strength) makes the clone; a build that raises
     leaves the base loaded and no clone;
-  - unload: unload_model_and_clones on the base's patcher while the base is still held, then base and
-    clone dropped; {file name: bytes of its weights}, {} when empty;
+  - unload: unload_model_and_clones on the base's patcher while the clone is still held, then the base dropped from
+    the model center and the clone dropped; {file name: bytes of its weights}, {} when empty;
   - generate: our token structure (the CLIP's tokenize is never used), max_length = max_new_tokens, the
     seed always given, mtp mapped to core's True / False / depth; decode with skip_special_tokens;
   - the cuDNN attention fallback (comfy.ops.SDPA_BACKEND_PRIORITY holding cuDNN, as core sets it with CUDA): a
@@ -115,8 +115,8 @@ def core(monkeypatch):
         return dict(rec.key_map)
 
     def unload_model_and_clones(patcher):
-        # held while core unloads it: the base is dropped only after this returns
-        rec.events.append(("unload_model_and_clones", patcher, rec.backend and rec.backend._base is not None))
+        # held while core unloads it: the clone is dropped only after this returns
+        rec.events.append(("unload_model_and_clones", patcher, rec.backend and rec.backend._lora is not None))
 
     soft_empty_cache = mm.soft_empty_cache
 
@@ -171,7 +171,7 @@ def test_load_clip_arguments_and_the_cache(backend, core):
     assert core.events == [("load_clip", {"ckpt_paths": ["/m/Qwen3.5-9B_bf16.safetensors"], "embedding_directory": None,
                                           "clip_type": comfy.sd.CLIPType.STABLE_DIFFUSION})]
     assert backend.load("/m/Qwen3.5-9B_bf16.safetensors", None) is clip
-    assert kinds(core) == ["load_clip"], "the same path is served from the slot"
+    assert kinds(core) == ["load_clip"], "the same path is served from the model center"
 
 
 def test_another_file_unloads_everything_first(backend, core):
@@ -182,7 +182,7 @@ def test_another_file_unloads_everything_first(backend, core):
     assert core.events[1][1] is a.patcher
 
 
-def test_a_file_that_fails_to_load_leaves_the_slot_empty(backend, core, monkeypatch):
+def test_a_file_that_fails_to_load_leaves_nothing_held(backend, core, monkeypatch, center_held):
     backend.load("/m/a.safetensors", None)
 
     def broken(**kw):
@@ -194,7 +194,8 @@ def test_a_file_that_fails_to_load_leaves_the_slot_empty(backend, core, monkeypa
     with pytest.raises(RuntimeError, match="not a model file"):
         backend.load("/m/b.safetensors", None)
     assert kinds(core) == ["load_clip", "unload_model_and_clones", "soft_empty_cache"]
-    assert backend.unload() == {} and kinds(core)[-1] == "soft_empty_cache", "nothing held after the failed load"
+    assert center_held() == {}, "nothing held after the failed load"
+    assert backend.unload() == {} and kinds(core)[-1] == "soft_empty_cache"
 
 
 def test_lora_build_and_clone(backend, backend_params, core):
@@ -242,7 +243,7 @@ def test_a_lora_that_does_not_fit_keeps_the_base(backend, backend_params, core):
     assert backend.load("/m/a.safetensors", good).base is base and len(built) == 1
 
 
-def test_unload(backend, backend_params, core):
+def test_unload(backend, backend_params, core, center_held):
     assert backend.unload() == {} and core.events == [], "nothing held: no core call"
     lora, _ = spec(backend_params, ("/l/x.safetensors", 1, 2, 0.5))
     backend.load("/m/dir/Qwen3.5-4B_bf16.safetensors", lora)
@@ -251,7 +252,7 @@ def test_unload(backend, backend_params, core):
     core.events.clear()
     assert backend.unload() == {"Qwen3.5-4B_bf16.safetensors": 4 * 3 * 4}
     assert core.events == [("unload_model_and_clones", base.patcher, True)]
-    assert backend.unload() == {} and len(core.events) == 1
+    assert center_held() == {} and backend.unload() == {} and len(core.events) == 1
     backend.load("/m/dir/Qwen3.5-4B_bf16.safetensors", None)
     assert kinds(core)[-1] == "load_clip", "unloaded: the next load reads the file again"
 

@@ -13,8 +13,8 @@ predictor and the loader, without the real weights (no downloads).
     the authors' bilinear resize (align_corners=True);
   - the depth family lists v2-small first, then the four v3 models;
   - loader: the weights come from models/geometry_estimation through torch.load(weights_only=True),
-    a strict load, one load for two calls; the module kept in one ModelPatcher that ComfyUI's
-    load_models_gpu loads at every call; without the file the authors' HF URL is fetched.
+    a strict load, one load for two calls; the module in one ModelPatcher the model center holds,
+    which ComfyUI's load_models_gpu loads at every call; without the file the authors' HF URL is fetched.
 """
 
 import os
@@ -136,11 +136,10 @@ def test_depth_family_order(bcnodes):
 
 
 @pytest.fixture
-def weights_dir(loader, monkeypatch, tmp_path):
+def weights_dir(monkeypatch, tmp_path):
     fp = __import__("sys").modules["folder_paths"]
     monkeypatch.setattr(fp, "models_dir", str(tmp_path / "models"), raising=True)
     monkeypatch.setattr(fp, "folder_names_and_paths", {}, raising=True)
-    monkeypatch.setattr(loader._Loaded, "patcher", None, raising=True)
     return tmp_path / "models" / "geometry_estimation"
 
 
@@ -150,7 +149,7 @@ class _Tiny(torch.nn.Module):
         self.w = torch.nn.Parameter(torch.zeros(1))
 
 
-def test_loader_reads_geometry_estimation_folder(weights_dir, arch, loader, monkeypatch):
+def test_loader_reads_geometry_estimation_folder(weights_dir, arch, loader, monkeypatch, center_held):
     weights_dir.mkdir(parents=True)
     (weights_dir / "depth_anything_v2_vits.pth").write_bytes(b"")
     calls = []
@@ -170,8 +169,8 @@ def test_loader_reads_geometry_estimation_folder(weights_dir, arch, loader, monk
     assert calls == [("depth_anything_v2_vits.pth", "geometry_estimation", "cpu", True)]
     assert float(model.w.detach()) == 1.0 and not model.training
     assert device == torch.device("cpu")
-    # kept in one ModelPatcher, loaded through ComfyUI's model management at every call
-    patcher = loader._Loaded.patcher
+    # kept in one ModelPatcher the model center holds, loaded through ComfyUI's model management at every call
+    (patcher,) = center_held().values()
     assert patcher.model is model and loads == [([patcher], {"force_full_load": True})] * 2
 
 

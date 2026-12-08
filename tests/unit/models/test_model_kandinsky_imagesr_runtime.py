@@ -14,7 +14,7 @@ config in the header); the official forward written out runs on the CPU:
   whose weights do not fit is refused naming the file;
 - an attention override in transformer_options (what attention "sage" sets) gets every attention call, in core's
   (B, heads, tokens, head_dim) layout, and its output is used;
-- unload drops both slots, counting the transformer's bytes."""
+- unload drops the transformer and the VAE the model center holds, counting their bytes."""
 
 import json
 import math
@@ -323,17 +323,16 @@ def test_a_file_whose_weights_do_not_fit_is_refused_naming_it(files, monkeypatch
     assert str(refused.value).startswith("tiny_wrong.safetensors is not a Kandinsky ImageSR 2.0 transformer"), refused.value
 
 
-def test_unload_drops_the_transformer_and_the_vae_counting_their_bytes(files):
+def test_unload_drops_the_transformer_and_the_vae_counting_their_bytes(bcnodes, files, center_held):
     import torch
 
     loader = files.loader
     patcher = loader.dit(files.bf16)
     expected = loader.module_bytes(patcher.model)
-    # a VAE in the cache's slot: only its first_stage_model is counted
-    loader._Loaded.vae_path, loader._Loaded.vae = "/vae/flux.safetensors", types.SimpleNamespace(
-        first_stage_model=torch.nn.Linear(4, 4, bias=False))
+    # a VAE the model center holds (core's comfy.sd.VAE): only its first_stage_model is counted
+    vae = types.SimpleNamespace(first_stage_model=torch.nn.Linear(4, 4, bias=False))
+    bcnodes["models.shared.center"].load(loader.VAE_KIND, "/vae/flux.safetensors", lambda path: vae)
     freed = loader.unload()
     assert freed == {"tiny_bf16.safetensors": expected, "flux.safetensors": 64}
-    assert loader._Loaded.dit is None
-    assert loader._Loaded.vae is None
+    assert center_held() == {}
     assert loader.unload() == {}

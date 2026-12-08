@@ -1,36 +1,36 @@
-"""The Depth Anything 3 model cache: one model at a time, keyed by its name, loaded by ComfyUI
-core's loader as its Load Depth Anything 3 node does with weight_dtype "default"
-(comfy.sd.load_diffusion_model on the geometry_estimation file). The ModelPatcher it returns is
-moved between devices by ComfyUI's model management."""
+"""Depth Anything 3: one model at a time, loaded by ComfyUI core's loader as its Load Depth Anything 3 node does with
+weight_dtype "default" (comfy.sd.load_diffusion_model on the geometry_estimation file), the ModelPatcher it returns
+held by the model center (models/shared/center.py, this pack's kind KIND) and moved between devices by ComfyUI's model
+management."""
+
+import os
 
 from ...libs.tensor_census import module_bytes
-from .weights import weights_path
+from .weights import FILES, weights_path
 
-
-class _Loaded:
-    name = None
-    patcher = None
+KIND = "bcnodes/depth_anything_3"
 
 
 def unload():
-    """Drops the cached ModelPatcher (it loads again on its node's next run): {its name: bytes of its
-    weights}, {} when none was held."""
-    held = {_Loaded.name: module_bytes(_Loaded.patcher.model)} if _Loaded.patcher is not None else {}
-    _Loaded.name, _Loaded.patcher = None, None
-    return held
+    """Drops the held ModelPatcher (it loads again on its node's next run): {its model name: bytes of its weights}, {}
+    when none was held."""
+    from ..shared import center
+
+    names = {file: name for name, file in FILES.items()}
+    return {names.get(os.path.basename(real), os.path.basename(real)): module_bytes(patcher.model)
+            for _, real, patcher in center.drop([KIND])}
 
 
 def load(name):
-    if _Loaded.name == name and _Loaded.patcher is not None:
-        return _Loaded.patcher
+    """The ModelPatcher of the model `name` (weights.FILES), built once; another model drops the held one first."""
+    from ..shared import center
 
-    import comfy.model_management as mm
-    import comfy.sd
+    def build(path):
+        import comfy.model_management as mm
+        import comfy.sd
 
-    if unload():
-        mm.soft_empty_cache()
+        if unload():  # the center builds only a file it does not hold: a model it held is another one
+            mm.soft_empty_cache()
+        return comfy.sd.load_diffusion_model(path)
 
-    path = weights_path(name)
-    patcher = comfy.sd.load_diffusion_model(path)
-    _Loaded.name, _Loaded.patcher = name, patcher
-    return patcher
+    return center.load(KIND, weights_path(name), build)

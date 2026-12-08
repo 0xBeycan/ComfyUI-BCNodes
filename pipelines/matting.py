@@ -75,8 +75,8 @@ def finish(rgb, mattes, sensitivity=1.0, mask_blur=0, mask_offset=0, invert_outp
 def remove_background(image, model, sensitivity, mask_blur, mask_offset, invert_output,
                       refine_foreground, background, background_color, want_image=True, want_mask_image=True):
     """IMAGE (B, H, W, C) and a checkpoint name -> (image, mask, mask_image) as finish builds
-    them. An unknown name raises KeyError(name) inside the load, after the cached model is
-    evicted."""
+    them. An unknown name raises KeyError(name) inside the load, before the held model is
+    dropped."""
     rgb = image[..., :3]
     mask = matte(model, rgb)
     return finish(rgb.cpu(), mask, sensitivity, mask_blur, mask_offset, invert_output,

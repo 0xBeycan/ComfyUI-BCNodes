@@ -3,13 +3,15 @@
 Registered in the latent upscale family. A 5D latent (B, 16, F, H, W) comes back (B, 16, F, 2H, 2W) as the
 network gives it; a 4D one (B, 16, H, W) is the same network on its single frame. The input's dtype comes
 back, on ComfyUI's intermediate device. A latent with other than 16 channels is refused before any load.
-The weights file is the one asked for: kept loaded while it is asked for again (one ModelPatcher, which ComfyUI's
-load_models_gpu loads at every call), replaced when another is;
+The weights file is the one asked for: held by the model center while it is asked for again (one ModelPatcher, which
+ComfyUI's load_models_gpu loads at every call), replaced when another is;
 a file whose weights do not fit the model is refused naming it. The network's output is the
 nearest-upscaled input plus what the network adds. The whole clip runs in one call, so ComfyUI is asked for the
 working memory of its peak activations (WORKING_MAPS float32 channel maps of the input's size) when it loads the
 model.
 """
+
+import os
 
 import pytest
 import torch
@@ -30,8 +32,8 @@ def upscaler(bcnodes, monkeypatch):
     loader = bcnodes["models.wan_latent_upscale.loader"]
     torch.manual_seed(0)
     net = arch.LatentModel3d(hidden_size=8, depth=2).eval()
-    monkeypatch.setattr(loader._Loaded, "path", "/models/latent_upscale_models/up.safetensors")
-    monkeypatch.setattr(loader._Loaded, "patcher", ModelPatcher(net, torch.device("cpu"), torch.device("cpu")))
+    held = ModelPatcher(net, torch.device("cpu"), torch.device("cpu"))
+    bcnodes["models.shared.center"].load(loader.KIND, "/models/latent_upscale_models/up.safetensors", lambda path: held)
     monkeypatch.setattr(mm, "intermediate_device", lambda: torch.device("cpu"))
     return bcnodes["models.wan_latent_upscale.inference"], net, "/models/latent_upscale_models/up.safetensors"
 
@@ -63,12 +65,10 @@ def test_input_dtype_comes_back(upscaler):
     assert inference.upscale(torch.randn(1, 16, 1, 4, 4, dtype=torch.float16), path).dtype == torch.float16
 
 
-def test_other_channel_count_refused_before_loading(bcnodes, monkeypatch):
-    loader = bcnodes["models.wan_latent_upscale.loader"]
-    monkeypatch.setattr(loader._Loaded, "patcher", None)
+def test_other_channel_count_refused_before_loading(bcnodes, center_held):
     with pytest.raises(ValueError, match=r"^Wan 2\.1 2x takes 16-channel latents .*this latent has 48\."):
         bcnodes["models.wan_latent_upscale.inference"].upscale(torch.zeros(1, 48, 1, 4, 4), "/x/up.safetensors")
-    assert loader._Loaded.patcher is None
+    assert center_held() == {}
 
 
 def save_weights(arch, path, seed, **config):
@@ -80,11 +80,10 @@ def save_weights(arch, path, seed, **config):
     return net
 
 
-def test_the_file_asked_for_is_loaded_and_kept(bcnodes, tmp_path, monkeypatch):
+def test_the_file_asked_for_is_loaded_and_kept(bcnodes, tmp_path, monkeypatch, center_held):
     arch, loader = bcnodes["models.wan_latent_upscale.arch"], bcnodes["models.wan_latent_upscale.loader"]
     import comfy.model_management as mm
 
-    loader.unload()
     loads = []
     monkeypatch.setattr(mm, "load_models_gpu", lambda models, **kw: loads.append((models, kw)))
     a, b = tmp_path / "a.safetensors", tmp_path / "b.safetensors"
@@ -92,23 +91,21 @@ def test_the_file_asked_for_is_loaded_and_kept(bcnodes, tmp_path, monkeypatch):
     model, _ = loader.load(str(a), 0)
     assert torch.equal(model.conv_in.weight, net_a.conv_in.weight)
     assert loader.load(str(a), 0)[0] is model  # asked again: kept
-    # in one ModelPatcher, loaded through ComfyUI's model management at every call
-    patcher = loader._Loaded.patcher
+    # in one ModelPatcher the model center holds, loaded through ComfyUI's model management at every call
+    patcher = center_held()[(loader.KIND, os.path.realpath(a))]
     assert patcher.model is model and loads == [([patcher], {"force_full_load": True, "memory_required": 0})] * 2
     model_b, _ = loader.load(str(b), 0)
     assert model_b is not model and torch.equal(model_b.conv_in.weight, net_b.conv_in.weight)
-    assert loader._Loaded.path == str(b)
-    loader.unload()
+    assert list(center_held()) == [(loader.KIND, os.path.realpath(b))]  # another file drops the one held
 
 
-def test_a_file_of_another_model_is_refused_naming_it(bcnodes, tmp_path):
+def test_a_file_of_another_model_is_refused_naming_it(bcnodes, tmp_path, center_held):
     arch, loader = bcnodes["models.wan_latent_upscale.arch"], bcnodes["models.wan_latent_upscale.loader"]
-    loader.unload()
     other = tmp_path / "other.safetensors"
     save_weights(arch, other, 3, hidden_size=8, depth=1)
     with pytest.raises(ValueError, match=r"^other\.safetensors is not a Wan 2\.1 2x latent upscaler .*pick its model, or another file"):
         loader.load(str(other), 0)
-    assert loader._Loaded.patcher is None
+    assert center_held() == {}
 
 
 def test_network_adds_to_the_nearest_upscaled_input(bcnodes):
@@ -120,12 +117,12 @@ def test_network_adds_to_the_nearest_upscaled_input(bcnodes):
         assert torch.equal(net(x), x.repeat_interleave(2, dim=3).repeat_interleave(2, dim=4))
 
 
-def test_unload_counts_and_drops(bcnodes):
+def test_unload_counts_and_drops(bcnodes, center_held):
     loader = bcnodes["models.wan_latent_upscale.loader"]
-    loader._Loaded.path = "/m/latent_upscale_models/up.safetensors"
-    loader._Loaded.patcher = ModelPatcher(torch.nn.Linear(10, 10, bias=False), torch.device("cpu"), torch.device("cpu"))
+    held = ModelPatcher(torch.nn.Linear(10, 10, bias=False), torch.device("cpu"), torch.device("cpu"))
+    bcnodes["models.shared.center"].load(loader.KIND, "/m/latent_upscale_models/up.safetensors", lambda path: held)
     assert loader.unload() == {"up.safetensors": 400}
-    assert (loader._Loaded.path, loader._Loaded.patcher) == (None, None) and loader.unload() == {}
+    assert center_held() == {} and loader.unload() == {}
 
 
 def test_the_whole_clips_working_memory_is_asked_for(upscaler, bcnodes, monkeypatch):

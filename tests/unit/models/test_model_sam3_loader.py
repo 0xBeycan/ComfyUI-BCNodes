@@ -5,7 +5,6 @@ subclasses SAM3) is held and served again, one at a time, and the full clear's u
 load is a stand-in (no weights) that returns core's model configs.
 """
 
-import sys
 import types
 import weakref
 
@@ -51,27 +50,21 @@ def loads(bcnodes, monkeypatch):
     return state
 
 
-def held(bcnodes):
-    """The model center's entries: [(kind, real path)]."""
-    registry = sys.modules.get(bcnodes["models.shared.center"].REGISTRY)
-    return [key[1:] for key in (registry.entries if registry else {})]
-
-
-def test_a_checkpoint_that_is_not_sam3_is_an_error_and_never_held(bcnodes, loads):
+def test_a_checkpoint_that_is_not_sam3_is_an_error_and_never_held(bcnodes, loads, center_held):
     loader = bcnodes["models.sam3.loader"]
     loads.next = (config("SDXL"), object())
     with pytest.raises(ValueError, match=r"^sdxl\.safetensors is not a SAM 3 checkpoint \(ComfyUI reads it as SDXL\): "
                                          r"pick sam3\.1_multiplex_fp16\.safetensors"):
         loader.load("sdxl.safetensors")
-    assert held(bcnodes) == []
+    assert center_held() == {}
     assert loads.loaded() is None  # the error (its traceback held here) keeps no checkpoint loaded
     loads.next = (config("SAM3"), None)
     with pytest.raises(ValueError, match=r"^sam3_vision\.safetensors holds no SAM 3 text encoder"):
         loader.load("sam3_vision.safetensors")
-    assert held(bcnodes) == []
+    assert center_held() == {}
 
 
-def test_a_sam3_checkpoint_is_held_once_and_one_at_a_time(bcnodes, loads):
+def test_a_sam3_checkpoint_is_held_once_and_one_at_a_time(bcnodes, loads, center_held):
     loader = bcnodes["models.sam3.loader"]
     clip = types.SimpleNamespace(cond_stage_model=torch.nn.Linear(5, 1, bias=False))
     loads.next = (config("SAM31"), clip)
@@ -83,9 +76,9 @@ def test_a_sam3_checkpoint_is_held_once_and_one_at_a_time(bcnodes, loads):
     loads.next = (config("SAM3"), clip)
     loader.load("sam3.safetensors")
     assert first() is None  # another checkpoint drops the one held
-    assert held(bcnodes) == [("sam3", "/models/checkpoints/sam3.safetensors")]
+    assert list(center_held()) == [("sam3", "/models/checkpoints/sam3.safetensors")]
     assert loader.unload() == {"sam3.safetensors": 40 + 20}  # the model's 10 and the text encoder's 5 float32s
-    assert held(bcnodes) == [] and loader.unload() == {}
+    assert center_held() == {} and loader.unload() == {}
 
 
 def test_a_checkpoint_the_other_pack_holds_without_a_text_encoder_is_an_error_here(bcnodes, loads):

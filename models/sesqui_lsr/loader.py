@@ -1,6 +1,7 @@
 """SesquiLSR's Wan 2.1 upscaler kept between runs under ComfyUI's model management: built once from the SesquiLSR
-package and its weights file, the module in a ModelPatcher that load_models_gpu puts on the compute device before each
-run, so ComfyUI's free and its memory pressure can offload it."""
+package and its weights file, the module in a ModelPatcher the model center holds (models/shared/center.py, this pack's
+kind KIND), which load_models_gpu puts on the compute device before each run, so ComfyUI's free and its memory
+pressure can offload it."""
 
 import os
 
@@ -10,23 +11,15 @@ from ...libs.tensor_census import module_bytes
 
 CHANNELS = 16
 WEIGHTS = ("models", "upscaler_Wan21.safetensors")  # beside the sesqui_lsr package, in the SesquiLSR custom node
-
-
-class _Loaded:
-    path = None
-    patcher = None  # the module's ModelPatcher (comfy.model_patcher.CoreModelPatcher)
+KIND = "bcnodes/sesqui_lsr"
 
 
 def unload():
-    """Drops the cached model (it loads again on its next use): {its file name: bytes of its weights}, {} when none was
+    """Drops the held model (it loads again on its next use): {its file name: bytes of its weights}, {} when none was
     held."""
-    held = {}
-    if _Loaded.patcher is not None:
-        if _Loaded.path is None:  # load sets both, this function clears both
-            raise RuntimeError("SesquiLSR: a model is held without its file path")
-        held = {os.path.basename(_Loaded.path): module_bytes(_Loaded.patcher.model)}
-    _Loaded.path, _Loaded.patcher = None, None
-    return held
+    from ..shared import center
+
+    return {os.path.basename(real): module_bytes(patcher.model) for _, real, patcher in center.drop([KIND])}
 
 
 def package():
@@ -53,23 +46,28 @@ def package():
 
 def load(memory_required):
     """The ModelPatcher of SesquiLSR's Wan 2.1 upscaler, loaded on ComfyUI's compute device with `memory_required`
-    bytes of working memory asked for: built once, then loaded through ComfyUI's model management at every call."""
+    bytes of working memory asked for: built once (a file at another place drops the held one first), then loaded
+    through ComfyUI's model management at every call."""
     import comfy.model_management as mm
 
+    from ..shared import center
+
     sesqui = package()
-    path = os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(sesqui.__file__))), *WEIGHTS)
-    if _Loaded.path != path or _Loaded.patcher is None:
+
+    def build(path):
         import comfy.model_patcher
         import comfy.utils
 
-        if unload():
+        if unload():  # the center builds only a file it does not hold: a model it held is another file's
             mm.soft_empty_cache()
         model = sesqui.LatentUpscaler(in_channels=CHANNELS)
         model.load_state_dict(comfy.utils.load_torch_file(path, safe_load=True))
         model.eval()
         model.to(dtype=torch.float32)
-        patcher = comfy.model_patcher.CoreModelPatcher(model, load_device=mm.get_torch_device(),
-                                                       offload_device=mm.unet_offload_device())
-        _Loaded.path, _Loaded.patcher = path, patcher
-    mm.load_models_gpu([_Loaded.patcher], memory_required=memory_required, force_full_load=True)
-    return _Loaded.patcher
+        return comfy.model_patcher.CoreModelPatcher(model, load_device=mm.get_torch_device(),
+                                                    offload_device=mm.unet_offload_device())
+
+    path = os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(sesqui.__file__))), *WEIGHTS)
+    patcher = center.load(KIND, path, build)
+    mm.load_models_gpu([patcher], memory_required=memory_required, force_full_load=True)
+    return patcher

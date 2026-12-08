@@ -44,9 +44,7 @@ def inference(bcnodes):
 
 
 @pytest.fixture
-def models_dir(loader, monkeypatch, comfy_folders):
-    monkeypatch.setattr(loader._Loaded, "name", None, raising=True)
-    monkeypatch.setattr(loader._Loaded, "patcher", None, raising=True)
+def models_dir(comfy_folders):
     return comfy_folders / "models" / "geometry_estimation"
 
 
@@ -125,14 +123,14 @@ def test_weights_in_geometry_estimation(models_dir, core, loader, bcnodes, monke
     assert core.loads == [("depth_anything_3_base.safetensors", "geometry_estimation", None)]
 
 
-def test_weights_download_and_one_slot(models_dir, core, loader, bcnodes, monkeypatch):
+def test_weights_download_and_one_held(models_dir, core, loader, bcnodes, monkeypatch, center_held):
     fetched = []
     monkeypatch.setattr(bcnodes["models.common.download"], "fetch_with_progress",
                         lambda url, path, label: fetched.append((url, path, label)) or path, raising=True)
     small = loader.load("v3-small")
     assert fetched == [(SMALL_URL, str(models_dir / "depth_anything_3_small.safetensors"), "depth_anything_3_small.safetensors")]
     metric = loader.load("v3-metric-large")
-    assert metric is not small and loader._Loaded.patcher is metric
+    assert metric is not small and list(center_held().values()) == [metric]
     assert [f[2] for f in fetched] == ["depth_anything_3_small.safetensors", "depth_anything_3_metric_large.safetensors"]
     assert loader.load("v3-metric-large") is metric and len(core.loads) == 2
 

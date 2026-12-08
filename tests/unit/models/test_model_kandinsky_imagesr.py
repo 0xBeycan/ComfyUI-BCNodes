@@ -260,24 +260,21 @@ def core_vae(monkeypatch):
     return comfy.sd
 
 
-def test_vae_kept_for_its_path(bcnodes, core_vae, monkeypatch):
+def test_vae_kept_for_its_path(bcnodes, core_vae, center_held):
     loader = bcnodes["models.kandinsky_imagesr.loader"]
-    monkeypatch.setattr(loader._Loaded, "vae_path", None)
-    monkeypatch.setattr(loader._Loaded, "vae", None)
     vae = loader.vae("/vae/flux.safetensors")
     assert vae.sd == {"path": "/vae/flux.safetensors"} and loader.vae("/vae/flux.safetensors") is vae
     assert len(_CoreVAE.made) == 1
     other = loader.vae("/vae/other.safetensors")
     assert other is not vae and other.sd == {"path": "/vae/other.safetensors"}
+    assert center_held() == {(loader.VAE_KIND, "/vae/other.safetensors"): other}  # another file drops the one held
 
 
 @pytest.mark.parametrize("fields", [dict(latent_channels=4), dict(downscale_ratio=16), dict(latent_dim=3)])
-def test_a_vae_of_another_model_is_refused_naming_it(bcnodes, core_vae, monkeypatch, fields):
+def test_a_vae_of_another_model_is_refused_naming_it(bcnodes, core_vae, monkeypatch, fields, center_held):
     loader = bcnodes["models.kandinsky_imagesr.loader"]
-    monkeypatch.setattr(loader._Loaded, "vae_path", None)
-    monkeypatch.setattr(loader._Loaded, "vae", None)
     monkeypatch.setattr(core_vae, "VAE", lambda sd=None, metadata=None: _CoreVAE(sd, metadata, **fields))
     with pytest.raises(ValueError, match=r"sdxl_vae.safetensors is not the FLUX.1 VAE Kandinsky ImageSR 2.0 runs with "
                                          r"\(16 latent channels, 8x\): pick its file"):
         loader.vae("/vae/sdxl_vae.safetensors")
-    assert loader._Loaded.vae is None
+    assert center_held() == {}

@@ -53,6 +53,17 @@ def model_center():
     sys.modules.pop(registry, None)
 
 
+@pytest.fixture(scope="session")
+def center_held():
+    """center_held() -> {(kind, real path): object} of every model center entry, read from its registry (the shape
+    models/shared/center.py locks)."""
+    def entries():
+        registry = sys.modules.get("bc_packs_model_center")  # center.REGISTRY
+        return {key[1:]: entry["value"] for key, entry in registry.entries.items()} if registry else {}
+
+    return entries
+
+
 def _folders_into(root, setattr):
     """Points ComfyUI's folder_paths (the real module) into `root`: each model folder under ComfyUI's models folder to
     the same place under root/models, input, output, temp and user to root/<name>, created; `setattr` is a

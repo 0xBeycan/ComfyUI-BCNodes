@@ -202,47 +202,51 @@ def linear(n):
     return torch.nn.Linear(n, 1, bias=False)
 
 
-def test_release_pack_models_drops_every_slot_and_counts_its_bytes(cl, bcnodes):
+def test_release_pack_models_drops_every_model_and_counts_its_bytes(cl, bcnodes, center_held):
     birefnet, dav2 = bcnodes["models.birefnet.loader"], bcnodes["models.depth_anything_v2.loader"]
     da3, center = bcnodes["models.depth_anything_3.loader"], bcnodes["models.shared.center"]
     upscaler = bcnodes["models.wan_latent_upscale.loader"]
     kandinsky, sesqui = bcnodes["models.kandinsky_imagesr.loader"], bcnodes["models.sesqui_lsr.loader"]
     modules = [linear(n) for n in (100, 200, 300, 400, 500, 600, 700, 800, 900, 1000)]
     refs = [weakref.ref(m.weight) for m in modules]
-    birefnet._Loaded.name, birefnet._Loaded.patcher = "BiRefNet-general", types.SimpleNamespace(model=modules[0])  # a ModelPatcher
-    dav2._Loaded.patcher = types.SimpleNamespace(model=modules[1])
-    da3._Loaded.name, da3._Loaded.patcher = "v3-small", types.SimpleNamespace(model=modules[2])
-    sam3 = (types.SimpleNamespace(model=modules[3]), types.SimpleNamespace(cond_stage_model=modules[4]))  # CLIP
-    pose = types.SimpleNamespace(model=modules[9])  # a ModelPatcher
-    center.load("sam3", "/models/checkpoints/sam3.safetensors", lambda path, held=sam3: held)
-    center.load("pose:vitpose", "/models/detection/vitpose.safetensors", lambda path, held=pose: held)
-    del sam3, pose
-    upscaler._Loaded.path, upscaler._Loaded.patcher = "/models/latent_upscale_models/up.safetensors", types.SimpleNamespace(model=modules[5])
-    kandinsky._Loaded.dit_path, kandinsky._Loaded.dit = "/models/diffusion_models/kisr.safetensors", types.SimpleNamespace(model=modules[6])
-    kandinsky._Loaded.vae_path, kandinsky._Loaded.vae = "/models/vae/kisr_vae.safetensors", types.SimpleNamespace(first_stage_model=modules[7])  # comfy.sd.VAE
-    sesqui._Loaded.path, sesqui._Loaded.patcher = "/custom_nodes/SesquiLSR/models/upscaler_Wan21.safetensors", types.SimpleNamespace(model=modules[8])
-    del modules
+
+    def patcher(module):  # a ModelPatcher
+        return types.SimpleNamespace(model=module)
+
+    held = {  # (kind, file) -> the object the model center holds
+        (birefnet.KIND, "/models/background_removal/BiRefNet-general.safetensors"): patcher(modules[0]),
+        (dav2.KIND, "/models/geometry_estimation/depth_anything_v2_vits.pth"): patcher(modules[1]),
+        (da3.KIND, "/models/geometry_estimation/depth_anything_3_small.safetensors"): patcher(modules[2]),
+        ("sam3", "/models/checkpoints/sam3.safetensors"): (patcher(modules[3]),
+                                                           types.SimpleNamespace(cond_stage_model=modules[4])),  # CLIP
+        (upscaler.KIND, "/models/latent_upscale_models/up.safetensors"): patcher(modules[5]),
+        (kandinsky.TRANSFORMER_KIND, "/models/diffusion_models/kisr.safetensors"): patcher(modules[6]),
+        (kandinsky.VAE_KIND, "/models/vae/kisr_vae.safetensors"): types.SimpleNamespace(first_stage_model=modules[7]),  # comfy.sd.VAE
+        (sesqui.KIND, "/custom_nodes/SesquiLSR/models/upscaler_Wan21.safetensors"): patcher(modules[8]),
+        ("pose:vitpose", "/models/detection/vitpose.safetensors"): patcher(modules[9]),
+    }
+    for (kind, path), value in held.items():
+        center.load(kind, path, lambda _, value=value: value)
+    del modules, held, value
     assert cl.release_pack_models() == {"BiRefNet-general": 400, "Depth Anything V2 Small": 800, "v3-small": 1200,
                                         "sam3.safetensors": 1600 + 2000, "up.safetensors": 2400,
                                         "kisr.safetensors": 2800, "kisr_vae.safetensors": 3200, "upscaler_Wan21.safetensors": 3600,
                                         "vitpose.safetensors": 4000}
     assert all(r() is None for r in refs)  # nothing else held them: freed at once
-    assert (birefnet._Loaded.patcher, dav2._Loaded.patcher, da3._Loaded.patcher,
-            upscaler._Loaded.patcher, kandinsky._Loaded.dit, kandinsky._Loaded.vae, sesqui._Loaded.patcher) == (None,) * 7
-    assert center.drop(["sam3", "pose"]) == []  # the center holds them no more
+    assert center_held() == {}  # the center holds them no more
     assert cl.release_pack_models() == {}  # idempotent
 
 
-def test_release_pack_models_unloads_every_lm_backend(cl, bcnodes, monkeypatch):
+def test_release_pack_models_unloads_every_lm_backend(cl, bcnodes, monkeypatch, center_held):
     import comfy.model_management as mm
 
     registry = bcnodes["models.common.registry"]
-    core = registry.get(registry.LM_BACKEND, "core")
     unloaded = []
     monkeypatch.setattr(mm, "unload_model_and_clones", unloaded.append)
     patcher = object()
-    monkeypatch.setattr(core, "_path", "/models/Qwen-LM/Qwen3.5-9B_int8_convrot.safetensors")
-    monkeypatch.setattr(core, "_base", types.SimpleNamespace(cond_stage_model=linear(300), patcher=patcher))  # comfy.sd.CLIP
+    base = types.SimpleNamespace(cond_stage_model=linear(300), patcher=patcher)  # comfy.sd.CLIP
+    bcnodes["models.shared.center"].load(bcnodes["models.common.lm.core_backend"].KIND,
+                                         "/models/Qwen-LM/Qwen3.5-9B_int8_convrot.safetensors", lambda path: base)
 
     class Other:  # a second LM backend (the registry hands out only an LMBackend: every member of it)
         name = "other"
@@ -258,34 +262,9 @@ def test_release_pack_models_unloads_every_lm_backend(cl, bcnodes, monkeypatch):
 
     monkeypatch.setitem(registry._FAMILIES[registry.LM_BACKEND], "other", Other())
     assert cl.release_pack_models() == {"Qwen3.5-9B_int8_convrot.safetensors": 1200, "other.safetensors": 5}
-    assert unloaded == [patcher] and core._base is None  # through core, then dropped
+    assert unloaded == [patcher] and center_held() == {}  # through core, then dropped
     monkeypatch.delitem(registry._FAMILIES[registry.LM_BACKEND], "other")
     assert cl.release_pack_models() == {}
-
-
-@pytest.mark.parametrize("module, slot, path", [
-    ("models.wan_latent_upscale.loader", "patcher", "path"),
-    ("models.kandinsky_imagesr.loader", "dit", "dit_path"),
-    ("models.kandinsky_imagesr.loader", "vae", "vae_path"),
-    ("models.sesqui_lsr.loader", "patcher", "path"),
-])
-def test_release_pack_models_refuses_a_model_held_without_its_path(cl, bcnodes, monkeypatch, module, slot, path):
-    """A slot's load sets its model and its file path together: a model held without the path is an error, never
-    {} (nothing freed) with the model dropped unmeasured."""
-    loaded = bcnodes[module]._Loaded
-    monkeypatch.setattr(loaded, slot, types.SimpleNamespace(model=linear(10), first_stage_model=linear(10)))
-    monkeypatch.setattr(loaded, path, None)
-    with pytest.raises(RuntimeError, match="held without its file path"):
-        cl.release_pack_models()
-
-
-def test_release_pack_models_refuses_an_lm_held_without_its_path(cl, bcnodes, monkeypatch):
-    registry = bcnodes["models.common.registry"]
-    core = registry.get(registry.LM_BACKEND, "core")
-    monkeypatch.setattr(core, "_base", types.SimpleNamespace(cond_stage_model=linear(10), patcher=object()))
-    monkeypatch.setattr(core, "_path", None)
-    with pytest.raises(RuntimeError, match="held without its file path"):
-        cl.release_pack_models()
 
 
 def test_pack_models_calls_every_hook_and_reports_a_failing_one(cl):

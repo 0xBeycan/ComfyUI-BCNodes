@@ -1,8 +1,8 @@
 """BiRefNet, Depth Anything V2 Small and the Wan 2.1 latent upscaler under ComfyUI's model management, in this process:
-each cache keeps its module in a ModelPatcher that load_models_gpu loads at every call, so current_loaded_models holds
-it, a second call keeps it loaded, ComfyUI's unload_all_models (its free; its memory pressure frees through the same
-unload) takes it out, and the next call brings the same module back. Every output equals the path before (the module
-moved to the device in its dtype by the cache itself), bit for bit. Stand-in architectures (one convolution) for
+each loader's module is in a ModelPatcher the model center holds, which load_models_gpu loads at every call, so
+current_loaded_models holds it, a second call keeps it loaded, ComfyUI's unload_all_models (its free; its memory
+pressure frees through the same unload) takes it out, and the next call brings the same module back. Every output
+equals the path before (the module moved to the device in its dtype by the loader itself), bit for bit. Stand-in architectures (one convolution) for
 BiRefNet and Depth Anything, the upscaler's own LatentModel3d, seeded weights in temporary files; on the CPU the device
 and the offload device are one, so the move itself is core's."""
 
@@ -12,9 +12,9 @@ MODELS = ("BiRefNet", "Depth Anything V2 Small", "Wan 2.1 2x latent upscaler")
 
 
 @pytest.fixture(scope="module")
-def cycles(bcnodes, tmp_path_factory):
+def cycles(bcnodes, tmp_path_factory, center_held):
     """-> {label: ((loaded, kept loaded, freed, back), (first, second, again, before))}: each model's call through its
-    cache, a second call, unload_all_models and the next call, and the output of the path before."""
+    loader, a second call, unload_all_models and the next call, and the output of the path before."""
     import comfy.model_management as mm
     import torch
     from safetensors.torch import save_file
@@ -39,7 +39,7 @@ def cycles(bcnodes, tmp_path_factory):
             return self.conv(x)[:, 0]
 
     def reference(cls, state, dtype):
-        """The module as the cache built it before: loaded, eval, moved to the device in its dtype."""
+        """The module as the loader built it before: loaded, eval, moved to the device in its dtype."""
         net = cls()
         net.load_state_dict(state)
         return net.eval().to(device=device, dtype=dtype)
@@ -47,17 +47,22 @@ def cycles(bcnodes, tmp_path_factory):
     def managed(patcher):
         return any(lm.model is patcher for lm in mm.current_loaded_models)
 
+    def held():
+        """The ModelPatcher the model center holds: the one model of a cycle (each ends with its loader's unload)."""
+        (patcher,) = center_held().values()
+        return patcher
+
     def cycle(loader, run, before):
-        """`run()` through the cache twice, then after unload_all_models; `before()` the output of the path before."""
+        """`run()` through the loader twice, then after unload_all_models; `before()` the output of the path before."""
         first = run()
-        patcher = loader._Loaded.patcher
+        patcher = held()
         module, loaded = patcher.model, managed(patcher)
         second = run()
-        kept = loader._Loaded.patcher is patcher and managed(patcher)
+        kept = held() is patcher and managed(patcher)
         mm.unload_all_models()
         freed = not managed(patcher)
         again = run()
-        back = loader._Loaded.patcher is patcher and patcher.model is module and managed(patcher)
+        back = held() is patcher and patcher.model is module and managed(patcher)
         outputs = first, second, again, before()
         loader.unload()
         return (loaded, kept, freed, back), outputs

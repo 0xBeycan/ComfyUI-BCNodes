@@ -27,10 +27,12 @@ warning) and the generate runs again: with comfy.ops.SDPA_BACKEND_PRIORITY swapp
 cuDNN only for the duration of each LM generate, the original list object put back after it, so core's
 other models keep their attention. Core's files are not changed.
 
-One slot: the base CLIP of one file (by path) and at most one LoRA clone of it (by LoraSpec.key). Core
-keeps a clone's weights shared with the base and points the loaded entry back at the base when the clone
-is dropped, so unload() unloads the base and every clone through core before dropping them.
-ComfyUI is imported inside the functions.
+The base CLIP of one file at a time is held by the model center (models/shared/center.py, this pack's kind
+KIND), at most one LoRA clone of it (by LoraSpec.key) by the backend: the clone's identity is the LoRA, not a
+file. Core keeps a clone's weights shared with the base and points the loaded entry back at the base when the
+clone is dropped, so unload() unloads the base and every clone through core before dropping them, and only
+unload() drops the kind: a build of another file calls it first (never the center's own `single` drop, which
+would skip core's unload and leave the clone on a dropped base). ComfyUI is imported inside the functions.
 """
 
 import contextlib
@@ -52,6 +54,7 @@ _OFFICIAL = weakref.WeakKeyDictionary()
 CUDNN_ATTENTION_FAILURE = re.compile(r"cuDNN Frontend error|No valid execution plans")
 # Set by the first cuDNN attention failure in an LM generate: every later one runs without cuDNN attention.
 _cudnn_attention_off = False
+KIND = "bcnodes/lm"
 
 
 def core_mtp(value):
@@ -220,18 +223,16 @@ class CoreBackend:
     name = "core"
 
     def __init__(self):
-        self._path = None
-        self._base = None
         self._lora_key = None
         self._lora = None
 
     def load(self, path: str, lora: "LoraSpec | None"):
-        """The CLIP of the file at `path` (with `lora` applied: a clone of it); the base is kept by path, the
-        clone by lora.key. Another file unloads everything held first; another LoRA, or none, drops the
-        clone."""
-        base = self._base
-        if base is None or self._path != path:
-            base = self._load_base(path)
+        """The CLIP of the file at `path` (with `lora` applied: a clone of it); the base is held by the model center
+        (by path), the clone here by lora.key. Another file unloads everything held first; another LoRA, or none,
+        drops the clone."""
+        from ...shared import center
+
+        base = center.load(KIND, path, self._build)
         if lora is None:
             self._lora_key, self._lora = None, None
             return base
@@ -246,17 +247,16 @@ class CoreBackend:
             self._lora_key = lora.key
         return self._lora
 
-    def _load_base(self, path):
-        """The CLIP of the file at `path`, now the base held (whatever was held before unloaded first)."""
+    def _build(self, path):
+        """The base CLIP of the file at `path`, for the model center, which builds only a file it does not hold:
+        whatever the backend held is another file's, unloaded first."""
         import comfy.model_management as mm
         import comfy.sd
 
         if self.unload():
             mm.soft_empty_cache()
-        self._base = comfy.sd.load_clip(ckpt_paths=[path], embedding_directory=None,
-                                        clip_type=comfy.sd.CLIPType.STABLE_DIFFUSION)
-        self._path = path
-        return self._base
+        return comfy.sd.load_clip(ckpt_paths=[path], embedding_directory=None,
+                                  clip_type=comfy.sd.CLIPType.STABLE_DIFFUSION)
 
     def generate(self, handle, prompt: str, images, params: GenerateParams) -> str:
         """The decoded new text of `handle` (a CLIP from load) for the raw `prompt`; special tokens such as
@@ -272,15 +272,15 @@ class CoreBackend:
         return handle.decode(ids, skip_special_tokens=True)
 
     def unload(self) -> dict:
-        """Unloads the base CLIP and its clones through core (unload_model_and_clones) and drops them (the
-        file loads again on the next run): {file name: bytes of its weights}, {} when none was held."""
-        if self._base is None:
-            return {}
-        if self._path is None:  # _load_base sets both, this method clears both
-            raise RuntimeError("LM core backend: a model is held without its file path")
+        """Unloads the base CLIP and its clones through core (unload_model_and_clones) and drops them (the file
+        loads again on the next run): {file name: bytes of its weights}, {} when none was held."""
         import comfy.model_management as mm
 
-        held = {os.path.basename(self._path): module_bytes(self._base.cond_stage_model)}
-        mm.unload_model_and_clones(self._base.patcher)
-        self._path, self._base, self._lora_key, self._lora = None, None, None, None
+        from ...shared import center
+
+        held = {}
+        for _, real, base in center.drop([KIND]):  # the list keeps each base alive until core has unloaded it
+            held[os.path.basename(real)] = module_bytes(base.cond_stage_model)
+            mm.unload_model_and_clones(base.patcher)
+        self._lora_key, self._lora = None, None
         return held
