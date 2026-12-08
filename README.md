@@ -16,7 +16,7 @@ For video work, see the sibling pack [ComfyUI-BCVideoNodes](https://github.com/0
 
 Needs ComfyUI 0.47.0 or later on Python 3.11 or later.
 
-`requirements.txt` holds the four packages the pack uses that ComfyUI does not ship. Each one is imported only when a node uses it, so the pack loads without any of them:
+`requirements.txt` holds the five packages the pack uses that ComfyUI does not ship. Each one is imported only when a node uses it, so the pack loads without any of them:
 
 | Package | Used by | Without it |
 | --- | --- | --- |
@@ -24,6 +24,7 @@ Needs ComfyUI 0.47.0 or later on Python 3.11 or later.
 | `anthropic` (Anthropic's official SDK) | Claude, Claude Chat | Claude stops with Python's import error when run; a Claude Chat message shows that error |
 | [`postfx`](https://github.com/0xBeycan/postfx) | the five PostFx nodes | PostFx Apply, PostFx Theme and PostFx Signature Sheet are missing from the node list (the console logs why); PostFx Custom Look and PostFx LUT stop with an install message when run |
 | [`caption-audit`](https://github.com/0xBeycan/caption-audit) | Caption Audit | Caption Audit draws an error card that names the package and returns `critical` 1 |
+| `nvidia-ml-py` (NVIDIA's NVML binding) | the Process Monitor's GPU load meter and the card's VRAM as nvidia-smi sees it | no GPU load meter; on CUDA the card's VRAM comes from `cudaMemGetInfo` |
 
 Optional packages, in no requirements file:
 
@@ -33,7 +34,6 @@ Optional packages, in no requirements file:
 | `sageattn3` | Patch Sage Attention's `sageattn3 (experimental)` mode | that mode stops the workflow with the reason |
 | `nvidia-vfx` (with an NVIDIA RTX GPU) | Image Resize's `nvidia_rtx_vsr` | that method stops with an install message |
 | `pillow-avif-plugin`, `pillow-jxl-plugin` | Save Image's `.avif` and `.jxl` | those extensions are not offered |
-| `nvidia-ml-py` | the Process Monitor's GPU load meter | no GPU load meter; on CUDA the device-wide VRAM comes from `cudaMemGetInfo` |
 | SesquiLSR (a custom node, in `custom_nodes`) | the Krea stage samplers' `sesquilsr_wan21` upscale | that method stops with an install message |
 
 ## Documentation

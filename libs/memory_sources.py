@@ -13,7 +13,8 @@ shmem; in the process reading on Linux RssAnon + RssShmem. Page cache, active or
 before an OOM kill, so files read or mapped (model weights) do not move it.
 
 VRAM comes from torch's allocator counters (CUDA, or MPS on Apple silicon); NVML adds the
-device-wide use (every process) and the GPU load when a binding (`pynvml`) is importable.
+device-wide use (every process) and the GPU load through `pynvml` (nvidia-ml-py, a dependency of the
+pack), while it starts and answers: a read it fails drops it for cudaMemGetInfo, with one warning.
 
 Every read is a counter: a few bytes from a cgroup file or an allocator statistic, never a tensor.
 psutil and pynvml are imported inside the functions that use them. The cgroup root and
@@ -24,6 +25,7 @@ The full clear reads more: what the RAM is made of (the cgroup's memory.stat, th
 """
 
 import ctypes
+import logging
 import os
 import re
 import sys
@@ -310,14 +312,15 @@ class CudaMemory:
     def __init__(self, nvml=None, nvml_error=None):
         self.device = torch.cuda.current_device()
         self.nvml = nvml
-        self.nvml_error = nvml_error  # why an installed NVML binding did not start (open_nvml)
+        # Why an installed NVML binding is not used: "could not start (...)" (open_nvml) or "stopped (...)" (read).
+        self.nvml_error = nvml_error
 
     def describe(self):
         name = torch.cuda.get_device_name(self.device)
         if self.nvml:
             extra = "NVML for device use and GPU load"
         elif self.nvml_error:
-            extra = f"NVML could not start ({self.nvml_error}): no GPU load, device use from cudaMemGetInfo"
+            extra = f"NVML {self.nvml_error}: no GPU load, device use from cudaMemGetInfo"
         else:
             extra = "NVML not installed (PyPI package nvidia-ml-py): no GPU load, device use from cudaMemGetInfo"
         return f"CUDA {name}: torch allocator counters; {extra}"
@@ -340,10 +343,15 @@ class CudaMemory:
     def read(self):
         out = {"vram": torch.cuda.memory_allocated(self.device), "vram_reserved": torch.cuda.memory_reserved(self.device)}
         if self.nvml is not None:
-            out.update(self.nvml.read())
-        else:
-            free, total = torch.cuda.mem_get_info(self.device)
-            out.update({"vram_device": total - free, "vram_total": total})
+            try:
+                out.update(self.nvml.read())
+                return out
+            except Exception as e:  # a query this GPU does not answer, a GPU NVML lost: the monitor goes on without it
+                self.nvml, self.nvml_error = None, f"stopped ({type(e).__name__}: {e})"
+                logging.warning("[BCNodes] Process Monitor: NVML %s: no GPU load from here on, device use from "
+                                "cudaMemGetInfo", self.nvml_error)
+        free, total = torch.cuda.mem_get_info(self.device)
+        out.update({"vram_device": total - free, "vram_total": total})
         return out
 
     def reset_peak(self):
@@ -413,7 +421,7 @@ def open_nvml(device):
         handle = pynvml.nvmlDeviceGetHandleByUUID(f"GPU-{uuid}") if uuid is not None else pynvml.nvmlDeviceGetHandleByIndex(device)
         return Nvml(pynvml, handle), None
     except Exception as e:  # pynvml raises its own NVMLError family; no NVML means the torch counters only
-        return None, f"{type(e).__name__}: {e}"
+        return None, f"could not start ({type(e).__name__}: {e})"
 
 
 def gpu_source():

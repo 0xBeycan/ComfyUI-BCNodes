@@ -8,11 +8,12 @@ readme = "README.md"
 # 3.11, one above ComfyUI's floor: Pillow (through postfx and ComfyUI) fixes its known vulnerabilities from 13.0.0
 # on, which needs 3.11; on 3.10 the newest Pillow is 12.3.0 and the dependency audit (uv audit) finds them.
 requires-python = ">=3.11"
-# The four packages the pack uses that ComfyUI does not ship (the same as requirements.txt): postfx the
+# The five packages the pack uses that ComfyUI does not ship (the same as requirements.txt): postfx the
 # PostFx nodes; caption-audit the Caption Audit node; opencv-python MaskGrow, Mask Fill Holes, Image
-# Quality Gate and the PostFx mask resize; anthropic (Anthropic's official SDK) Claude and Claude Chat.
+# Quality Gate and the PostFx mask resize; anthropic (Anthropic's official SDK) Claude and Claude Chat;
+# nvidia-ml-py (NVIDIA's NVML binding, pure Python) the Process Monitor's GPU load and device VRAM.
 # Everything else ships with ComfyUI; the optional packages are listed in README.md.
-dependencies = ["postfx>=1.2.0", "caption-audit>=1.3", "opencv-python", "anthropic>=2.12"]
+dependencies = ["postfx>=1.2.0", "caption-audit>=1.3", "opencv-python", "anthropic>=2.12", "nvidia-ml-py"]
 
 [project.urls]
 Homepage = "https://github.com/0xBeycan/ComfyUI-BCNodes"
@@ -41,9 +42,9 @@ ignore = ["E501", "E722", "E731", "E712", "E402", "E741"]
 [tool.ty.environment]
 root = [".."]
 
-# Optional GPU packages, imported inside try / except ImportError where they are used (README, optional packages).
+# An optional GPU package, imported inside try / except ImportError where it is used (README, optional packages).
 [tool.ty.analysis]
-allowed-unresolved-imports = ["pynvml", "nvvfx"]
+allowed-unresolved-imports = ["nvvfx"]
 
 # A `ty: ignore` that suppresses nothing fails the gate.
 [tool.ty.rules]

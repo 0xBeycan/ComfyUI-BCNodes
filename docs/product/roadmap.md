@@ -59,7 +59,8 @@ Open items only: a finished item is removed in the commit that finishes it
   (a gap closes by moving the links, not by renaming the slots); a workflow saved with an earlier
   version, a declared slot out of place, still loads with the link misplaced. An interrupted
   download resumes only when its `.part` comes with the record of its URL and file: one v2.1.1
-  left is downloaded again from the start.
+  left is downloaded again from the start. `nvidia-ml-py` is a dependency now: the Process
+  Monitor shows the GPU load and the card's VRAM as nvidia-smi sees it without an extra install.
 - The re-review ping on #3277, once this release and ComfyUI-BCVideoNodes' are out:
   ComfyUI-Manager installs each repo's `main`, so the fixes have to be there. The first two
   items, Save Image's and Save Image With Caption's paths, are fixed here; the third ships in

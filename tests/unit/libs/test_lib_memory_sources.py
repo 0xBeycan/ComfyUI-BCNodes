@@ -311,6 +311,31 @@ def test_nvml_installed_but_failing_to_start_says_why(ms, monkeypatch):
     assert "not installed" not in text and "NVML could not start (RuntimeError: NVML Shared Library Not Found)" in text
 
 
+def test_nvml_failing_a_read_is_dropped_for_cudamemgetinfo_once(ms, monkeypatch, caplog):
+    """NVML starts, then a query fails (a GPU that does not report its load, a GPU NVML lost): the read goes on from
+    cudaMemGetInfo, without a GPU load, instead of stopping the sampler; one warning, and the source says why."""
+    monkeypatch.setattr(ms.torch, "cuda", FakeCuda())
+    nvml = types.ModuleType("pynvml")
+
+    def utilization(handle):
+        raise RuntimeError("Not Supported")
+
+    vars(nvml).update(nvmlInit=lambda: None, nvmlDeviceGetHandleByUUID=lambda uuid: uuid,
+                      nvmlDeviceGetMemoryInfo=lambda h: types.SimpleNamespace(used=7 * GIB, total=32 * GIB),
+                      nvmlDeviceGetUtilizationRates=utilization)
+    monkeypatch.setitem(sys.modules, "pynvml", nvml)
+    gpu = ms.gpu_source()
+    assert gpu.nvml is not None
+    with caplog.at_level("WARNING"):
+        first, second = gpu.read(), gpu.read()
+    expected = {"vram": 3 * GIB, "vram_reserved": 4 * GIB, "vram_device": 6 * GIB, "vram_total": 24 * GIB}
+    assert first == second == expected and gpu.nvml is None
+    assert [r.getMessage() for r in caplog.records] == [
+        "[BCNodes] Process Monitor: NVML stopped (RuntimeError: Not Supported): no GPU load from here on, device use "
+        "from cudaMemGetInfo"]
+    assert "NVML stopped (RuntimeError: Not Supported): no GPU load" in gpu.describe()
+
+
 def test_cuda_not_initialised_is_not_read(ms, monkeypatch):
     fake = FakeCuda()
     fake.is_initialized = lambda: False
