@@ -7,14 +7,15 @@ created owner-only.
 The download (urllib's opener replaced by a stand-in server, 4-byte chunks): the interrupt check stops it after a
 chunk and the next call resumes with Range and If-Range; a .part is downloaded again from the start, with a console
 line, when the file changed upstream (If-Range answered whole), a 416 names another size, a 206 starts elsewhere or
-the .part came from another URL; a 416 of the .part's own size renames it; a .part without a record (an older pack's)
-is resumed unchecked, with a console line. A .part or a record that is a link leading out of the file's folder stops
-the download, naming it, before anything is fetched, read or written.
+the .part came from another URL or has no readable record (v2.1.1's, a record cut while written); a 416 of the
+.part's own size renames it. A .part or a record that is a link leading out of the file's folder stops the download,
+naming it, before anything is fetched, read or written.
 
 One writer per file: a second call for a file another thread is writing (the downloader's job, a node's own
 download) waits for it, its interrupt check ending the wait, and then finds the file there and fetches nothing.
 """
 
+import json
 import os
 import pathlib
 import re
@@ -167,15 +168,19 @@ def test_a_part_of_a_file_changed_upstream_starts_over(dl, remote, tmp_path, cap
     assert remote.requests[-1]["if_range"] == '"a"' and "from the start" in caplog.text
 
 
+def leave_part(path, data, url=URL, validator='"a"'):
+    """A .part with its record, as an interrupted download of url leaves them."""
+    pathlib.Path(path + ".part").write_bytes(data)
+    pathlib.Path(path + ".part.meta").write_text(json.dumps({"url": url, "validator": validator}), encoding="utf-8")
+
+
 def test_a_416_renames_only_a_part_of_the_files_own_size(dl, remote, tmp_path, caplog):
     path = str(tmp_path / "m.safetensors")
-    with open(path + ".part", "wb") as f:
-        f.write(b"0123456789")  # complete: the range past it is refused with 'bytes */10'
+    leave_part(path, b"0123456789")  # complete: the range past it is refused with 'bytes */10'
     dl.download_file(URL, path)
-    assert pathlib.Path(path).read_bytes() == b"0123456789"
+    assert pathlib.Path(path).read_bytes() == b"0123456789" and remote.requests[-1]["range"] == "bytes=10-"
     remote.body = b"01234"
-    with open(path + ".part", "wb") as f:
-        f.write(b"0123456789")  # longer than the file: never renamed into place
+    leave_part(path, b"0123456789")  # longer than the file: never renamed into place
     os.remove(path)
     with caplog.at_level("WARNING"):
         dl.download_file(URL, path)
@@ -184,11 +189,10 @@ def test_a_416_renames_only_a_part_of_the_files_own_size(dl, remote, tmp_path, c
 
 def test_a_206_for_another_range_starts_over(dl, remote, tmp_path):
     path = str(tmp_path / "m.safetensors")
-    with open(path + ".part", "wb") as f:
-        f.write(b"0123")
+    leave_part(path, b"0123")
     remote.answer = (206, "bytes 0-9/10", b"0123456789")  # the server answered from byte 0, not from 4
     dl.download_file(URL, path)
-    assert pathlib.Path(path).read_bytes() == b"0123456789"
+    assert pathlib.Path(path).read_bytes() == b"0123456789" and remote.requests[0]["range"] == "bytes=4-"
 
 
 def test_a_part_of_another_url_is_not_resumed(dl, remote, tmp_path):
@@ -200,14 +204,18 @@ def test_a_part_of_another_url_is_not_resumed(dl, remote, tmp_path):
     assert pathlib.Path(path).read_bytes() == b"0123456789" and remote.requests == [{"range": None, "if_range": None}]
 
 
-def test_a_part_without_a_record_is_resumed_unchecked_and_says_so(dl, remote, tmp_path, caplog):
-    path = str(tmp_path / "m.safetensors")
-    with open(path + ".part", "wb") as f:
-        f.write(b"0123")  # left by a pack version that wrote no .part.meta
+@pytest.mark.parametrize("record", [None, '{"url": "https://hugg'])  # v2.1.1 wrote none; one cut while written
+def test_a_part_without_a_readable_record_starts_over_and_says_so(dl, remote, tmp_path, caplog, record):
+    (tmp_path / "models").mkdir()
+    path = str(tmp_path / "models" / "m.safetensors")
+    pathlib.Path(path + ".part").write_bytes(b"abcd")  # nothing says which file these bytes are the start of
+    if record is not None:
+        pathlib.Path(path + ".part.meta").write_text(record, encoding="utf-8")
     with caplog.at_level("WARNING"):
         dl.download_file(URL, path)
-    assert pathlib.Path(path).read_bytes() == b"0123456789" and remote.requests == [{"range": "bytes=4-", "if_range": None}]
-    assert "has no record" in caplog.text and "m.safetensors" in caplog.text
+    assert pathlib.Path(path).read_bytes() == b"0123456789" and remote.requests == [{"range": None, "if_range": None}]
+    assert "no record" in caplog.text and "from the start" in caplog.text and "m.safetensors.part" in caplog.text
+    assert os.listdir(tmp_path / "models") == ["m.safetensors"]  # the .part's record, if any, gone with it
 
 
 @pytest.mark.parametrize("suffix", [".part", ".part.meta"])

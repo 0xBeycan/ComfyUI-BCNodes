@@ -158,7 +158,8 @@ def _validator(headers):
 
 
 def _read_record(meta):
-    """{"url", "validator"} of the download a .part came from, or None (no record: a .part of an older pack)."""
+    """{"url", "validator"} of the download a .part came from, or None: no record (a .part v2.1.1 left, or another
+    program's), or one that cannot be read (its write was cut short)."""
     try:
         with open(meta, encoding="utf-8") as f:
             data = json.load(f)
@@ -230,11 +231,10 @@ def download_file(url, path, on_progress=None, interrupt=None):
 def _fetch(url, path, on_progress, interrupt):
     """download_file's transfer. A previous .part is resumed only while it fits: its record (path + ".part.meta": the
     URL and the server's validator, ETag or Last-Modified) names this url, and the range is asked with If-Range, so a
-    file changed since comes whole. A .part that does not fit (another URL, a changed file, longer than the file, a
-    range the server starts elsewhere) is downloaded again from the start, with a console line. A .part without a
-    record (one an older pack left, or whose record could not be written) is resumed unchecked, with a console
-    line: only the 416 size and the 206 start below guard it. A .part or record that is a link leading out of the
-    file's folder is a ValueError naming it, before anything is fetched, read or written."""
+    file changed since comes whole. A .part that does not fit (no readable record, another URL, a changed file,
+    longer than the file, a range the server starts elsewhere) is downloaded again from the start, with a console
+    line: bytes nothing vouches for never become part of a model file. A .part or record that is a link leading out
+    of the file's folder is a ValueError naming it, before anything is fetched, read or written."""
     from .files import check_in_folder  # here, not at the top: this module loads at the pack's import
 
     os.makedirs(os.path.dirname(path), exist_ok=True)
@@ -244,12 +244,9 @@ def _fetch(url, path, on_progress, interrupt):
 
     have = os.path.getsize(part) if os.path.isfile(part) else 0
     record = _read_record(meta) if have else None
-    if record is not None and record.get("url") != url:
-        have, record = _start_over(part, meta, url, f"it came from {record.get('url')}"), None
-    if have and record is None:
-        logging.warning("[BCNodes] %s has no record of the URL and file it came from (an older pack's download, or "
-                        "its record could not be written): resumed at byte %d unchecked; delete it to download %s "
-                        "from the start", os.path.basename(part), have, url)
+    if have and (record is None or record.get("url") != url):
+        why = "no record of the URL and file it came from" if record is None else f"it came from {record.get('url')}"
+        have, record = _start_over(part, meta, url, why), None
     if have:
         headers["Range"] = f"bytes={have}-"
         if record is not None and record.get("validator"):
