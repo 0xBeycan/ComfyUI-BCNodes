@@ -68,13 +68,17 @@ def encode(pixels, vae, tile_size, overlap):
         memory_cache = CausalMemoryCache(offload=offload) if sliced else None
         try:
             for i, (start, end) in enumerate(slices):
+                # head_frames=None (ComfyUI 0.47.0's _encode): a slice runs through the encoder's spatial-only head
+                # at once, as before 0.47.0; this flow sizes its own slices and tiles (working_set), so core's
+                # frame-at-a-time head (head_frames=1, its low-memory plan) is not needed here
                 if not sliced:
-                    h = model._encode(gpu_slice(start, end, y0, y1, x0, x1))
+                    h = model._encode(gpu_slice(start, end, y0, y1, x0, x1), head_frames=None)
                 else:
                     if i > 0 and i % TRIM_EVERY == 0:
                         mm.soft_empty_cache()  # the slice loop fragments the allocator pool; hand freed blocks back now and then
                     state = MemoryState.INITIALIZING if i == 0 else MemoryState.ACTIVE
-                    h = model._encode(gpu_slice(start, end, y0, y1, x0, x1), memory_state=state, memory_cache=memory_cache)
+                    h = model._encode(gpu_slice(start, end, y0, y1, x0, x1), head_frames=None, memory_state=state,
+                                      memory_cache=memory_cache)
                 sink(i, h)
                 progress.step(end)
         finally:

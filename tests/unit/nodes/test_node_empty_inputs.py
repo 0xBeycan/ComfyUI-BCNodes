@@ -382,12 +382,14 @@ def run_checks(m, tmp, monkeypatch, check):
         device = torch.device("cpu")
         calls = []
 
-        def _decode(self, z, memory_state=MemoryState.DISABLED, memory_cache=None):
+        def _decode(self, z, tail_frames, memory_state=MemoryState.DISABLED, memory_cache=None):  # ComfyUI 0.47.0's signature
+            assert tail_frames is None
             self.calls.append((tuple(z.shape), memory_state.value, memory_cache is not None))
             t = z.shape[2] * 4 - 3 if memory_state != MemoryState.ACTIVE else z.shape[2] * 4
             return torch.full((z.shape[0], 3, t, z.shape[3] * 8, z.shape[4] * 8), float(z.shape[2]), dtype=torch.float16)
 
-        def _encode(self, x, memory_state=MemoryState.DISABLED, memory_cache=None):
+        def _encode(self, x, head_frames, memory_state=MemoryState.DISABLED, memory_cache=None):  # ComfyUI 0.47.0's signature
+            assert head_frames is None
             self.calls.append((tuple(x.shape), memory_state.value, memory_cache is not None))
             t = (x.shape[2] + 3) // 4 if memory_state != MemoryState.ACTIVE else x.shape[2] // 4
             h = torch.zeros((x.shape[0], 32, t, x.shape[3] // 8, x.shape[4] // 8), dtype=torch.float16)

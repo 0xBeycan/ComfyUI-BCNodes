@@ -38,7 +38,9 @@ class VideoAutoencoderKLWrapper:
     temporal_downsample_factor = 4
     spatial_downsample_factor = 8
 
-    def _encode(self, x, memory_state=0, memory_cache=None):
+    # ComfyUI 0.47.0's signatures: head_frames / tail_frames are required; the pack runs a slice at once (None)
+    def _encode(self, x, head_frames, memory_state=0, memory_cache=None):
+        assert head_frames is None
         if memory_state != ACTIVE:  # the first frame alone makes the first latent frame
             x = torch.cat((x[:, :, :1].expand(-1, -1, 3, -1, -1), x), dim=2)
         mean = torch.nn.functional.avg_pool3d(x.float(), (4, 8, 8))
@@ -46,7 +48,8 @@ class VideoAutoencoderKLWrapper:
         mean = mean.repeat(1, 6, 1, 1, 1)[:, :16]
         return torch.cat((mean, torch.zeros_like(mean)), dim=1).to(x.dtype)
 
-    def _decode(self, z, memory_state=0, memory_cache=None):
+    def _decode(self, z, tail_frames, memory_state=0, memory_cache=None):
+        assert tail_frames is None
         x = z[:, :3].repeat_interleave(4, dim=2).repeat_interleave(8, dim=3).repeat_interleave(8, dim=4)
         if memory_state != ACTIVE:  # the first latent frame makes one frame
             x = x[:, :, 3:]
@@ -157,7 +160,7 @@ def _pixels(n, h, w):
 def _encoded_whole(model, pixels):
     """The tile's mode in one call, as the slices give it: (1, 16, T, h, w) in the VAE dtype."""
     x = (pixels.movedim(-1, 1).permute(1, 0, 2, 3).unsqueeze(0) * 2.0 - 1.0).to(torch.float16)
-    return torch.chunk(model._encode(x), 2, dim=1)[0]
+    return torch.chunk(model._encode(x, head_frames=None), 2, dim=1)[0]
 
 
 def _encode_whole_clip(bcnodes, pixels, tile, overlap):
@@ -248,7 +251,7 @@ def _decode_whole_clip(bcnodes, z, tile, overlap):
     count = torch.zeros((1, 1, 1, h * 8, w * 8))
     ranges, ramp = tiling.tile_plan(h, w, tile, overlap, CPU)
     for y0, y1, x0, x1 in ranges:
-        decoded = model._decode(latent[:, :, :, y0:y1, x0:x1])
+        decoded = model._decode(latent[:, :, :, y0:y1, x0:x1], tail_frames=None)
         th, tw = decoded.shape[3], decoded.shape[4]
         weight = tiling.tile_weight(y0, y1, x0, x1, h, w, th, tw, overlap[0] * 8, overlap[1] * 8, ramp, CPU)
         result[:, :, :, y0 * 8:y0 * 8 + th, x0 * 8:x0 * 8 + tw] += decoded.mul_(weight)

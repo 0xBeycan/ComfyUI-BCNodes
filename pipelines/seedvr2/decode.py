@@ -89,16 +89,19 @@ def decode(samples, vae, tile_size, overlap, keep=None):
             memory_cache = CausalMemoryCache(offload=offload)
             try:
                 z_slices = latent[:, :, 1:].split(split_size=model.slicing_latent_min_size, dim=2)
-                progress.step(sink(model._decode(on_device(torch.cat((latent[:, :, :1], z_slices[0]), dim=2)),
+                # tail_frames=None (ComfyUI 0.47.0's _decode): a slice runs through the decoder's spatial-only tail at
+                # once, as before 0.47.0; this flow sizes its own slices and tiles, as encode.py does
+                progress.step(sink(model._decode(on_device(torch.cat((latent[:, :, :1], z_slices[0]), dim=2)), tail_frames=None,
                                                  memory_state=MemoryState.INITIALIZING, memory_cache=memory_cache)))
                 for i in range(1, len(z_slices)):
                     if i % TRIM_EVERY == 0:
                         mm.soft_empty_cache()  # see TRIM_EVERY in pipelines/seedvr2/__init__.py
-                    progress.step(sink(model._decode(on_device(z_slices[i]), memory_state=MemoryState.ACTIVE, memory_cache=memory_cache)))
+                    progress.step(sink(model._decode(on_device(z_slices[i]), tail_frames=None, memory_state=MemoryState.ACTIVE,
+                                                     memory_cache=memory_cache)))
             finally:
                 memory_cache.free()
         else:
-            progress.step(sink(model._decode(on_device(latent))))
+            progress.step(sink(model._decode(on_device(latent), tail_frames=None)))
 
     with mm.cuda_device_context(device):
         model.device = device
