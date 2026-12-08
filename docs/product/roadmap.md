@@ -76,3 +76,7 @@ Open items only: a finished item is removed in the commit that finishes it
 
 - SeedVR2 on an RTX 5090, measured again (parked).
 - A ComfyUI API for the packs' model caches, proposed upstream.
+- The pack's model loaders on ComfyUI's memory management: today each keeps its own single-slot cache, released by
+  the pack's own hook (`release_pack_models`, Process Monitor's full clear); each moves to core's `ModelPatcher`
+  with an `ON_DETACH` callback (`CallbacksMP.ON_DETACH`), so `/free` and ComfyUI's RAM / VRAM management unload
+  it. New loaders do so from the start (`docs/process/conventions.md`, Adding a model).
