@@ -8,7 +8,10 @@ strength given.
 Power Lora Loader applies its rows through the same path: a LoRA with nothing to rename gives exactly the patches its
 code before the key fix gave (core's load_lora_for_models on the file as loaded, no metadata attached), and the two
 LoRAs above give the key-fix node's patches. Its rows go onto one clone of the model connected: the patches of core's
-loader chained row by row, and a record of the output that survives the garbage collector (the chain's does not)."""
+loader chained row by row, and a record of the output that survives the garbage collector (the chain's does not).
+
+A LoRA whose keys name the model's layers but whose shapes are another model's stops both nodes, naming the patches that
+do not fit (libs/lora_fit.py), before anything is applied."""
 
 import copy
 import logging
@@ -244,6 +247,32 @@ def test_power_lora_loader_two_rows_one_clone_below_the_model_connected_keeps_th
 def test_power_lora_loader_control_core_loader_chained_row_by_row_loses_the_record(tracked_after_gc, wan):
     tracked, below = tracked_after_gc(lambda: chained(wan), wan.patcher)
     assert not below and tracked is None
+
+
+@pytest.mark.parametrize("loader", ["Lora Loader (Key Fix)", "Power Lora Loader"])
+def test_a_lora_of_another_models_shapes_stops_the_node_naming_the_misfits(wan, loader):
+    """Keys that name the model's self-attention, shapes another model's: q's 256 x 64 difference has as many values as
+    the 128 x 128 weight (core's merge would add it reshaped, scrambled, with no line), k's 64 x 64 fewer (core would
+    leave it out with an ERROR line), v's fits."""
+    import torch
+    from safetensors.torch import save_file
+
+    generator = torch.Generator().manual_seed(9)
+    prefix = "diffusion_model.blocks.0.self_attn"
+    other = {}
+    for name, (rows, cols) in {"q": (256, 64), "k": (64, 64), "v": (128, 128)}.items():
+        other[f"{prefix}.{name}.lora_down.weight"] = torch.randn(4, cols, generator=generator)
+        other[f"{prefix}.{name}.lora_up.weight"] = torch.randn(rows, 4, generator=generator)
+    save_file(other, os.path.join(wan.loras, "keyfix_other_model.safetensors"))
+    with pytest.raises(ValueError) as refused:
+        if loader == "Power Lora Loader":
+            power(wan, model=wan.patcher, lora_1={"on": True, "lora": "keyfix_other_model.safetensors", "strength": 1.0})
+        else:
+            wan.node.load(wan.patcher, "keyfix_other_model.safetensors", 1.0)
+    assert str(refused.value) == (
+        f"{loader}: keyfix_other_model.safetensors does not fit this model: 2 of its 3 patches have another shape than "
+        f"the weight they go on ({prefix}.q.weight 256x64 on 128x128, {prefix}.k.weight 64x64 on 128x128). It is a LoRA "
+        "for another model whose layer names this one shares: pick the LoRA made for this model, or remove it.")
 
 
 EXECUTOR_PROMPT = {

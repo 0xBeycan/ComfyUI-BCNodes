@@ -6,8 +6,9 @@ Scheduled LoRA (Bypass) and Scheduled LoRA Stack (Bypass). A scheduled LoRA runs
 Quantized Lora Loader (libs/bypass_lora.py): its strength changes inside one sampler run, with no re-patching between
 steps, and a quantized weight keeps its values. A LoRA whose three strengths are equal, with no block weights and an
 uncond factor of 1, is merged like Lora Loader (Key Fix) (no metadata attached); one at 0 in all three is not read.
-The key fix of Lora Loader (Key Fix) runs first; a missing LoRA file, a LoRA the model takes no key of, or no MODEL on
-the model input (the node before it gave none) is an error, as in every LoRA loader of the pack. The stack's LoRAs go
+The key fix of Lora Loader (Key Fix) runs first; a missing LoRA file, a LoRA the model takes no key of, a patch of
+another shape than its weight, or no MODEL on the model input (the node before it gave none) is an error, as in every
+LoRA loader of the pack. The stack's LoRAs go
 onto one clone of the model connected, in slot order.
 """
 

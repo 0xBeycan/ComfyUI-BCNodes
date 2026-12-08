@@ -11,7 +11,8 @@ adapters' device copies are dropped on eject. A second loader on the first's out
 chained loaders' outputs, on one clone of the model connected (the clone-per-row chain's adapters, patches and outputs
 bit for bit; a record of the output that survives the garbage collector). ComfyUI's model management switches between
 them (load_models_gpu detaches the loaded clone and injects the one it loads). An adapter with its own forward
-(GLoRA-like: it shifts the input) changes its slice only.
+(GLoRA-like: it shifts the input) changes its slice only. A LoRA whose difference does not fit its slice stops
+Quantized Lora Loader, Quantized Power Lora Loader and Scheduled Lora Loader, naming it (libs/lora_fit.py).
 
 Core's bypass hook puts the adapter weights on comfy.model_management.get_torch_device(), the CPU here (--cpu)."""
 
@@ -283,6 +284,33 @@ def test_a_constant_row_diff_and_bias_difference_on_a_linear_run_beside_it_as_me
     assert beside.patches == {}
     assert torch.allclose(ran, F.linear(signal, ada.weight + 0.7 * diff, ada.bias + 0.7 * diff_b), atol=1e-5)
     assert torch.equal(ada(signal), F.linear(signal, ada.weight, ada.bias))
+
+
+@pytest.mark.parametrize("loader", ["Quantized Lora Loader", "Quantized Power Lora Loader", "Scheduled Lora Loader"])
+def test_a_lora_of_another_models_shapes_stops_every_bypass_loader_naming_the_misfit(bcnodes, zimage, loader):
+    """to_k's difference, 512 x 128, has as many values as its 256 x 256 slice of qkv, but beside the layer the sampler
+    would stop on its matmul; to_out.0's fits. The node stops before anything is applied."""
+    import torch
+    from safetensors.torch import save_file
+
+    generator = torch.Generator().manual_seed(8)
+    other = pairs(("to_out.0",), zimage.dim, generator)
+    other[f"{PREFIX}.to_k.lora_A.weight"] = torch.randn(4, zimage.dim // 2, generator=generator)
+    other[f"{PREFIX}.to_k.lora_B.weight"] = torch.randn(2 * zimage.dim, 4, generator=generator)
+    save_file(other, os.path.join(zimage.loras, "zimage_other_model.safetensors"))
+    with pytest.raises(ValueError) as refused:
+        if loader == "Quantized Power Lora Loader":
+            power(zimage, model=zimage.patcher, lora_1={"on": True, "lora": "zimage_other_model.safetensors",
+                                                        "strength": 1.0})
+        elif loader == "Scheduled Lora Loader":
+            bcnodes["scheduled_lora"].ScheduledLoraLoader().load(zimage.patcher, "zimage_other_model.safetensors", 1.0,
+                                                                 0.5, 0.0, 1.0, 0.85, 0.35, 0.05, "")
+        else:
+            zimage.loader.load(zimage.patcher, "zimage_other_model.safetensors", 1.0)
+    assert str(refused.value) == (
+        f"{loader}: zimage_other_model.safetensors does not fit this model: 1 of its 2 patches have another shape than "
+        f"the weight they go on ({PREFIX}.qkv.weight 512x128 on 256x256). It is a LoRA for another model whose layer "
+        "names this one shares: pick the LoRA made for this model, or remove it.")
 
 
 def test_a_dora_file_is_an_error_naming_it_and_the_loaders_that_merge_it(zimage):

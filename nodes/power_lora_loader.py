@@ -16,7 +16,8 @@ No MODEL on the model input stops the node, rows or not: it runs only when
 its MODEL output is used, and None there fails the next node. A row that is
 on, at a strength other than 0, with a LoRA picked ("None" is the row's empty
 pick) stops the node when its file is not in the loras folder, and so does a
-LoRA none of whose keys this model takes (pipelines/lora.py). A saved name no
+LoRA none of whose keys this model takes, or with a patch of another shape than
+the weight it goes on (pipelines/lora.py). A saved name no
 longer at its path is looked up by its name without the extension or below a
 subfolder: one such file is used, with a console line naming it; several stop
 the node.

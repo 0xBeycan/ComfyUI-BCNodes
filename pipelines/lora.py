@@ -18,8 +18,11 @@ keys core's loader sees. Two ways in, each adding onto a clone the node made, in
   magnitude from.
 
 A LoRA none of whose keys the model takes (a LoRA for another model) stops the node with an error
-(`_checked`): applied, it would change nothing. A LoRA some of whose keys the model does not take
-is applied with the warning the key fix prints.
+(`_checked`): applied, it would change nothing. So does a LoRA with any patch of another shape than
+the weight it goes on (libs/lora_fit.py: a LoRA for another model whose layer names this one
+shares), before anything is applied: core would add it scrambled or leave it out with a console line,
+and bypass mode would stop in the sampler. A LoRA some of whose keys the model does not take is
+applied with the warning the key fix prints.
 
 A node makes one clone of the model connected and adds every LoRA it applies onto it, in row
 order: the MODEL it returns is one clone below the model ComfyUI keeps alive. ComfyUI's record of a
@@ -31,6 +34,7 @@ ComfyUI is imported inside the functions.
 
 import logging
 
+from ..libs.lora_fit import misfits
 from ..libs.lora_keys import first_names, fix_keys
 
 
@@ -62,13 +66,25 @@ def _fixed_lora(model, path, node, lora_name, log_clean):
     return lora, metadata, key_map
 
 
-def _checked(patches, lora, node, lora_name):
-    """`patches` (core's load_lora of `lora`), or an error when the model takes none of the LoRA's keys."""
+def _checked(patches, lora, model, node, lora_name):
+    """`patches` (core's load_lora of `lora` for `model`, the ModelPatcher), or an error when the model takes none of
+    the LoRA's keys, or when any patch has another shape than the weight it goes on (libs/lora_fit.misfits), naming the
+    first five."""
     if not patches:
         raise ValueError(f"{node}: {lora_name} changes nothing in this model: none of its {len(lora)} keys matches a "
                          "layer of it. It is a LoRA for another model (or in a key format ComfyUI does not read): pick "
                          "the LoRA made for this model, or remove it.")
+    wrong = misfits(model.model, patches)
+    if wrong:
+        shown = first_names([f"{key} {_size(shape)} on {_size(target)}" for key, shape, target in wrong])
+        raise ValueError(f"{node}: {lora_name} does not fit this model: {len(wrong)} of its {len(patches)} patches have "
+                         f"another shape than the weight they go on ({shown}). It is a LoRA for another model whose "
+                         "layer names this one shares: pick the LoRA made for this model, or remove it.")
     return patches
+
+
+def _size(shape):
+    return "x".join(str(n) for n in shape)
 
 
 def add_lora(model, path, strength, node, lora_name, *, log_clean, with_metadata):
@@ -92,7 +108,8 @@ def lora_patches(model, path, node, lora_name, *, log_clean):
     import comfy.lora_convert
 
     lora, metadata, key_map = _fixed_lora(model, path, node, lora_name, log_clean)
-    return _checked(comfy.lora.load_lora(comfy.lora_convert.convert_lora(lora), key_map), lora, node, lora_name), metadata
+    patches = comfy.lora.load_lora(comfy.lora_convert.convert_lora(lora), key_map)
+    return _checked(patches, lora, model, node, lora_name), metadata
 
 
 def put_patches(model, patches, strength, node, lora_name):
@@ -135,7 +152,7 @@ def add_bypass_lora(model, path, strength, node, lora_name, *, log_clean, with_m
                          "mode cannot apply: it has no weight to take the magnitude from. Load it with a loader that "
                          "merges it: Lora Loader (Key Fix), Power Lora Loader, or Scheduled Lora Loader at a constant "
                          "strength.")
-    patches = _checked(comfy.lora.load_lora(lora, key_map), lora, node, lora_name)
+    patches = _checked(comfy.lora.load_lora(lora, key_map), lora, model, node, lora_name)
     weights = _block_weights(patches, block_weights, node, lora_name)
     applied = add_bypass(model, patches, Row(node, lora_name, strength, schedule, uncond_factor), weights)
     if with_metadata and metadata:
