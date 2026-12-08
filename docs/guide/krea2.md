@@ -61,7 +61,7 @@ Otherwise the latent is resized to `final_width` × `final_height` pixels betwee
 
 Krea 2 Shift sets each run's shift when the run starts: its `auto` mode gives a run at cfg 4 Raw's shift for its latent and a run at cfg 1 Turbo's. A schedule planned before the run is the scheduler's plain grid. The sampler plans each stage's schedule at the shift its own run will take (its cfg, its latent size), finds the handoffs on those sigmas, and hands each run the grid its shift turns back into them. So stage 2 starts at the sigma stage 1 stopped at, even when the two runs take different shifts. A model without Krea 2 Shift runs its schedule as it is.
 
-The console prints each run's shift (Krea 2 Shift) and one line per sampler: the stage indexes, the handoff sigma and the noise mode, for example `[BCNodes] Krea Two-Stage Sampler: stage1_end=9, stage2_start=2, boundary_sigma=0.82692307, noise_mode=carry_leftover`.
+The console prints each run's shift (Krea 2 Shift, once per prompt for each distinct shift) and one line per sampler: the stage indexes, the handoff sigma and the noise mode, for example `[BCNodes] Krea Two-Stage Sampler: stage1_end=9, stage2_start=2, boundary_sigma=0.82692307, noise_mode=carry_leftover`.
 
 ### The images
 

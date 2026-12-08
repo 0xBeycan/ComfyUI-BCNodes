@@ -66,7 +66,7 @@ class LoraLoaderKeyFix:
 
         path = folder_paths.get_full_path_or_raise("loras", lora_name)
         patched = model.clone()
-        add_lora(patched, path, strength, self.NODE, lora_name, log_clean=True, with_metadata=True)
+        add_lora(patched, path, strength, self.NODE, lora_name, with_metadata=True)
         return (patched,)
 
 
@@ -93,7 +93,7 @@ class UnmergedLoraLoader(LoraLoaderKeyFix):
 
         path = folder_paths.get_full_path_or_raise("loras", lora_name)
         patched = model.clone()
-        add_bypass_lora(patched, path, strength, self.NODE, lora_name, log_clean=True, with_metadata=True)
+        add_bypass_lora(patched, path, strength, self.NODE, lora_name, with_metadata=True)
         return (patched,)
 
 

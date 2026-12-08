@@ -30,7 +30,6 @@ the new schedule. Core chains wrappers: the model's other wrappers stay; a Qwen 
 the model is replaced (its model_sampling would be overwritten anyway).
 """
 
-import logging
 import math
 
 from .common import require_input
@@ -57,6 +56,7 @@ class Shift:
 
         from ..libs.flow_shift import (check_model_sampling, image_seq_len, mu, refine_pass, run_at_shift,
                                        stretch_to_terminal)
+        from ..libs.run_log import info_once_per_prompt
 
         check_model_sampling(executor, self.sampling, PREFIX)
         args = list(args)
@@ -76,7 +76,7 @@ class Shift:
                 state = f"refine: yes, tokens {tokens}, threshold {threshold}, rate {rate:g}"
             else:
                 state = f"refine: yes, tokens {tokens} <= threshold {threshold}"
-            logging.info("%s latent %dx%d, %s, mu %.4f, shift %.4f", PREFIX, width, height, state, m, shift)
+            info_once_per_prompt(f"{PREFIX} latent {width}x{height}, {state}, mu {m:.4f}, shift {shift:.4f}")
             sigmas = time_snr_shift(shift, sigmas)
         if self.terminal is not None:
             if float(sigmas[-1]) != 0.0:

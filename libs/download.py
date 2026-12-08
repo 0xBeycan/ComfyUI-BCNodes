@@ -180,6 +180,30 @@ _WRITERS_GUARD = threading.Lock()
 _WRITERS = {}
 
 
+class ProgressLog:
+    """A download's console progress under `label`, as download_file's on_progress: a line at a new 10% step once
+    `every` seconds have passed since the previous line (or the start), so a file that comes in a few seconds gets
+    none and a slow one at most ten; no 0% line (the start line names the download). The end (downloaded == total,
+    or the call _fetch makes when the file is complete) logs the size and the time once."""
+
+    def __init__(self, label, every=5.0):
+        self.label, self.every = label, every
+        self.start = self.last = time.monotonic()
+        self.step, self.done = 0, False
+
+    def __call__(self, downloaded, total):
+        now = time.monotonic()
+        if total and downloaded >= total:
+            if not self.done:
+                self.done = True
+                logging.info("[BCNodes] %s downloaded: %.0f MB in %.1f s", self.label, total / 1e6, now - self.start)
+            return
+        step = int(10 * downloaded / total) if total else 0
+        if step > self.step and now - self.last >= self.every:
+            self.step, self.last = step, now
+            logging.info("[BCNodes] %s %d%% (%.0f/%.0f MB)", self.label, step * 10, downloaded / 1e6, total / 1e6)
+
+
 def download_file(url, path, on_progress=None, interrupt=None):
     """Streams url into path via path + ".part" (_fetch), one writer per file: a call for a file another thread is
     writing (the downloader's job, a node's own download) waits for it, then finds the file there and fetches

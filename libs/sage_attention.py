@@ -511,15 +511,24 @@ class SageOverride:
         return out
 
     def start_run(self):
-        """A sampling run starts (the patcher's ON_PRE_RUN): the kernel line, fresh counts."""
+        """A sampling run starts (the patcher's ON_PRE_RUN): the kernel line (once per prompt, libs/run_log.py), fresh
+        counts."""
+        from .run_log import info_once_per_prompt
+
         self.stats.reset()
         self.each_call = False
-        logging.info("%s %s, nan_guard %s", PREFIX, self.active.describe(), "on" if self.nan_guard else "off")
+        info_once_per_prompt(f"{PREFIX} {self.active.describe()}, nan_guard {'on' if self.nan_guard else 'off'}")
 
     def end_run(self):
-        """A sampling run ended (the patcher's ON_CLEANUP, also after an error): the summary, then
-        fresh counts. A warning when no call ran the kernel."""
+        """A sampling run ended (the patcher's ON_CLEANUP, also after an error): the summary (a summary the prompt
+        has logged already is not logged again), then fresh counts. A warning, every run, when no call ran the
+        kernel."""
+        from .run_log import info_once_per_prompt
+
         line = self.stats.summary(self.active.label)
-        (logging.warning if self.stats.sage + self.stats.lse == 0 else logging.info)(line)
+        if self.stats.sage + self.stats.lse == 0:
+            logging.warning(line)
+        else:
+            info_once_per_prompt(line)
         self.stats.reset()
         self.each_call = False

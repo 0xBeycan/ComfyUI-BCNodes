@@ -15,7 +15,6 @@ Krea stage samplers) finds the wrapper (on_model), takes each run's mu as it wil
 that shifts to its plan (unshift).
 """
 
-import logging
 import math
 
 WRAPPER_KEY = "bcnodes_krea2_shift"
@@ -100,6 +99,7 @@ class Shift:
         from comfy.model_sampling import time_snr_shift
 
         from ...libs.flow_shift import check_model_sampling, image_seq_len, run_at_shift
+        from ...libs.run_log import info_once_per_prompt
 
         check_model_sampling(executor, self.sampling, PREFIX)
         cfg = getattr(executor.class_obj, "cfg", None)
@@ -111,8 +111,8 @@ class Shift:
             how = f"auto -> {side} (cfg {cfg:g})"
         else:
             how = side
-        logging.info("%s %s, latent %dx%d, tokens %d, mu %.4f, e^mu %.4f", PREFIX, how, width, height,
-                     image_seq_len(height, width), mu, math.exp(mu))
+        info_once_per_prompt(f"{PREFIX} {how}, latent {width}x{height}, tokens {image_seq_len(height, width)}, "
+                             f"mu {mu:.4f}, e^mu {math.exp(mu):.4f}")
         args = list(args)
         args[3] = time_snr_shift(math.exp(mu), args[3])
         return run_at_shift(self.sampling, mu, 0.0, None, executor, args, kwargs)

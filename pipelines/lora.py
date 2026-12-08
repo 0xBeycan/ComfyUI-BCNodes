@@ -38,14 +38,14 @@ from ..libs.lora_fit import misfits
 from ..libs.lora_keys import first_names, fix_keys
 
 
-def _fixed_lora(model, path, node, lora_name, log_clean):
+def _fixed_lora(model, path, node, lora_name):
     """The LoRA file at `path` through core's format conversion and the key fix, with its metadata
     and the model's key map: (lora, metadata, key_map). With nothing to rename, `lora` holds the
     keys and tensors a plain core load hands core's loader.
 
-    One console line, `[BCNodes] <node>: <lora_name>: ...`, says how many keys were renamed and how
-    many still match no module of the model (a warning naming the first five when there are any);
-    with `log_clean` False it is printed only when a key was renamed or matches no module."""
+    When a key was renamed or matches no module of the model, one console line, `[BCNodes] <node>:
+    <lora_name>: ...`, says how many keys were renamed and how many still match no module (a warning
+    naming the first five when there are any); a LoRA the model takes whole, as it is, gets none."""
     import comfy.lora
     import comfy.lora_convert
     import comfy.utils
@@ -55,7 +55,7 @@ def _fixed_lora(model, path, node, lora_name, log_clean):
     key_map = comfy.lora.model_lora_keys_unet(model.model, {})
     fix = fix_keys(lora.keys(), key_map)
     lora = {fix.renamed.get(k, k): v for k, v in lora.items()}
-    if log_clean or fix.renamed or fix.unmapped:
+    if fix.renamed or fix.unmapped:
         line = (f"[BCNodes] {node}: {lora_name}: {len(lora)} keys, {len(fix.renamed)} renamed "
                 f"({fix.modulation} .diff_m -> .modulation.diff, {fix.prefixed} given the diffusion_model. prefix), "
                 f"{len(fix.unmapped)} match no module of this model")
@@ -87,7 +87,7 @@ def _size(shape):
     return "x".join(str(n) for n in shape)
 
 
-def add_lora(model, path, strength, node, lora_name, *, log_clean, with_metadata):
+def add_lora(model, path, strength, node, lora_name, *, with_metadata):
     """The LoRA file at `path` added at `strength` onto `model`, a ModelPatcher clone the node made,
     in place, after the key fix's console line (`_fixed_lora`): the model half of core's loader
     (comfy.sd.load_lora_for_models) on that clone, its conversion, core's load_lora with the model's
@@ -95,19 +95,19 @@ def add_lora(model, path, strength, node, lora_name, *, log_clean, with_metadata
     and core's "NOT LOADED" line for each patch no weight took. `with_metadata` attaches the file's
     metadata as core does (core's Get IC-LoRA Parameters reads it there); the patches do not depend on
     it."""
-    patches, metadata = lora_patches(model, path, node, lora_name, log_clean=log_clean)
+    patches, metadata = lora_patches(model, path, node, lora_name)
     if with_metadata and metadata:
         model.set_attachments("lora_metadata", metadata)
     put_patches(model, patches, strength, node, lora_name)
 
 
-def lora_patches(model, path, node, lora_name, *, log_clean):
+def lora_patches(model, path, node, lora_name):
     """(patches, metadata) of the LoRA file at `path` for `model`'s key map, after the key fix's console line: add_lora's
     read, for put_patches on one or more clones of one model (the file read once)."""
     import comfy.lora
     import comfy.lora_convert
 
-    lora, metadata, key_map = _fixed_lora(model, path, node, lora_name, log_clean)
+    lora, metadata, key_map = _fixed_lora(model, path, node, lora_name)
     patches = comfy.lora.load_lora(comfy.lora_convert.convert_lora(lora), key_map)
     return _checked(patches, lora, model, node, lora_name), metadata
 
@@ -124,28 +124,27 @@ def put_patches(model, patches, strength, node, lora_name):
             logging.warning("NOT LOADED {}".format(key))
 
 
-def add_bypass_lora(model, path, strength, node, lora_name, *, log_clean, with_metadata, schedule=None,
+def add_bypass_lora(model, path, strength, node, lora_name, *, with_metadata, schedule=None,
                     uncond_factor=1.0, block_weights=""):
     """The LoRA file at `path` added at `strength` onto `model`, a ModelPatcher clone the node made,
     in place: every adapter on a module's weight, and every .diff / .diff_b of a Linear or conv layer,
     beside it, a slice of a fused weight included, on top of the bypass adapters already on the model
-    (earlier rows, earlier loaders); every other patch merged (libs/bypass_lora.add_bypass). `log_clean`
-    and `with_metadata` as in `add_lora`. `schedule` (sigma, the run's sigmas -> strength) and
+    (earlier rows, earlier loaders); every other patch merged (libs/bypass_lora.add_bypass).
+    `with_metadata` as in `add_lora`. `schedule` (sigma, the run's sigmas -> strength) and
     `uncond_factor` make it a scheduled row (libs/bypass_lora.Row: any patch that cannot run beside a
     layer an error); `block_weights` (libs/lora_schedule's spec) multiplies each key's strength by its
     block's weight, and a spec naming blocks when no key of the LoRA is in a numbered block is an
     error. A DoRA file (.dora_scale keys) is an error before anything is applied: bypass mode has no
     weight to take the magnitude from.
 
-    After the key fix's line, one more: how many patches run beside their layers (how many of them on a
-    slice) and how many are merged, naming the first five merged; a warning naming the first five keys
-    applied neither way when there are any. With `log_clean` False it is printed only when a patch is
-    merged or applied neither way."""
+    When a patch is merged or applied neither way, a console line after the key fix's: how many patches
+    run beside their layers (how many of them on a slice) and how many are merged, naming the first five
+    merged; a warning naming the first five keys applied neither way when there are any."""
     import comfy.lora
 
     from ..libs.bypass_lora import Row, add_bypass
 
-    lora, metadata, key_map = _fixed_lora(model, path, node, lora_name, log_clean)
+    lora, metadata, key_map = _fixed_lora(model, path, node, lora_name)
     dora = sum(k.endswith(".dora_scale") for k in lora)
     if dora:
         raise ValueError(f"{node}: {lora_name} is a DoRA ({dora} modules carry a magnitude, .dora_scale), which bypass "
@@ -163,7 +162,7 @@ def add_bypass_lora(model, path, strength, node, lora_name, *, log_clean, with_m
         line += f" (not on a Linear or conv layer): {first_names([str(k) for k in applied.merged])}"
     if applied.missed:
         logging.warning("%s; %d not applied: %s", line, len(applied.missed), first_names([str(k) for k in applied.missed]))
-    elif log_clean or applied.merged:
+    elif applied.merged:
         logging.info(line)
 
 

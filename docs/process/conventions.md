@@ -112,6 +112,10 @@ How anyone (agent or human) understands what the running node did and why it fai
 - The pack's console lines go through `logging` with the `[BCNodes]` prefix and the node's name.
 - **Use levels deliberately:** `debug` (dev detail) · `info` (notable events) · `warning`
   (recoverable) · `error` (needs attention). No `info`-spam in per-frame loops.
+- **A line says something new:** no line whose counts are all zero (a LoRA that loaded whole gets
+  none, as in core's loader); a line a prompt would repeat unchanged (a wrapper's setting at each
+  sampler run) once per prompt (`libs/run_log.py`); a download's progress through
+  `libs/download.ProgressLog`.
 - **Never log secrets:** no token or API key, ever (the token store: `libs/download.py`).
 
 ## Testing

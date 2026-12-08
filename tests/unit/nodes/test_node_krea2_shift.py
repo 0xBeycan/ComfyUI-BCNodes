@@ -22,6 +22,7 @@ import torch
 from comfy.model_sampling import CONST, ModelSamplingDiscreteFlow, ModelSamplingFlux, flux_time_shift
 from comfy.patcher_extension import WrapperExecutor
 from comfy.samplers import CFGGuider
+from comfy_execution.utils import CurrentNodeContext
 from comfy.supported_models_base import BASE
 
 pytestmark = pytest.mark.usefixtures("model_sampling_calls")
@@ -231,3 +232,14 @@ def test_a_replaced_model_sampling_stops_the_run(node, patcher):
                                          r"model_sampling"):
         ex.execute(torch.zeros(1), torch.zeros(1), "sampler", grid(8), None, None, False, 0, latent_shapes=[(1, 16, 1, 8, 8)])
     assert calls == []
+
+
+def test_the_line_once_per_prompt(node, patcher, caplog):
+    """Runs of one prompt at the same shift (a Detailer's regions, a stage sampler's passes) log the line once
+    (libs/run_log.py, on core's executing context); the next prompt logs it again."""
+    out = node.patch(patcher(), "turbo", 1.15)[0]
+    with caplog.at_level(logging.INFO):
+        for prompt in ("a", "a", "b"):
+            with CurrentNodeContext(f"krea2-shift-{prompt}", "1"):
+                sample(out, grid(8))
+    assert sum(m.startswith("[BCNodes] Krea 2 Shift: turbo, latent 128x128") for m in caplog.messages) == 2

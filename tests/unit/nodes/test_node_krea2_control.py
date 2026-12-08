@@ -202,7 +202,7 @@ def test_auto_pose(auto, patcher):
     assert out.parent is model and out.patches == {} and out.wrappers == {} and calls["kv_cache"] == [(out, True, 0)]
     assert calls["add_lora"] == [((out, "/loras/krea_2/krea2_pose.st", 0.8, "Krea 2 Control",
                                    "krea_2/krea2_pose_controlnet.safetensors"),
-                                  {"log_clean": True, "with_metadata": False})]
+                                  {"with_metadata": False})]
     ((clip, prompt, given_vae, (pose_map,), kw),) = calls["prompt"]
     assert positive == "conditioning" and (clip, prompt, given_vae, kw) == ("clip", PROMPT, vae, {"keep_size": (True,)})
     # the map fitted to the latent's 48 x 40 pixels: scaled to cover (60 x 40), then the centre rows

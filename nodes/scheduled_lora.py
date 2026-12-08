@@ -4,12 +4,13 @@ A LoRA whose strength follows the sampler run in three sigma phases (early / mid
 them), with optional per-block multipliers and a factor on the uncond chunks of a CFG call; ported from ComfyUI-ZQX's
 Scheduled LoRA (Bypass) and Scheduled LoRA Stack (Bypass). A scheduled LoRA runs beside the weights on
 libs/bypass_lora.py, the engine of Lora Loader (Unmerged): its strength changes inside one sampler run, with no
-re-patching between steps, and a quantized weight keeps its values. A LoRA whose three strengths are equal, with no block weights and an
-uncond factor of 1, is merged like Lora Loader (Key Fix) (no metadata attached); one at 0 in all three is not read.
-The key fix of Lora Loader (Key Fix) runs first; a missing LoRA file, a LoRA the model takes no key of, a patch of
-another shape than its weight, or no MODEL on the model input (the node before it gave none) is an error, as in every
-LoRA loader of the pack. The stack's LoRAs go
-onto one clone of the model connected, in slot order.
+re-patching between steps, and a quantized weight keeps its values. A LoRA whose three strengths are equal, with no
+block weights and an uncond factor of 1, is merged like Lora Loader (Key Fix) (no metadata attached), with a console
+line saying so; one at 0 in all three is not read. The key fix of Lora Loader (Key Fix) runs first; a missing LoRA
+file, a LoRA the model takes no key of, a patch of another shape than its weight, or no MODEL on the model input (the
+node before it gave none) is an error, as in every LoRA loader of the pack. The stack's LoRAs go onto one clone of the
+model connected, in slot order. A scheduled LoRA's console line comes at each run's first model call: its strength at
+each step (libs/bypass_lora.py).
 """
 
 from .common import require_input
@@ -66,20 +67,16 @@ def _apply(patched, lora_name, early, mid, late, uncond_factor, sigma_early_end,
 
     path = folder_paths.get_full_path_or_raise("loras", lora_name)
     if early == mid == late and not block_weights.strip() and uncond_factor == 1.0:
-        add_lora(patched, path, early, node, lora_name, log_clean=True, with_metadata=False)
+        add_lora(patched, path, early, node, lora_name, with_metadata=False)
         logging.info("[BCNodes] %s: %s: a constant strength %g, merged", node, lora_name, early)
         return
 
     def schedule(sigma, run_sigmas):
         return three_phase_curve(sigma, early, mid, late, sigma_early_end, sigma_late_start, blend)
 
-    add_bypass_lora(patched, path, early, node, lora_name, log_clean=True, with_metadata=False,
+    add_bypass_lora(patched, path, early, node, lora_name, with_metadata=False,
                     schedule=None if early == mid == late else schedule, uncond_factor=uncond_factor,
                     block_weights=block_weights)
-    logging.info("[BCNodes] %s: %s: early %g (sigma >= %g), mid %g, late %g (sigma <= %g), blend %g%s%s", node,
-                 lora_name, early, sigma_early_end, mid, late, sigma_late_start, blend,
-                 "" if uncond_factor == 1.0 else f", uncond x{uncond_factor:g}",
-                 f"; block weights {block_weights.strip()}" if block_weights.strip() else "")
 
 
 class ScheduledLoraLoader:

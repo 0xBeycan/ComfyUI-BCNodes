@@ -270,7 +270,8 @@ def test_refine_pass_console_lines(runs):
 
 
 def test_ksampler_advanced_split_at_step_4_of_8_no_refine_pass_both_parts_at_the_latents_own_shift_and_schedule(runs):
-    """add_noise off in the later part."""
+    """add_noise off in the later part. Both parts give the same console line: the prompt logs it once
+    (libs/run_log.py)."""
     calls, lines = runs["split"][1], runs["split"][2]
     own = shifted(math.exp(MU1), T8, None)
     head, tail = calls[:4], calls[4:]
@@ -278,4 +279,4 @@ def test_ksampler_advanced_split_at_step_4_of_8_no_refine_pass_both_parts_at_the
     assert all(close(s, own[:5]) and math.isclose(shift, math.exp(MU1), rel_tol=1e-12) for _, s, shift in head), (head[0], own)
     assert all(close(s, own[4:]) and math.isclose(shift, math.exp(MU1), rel_tol=1e-12) for _, s, shift in tail), (tail[0], own)
     assert lines == [f"[BCNodes] Qwen Image Shift: latent 64x48, refine: no, tokens {SEQ1}, mu {MU1:.4f}, "
-                     f"shift {math.exp(MU1):.4f}"] * 2
+                     f"shift {math.exp(MU1):.4f}"]

@@ -275,3 +275,34 @@ def test_an_interrupt_ends_the_wait_for_another_writer(dl, remote, tmp_path, mon
         gate.set()
         first.join(10)
     assert pathlib.Path(path).read_bytes() == b"0123456789" and len(remote.requests) == 1
+
+
+def test_progress_log_steps_at_most_every_5_seconds_then_the_end_once(dl, monkeypatch, caplog):
+    """ProgressLog: no 0% line; a new 10% step logs once 5 s have passed since the previous line or the start; the end
+    (downloaded == total, which _fetch reports again after the rename) logs the size and the time once."""
+    clock = [100.0]
+    monkeypatch.setattr(dl.time, "monotonic", lambda: clock[0])
+    log = dl.ProgressLog("m.safetensors")
+    total = 1000 * 10**6
+    with caplog.at_level("INFO"):
+        for t, done in ((100.5, 1), (102.0, 150), (105.5, 240), (106.0, 390), (111.0, 420), (111.5, 990)):
+            clock[0] = t
+            log(done * 10**6, total)
+        clock[0] = 112.0
+        log(total, total)
+        log(total, total)
+    assert caplog.messages == ["[BCNodes] m.safetensors 20% (240/1000 MB)", "[BCNodes] m.safetensors 40% (420/1000 MB)",
+                               "[BCNodes] m.safetensors downloaded: 1000 MB in 12.0 s"]
+
+
+def test_progress_log_without_a_size_logs_only_the_end(dl, monkeypatch, caplog):
+    """A server that sends no Content-Length (total 0): no step lines; _fetch's last call gives the size."""
+    clock = [0.0]
+    monkeypatch.setattr(dl.time, "monotonic", lambda: clock[0])
+    log = dl.ProgressLog("m.safetensors")
+    with caplog.at_level("INFO"):
+        for t in (10.0, 20.0):
+            clock[0] = t
+            log(int(t) * 10**6, 0)
+        log(30 * 10**6, 30 * 10**6)
+    assert caplog.messages == ["[BCNodes] m.safetensors downloaded: 30 MB in 20.0 s"]

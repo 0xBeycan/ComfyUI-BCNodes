@@ -214,7 +214,7 @@ class Krea2Control:
         from ..pipelines.lora import add_lora
 
         put_kv_cache(patched, True)
-        add_lora(patched, path, strength, NODE, name, log_clean=True, with_metadata=False)
+        add_lora(patched, path, strength, NODE, name, with_metadata=False)
         scale = vae.spacial_compression_encode()
         height, width = latent["samples"].shape[-2] * scale, latent["samples"].shape[-1] * scale
         pose_map = resize_image(control_image, None, width, height, "bicubic", "crop", "0, 0, 0", "center", 1,

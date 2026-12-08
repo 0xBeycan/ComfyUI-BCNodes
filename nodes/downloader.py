@@ -205,6 +205,7 @@ class AutoModelDownloader:
         import comfy.model_management
         from comfy.utils import ProgressBar
 
+        from ..libs.download import ProgressLog
         from ..pipelines.model_download import describe, entries_key, mark_seen, missing_tokens, missing_tokens_message, parse_entries
 
         items = describe(parse_entries(entries))
@@ -224,15 +225,8 @@ class AutoModelDownloader:
         fetched = []
         try:
             for item in missing:
-                state = {"pct": -1}
-
-                def on_progress(downloaded, total, item=item, state=state):
-                    pct = int(100 * downloaded / total) if total else 0
-                    if pct // 10 != state["pct"] // 10:
-                        state["pct"] = pct
-                        logging.info("[BCNodes] %s %d%% (%.0f/%.0f MB)", item["filename"], pct, downloaded / 1e6, total / 1e6)
-
-                _download_item(item, on_progress, interrupt=comfy.model_management.throw_exception_if_processing_interrupted)
+                _download_item(item, ProgressLog(item["filename"]),
+                               interrupt=comfy.model_management.throw_exception_if_processing_interrupted)
                 fetched.append(item["filename"])
                 pbar.update(1)
         finally:

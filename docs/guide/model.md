@@ -98,11 +98,11 @@ Triton keys each entry by the GPU architecture and the ptxas version and writes 
 
 ### Console
 
-- At the start of each sampling run, the kernel, its arguments, the GPU, its compute capability, the package version and `nan_guard`:
+- At the start of a sampling run, once per prompt (a later run of the prompt with the same line logs nothing), the kernel, its arguments, the GPU, its compute capability, the package version and `nan_guard`:
   `[BCNodes] Patch Sage Attention: auto (sageattn_qk_int8_pv_fp16_cuda) [pv_accum_dtype=fp32, smooth_k=True, qk_quant_gran=per_thread] on NVIDIA GeForce RTX 5090 (sm_120), sageattention 2.2.0, Triton cache <ComfyUI>/user/BCNodes/triton_cache, nan_guard on`
   (the Triton cache only when the kernel runs Triton code)
 - A call that runs the original attention, or a `per_thread` call that runs `per_warp` (Long sequences): with `log_level` `once`, one line per reason per run; with `verbose`, one line per call.
-- At the end of each run (also when the run fails), every call counted:
+- At the end of each run (also when the run fails), every call counted; a summary the prompt has logged already is not logged again:
   `[BCNodes] Patch Sage Attention: run summary: 1240 attention calls, 1200 ran auto (sageattn_qk_int8_pv_fp16_cuda) (30 of them per_warp: offsets past 2**31), 40 ran the original attention (low_precision_attention=False: 40)`.
   A run in which no call ran the kernel is a warning, so a reason that hits every call (a mask on every Qwen-Image call, a dtype) stands out. A run in which `nan_guard` ran model calls again ends the summary with `; 1 model call ran again with each attention call checked (non-finite output)`.
 - A model call whose attention gave a NaN or inf (`nan_guard`): a warning, once per run.
@@ -253,7 +253,7 @@ mu is linear in the tokens, so the node computes it as the mu of `refine_thresho
 
 Unchanged: every run from full noise (a schedule starting at sigma 1), a refine pass at or below `refine_threshold` tokens, and `fixed` mode. The later part of a split run is no refine pass: KSamplerAdvanced with `add_noise` off (or SamplerCustomAdvanced with DisableNoise) gives the run all-zero noise, which adds nothing to the latent, so one generation split in two keeps one shift. A later part with `add_noise` on adds new noise and is a refine pass. Neither the denoise nor `add_noise` reaches the shift; the node reads both from the run (its first sigma, its noise).
 
-The console line of a refine pass above the threshold: `latent 256x384, refine: yes, tokens 24576, threshold 10816, rate 0.15, mu 1.1363, shift 3.1152`.
+A run's console line, once per prompt for each distinct line; a refine pass above the threshold: `latent 256x384, refine: yes, tokens 24576, threshold 10816, rate 0.15, mu 1.1363, shift 3.1152`.
 
 ### Schedulers in `dynamic` mode
 
@@ -355,7 +355,7 @@ The official code (krea-ai/krea-2, `sampling.py`) shifts a uniform grid of t fro
 | 1280 × 1280 | 6400 | 1.150 | 3.16 |
 | 2048 × 2048 | 16384 | 2.206 | 9.08 |
 
-The console prints each run's mode, cfg, latent size, tokens, mu and e^mu: `[BCNodes] Krea 2 Shift: auto -> raw (cfg 4), latent 128x128, tokens 4096, mu 0.9062, e^mu 2.4747`.
+The console prints a run's mode, cfg, latent size, tokens, mu and e^mu, once per prompt for each distinct line (a Detailer's regions and a stage sampler's passes at the same shift log it once): `[BCNodes] Krea 2 Shift: auto -> raw (cfg 4), latent 128x128, tokens 4096, mu 0.9062, e^mu 2.4747`.
 
 ### How it works
 

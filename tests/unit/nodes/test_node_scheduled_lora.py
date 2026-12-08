@@ -40,10 +40,10 @@ def lora(bcnodes, monkeypatch):
         rec.calls.append(("path", folder, name))
         return f"/loras/{name}"
 
-    def add_lora(model, path, strength, node, lora_name, *, log_clean, with_metadata):
-        rec.calls.append(("merge", model, path, strength, node, lora_name, log_clean, with_metadata))
+    def add_lora(model, path, strength, node, lora_name, *, with_metadata):
+        rec.calls.append(("merge", model, path, strength, node, lora_name, with_metadata))
 
-    def add_bypass_lora(model, path, strength, node, lora_name, *, log_clean, with_metadata, schedule=None,
+    def add_bypass_lora(model, path, strength, node, lora_name, *, with_metadata, schedule=None,
                         uncond_factor=1.0, block_weights=""):
         rec.calls.append(("bypass", model, path, strength, node, lora_name, with_metadata, schedule, uncond_factor,
                           block_weights))
@@ -111,7 +111,7 @@ def test_a_constant_strength_is_merged(module, lora, model_patcher, clones):
     (out,) = load(module, model, 0.6, 0.6, 0.6)
     assert out.parent is model and clones.of(model) == [out]
     assert lora.calls == [("path", "loras", "a.safetensors"),
-                          ("merge", out, "/loras/a.safetensors", 0.6, "Scheduled Lora Loader", "a.safetensors", True, False)]
+                          ("merge", out, "/loras/a.safetensors", 0.6, "Scheduled Lora Loader", "a.safetensors", False)]
 
 
 def test_a_schedule_runs_beside_the_weights(module, bcnodes, lora, model_patcher):

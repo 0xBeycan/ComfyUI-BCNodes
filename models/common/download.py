@@ -4,24 +4,16 @@
 import logging
 import os
 
-from ...libs.download import download_file
+from ...libs.download import ProgressLog, download_file
 
 
 def fetch_with_progress(url, path, label):
-    """Download url to path, logging the start line and every 10% under `label`; returns path. It runs inside a node,
-    so ComfyUI's Cancel stops it (the .part is kept: the next run resumes)."""
+    """Download url to path, logging the start line, the progress and the end under `label` (libs/download.ProgressLog);
+    returns path. It runs inside a node, so ComfyUI's Cancel stops it (the .part is kept: the next run resumes)."""
     import comfy.model_management
 
-    state = {"step": -1}
-
-    def on_progress(downloaded, total):
-        step = int(10 * downloaded / total) if total else 0
-        if step != state["step"]:
-            state["step"] = step
-            logging.info("[BCNodes] %s %d%% (%.0f/%.0f MB)", label, step * 10, downloaded / 1e6, total / 1e6)
-
     logging.info("[BCNodes] downloading %s -> %s", url, path)
-    download_file(url, path, on_progress, interrupt=comfy.model_management.throw_exception_if_processing_interrupted)
+    download_file(url, path, ProgressLog(label), interrupt=comfy.model_management.throw_exception_if_processing_interrupted)
     return path
 
 

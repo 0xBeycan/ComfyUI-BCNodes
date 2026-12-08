@@ -177,13 +177,14 @@ def test_unmapped_keys_are_a_warning_naming_the_first_five(module, core, caplog,
 
 
 def test_a_patch_no_weight_takes_gets_cores_not_loaded_line(module, core, caplog, patcher):
-    """load_lora_for_models warns "NOT LOADED <key>" for each patch add_patches did not take; so does the loader."""
+    """load_lora_for_models warns "NOT LOADED <key>" for each patch add_patches did not take; so does the loader. Its
+    keys all match and none is renamed: no key fix line."""
     core.file = {"diffusion_model.blocks.0.self_attn.q.lora_A.weight": object()}
     refused = ("diffusion_model.blocks.9.self_attn.q.weight", (0, 0, 4))  # a weight the model does not hold
     core.patches = {WEIGHT: object(), refused: object()}
     with caplog.at_level(logging.INFO):
         module.LoraLoaderKeyFix().load(patcher(), "a.safetensors", 1.0)
-    assert [(r.levelno, r.getMessage()) for r in caplog.records[1:]] == [(logging.WARNING, f"NOT LOADED {refused}")]
+    assert [(r.levelno, r.getMessage()) for r in caplog.records] == [(logging.WARNING, f"NOT LOADED {refused}")]
 
 
 @pytest.mark.parametrize("node, name", [("LoraLoaderKeyFix", "Lora Loader (Key Fix)"),
@@ -318,10 +319,10 @@ def test_unmerged_keys_applied_neither_way_are_a_warning(module, bcnodes, core, 
     bypass.applied = bcnodes["libs.bypass_lora"].Applied(1, 0, [], [("diffusion_model.x.weight", (0, 0, 4)), "diffusion_model.y.weight"])
     with caplog.at_level(logging.INFO):
         module.UnmergedLoraLoader().load(patcher(), "a.safetensors", 1.0)
-    assert caplog.messages[1:] == ["[BCNodes] Lora Loader (Unmerged): a.safetensors: 1 patches beside their layers (0 on a slice of a "
-                                   "fused weight), 0 merged; 2 not applied: ('diffusion_model.x.weight', (0, 0, 4)), "
-                                   "diffusion_model.y.weight"]
-    assert [r.levelno for r in caplog.records] == [logging.INFO, logging.WARNING]
+    assert caplog.messages == ["[BCNodes] Lora Loader (Unmerged): a.safetensors: 1 patches beside their layers (0 on a slice of a "
+                               "fused weight), 0 merged; 2 not applied: ('diffusion_model.x.weight', (0, 0, 4)), "
+                               "diffusion_model.y.weight"]
+    assert [r.levelno for r in caplog.records] == [logging.WARNING]  # no key fix line: every key matched as it is
 
 
 @pytest.mark.parametrize("node", ["UnmergedLoraLoader", "UnmergedPowerLoraLoader"])

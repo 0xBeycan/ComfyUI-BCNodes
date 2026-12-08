@@ -95,7 +95,7 @@ class PowerLoraLoader:
         """Adds one row's LoRA onto `model`, the node's clone, in place."""
         from ..pipelines.lora import add_lora
 
-        add_lora(model, path, strength, self.LOG_NAME, lora_name, log_clean=False, with_metadata=False)
+        add_lora(model, path, strength, self.LOG_NAME, lora_name, with_metadata=False)
 
 
 class UnmergedPowerLoraLoader(PowerLoraLoader):
@@ -110,7 +110,7 @@ class UnmergedPowerLoraLoader(PowerLoraLoader):
     def _apply(self, model, path, strength, lora_name):
         from ..pipelines.lora import add_bypass_lora
 
-        add_bypass_lora(model, path, strength, self.LOG_NAME, lora_name, log_clean=False, with_metadata=False)
+        add_bypass_lora(model, path, strength, self.LOG_NAME, lora_name, with_metadata=False)
 
 
 NODE_CLASS_MAPPINGS = {
