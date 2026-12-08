@@ -22,7 +22,11 @@ Open items only: a finished item is removed in the commit that finishes it
   LoRA loaders' and Krea 2's merges with the #17690 fix, `.diff_m` keys reported, not applied
   ([ADR-0001](../architecture/adr/0001-no-non-leaf-lora-patch.md)), Patch Sage Attention's
   `triton_cache` in `TRITON_CACHE_DIR` when it is set, `requires-comfyui >=0.47.0`, a DoRA file
-  an error in bypass mode. The file paths a workflow or a request names stay inside their
+  an error in bypass mode. Quantized Lora Loader and Quantized Power Lora Loader are now Lora
+  Loader (Unmerged) and Power Lora Loader (Unmerged), under new keys (`BC_UnmergedLoraLoader`,
+  `BC_UnmergedPowerLoraLoader`) with no alias for the old ones (`BC_QuantizedLoraLoader`,
+  `BC_QuantizedPowerLoraLoader`): a workflow saved with them shows them missing, and they are
+  replaced by hand. The file paths a workflow or a request names stay inside their
   folders, as the file system resolves them:
   - Save Image With Caption writes only inside ComfyUI's output directory: an `output_folder`
     outside it no longer works.

@@ -277,13 +277,13 @@ def run_checks(m, tmp, monkeypatch, check):
     check("LoraLoaderKeyFix no model -> error", lambda: _raises(ValueError, lambda: lkf.load(None, "missing.safetensors", 1.0)))
     check("LoraLoaderKeyFix strength 0 -> model untouched, no file read", lambda: lkf.load("M", "missing.safetensors", 0.0) == ("M",) or _fail())
     check("LoraLoaderKeyFix INPUT_TYPES with no LoRA on disk", lambda: lkf.INPUT_TYPES()["required"]["lora_name"][0] == [] or _fail())
-    qpl = m["power_lora_loader"].QuantizedPowerLoraLoader()
-    check("QuantizedPowerLoraLoader no model -> error", lambda: _raises(ValueError, lambda: qpl.load_loras()))
-    check("QuantizedPowerLoraLoader rows off / at 0 / None -> model untouched", lambda: qpl.load_loras(model="M", lora_1={"on": False, "lora": "x", "strength": 1}, lora_2={"on": True, "lora": "missing.safetensors", "strength": 0}, lora_3={"on": True, "lora": "None", "strength": 1}) == ("M",) or _fail())
-    check("QuantizedPowerLoraLoader missing file -> error", lambda: _raises(ValueError, lambda: qpl.load_loras(model="M", lora_1={"on": True, "lora": "missing.safetensors", "strength": 1})))
-    qlk = m["lora_key_fix"].QuantizedLoraLoader()
-    check("QuantizedLoraLoader no model -> error", lambda: _raises(ValueError, lambda: qlk.load(None, "missing.safetensors", 1.0)))
-    check("QuantizedLoraLoader strength 0 -> model untouched, no file read", lambda: qlk.load("M", "missing.safetensors", 0.0) == ("M",) or _fail())
+    upl = m["power_lora_loader"].UnmergedPowerLoraLoader()
+    check("UnmergedPowerLoraLoader no model -> error", lambda: _raises(ValueError, lambda: upl.load_loras()))
+    check("UnmergedPowerLoraLoader rows off / at 0 / None -> model untouched", lambda: upl.load_loras(model="M", lora_1={"on": False, "lora": "x", "strength": 1}, lora_2={"on": True, "lora": "missing.safetensors", "strength": 0}, lora_3={"on": True, "lora": "None", "strength": 1}) == ("M",) or _fail())
+    check("UnmergedPowerLoraLoader missing file -> error", lambda: _raises(ValueError, lambda: upl.load_loras(model="M", lora_1={"on": True, "lora": "missing.safetensors", "strength": 1})))
+    ulk = m["lora_key_fix"].UnmergedLoraLoader()
+    check("UnmergedLoraLoader no model -> error", lambda: _raises(ValueError, lambda: ulk.load(None, "missing.safetensors", 1.0)))
+    check("UnmergedLoraLoader strength 0 -> model untouched, no file read", lambda: ulk.load("M", "missing.safetensors", 0.0) == ("M",) or _fail())
 
     vl_inputs = m["vae_loader"].VAELoader.INPUT_TYPES()["required"]
     check("VAELoader INPUT_TYPES with no VAE on disk: the VAE family's models, Wan 2.1 first",

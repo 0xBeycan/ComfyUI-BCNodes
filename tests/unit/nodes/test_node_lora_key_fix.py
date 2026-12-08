@@ -27,7 +27,7 @@ Power Lora Loader (nodes/power_lora_loader.py) applies each row through the same
   in row order, and the console line (KeyFix's wording, the row's LoRA name) comes only for a row with
   renames or unmapped keys, a warning for unmapped keys.
 
-Quantized Lora Loader (nodes/lora_key_fix.py) and Quantized Power Lora Loader
+Lora Loader (Unmerged) (nodes/lora_key_fix.py) and Power Lora Loader (Unmerged)
 (nodes/power_lora_loader.py) take the same surfaces and the same key fix, then pipelines/lora.py's
 bypass path, with a stand-in for libs/bypass_lora.add_bypass:
 - core's load_lora gets the renamed LoRA and the key map the key fix used; add_bypass gets a clone of
@@ -36,8 +36,8 @@ bypass path, with a stand-in for libs/bypass_lora.add_bypass:
 - the console line after the key fix's: patches beside their layers (on slices), patches merged, naming
   the first five merged (printed for a Power row only when one is merged); a warning naming the keys
   applied neither way; a DoRA file an error before anything is applied;
-- Quantized Lora Loader: strength 0 / no model as the Key Fix node; Power rows all on one clone, in row
-  order, each named by the quantized node.
+- Lora Loader (Unmerged): strength 0 / no model as the Key Fix node; Power rows all on one clone, in row
+  order, each named by the unmerged node.
 
 Both Power loaders: no MODEL connected is an error naming the node, rows on or not (the node runs only when
 its output is used); a row's saved name not at its path is found by its file name, one match used with a
@@ -45,7 +45,7 @@ line.
 
 The renames themselves are tests/unit/libs/test_lib_lora_keys.py; both nodes against core's real
 loader on a real (tiny) Wan model are tests/unit/nodes/test_node_lora_key_fix_runtime.py, and the bypass nodes on a real
-(tiny) Z-Image tests/unit/nodes/test_node_quantized_lora_runtime.py.
+(tiny) Z-Image tests/unit/nodes/test_node_unmerged_lora_runtime.py.
 """
 
 import logging
@@ -129,9 +129,9 @@ def test_the_surface(module, core):
     assert required["strength"][0] == "FLOAT" and required["strength"][1]["default"] == 1.0
     assert (cls.RETURN_TYPES, cls.RETURN_NAMES, cls.FUNCTION, cls.CATEGORY) == (("MODEL",), ("MODEL",), "load", "BCNodes/loaders")
     assert not getattr(cls, "OUTPUT_NODE", False)
-    assert module.NODE_CLASS_MAPPINGS == {"BC_LoraLoaderKeyFix": cls, "BC_QuantizedLoraLoader": module.QuantizedLoraLoader}
+    assert module.NODE_CLASS_MAPPINGS == {"BC_LoraLoaderKeyFix": cls, "BC_UnmergedLoraLoader": module.UnmergedLoraLoader}
     assert module.NODE_DISPLAY_NAME_MAPPINGS == {"BC_LoraLoaderKeyFix": "Lora Loader (Key Fix)",
-                                                 "BC_QuantizedLoraLoader": "Quantized Lora Loader"}
+                                                 "BC_UnmergedLoraLoader": "Lora Loader (Unmerged)"}
 
 
 def test_core_gets_the_renamed_lora(module, core, caplog, patcher, clones):
@@ -187,7 +187,7 @@ def test_a_patch_no_weight_takes_gets_cores_not_loaded_line(module, core, caplog
 
 
 @pytest.mark.parametrize("node, name", [("LoraLoaderKeyFix", "Lora Loader (Key Fix)"),
-                                        ("QuantizedLoraLoader", "Quantized Lora Loader")])
+                                        ("UnmergedLoraLoader", "Lora Loader (Unmerged)")])
 def test_strength_zero_or_no_model_reads_nothing(module, core, bypass, node, name):
     """Strength 0 returns the model untouched; no MODEL (the node before gave none) is an error at any strength, not a
     None output the next node fails on. Neither reads a file."""
@@ -269,7 +269,7 @@ def bypass(bcnodes, monkeypatch):
 
     def add_bypass(patcher, patches, row, weights=None):
         # a loader's row: constant, named by the node and the LoRA; no block weights
-        assert not row.scheduled and row.node.endswith("Lora Loader") and weights == {}
+        assert not row.scheduled and row.node in ("Lora Loader (Unmerged)", "Power Lora Loader (Unmerged)") and weights == {}
         rec.calls.append((patcher, patches, row.strength))
         return rec.applied
 
@@ -277,26 +277,26 @@ def bypass(bcnodes, monkeypatch):
     return rec
 
 
-def test_quantized_surfaces(module, bcnodes, core):
-    cls, power = module.QuantizedLoraLoader, bcnodes["power_lora_loader"]
+def test_unmerged_surfaces(module, bcnodes, core):
+    cls, power = module.UnmergedLoraLoader, bcnodes["power_lora_loader"]
     assert cls.INPUT_TYPES() == module.LoraLoaderKeyFix.INPUT_TYPES()
     assert (cls.RETURN_TYPES, cls.RETURN_NAMES, cls.FUNCTION, cls.CATEGORY) == (("MODEL",), ("MODEL",), "load", "BCNodes/loaders")
-    qp = power.QuantizedPowerLoraLoader
-    assert list(qp.INPUT_TYPES()["optional"]) == ["model"] and qp.INPUT_TYPES()["required"] == {}
-    assert (qp.RETURN_TYPES, qp.RETURN_NAMES, qp.FUNCTION, qp.CATEGORY) == (("MODEL",), ("MODEL",), "load_loras", "BCNodes/loaders")
-    assert not getattr(cls, "OUTPUT_NODE", False) and not getattr(qp, "OUTPUT_NODE", False)
-    assert power.NODE_CLASS_MAPPINGS == {"BC_PowerLoraLoader": power.PowerLoraLoader, "BC_QuantizedPowerLoraLoader": qp}
+    upl = power.UnmergedPowerLoraLoader
+    assert list(upl.INPUT_TYPES()["optional"]) == ["model"] and upl.INPUT_TYPES()["required"] == {}
+    assert (upl.RETURN_TYPES, upl.RETURN_NAMES, upl.FUNCTION, upl.CATEGORY) == (("MODEL",), ("MODEL",), "load_loras", "BCNodes/loaders")
+    assert not getattr(cls, "OUTPUT_NODE", False) and not getattr(upl, "OUTPUT_NODE", False)
+    assert power.NODE_CLASS_MAPPINGS == {"BC_PowerLoraLoader": power.PowerLoraLoader, "BC_UnmergedPowerLoraLoader": upl}
     assert power.NODE_DISPLAY_NAME_MAPPINGS == {"BC_PowerLoraLoader": "Power Lora Loader",
-                                                "BC_QuantizedPowerLoraLoader": "Quantized Power Lora Loader"}
+                                                "BC_UnmergedPowerLoraLoader": "Power Lora Loader (Unmerged)"}
 
 
-def test_quantized_lora_loader_runs_the_lora_beside_the_weights(module, bcnodes, core, bypass, caplog, patcher):
+def test_unmerged_lora_loader_runs_the_lora_beside_the_weights(module, bcnodes, core, bypass, caplog, patcher):
     tensors = {k: object() for k in ("diffusion_model.blocks.0.diff_m", "diffusion_model.blocks.0.self_attn.q.lora_A.weight")}
     core.file = tensors
     bypass.applied = bcnodes["libs.bypass_lora"].Applied(3, 2, ["diffusion_model.blocks.0.modulation"], [])
     model = patcher()
     with caplog.at_level(logging.INFO):
-        (out,) = module.QuantizedLoraLoader().load(model, "sub/b.safetensors", 0.75)
+        (out,) = module.UnmergedLoraLoader().load(model, "sub/b.safetensors", 0.75)
     assert out.parent is model and out.attachments == {"lora_metadata": {"format": "pt"}}
     (path, load, convert, key_map, load_lora) = core.calls
     assert (path, load, convert[0], key_map) == (("path", "loras", "sub/b.safetensors"), ("load", "/loras/sub/b.safetensors", True, True),
@@ -305,36 +305,36 @@ def test_quantized_lora_loader_runs_the_lora_beside_the_weights(module, bcnodes,
                             "diffusion_model.blocks.0.self_attn.q.lora_A.weight": tensors["diffusion_model.blocks.0.self_attn.q.lora_A.weight"]}
     assert set(load_lora[2]) == KEY_MAP
     assert bypass.calls == [(out, core.patches, 0.75)]
-    assert caplog.messages == ["[BCNodes] Quantized Lora Loader: sub/b.safetensors: 2 keys, 1 renamed (1 .diff_m -> .modulation.diff, "
+    assert caplog.messages == ["[BCNodes] Lora Loader (Unmerged): sub/b.safetensors: 2 keys, 1 renamed (1 .diff_m -> .modulation.diff, "
                                "0 given the diffusion_model. prefix), 0 match no module of this model",
-                               "[BCNodes] Quantized Lora Loader: sub/b.safetensors: 3 patches beside their layers "
+                               "[BCNodes] Lora Loader (Unmerged): sub/b.safetensors: 3 patches beside their layers "
                                "(2 on a slice of a fused weight), 1 merged (not on a Linear or conv layer): "
                                "diffusion_model.blocks.0.modulation"]
     assert [r.levelno for r in caplog.records] == [logging.INFO, logging.INFO]
 
 
-def test_quantized_keys_applied_neither_way_are_a_warning(module, bcnodes, core, bypass, caplog, patcher):
+def test_unmerged_keys_applied_neither_way_are_a_warning(module, bcnodes, core, bypass, caplog, patcher):
     core.file = {"diffusion_model.blocks.0.self_attn.q.lora_A.weight": object()}
     bypass.applied = bcnodes["libs.bypass_lora"].Applied(1, 0, [], [("diffusion_model.x.weight", (0, 0, 4)), "diffusion_model.y.weight"])
     with caplog.at_level(logging.INFO):
-        module.QuantizedLoraLoader().load(patcher(), "a.safetensors", 1.0)
-    assert caplog.messages[1:] == ["[BCNodes] Quantized Lora Loader: a.safetensors: 1 patches beside their layers (0 on a slice of a "
+        module.UnmergedLoraLoader().load(patcher(), "a.safetensors", 1.0)
+    assert caplog.messages[1:] == ["[BCNodes] Lora Loader (Unmerged): a.safetensors: 1 patches beside their layers (0 on a slice of a "
                                    "fused weight), 0 merged; 2 not applied: ('diffusion_model.x.weight', (0, 0, 4)), "
                                    "diffusion_model.y.weight"]
     assert [r.levelno for r in caplog.records] == [logging.INFO, logging.WARNING]
 
 
-@pytest.mark.parametrize("node", ["QuantizedLoraLoader", "QuantizedPowerLoraLoader"])
+@pytest.mark.parametrize("node", ["UnmergedLoraLoader", "UnmergedPowerLoraLoader"])
 def test_a_dora_file_in_bypass_is_an_error(module, bcnodes, core, bypass, node, patcher):
     """Bypass mode has no weight to take a DoRA magnitude from: a file with .dora_scale keys stops the node before
     anything is applied, pointing at the loaders that merge it."""
     core.file = {k: object() for k in ("diffusion_model.blocks.0.self_attn.q.lora_A.weight",
                                        "diffusion_model.blocks.0.self_attn.q.dora_scale")}
     model = patcher()
-    if node == "QuantizedLoraLoader":
-        run, name = lambda: module.QuantizedLoraLoader().load(model, "a.safetensors", 1.0), "Quantized Lora Loader"
+    if node == "UnmergedLoraLoader":
+        run, name = lambda: module.UnmergedLoraLoader().load(model, "a.safetensors", 1.0), "Lora Loader (Unmerged)"
     else:
-        loader = bcnodes["power_lora_loader"].QuantizedPowerLoraLoader
+        loader = bcnodes["power_lora_loader"].UnmergedPowerLoraLoader
         run, name = lambda: loader().load_loras(model=model, lora_1={"on": True, "lora": "a.safetensors", "strength": 1.0}), loader.LOG_NAME
     with pytest.raises(ValueError, match=rf"^{re.escape(name)}: a\.safetensors is a DoRA \(1 modules carry a magnitude, "
                                          r"\.dora_scale\), which bypass mode cannot apply: .* Lora Loader \(Key Fix\), Power "
@@ -343,14 +343,14 @@ def test_a_dora_file_in_bypass_is_an_error(module, bcnodes, core, bypass, node, 
     assert bypass.calls == [] and not any(c[0] == "load_lora" for c in core.calls)
 
 
-def test_quantized_power_rows_on_one_clone_in_bypass(bcnodes, core, bypass, caplog, capsys, patcher, clones):
+def test_unmerged_power_rows_on_one_clone_in_bypass(bcnodes, core, bypass, caplog, capsys, patcher, clones):
     core.file = {"diffusion_model.blocks.0.self_attn.q.lora_A.weight": object()}
     model = patcher()
     rows = {"lora_1": {"on": True, "lora": "a.safetensors", "strength": 0.5},
             "lora_2": {"on": True, "lora": "None", "strength": 1.0},
             "lora_3": {"on": True, "lora": "sub/b.safetensors", "strength": 1.0}}
     with caplog.at_level(logging.INFO):
-        (out,) = bcnodes["power_lora_loader"].QuantizedPowerLoraLoader().load_loras(model=model, **rows)
+        (out,) = bcnodes["power_lora_loader"].UnmergedPowerLoraLoader().load_loras(model=model, **rows)
     (first, _, s1), (second, _, s2) = bypass.calls
     assert first is second is out and out.parent is model and clones.of(model) == [out] and (s1, s2) == (0.5, 1.0)
     assert out.attachments == {}
@@ -359,18 +359,18 @@ def test_quantized_power_rows_on_one_clone_in_bypass(bcnodes, core, bypass, capl
     # a row that merges a patch (a norm's difference, say) prints its line, naming it
     bypass.applied = bcnodes["libs.bypass_lora"].Applied(1, 0, ["diffusion_model.norm.weight"], [])
     with caplog.at_level(logging.INFO):
-        bcnodes["power_lora_loader"].QuantizedPowerLoraLoader().load_loras(model=model, lora_1=rows["lora_1"])
-    assert caplog.messages == ["[BCNodes] Quantized Power Lora Loader: a.safetensors: 1 patches beside their layers (0 on a "
+        bcnodes["power_lora_loader"].UnmergedPowerLoraLoader().load_loras(model=model, lora_1=rows["lora_1"])
+    assert caplog.messages == ["[BCNodes] Power Lora Loader (Unmerged): a.safetensors: 1 patches beside their layers (0 on a "
                                "slice of a fused weight), 1 merged (not on a Linear or conv layer): diffusion_model.norm.weight"]
 
 
-@pytest.mark.parametrize("node", ["PowerLoraLoader", "QuantizedPowerLoraLoader"])
+@pytest.mark.parametrize("node", ["PowerLoraLoader", "UnmergedPowerLoraLoader"])
 def test_power_row_with_a_missing_file_stops(bcnodes, core, bypass, node, patcher):
     """A row that is on, at a strength other than 0, whose LoRA file is not in the loras folder: an error naming it,
     before any row is applied. Off, strength 0 and "None" rows are skipped without a lookup."""
     loader = getattr(bcnodes["power_lora_loader"], node)
     name = loader.LOG_NAME
-    with pytest.raises(ValueError, match=rf"^{name}: LoRA not found in the loras folder: missing\.safetensors\. "):
+    with pytest.raises(ValueError, match=rf"^{re.escape(name)}: LoRA not found in the loras folder: missing\.safetensors\. "):
         loader().load_loras(model=patcher(), lora_1={"on": True, "lora": "missing.safetensors", "strength": 1.0})
     model = patcher()
     assert loader().load_loras(model=model, lora_1={"on": False, "lora": "missing.safetensors", "strength": 1.0},
@@ -379,7 +379,7 @@ def test_power_row_with_a_missing_file_stops(bcnodes, core, bypass, node, patche
     assert core.calls == [] and bypass.calls == []
 
 
-@pytest.mark.parametrize("node", ["LoraLoaderKeyFix", "QuantizedLoraLoader", "PowerLoraLoader", "QuantizedPowerLoraLoader"])
+@pytest.mark.parametrize("node", ["LoraLoaderKeyFix", "UnmergedLoraLoader", "PowerLoraLoader", "UnmergedPowerLoraLoader"])
 def test_a_lora_the_model_takes_no_key_of_stops(module, bcnodes, core, bypass, node, patcher):
     """Every LoRA loader of the pack: a LoRA none of whose keys matches a layer of the model (core's load_lora gives no
     patch) is an error naming the node and the LoRA; nothing is added."""
@@ -391,21 +391,21 @@ def test_a_lora_the_model_takes_no_key_of_stops(module, bcnodes, core, bypass, n
         run, name = lambda: loader().load_loras(model=model, lora_1={"on": True, "lora": "a.safetensors", "strength": 1.0}), loader.LOG_NAME
     else:
         run = lambda: getattr(module, node)().load(model, "a.safetensors", 1.0)
-        name = "Lora Loader (Key Fix)" if node == "LoraLoaderKeyFix" else "Quantized Lora Loader"
+        name = "Lora Loader (Key Fix)" if node == "LoraLoaderKeyFix" else "Lora Loader (Unmerged)"
     with pytest.raises(ValueError, match=rf"^{re.escape(name)}: a\.safetensors changes nothing in this model: none of "
                                          r"its 1 keys matches a layer of it\."):
         run()
     assert bypass.calls == [] and model.patches == {}
 
 
-@pytest.mark.parametrize("node", ["PowerLoraLoader", "QuantizedPowerLoraLoader"])
+@pytest.mark.parametrize("node", ["PowerLoraLoader", "UnmergedPowerLoraLoader"])
 def test_power_rows_on_with_no_model_stop(bcnodes, core, bypass, node):
     """The model input is optional on the node: with no MODEL connected it stops with an error naming the node, with a
     row on or none (the node runs only when its output is used), not a None output the next node fails on."""
     loader = getattr(bcnodes["power_lora_loader"], node)
     for rows in ({"lora_1": {"on": True, "lora": "a.safetensors", "strength": 1.0}},
                  {"lora_1": {"on": False, "lora": "a.safetensors", "strength": 1.0}}, {}):
-        with pytest.raises(ValueError, match=rf"^{loader.LOG_NAME}: the model input got no MODEL: it is not connected, or the node feeding it gave none\.$"):
+        with pytest.raises(ValueError, match=rf"^{re.escape(loader.LOG_NAME)}: the model input got no MODEL: it is not connected, or the node feeding it gave none\.$"):
             loader().load_loras(**rows)
     assert core.calls == [] and bypass.calls == []
 

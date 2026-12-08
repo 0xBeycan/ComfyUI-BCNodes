@@ -2,7 +2,7 @@
 // strength by 0.05; the number takes a typed strength; the name opens the list of LoRA files ComfyUI finds, read again
 // on a refresh (R), with a filter box once it is long; a row's menu (a right click on it on the node canvas) and the
 // node menu's "LoRA N" entries toggle, move and remove rows. The queued prompt carries the rows as lora_N in row
-// order, and the workflow saves, loads back and undoes them. Quantized Power Lora Loader has the same rows.
+// order, and the workflow saves, loads back and undoes them. Power Lora Loader (Unmerged) has the same rows.
 import { rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { type Comfy, expect, type NodeId, test } from "./fixtures.ts";
@@ -234,9 +234,9 @@ test("a LoRA file added after the page loaded is listed after a refresh (R), wit
 	expect(errors).toEqual([]);
 });
 
-test("Quantized Power Lora Loader has the same rows", async ({ comfy, page }) => {
+test("Power Lora Loader (Unmerged) has the same rows", async ({ comfy, page }) => {
 	const errors = pageErrors(page);
-	const id = await comfy.addNode("BC_QuantizedPowerLoraLoader", [300, 200]);
+	const id = await comfy.addNode("BC_UnmergedPowerLoraLoader", [300, 200]);
 	await clickAddLora(comfy, id);
 	await clickAddLora(comfy, id);
 	expect(await loraList(comfy, id, "lora_1")).toEqual(["None", "subject_a.safetensors", "subject_b.safetensors"]);

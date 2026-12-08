@@ -1,4 +1,4 @@
-"""BC_LoraLoaderKeyFix (Lora Loader (Key Fix)), BC_QuantizedLoraLoader (Quantized Lora Loader)
+"""BC_LoraLoaderKeyFix (Lora Loader (Key Fix)), BC_UnmergedLoraLoader (Lora Loader (Unmerged))
 
 Lora Loader (Key Fix): MODEL + one LoRA file -> MODEL, applied as core's own loader applies it
 (the model half of `load_lora_for_models`, no CLIP) after the keys core would leave out are renamed
@@ -11,7 +11,7 @@ patch Wan's modulation parameters, which ComfyUI 0.47.0's load leaves out; the p
 them either, and a console line says so (libs/lora_merge.py).
 One console line says how many keys were renamed and how many still match no module of the model.
 
-Quantized Lora Loader: the same surface and key fix, but every adapter on a module's weight, and
+Lora Loader (Unmerged): the same surface and key fix, but every adapter on a module's weight, and
 every difference of a Linear or conv layer, runs beside it in bypass mode
 (pipelines/lora.add_bypass_lora), so a quantized weight (NVFP4, MXFP8, INT8) is never requantized
 with the LoRA merged into it; adapters on a slice of a fused weight (Z-Image's to_q / to_k / to_v on
@@ -70,9 +70,9 @@ class LoraLoaderKeyFix:
         return (patched,)
 
 
-class QuantizedLoraLoader(LoraLoaderKeyFix):
-    NODE = "Quantized Lora Loader"
-    SEARCH_ALIASES = ["BCNodes", "quantized lora loader", "bypass lora", "nvfp4 lora", "int8 lora", "mxfp8 lora", "fp8 lora",
+class UnmergedLoraLoader(LoraLoaderKeyFix):
+    NODE = "Lora Loader (Unmerged)"
+    SEARCH_ALIASES = ["BCNodes", "unmerged lora loader", "bypass lora", "nvfp4 lora", "int8 lora", "mxfp8 lora", "fp8 lora",
                       "z-image lora"]
     DESCRIPTION = ("Applies a LoRA to a quantized model (NVFP4, MXFP8, INT8, FP8) without merging it into the weights: "
                    "each LoRA module runs beside its layer and adds its output, so the LoRA is never requantized into "
@@ -99,10 +99,10 @@ class QuantizedLoraLoader(LoraLoaderKeyFix):
 
 NODE_CLASS_MAPPINGS = {
     "BC_LoraLoaderKeyFix": LoraLoaderKeyFix,
-    "BC_QuantizedLoraLoader": QuantizedLoraLoader,
+    "BC_UnmergedLoraLoader": UnmergedLoraLoader,
 }
 
 NODE_DISPLAY_NAME_MAPPINGS = {
     "BC_LoraLoaderKeyFix": "Lora Loader (Key Fix)",
-    "BC_QuantizedLoraLoader": "Quantized Lora Loader",
+    "BC_UnmergedLoraLoader": "Lora Loader (Unmerged)",
 }

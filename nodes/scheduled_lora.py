@@ -2,9 +2,9 @@
 
 A LoRA whose strength follows the sampler run in three sigma phases (early / mid / late, with optional ramps between
 them), with optional per-block multipliers and a factor on the uncond chunks of a CFG call; ported from ComfyUI-ZQX's
-Scheduled LoRA (Bypass) and Scheduled LoRA Stack (Bypass). A scheduled LoRA runs beside the weights on the engine of
-Quantized Lora Loader (libs/bypass_lora.py): its strength changes inside one sampler run, with no re-patching between
-steps, and a quantized weight keeps its values. A LoRA whose three strengths are equal, with no block weights and an
+Scheduled LoRA (Bypass) and Scheduled LoRA Stack (Bypass). A scheduled LoRA runs beside the weights on
+libs/bypass_lora.py, the engine of Lora Loader (Unmerged): its strength changes inside one sampler run, with no
+re-patching between steps, and a quantized weight keeps its values. A LoRA whose three strengths are equal, with no block weights and an
 uncond factor of 1, is merged like Lora Loader (Key Fix) (no metadata attached); one at 0 in all three is not read.
 The key fix of Lora Loader (Key Fix) runs first; a missing LoRA file, a LoRA the model takes no key of, a patch of
 another shape than its weight, or no MODEL on the model input (the node before it gave none) is an error, as in every
@@ -109,7 +109,7 @@ class ScheduledLoraLoader:
     DESCRIPTION = ("A LoRA whose strength changes during the sampler run: strength_early in the first steps (sigma at or "
                    "above sigma_early_end), strength_late in the last (at or below sigma_late_start), strength_mid "
                    "between, with optional ramps, per-block multipliers and a factor on the uncond half of CFG. It "
-                   "runs beside the weights (as Quantized Lora Loader), so it switches inside one run with no "
+                   "runs beside the weights, as Lora Loader (Unmerged) does, so it switches inside one run with no "
                    "re-patching. Equal strengths, no block weights and uncond_factor 1: merged like Lora Loader (Key "
                    "Fix).")
 

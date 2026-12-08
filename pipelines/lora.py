@@ -12,7 +12,7 @@ keys core's loader sees. Two ways in, each adding onto a clone the node made, in
 - `add_bypass_lora`: every adapter on a module's weight, and every difference of a Linear or conv
   layer, runs beside it instead (libs/bypass_lora.py), so a quantized weight is never requantized
   with the LoRA in it; any other patch is merged (libs/lora_merge.py) and named in the console line.
-  Quantized Lora Loader and each row of Quantized Power Lora Loader. With a schedule, an uncond
+  Lora Loader (Unmerged) and each row of Power Lora Loader (Unmerged). With a schedule, an uncond
   factor or block weights (Scheduled Lora Loader) its strength can change between model calls and per
   block (libs/lora_schedule.py). A DoRA file is an error: bypass mode has no weight to take its
   magnitude from.

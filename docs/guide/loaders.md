@@ -8,11 +8,11 @@ Each row is one line on the node: a toggle dot, the LoRA file (click to pick fro
 
 Each row goes through the key fix of [Lora Loader (Key Fix)](#bc_loraloaderkeyfix--lora-loader-key-fix): the keys ComfyUI's own loader would leave out are renamed first, and a LoRA it already loads whole reaches it unchanged. A row gets that node's console line (with `Power Lora Loader` and the row's LoRA) only when a key was renamed or still matches no module of the model; unlike that node, no LoRA metadata is attached to the model, as before.
 
-## `BC_QuantizedPowerLoraLoader` — Quantized Power Lora Loader
+## `BC_UnmergedPowerLoraLoader` — Power Lora Loader (Unmerged)
 
-Power Lora Loader for quantized models: the same rows, the same menus and the same `{on, lora, strength}` rows in the workflow, all on one copy of the model as there, but each row's LoRA is applied as [Quantized Lora Loader](#bc_quantizedloraloader--quantized-lora-loader) applies its LoRA, beside the weights instead of merged into them. The rows' LoRAs may share a layer (two character LoRAs on the same `attention.qkv`, say); each adds its own part.
+Power Lora Loader for quantized models: the same rows, the same menus and the same `{on, lora, strength}` rows in the workflow, all on one copy of the model as there, but each row's LoRA is applied as [Lora Loader (Unmerged)](#bc_unmergedloraloader--lora-loader-unmerged) applies its LoRA, beside the weights instead of merged into them. The rows' LoRAs may share a layer (two character LoRAs on the same `attention.qkv`, say); each adds its own part.
 
-Each row goes through the key fix too. A row gets console lines (named `Quantized Power Lora Loader`) only when a key was renamed, matches no module, is merged or is applied neither way; a DoRA file stops the node with an error; no LoRA metadata is attached to the model. Nothing linked to `model` stops it as it stops Power Lora Loader.
+Each row goes through the key fix too. A row gets console lines (named `Power Lora Loader (Unmerged)`) only when a key was renamed, matches no module, is merged or is applied neither way; a DoRA file stops the node with an error; no LoRA metadata is attached to the model. Nothing linked to `model` stops it as it stops Power Lora Loader.
 
 ## `BC_LoraLoaderKeyFix` — Lora Loader (Key Fix)
 
@@ -36,9 +36,9 @@ Each run prints one console line: the keys, the renames per kind and the keys th
 
 A LoRA made for another model can also share this model's layer names: the Qwen-Image Lightning LoRA on Krea 2, whose `to_q` / `to_k` / `to_v` / `to_out.0` ComfyUI maps onto Krea 2's `wq` / `wk` / `wv` / `wo`. Its patches then have other shapes than the weights they go on. ComfyUI's loader reshapes a LoRA's difference to the weight's shape: one with as many values (3072 x 3072 onto a 1536 x 6144 `wk`) is added scrambled, one with another number of values is left out with an `ERROR lora` line, and the run reports success on a damaged model; in bypass mode the sampler stops (`mat1 and mat2 shapes cannot be multiplied`). So before anything is applied, every patch's shape is checked against the model's weight (a slice of a fused weight against that slice), and any patch that does not fit stops the node with an error naming the LoRA, how many patches do not fit and the first five, e.g. `Lora Loader (Key Fix): my_lora.safetensors does not fit this model: 112 of its 112 patches have another shape than the weight they go on (diffusion_model.blocks.0.attn.wq.weight 3072x3072 on 6144x6144, ...)`. What must fit: a LoRA's up x down (a conv kernel or a Tucker mid folded in), a LoHa's and a LoKr's product: the weight's first dimension and as many values in the rest; an OFT's or BOFT's blocks: the weight's first dimension; a `.diff`: the weight's shape; a `set` weight: the weight's shape or a wider one, as a LoRA's `reshape_weight` (ComfyUI's conversion of BFL's Flux control LoRAs and MOSS-Image's control adapter widen an input layer that way). A GLoRA module is not checked: which of its two layouts ComfyUI applies depends on the weight itself.
 
-The same holds for every LoRA loader of the pack (Quantized Lora Loader, both Power Lora Loaders, Scheduled Lora Loader and Stack, and the LoRAs Krea 2 Control and Krea 2 Sampler apply); a LoRA file that is not in `models/loras` is an error in each of them.
+The same holds for every LoRA loader of the pack: Lora Loader (Unmerged), both Power Lora Loaders, Scheduled Lora Loader and Stack, and the LoRAs Krea 2 Control and Krea 2 Sampler apply. A LoRA file that is not in `models/loras` is an error in each of them.
 
-## `BC_QuantizedLoraLoader` — Quantized Lora Loader
+## `BC_UnmergedLoraLoader` — Lora Loader (Unmerged)
 
 `model` (`MODEL`) + `lora_name` (a file in `models/loras`) + `strength` (default 1.0) → `MODEL`. The widgets and the key fix are [Lora Loader (Key Fix)](#bc_loraloaderkeyfix--lora-loader-key-fix)'s; the LoRA is applied in bypass mode: each LoRA module runs beside its layer and its output is added to the layer's output. The layer's weight is never changed. Strength 0 returns the model untouched; no `MODEL` on its input stops it with an error. Meant for quantized models (NVFP4, MXFP8, INT8, FP8); on a bf16 model it gives the merged LoRA's result too.
 
@@ -46,7 +46,7 @@ Why: ComfyUI's own loader merges a LoRA into the weights. On a quantized weight 
 
 What it does that ComfyUI's *Load LoRA (Bypass)* (0.44.0) does not:
 
-| | ComfyUI's bypass loader | Quantized Lora Loader |
+| | ComfyUI's bypass loader | Lora Loader (Unmerged) |
 | --- | --- | --- |
 | A key on a slice of a fused layer: Z-Image's `to_q` / `to_k` / `to_v` on `attention.qkv`, a diffusers-named Flux LoRA's q / k / v | left out (`Adapter key not in model state_dict`) | adds to its own slice of the layer's output |
 | Several LoRA modules on one layer | one per layer: q, k and v replace each other | any number |
@@ -67,7 +67,7 @@ Do not chain it with ComfyUI's *Load LoRA (Bypass)* on one model: ComfyUI ejects
 
 The LoRA's strength follows the sampler's noise level: `strength_early` while sigma is at or above `sigma_early_end` (the first steps: layout, pose), `strength_late` at or below `sigma_late_start` (the last steps: texture, detail), `strength_mid` between. `sigma_early_end` must be above `sigma_late_start`. With `blend` above 0 each boundary gets a linear ramp `blend` wide, centred on it (the mean of the two phases at the boundary), narrowed so the two ramps never overlap or leave [0, 1]; 0 gives hard switches. The phases are set in sigma, not in a share of the steps: an img2img pass that starts at sigma 0.55 never runs a phase set above it. For a flow model (Qwen-Image, Z-Image, Krea 2, Wan) sigma is the flow time, 1 at pure noise and 0 at the image.
 
-It runs on [Quantized Lora Loader](#bc_quantizedloraloader--quantized-lora-loader)'s engine: the LoRA modules beside their layers, the layers' weights never changed, the strength set again for every model call. So the strength changes inside one sampler run, with no re-patching and no second model load, and a quantized weight keeps its values. The key fix and the errors are every loader's (a file not in `models/loras`, a LoRA the model takes no key of, a patch of another shape than its weight, no `MODEL` on its input, a DoRA file beside the weights). A scheduled LoRA's `.diff` on a Linear or conv weight and its bias differences run beside their layers too; a patch that cannot (a norm's `.diff`, a `set` patch) stops the node with an error naming the key, and so does a LoRA module type that is not purely additive (one with an output transform or a forward of its own): load such a LoRA with a constant strength. In a model call where the strength is 0 the LoRA does no work.
+It runs on [Lora Loader (Unmerged)](#bc_unmergedloraloader--lora-loader-unmerged)'s engine: the LoRA modules beside their layers, the layers' weights never changed, the strength set again for every model call. So the strength changes inside one sampler run, with no re-patching and no second model load, and a quantized weight keeps its values. The key fix and the errors are every loader's (a file not in `models/loras`, a LoRA the model takes no key of, a patch of another shape than its weight, no `MODEL` on its input, a DoRA file beside the weights). A scheduled LoRA's `.diff` on a Linear or conv weight and its bias differences run beside their layers too; a patch that cannot (a norm's `.diff`, a `set` patch) stops the node with an error naming the key, and so does a LoRA module type that is not purely additive (one with an output transform or a forward of its own): load such a LoRA with a constant strength. In a model call where the strength is 0 the LoRA does no work.
 
 A constant strength (the three equal, `block_weights` empty, `uncond_factor` 1) is merged into the weights as [Lora Loader (Key Fix)](#bc_loraloaderkeyfix--lora-loader-key-fix) does (no metadata attached). All three at 0 return the model untouched and read no file. Equal strengths with an `uncond_factor` or block weights run beside the weights at that strength.
 
@@ -77,7 +77,7 @@ A constant strength (the three equal, `block_weights` empty, `uncond_factor` 1) 
 
 The console shows the schedule twice. At load: `my_lora.safetensors: early 1 (sigma >= 0.85), mid 0.6, late 0.3 (sigma <= 0.35), blend 0.05`. At the first model call of each sampler run, the strength at each step with the step's sigma: `my_lora.safetensors: strength at steps 1-8 (sigma 1, 0.948, 0.885, ...): 1, 1, 0.8, ...`, which shows where the boundaries fall in that schedule.
 
-Cost: [Quantized Lora Loader](#bc_quantizedloraloader--quantized-lora-loader)'s (two small extra matmuls per adapted layer and model call, the LoRA's weights on the GPU while the model is loaded), plus one matmul for each `.diff` on a weight.
+Cost: [Lora Loader (Unmerged)](#bc_unmergedloraloader--lora-loader-unmerged)'s (two small extra matmuls per adapted layer and model call, the LoRA's weights on the GPU while the model is loaded), plus one matmul for each `.diff` on a weight.
 
 ## `BC_ScheduledLoraStack` — Scheduled Lora Stack
 

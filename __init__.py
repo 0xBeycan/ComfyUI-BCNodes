@@ -39,9 +39,9 @@ Nodes:
     BC_ClaudeConfig              the Claude node's other settings (model ID, stop sequences, fallback, ...)
     BC_ImageComparer             two images, divider comparison on the node
     BC_PowerLoraLoader           MODEL + LoRA rows -> MODEL (no CLIP)
-    BC_QuantizedPowerLoraLoader  Power Lora Loader's rows in bypass mode (quantized models: LoRAs beside the weights)
+    BC_UnmergedPowerLoraLoader   Power Lora Loader's rows in bypass mode (quantized models: LoRAs beside the weights)
     BC_LoraLoaderKeyFix          MODEL + one LoRA -> MODEL, keys core's loader drops renamed first
-    BC_QuantizedLoraLoader       Lora Loader (Key Fix) in bypass mode: LoRA beside the weights, fused-weight slices too
+    BC_UnmergedLoraLoader        Lora Loader (Key Fix) in bypass mode: LoRA beside the weights, fused-weight slices too
     BC_ScheduledLoraLoader       MODEL + one LoRA whose strength follows the run's sigma (early / mid / late), block weights
     BC_ScheduledLoraStack        up to 4 scheduled LoRAs onto one clone of the model, in slot order
     BC_VAELoader                 VAE file for the model picked; Wan 2.1's packed-decoder (upscale 2x) VAEs decode larger

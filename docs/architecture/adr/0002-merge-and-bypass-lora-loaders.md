@@ -16,7 +16,7 @@ VRAM rounds a weight's patches one by one (#17690).
 
 - The plain loaders merge: Lora Loader (Key Fix), each Power Lora Loader row, and the Krea 2
   Sampler / Control LoRAs, every merge path with #17690's fix (`libs/lora_merge.py`).
-- The Quantized loaders and the Scheduled loaders run in bypass (`libs/bypass_lora.py`); a patch
+- The Unmerged loaders and the Scheduled loaders run in bypass (`libs/bypass_lora.py`); a patch
   that is not an adapter is applied beside the weights where it can be and merged otherwise; a
   DoRA file is an error there.
 - Both kinds stay; which one a workflow uses is the maintainer's choice, by A/B. The LM LoRAs stay

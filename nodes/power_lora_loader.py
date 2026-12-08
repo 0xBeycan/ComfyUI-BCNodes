@@ -1,4 +1,4 @@
-"""BC_PowerLoraLoader (Power Lora Loader), BC_QuantizedPowerLoraLoader (Quantized Power Lora Loader)
+"""BC_PowerLoraLoader (Power Lora Loader), BC_UnmergedPowerLoraLoader (Power Lora Loader (Unmerged))
 
 A MODEL in, any number of LoRA rows, a MODEL out. Each row is
 {"on": bool, "lora": file name, "strength": float}; the rows are edited on
@@ -22,8 +22,8 @@ longer at its path is looked up by its name without the extension or below a
 subfolder: one such file is used, with a console line naming it; several stop
 the node.
 
-Quantized Power Lora Loader: the same rows (the same frontend), each applied
-in bypass mode as Quantized Lora Loader applies its LoRA
+Power Lora Loader (Unmerged): the same rows (the same frontend), each applied
+in bypass mode as Lora Loader (Unmerged) applies its LoRA
 (pipelines/lora.add_bypass_lora): the adapters run beside the weights, so a
 quantized weight is never requantized with a LoRA merged into it, and the rows'
 adapters may share a layer.
@@ -98,12 +98,12 @@ class PowerLoraLoader:
         add_lora(model, path, strength, self.LOG_NAME, lora_name, log_clean=False, with_metadata=False)
 
 
-class QuantizedPowerLoraLoader(PowerLoraLoader):
-    SEARCH_ALIASES = ['BCNodes', 'quantized power lora loader', 'power lora loader', 'bypass lora', 'nvfp4 lora',
+class UnmergedPowerLoraLoader(PowerLoraLoader):
+    SEARCH_ALIASES = ['BCNodes', 'unmerged power lora loader', 'power lora loader', 'bypass lora', 'nvfp4 lora',
                       'int8 lora', 'mxfp8 lora', 'fp8 lora', 'multiple loras']
-    LOG_NAME = "Quantized Power Lora Loader"
+    LOG_NAME = "Power Lora Loader (Unmerged)"
     DESCRIPTION = ("Power Lora Loader for quantized models (NVFP4, MXFP8, INT8, FP8): each row's LoRA runs beside the "
-                   "layers instead of being merged into them, as Quantized Lora Loader applies its LoRA, so no LoRA is "
+                   "layers instead of being merged into them, as Lora Loader (Unmerged) applies its LoRA, so no LoRA is "
                    "requantized into the model's coarse grid. Rows may share a layer, and keys on a slice of a fused "
                    "layer (Z-Image's to_q / to_k / to_v) add to their slice only.")
 
@@ -115,10 +115,10 @@ class QuantizedPowerLoraLoader(PowerLoraLoader):
 
 NODE_CLASS_MAPPINGS = {
     "BC_PowerLoraLoader": PowerLoraLoader,
-    "BC_QuantizedPowerLoraLoader": QuantizedPowerLoraLoader,
+    "BC_UnmergedPowerLoraLoader": UnmergedPowerLoraLoader,
 }
 
 NODE_DISPLAY_NAME_MAPPINGS = {
     "BC_PowerLoraLoader": "Power Lora Loader",
-    "BC_QuantizedPowerLoraLoader": "Quantized Power Lora Loader",
+    "BC_UnmergedPowerLoraLoader": "Power Lora Loader (Unmerged)",
 }

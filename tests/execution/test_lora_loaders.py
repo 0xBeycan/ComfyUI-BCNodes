@@ -7,7 +7,7 @@ from _prompt import N
 
 
 @pytest.mark.parametrize("key, name", [("BC_PowerLoraLoader", "Power Lora Loader"),
-                                       ("BC_QuantizedPowerLoraLoader", "Quantized Power Lora Loader")])
+                                       ("BC_UnmergedPowerLoraLoader", "Power Lora Loader (Unmerged)")])
 def test_nothing_on_model_stops_the_node_with_its_message(comfy_server, key, name):
     result = comfy_server.run({"1": N(key), "2": N("PreviewAny", source=["1", 0])})
     assert result.error is not None

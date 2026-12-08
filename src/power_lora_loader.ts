@@ -15,7 +15,7 @@ import { after } from "./edited_fields.js";
 import { liteGraph } from "./litegraph.js";
 import { isRecord } from "./narrow.js";
 
-// Power Lora Loader and Quantized Power Lora Loader — one row per LoRA, drawn as a single canvas widget:
+// Power Lora Loader and Power Lora Loader (Unmerged) — one row per LoRA, drawn as a single canvas widget:
 //   [●] lora file name ............ [◀ 1.00 ▶]
 // Click the dot to toggle, the name to pick a file, the arrows to step the
 // strength by 0.05, the number to type it. "+ Add LoRA" appends a row; a
@@ -29,7 +29,7 @@ import { isRecord } from "./narrow.js";
 // A row's value comes from a saved workflow as it was saved: its fields are `unknown`, read as the row draws and
 // serializes them.
 
-const NODE_TYPES = new Set(["BC_PowerLoraLoader", "BC_QuantizedPowerLoraLoader"]);
+const NODE_TYPES = new Set(["BC_PowerLoraLoader", "BC_UnmergedPowerLoraLoader"]);
 const ROW_TYPE = "BC_LORA_ROW";
 const STEP = 0.05;
 const NONE = "None";

@@ -4,7 +4,7 @@ latent within float32 rounding (1e-5 of its largest value) of KSampler on a chec
 hand, with no node and no LoRA:
   - a LoRA merged before the node (LoraLoaderModelOnly), the node at 3.0, a LoRA merged after it: 3 x (W + both
     deltas);
-  - the LoRA after the node in bypass mode (Quantized Lora Loader) instead: the same;
+  - the LoRA after the node in bypass mode, by Lora Loader (Unmerged), instead: the same;
   - a Beinsezii-style projector LoRA (diffusers keys, lora_A the model's own projector weight, lora_B 100) at 0.02, no
     node: 3 x W, the node's 3.0;
   - the node at 3.0 with start 0.35 and end 0.65 (step 2 of 3 only) in one KSampler: three KSamplerAdvanced runs, step 2
@@ -129,7 +129,7 @@ def runs(comfy_runtime):
         "merged": sampled("merged", TINY, [("LoraLoaderModelOnly", {"lora_name": BEFORE, "strength_model": 1.0}), scale,
                                            ("LoraLoaderModelOnly", {"lora_name": AFTER, "strength_model": 1.0})]),
         "bypass": sampled("bypass", TINY, [("LoraLoaderModelOnly", {"lora_name": BEFORE, "strength_model": 1.0}), scale,
-                                           ("BC_QuantizedLoraLoader", {"lora_name": AFTER, "strength": 1.0})]),
+                                           ("BC_UnmergedLoraLoader", {"lora_name": AFTER, "strength": 1.0})]),
         "ref_lora": sampled("ref_lora", REF_LORA, []),
         "beinsezii": sampled("beinsezii", TINY, [("LoraLoaderModelOnly", {"lora_name": BEINSEZII, "strength_model": 0.02})]),
         "ref_3": sampled("ref_3", REF_3, []),

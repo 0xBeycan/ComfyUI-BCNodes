@@ -6,6 +6,8 @@ Every mask node: no mask (nothing connected, or None from the node before) stops
 naming the input; an empty mask gives the blank (1, 64, 64) mask (Draw Mask On Image: the image).
 """
 
+import re
+
 import pytest
 import torch
 
@@ -22,7 +24,7 @@ CALLS = (
 
 @pytest.mark.parametrize("cls, display, name, call", CALLS, ids=[c[0] for c in CALLS])
 def test_no_mask_stops_naming_the_input(bcnodes, cls, display, name, call):
-    with pytest.raises(ValueError, match=rf"^{display}: the {name} input got no MASK: it is not connected, or the node feeding it gave none\.$"):
+    with pytest.raises(ValueError, match=rf"^{re.escape(display)}: the {name} input got no MASK: it is not connected, or the node feeding it gave none\.$"):
         call(getattr(bcnodes["mask"], cls)(), None)
 
 
