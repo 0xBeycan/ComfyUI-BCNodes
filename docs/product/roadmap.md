@@ -87,8 +87,6 @@ Open items only: a finished item is removed in the commit that finishes it
 ## Later
 
 - The V3 node API, once ComfyUI ships `comfy_api.v0_0_3` (notes: `docs/product/v3.md`).
-- SeedVR2 on an RTX 5090, measured again (parked).
-- A ComfyUI API for the packs' model caches, proposed upstream.
 - The pack's model loaders on ComfyUI's memory management: today the model center holds each loader's model,
   released by the pack's own hook (`release_pack_models`, Process Monitor's full clear); each moves to core's
   `ModelPatcher` with an `ON_DETACH` callback (`CallbacksMP.ON_DETACH`) that drops its center entry, so `/free`
