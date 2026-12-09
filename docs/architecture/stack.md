@@ -5,7 +5,7 @@ the pack's rules is accepted.
 
 | Layer | Choice | Version | SDK import module |
 | ----- | ------ | ------- | ----------------- |
-| Host | ComfyUI | 0.47.0 or later (`requires-comfyui` in `pyproject.toml`); CI runs the image of that version | `comfy.*`, `comfy_extras.*`, `folder_paths`, inside the function |
+| Host | ComfyUI | 0.47.0 or later (`requires-comfyui` in `pyproject.toml`); CI runs the image of that version | `comfy.*`, `comfy_extras.*`, `folder_paths`, inside the function; internals only as [ComfyUI's APIs](../process/conventions.md#comfyuis-apis) says |
 | Python | CPython | development on 3.14; `requires-python` `>=3.11`, one above ComfyUI's floor (on 3.10 the newest Pillow, 12.3.0, carries known vulnerabilities fixed in 13.0.0); ty checks 3.11 and 3.14 | — |
 | Runtime libraries | torch, numpy, Pillow, safetensors, scipy, torchvision, PyAV, PyYAML, aiohttp | ComfyUI's: never pinned here, a pin would fight ComfyUI's own | — |
 | Runtime dependencies | `opencv-python`, `anthropic`, `postfx`, `caption-audit`, `nvidia-ml-py` | `pyproject.toml` and `requirements.txt`, which users install; `uv.lock` pins them, and the runtime libraries they pull in, for CI and contributors (`docs/process/commands.md`) | `anthropic`: `pipelines/claude/messages.py`; `postfx`: `pipelines/postfx.py`; `caption_audit`: `pipelines/caption_audit/audit.py`; `pynvml`: `libs/memory_sources.py` |
