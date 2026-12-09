@@ -31,6 +31,8 @@ const SHOW = {
 	gpu: "BCNodes.ProcessMonitor.ShowGPU",
 } as const;
 const EVENT = "bcnodes.monitor";
+// a lowered power limit: information, never the red of a killed run
+const AMBER = "#f59e0b";
 const TABS = ["Live", "Emulate", "Last run", "Crash", "Settings"] as const;
 type Tab = (typeof TABS)[number];
 // the tensor census's "backing" of cpu memory (none on a GPU)
@@ -174,9 +176,11 @@ function ensureStyle(): void {
 .bcpm-meter{position:relative;min-width:70px;padding:0 6px;height:16px;border-radius:4px;background:var(--comfy-input-bg,#333);overflow:hidden}
 .bcpm-meter>div{position:absolute;inset:0 auto 0 0;background:#3b82f6}
 .bcpm-meter>span{position:relative;display:block;text-align:center;line-height:16px;white-space:nowrap}
-.bcpm-meter.bcpm-lowered>span{color:#f59e0b;font-weight:bold}
+.bcpm-meter.bcpm-lowered{background:#fde68a}
+.bcpm-meter.bcpm-lowered>span{color:#111827;font-weight:bold}
 .bcpm-btn{cursor:pointer;border:1px solid var(--border-color,#555);border-radius:4px;padding:1px 6px;background:var(--comfy-input-bg,#333);color:inherit}
 .bcpm-btn.bcpm-red{background:#b91c1c;border-color:#ef4444;color:#fff}
+.bcpm-btn.bcpm-amber{background:${AMBER};border-color:${AMBER};color:#111827}
 .bcpm-btn:disabled{opacity:.6;cursor:default}
 .bcpm-overlay{position:fixed;inset:0;z-index:10000;background:rgba(0,0,0,.5);display:flex;align-items:center;justify-content:center}
 .bcpm-panel{width:min(1100px,94vw);height:min(760px,90vh);display:flex;flex-direction:column;background:var(--comfy-menu-bg,#222);color:var(--fg-color,#ddd);border:1px solid var(--border-color,#555);border-radius:8px;font:12px sans-serif}
@@ -186,7 +190,7 @@ function ensureStyle(): void {
 .bcpm-table{border-collapse:collapse;width:100%;margin:6px 0}
 .bcpm-table th,.bcpm-table td{border-bottom:1px solid var(--border-color,#444);padding:3px 6px;text-align:left;vertical-align:top}
 .bcpm-click{cursor:pointer}.bcpm-click:hover{background:rgba(59,130,246,.2)}
-.bcpm-note{opacity:.75;margin:4px 0}.bcpm-warn{color:#f59e0b}.bcpm-bad{color:#ef4444}.bcpm-ok{color:#22c55e}
+.bcpm-note{opacity:.75;margin:4px 0}.bcpm-warn{color:${AMBER}}.bcpm-bad{color:#ef4444}.bcpm-ok{color:#22c55e}
 .bcpm-body pre{white-space:pre-wrap;font-size:11px}`;
 	document.head.append(style);
 }
@@ -331,7 +335,9 @@ function renderBar(): void {
 	bar.meters.style.display = on && s ? "" : "none";
 	const crash = !!prop(state.status, "crash");
 	const limited = on && s ? hostLimit(s) : null;
-	bar.button.classList.toggle("bcpm-red", crash || limited != null);
+	// red is a killed run; a host's lowered power limit is information, amber
+	bar.button.classList.toggle("bcpm-red", crash);
+	bar.button.classList.toggle("bcpm-amber", !crash && limited != null);
 	const reasons = [crash ? "the last run was killed (open the Crash tab)" : null, limited].filter(Boolean);
 	bar.button.title = reasons.length ? `Process Monitor: ${reasons.join("; ")}` : "Process Monitor";
 	if (!on || !s) return;
@@ -368,6 +374,7 @@ function renderBar(): void {
 			null,
 		);
 		bar.power.root.classList.toggle("bcpm-lowered", flagged);
+		if (flagged) bar.power.fill.style.background = AMBER;
 		bar.power.root.title = powerLines(s).join("\n");
 	}
 }
@@ -555,7 +562,7 @@ function liveTab(): HTMLDivElement {
 		prop(st, "enabled")
 			? null
 			: el("div", { class: "bcpm-warn" }, `The monitor is off. Turn it on in Settings > BCNodes > Process Monitor.`),
-		limited ? el("div", { class: "bcpm-bad" }, `GPU power: ${limited}.`) : null,
+		limited ? el("div", { class: "bcpm-warn" }, `GPU power: ${limited}.`) : null,
 		table(
 			["", ""],
 			rows.map((r) => ({ cells: r })),
