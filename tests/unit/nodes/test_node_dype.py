@@ -4,15 +4,12 @@
   (the dype family's names, the first by default, each one's automatic values under `automatic`), then
   models/common/dype.ConfigValues' keys in order, their defaults the first model's automatic values, then `edited`;
   Dual Sampler: Z-Image Turbo's values (9 steps, cfg 1.0, dpmpp_sde, beta both passes; denoise 0.45; bislerp x2.0;
-  blend 0.5, lanczos; increment; dype auto), then the optional start_mode (auto, sigma, denoise; denoise by default,
-  so a workflow saved before it runs as it did), start_sigma 0.4, strength 1.0, auto_min 0.15, auto_max 0.75,
-  auto_steps on, after dype_auto_scale;
+  blend 0.5, lanczos; increment; dype auto), then the optional model_2, dype_config and dype_auto_scale;
 - DyPE Config: the model always; nothing edited -> no values (every value automatic); only the edited and the linked
   fields leave it, typed; an unknown edited name is an error naming the fields;
 - DyPE Patcher: no model -> None; otherwise models/common/dype.patch with the mode, start sigma and config;
 - Dual Sampler: the pipeline gets the two passes (the first at denoise 1.0) and the settings as given, no DyPE Config
-  as None, the start settings at their defaults when not given; model_2 as the second pass's model, or model when
-  model_2 is not linked.
+  as None; model_2 as the second pass's model, or model when model_2 is not linked.
 """
 
 import pytest
@@ -95,14 +92,7 @@ def test_dual_sampler_widgets(bcnodes):
                         "second_seed": "increment", "dype": "auto"}
     assert req["required"]["upscale_method"][0] == ["nearest-exact", "bilinear", "area", "bicubic", "bislerp"]
     assert req["required"]["pixel_upscale_method"][0] == ["lanczos", "bicubic"]
-    assert list(req["optional"]) == ["model_2", "dype_config", "dype_auto_scale", "start_mode", "start_sigma", "strength",
-                                     "auto_min", "auto_max", "auto_steps"] and req["optional"]["model_2"][0] == "MODEL"
-    opt = req["optional"]
-    assert opt["start_mode"][0] == ["auto", "sigma", "denoise"] and opt["start_mode"][1]["default"] == "denoise"
-    for name, spec in (("start_sigma", [0.4, 0.01, 1.0, 0.01]), ("strength", [1.0, 0.0, 10.0, 0.01]),
-                       ("auto_min", [0.15, 0.01, 1.0, 0.01]), ("auto_max", [0.75, 0.01, 1.0, 0.01])):
-        assert opt[name][0] == "FLOAT" and [opt[name][1][k] for k in ("default", "min", "max", "step")] == spec, name
-    assert opt["auto_steps"][0] == "BOOLEAN" and opt["auto_steps"][1]["default"] is True
+    assert list(req["optional"]) == ["model_2", "dype_config", "dype_auto_scale"] and req["optional"]["model_2"][0] == "MODEL"
     assert req["required"]["dype"][0] == ["auto", "enable", "disable"]
     auto_scale = req["optional"]["dype_auto_scale"]
     assert auto_scale[0] == "FLOAT" and [auto_scale[1][k] for k in ("default", "min", "max", "step")] == [1.25, 0.0, 8.0, 0.01]
@@ -124,14 +114,3 @@ def test_dual_sampler_hands_the_settings_on(bcnodes, monkeypatch, model_2, secon
     assert args[6] == flow.Settings(3, flow.Pass(9, 1.0, "dpmpp_sde", "beta", 1.0), flow.Pass(7, 2.0, "euler", "simple", 0.4),
                                     "bislerp", 1.5, 0.25, "bicubic", "fixed", "enable", 1.25, None)
 
-
-def test_dual_sampler_hands_the_start_settings_on(bcnodes, monkeypatch):
-    flow = bcnodes["pipelines.dual_sampler"]
-    seen = []
-    monkeypatch.setattr(flow, "run", lambda *a, **kw: seen.append(a[6]) or ("first", "second", "latent"))
-    bcnodes["dual_sampler"].DualSampler().sample(
-        "m1", "pos", "neg", "lat", "vae", 3, 9, 1.0, "dpmpp_sde", "beta", 7, 2.0, "euler", "simple", 0.4, "bislerp",
-        1.5, 0.25, "bicubic", "fixed", "enable", start_mode="auto", start_sigma=0.3, strength=1.5, auto_min=0.2,
-        auto_max=0.6, auto_steps=False)
-    s = seen[0]
-    assert (s.start_mode, s.start_sigma, s.strength, s.auto_min, s.auto_max, s.auto_steps) == ("auto", 0.3, 1.5, 0.2, 0.6, False)

@@ -16,25 +16,14 @@
 - a 5-D latent (Qwen-Image's: a frame axis before height and width) goes through both ways and the blend as it is,
   its pixel way encoding each image of a batch on its own (core's Wan 2.1 VAE takes a batch for one video's frames);
 - a VAE whose latent does not match the model's, batch included: an error naming both;
-- start_mode denoise (the default): the second pass at second.denoise on core's own schedule, nothing added;
-- start_mode sigma and auto: DyPE on even at denoise_2 0; the second pass on one clone of model_2 (DyPE's, or one of
-  its own with dype disable; the input model untouched) carrying StartAt as its OUTER_SAMPLE wrapper, on the
-  scheduler's FINE_STEPS schedule without its sigmas at full noise; StartAt at the start sigma, auto steps from the
-  first pass's steps (or steps_2), the penultimate-discarding samplers marked;
-- auto: the round-trip error measured on the first latent in the model's latent space at the upscale's factors,
-  through the node's own upscale (process_latent_out -> upscale -> process_latent_in), and auto_sigma of it with
-  strength, auto_min and auto_max;
-- an unknown start_mode, auto_min above auto_max and a model that is no flow model stop before the first pass.
+- the second pass at second.denoise on core's own schedule (no sigmas of the node's), nothing added to the model.
 
-The sampler, core's latent upscale and schedule (comfy.utils.common_upscale, comfy.samplers.calculate_sigmas), DyPE's
-patch, the resize and the VAE are stand-ins recording calls; the flow-model check and the wrapper kind are core's.
+The sampler, core's latent upscale (comfy.utils.common_upscale), DyPE's patch, the resize and the VAE are stand-ins
+recording calls.
 """
-
-import math
 
 import pytest
 import torch
-from comfy.model_sampling import CONST
 
 LAST_SEED = 0xFFFFFFFFFFFFFFFF
 CONFIG = {"model": "Z-Image", "values": {"method": "ntk"}}
@@ -67,7 +56,6 @@ class VAE:
 
 @pytest.fixture
 def flow(bcnodes, monkeypatch):
-    import comfy.samplers
     import comfy.utils
 
     seen = {"passes": [], "upscales": [], "patches": [], "resizes": [], "order": []}
@@ -99,48 +87,18 @@ def flow(bcnodes, monkeypatch):
     monkeypatch.setattr(comfy.utils, "common_upscale", common_upscale)
     monkeypatch.setattr(bcnodes["models.common.dype"], "patch", patch)
     monkeypatch.setattr(bcnodes["libs.resize"], "resize_image", resize_image)
-
-    def calculate_sigmas(sampling, scheduler, steps):  # a line from full noise to 0
-        seen["schedules"].append((sampling, scheduler, steps))
-        return torch.linspace(1, 0, steps + 1)
-
-    monkeypatch.setattr(comfy.samplers, "calculate_sigmas", calculate_sigmas)
-    seen["schedules"] = []
     return bcnodes["pipelines.dual_sampler"], seen
 
 
-class FlowSampling(CONST):
-    sigmas = torch.linspace(0.001, 1, 1000)  # the top two: 0.999 and 1, full noise from their midpoint 0.9995
-
-
-class Inner:
-    """BaseModel's latent format: process_latent_in doubles, process_latent_out halves."""
-
-    def process_latent_in(self, latent):
-        return latent * 2
-
-    def process_latent_out(self, latent):
-        return latent / 2
-
-
 class Model:
-    """A ModelPatcher: its model_sampling, clone (a child with the parent's wrappers), add_wrapper_with_key."""
+    """A ModelPatcher: clone (a child with the parent's wrappers), its wrappers."""
 
-    def __init__(self, name, sampling=None, wrappers=()):
+    def __init__(self, name, wrappers=()):
         self.name = name
-        self.sampling = FlowSampling() if sampling is None else sampling
         self.wrappers: list[tuple[str, str, object]] = list(wrappers)  # (wrapper type, key, wrapper)
-        self.model = Inner()
-
-    def get_model_object(self, key):
-        assert key == "model_sampling"
-        return self.sampling
 
     def clone(self, tag="clone"):
-        return Model(f"{self.name}:{tag}", self.sampling, self.wrappers)
-
-    def add_wrapper_with_key(self, kind, key, wrapper):
-        self.wrappers.append((kind, key, wrapper))
+        return Model(f"{self.name}:{tag}", self.wrappers)
 
 
 def settings(module, **kw):
@@ -317,100 +275,10 @@ def test_a_vae_dropping_the_batch_is_an_error(flow):
         module.run("m1", "m2", "p", "n", {"samples": torch.zeros(2, 16, 128, 192)}, OneLatent(), settings(module, blend_factor=0.5))
 
 
-def start_at(module, second):
-    """The second pass's StartAt (the clone's one OUTER_SAMPLE wrapper) and the schedule it cuts on the sampler's
-    schedule: (wrapper, cut)."""
-    (kind, key, wrapper), = second["model"].wrappers
-    assert (kind, key) == ("outer_sample", module.START_KEY)
-    cut = []
-    wrapper(lambda *a, **k: cut.append(a[3]), "noise", "latent", "sampler", second["sigmas"], None, None, False, 6)
-    return wrapper, cut[0]
-
-
-def test_denoise_mode_is_cores_denoise(flow):
+def test_the_second_pass_is_cores_denoise(flow):
     module, seen = flow
     m2 = Model("m2")
-    module.run("m1", m2, "p", "n", latent(), VAE(), settings(module, start_mode="denoise"))
+    module.run("m1", m2, "p", "n", latent(), VAE(), settings(module))
     two = seen["passes"][1]
-    assert (two["denoise"], two["sigmas"], two["steps"]) == (0.45, None, 8) and not seen["schedules"]
+    assert (two["denoise"], two["sigmas"], two["steps"]) == (0.45, None, 8)
     assert two["model"].name == "m2:dype" and not two["model"].wrappers and not m2.wrappers
-    assert module.Settings(5, *[None] * 10).start_mode == "denoise"  # an older call: denoise
-
-
-def test_sigma_mode_cuts_a_fine_schedule_at_start_sigma(flow):
-    module, seen = flow
-    m2 = Model("m2")
-    module.run("m1", m2, "p", "n", latent(), VAE(), settings(module, start_mode="sigma", start_sigma=0.4,
-                                                                second=module.Pass(8, 1.5, "euler", "beta", 0.0)))
-    assert seen["order"] == ["dype", "pass", "pass"]  # DyPE on at denoise_2 0: the second pass runs
-    assert seen["schedules"] == [(m2.sampling, "beta", module.FINE_STEPS)]
-    two = seen["passes"][1]
-    assert two["model"].name == "m2:dype" and not m2.wrappers and two["denoise"] == 1.0
-    assert torch.equal(two["sigmas"], torch.linspace(1, 0, 257)[1:])  # sigma 1 (full noise) left out
-    wrapper, cut = start_at(module, two)
-    assert (wrapper.start, wrapper.steps, wrapper.steps_ref, wrapper.total_steps, wrapper.discard_penultimate) == (
-        0.4, None, 9, 256, False)
-    # auto steps: the line from 1 has 40 % of its 256 steps below 0.4; 9 x 0.4 -> 4
-    assert torch.allclose(cut, torch.linspace(0.4, 0, 5), atol=1e-6)
-
-
-def test_sigma_mode_with_steps_2_and_dype_off(flow):
-    module, seen = flow
-    m2 = Model("m2")
-    module.run("m1", m2, "p", "n", latent(), VAE(), settings(module, start_mode="sigma", start_sigma=0.3, dype="disable",
-                                                                auto_steps=False,
-                                                                second=module.Pass(6, 1.0, "uni_pc", "simple", 0.45)))
-    two = seen["passes"][1]
-    assert two["model"].name == "m2:clone" and not m2.wrappers  # one clone of model_2's own
-    wrapper, cut = start_at(module, two)
-    assert (wrapper.steps, wrapper.discard_penultimate) == (6, True)
-    seven = torch.linspace(0.3, 0, 8)  # one more step, the penultimate sigma dropped
-    assert torch.allclose(cut, torch.cat([seven[:-2], seven[-1:]]), atol=1e-6)
-
-
-def test_auto_mode_measures_the_upscales_round_trip(flow, bcnodes, monkeypatch):
-    module, seen = flow
-    lib = bcnodes["libs.start_sigma"]
-    measured = []
-
-    def density(latent, scale, upscale_fn):
-        measured.append((latent.clone(), scale, upscale_fn(torch.ones(1, 16, 64, 96), 128, 192)))
-        return 0.25
-
-    monkeypatch.setattr(lib, "roundtrip_error_density", density)
-    first_latent = latent()
-    module.run("m1", Model("m2"), "p", "n", first_latent, VAE(), settings(module, start_mode="auto", strength=1.0))
-    (got, scale, back), = measured
-    assert torch.equal(got, (first_latent["samples"] + 1) * 2) and scale == (2.0, 2.0)  # the first pass's, model space
-    assert seen["upscales"][-1] == (192, 128, "bislerp", "disabled") and torch.equal(back, torch.full((1, 16, 128, 192), 20.0))
-    wrapper, cut = start_at(module, seen["passes"][1])
-    assert math.isclose(wrapper.start, 1 / 3) and "0.2500" in wrapper.note  # r = sqrt(0.25): 0.5 / 1.5
-    seen["passes"].clear()
-    module.run("m1", Model("m2"), "p", "n", latent(), VAE(), settings(module, start_mode="auto", strength=10.0, auto_max=0.7))
-    assert start_at(module, seen["passes"][1])[0].start == 0.7  # clamped to auto_max
-
-
-def test_auto_mode_round_trip_through_the_pixel_way(flow, bcnodes, monkeypatch):
-    module, seen = flow
-    lib = bcnodes["libs.start_sigma"]
-    monkeypatch.setattr(lib, "roundtrip_error_density", lambda latent, scale, fn: float(fn(latent[..., :64, :96], 128, 192).mean()))
-    vae = VAE()
-    module.run("m1", Model("m2"), "p", "n", latent(), vae, settings(module, start_mode="auto", blend_factor=1.0, auto_max=1.0))
-    # the round trip decodes the small latent and encodes at the first latent's size: 20 in, 40 in model space
-    assert vae.encoded[-1] == (1, 1024, 1536, 3) and tuple(vae.decoded[-2].shape) == (1, 16, 64, 96)
-    assert math.isclose(start_at(module, seen["passes"][1])[0].start, auto_sigma(40.0))
-
-
-def auto_sigma(lam):
-    return math.sqrt(lam) / (1 + math.sqrt(lam))
-
-
-@pytest.mark.parametrize("kw, error", [(dict(start_mode="steps"), "unknown start_mode 'steps'"),
-                                       (dict(start_mode="auto", auto_min=0.8, auto_max=0.5), "auto_min .0.8. is above"),
-                                       (dict(start_mode="sigma", model_2=Model("eps", sampling=object())), "no flow model")])
-def test_bad_settings_stop_before_the_first_pass(flow, kw, error):
-    module, seen = flow
-    model_2 = kw.pop("model_2", Model("m2"))
-    with pytest.raises(ValueError, match=error):
-        module.run("m1", model_2, "p", "n", latent(), VAE(), settings(module, **kw))
-    assert not seen["order"]
