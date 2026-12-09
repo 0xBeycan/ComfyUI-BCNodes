@@ -369,6 +369,28 @@ def test_reading_takes_glibc_and_comfyuis_pinned_memory(cl, monkeypatch):
     assert r["malloc_free"] == 5 and r["comfy_pinned"] == 7 and r["cgroup"] is None and r["rss"] > 0
 
 
+@pytest.mark.parametrize("kind", ["cgroup", "process"])
+def test_comfyuis_own_ram_is_its_process_not_the_container(cl, monkeypatch, kind):
+    """In a container the RAM reading is the cgroup's: another process holding 4 GiB beside ComfyUI moves it (7 GiB
+    here). ComfyUI's own share is its process's RssAnon + RssShmem; outside a container the reading is the process's
+    already, and where the system has no split (macOS) it stands for ComfyUI's own."""
+    class Source(Ram):
+        def read(self):
+            return {"ram": 7 * GIB, "ram_limit": self.limit}
+
+        def breakdown(self):
+            return {"anon": 7 * GIB}
+
+    source = Source()
+    source.kind = kind
+    split = {"rss": 4 * GIB, "rss_anon": 3 * GIB, "rss_shmem": GIB // 4, "rss_file": GIB // 2, "uss": None}
+    monkeypatch.setattr(cl.memory_sources, "process_memory", lambda: split)
+    r = cl.reading(source, None)
+    assert (r["ram"], r["ram_own"]) == (7 * GIB, 3 * GIB + GIB // 4)
+    split.update(rss_anon=None, rss_shmem=None, uss=3 * GIB)  # macOS: the RSS, no split
+    assert cl.reading(source, None)["ram_own"] == (7 * GIB if kind == "process" else None)
+
+
 def test_freed_is_before_minus_after_where_both_exist(cl):
     before = {"ram": 10, "rss": 8, "vram": None, "malloc_free": 3}
     after = {"ram": 4, "rss": 9, "vram": 1}

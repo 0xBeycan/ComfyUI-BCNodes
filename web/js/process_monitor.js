@@ -341,10 +341,20 @@ async function fullClear() {
         const [vramLabel, vramKey] = prop(prop(r, "before"), "vram_device") != null
             ? ["VRAM (device)", "vram_device"]
             : ["VRAM reserved", "vram_reserved"];
-        const short = [clearChange(r, "RAM", "ram"), clearChange(r, vramLabel, vramKey)].filter(Boolean).join(", ");
+        // in a container RAM is the cgroup's: every process in it and the kernel's memory for them; ComfyUI's own share is
+        // its process's, so another process that grew or shrank meanwhile is not read as ComfyUI's
+        const own = prop(prop(r, "before"), "cgroup") != null ? "ComfyUI's own" : null;
+        const short = [
+            clearChange(r, "RAM", "ram"),
+            own && clearChange(r, own, "ram_own"),
+            clearChange(r, vramLabel, vramKey),
+        ]
+            .filter(Boolean)
+            .join(", ");
         state.clearLast = [
             `full clear at ${new Date().toLocaleTimeString()}`,
-            clearChange(r, "RAM", "ram", true),
+            clearChange(r, own ? "RAM (the container)" : "RAM", "ram", true),
+            own && clearChange(r, own, "ram_own", true),
             clearChange(r, vramLabel, vramKey, true),
             prop(r, "baseline") ? null : "No baseline: the server's startup was not seen.",
             ...steps.map((s) => `${text(prop(s, "name"))}: ${text(prop(s, "found"))}`),

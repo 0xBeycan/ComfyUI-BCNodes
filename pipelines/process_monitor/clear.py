@@ -57,7 +57,7 @@ from .monitor import loaded_models
 FREE_TIMEOUT_S = 300.0  # ComfyUI's free offloads every loaded model: a big one takes a while
 POLL_S = 0.05
 # the counters of a reading a step can free
-COUNTERS = ("ram", "rss", "rss_anon", "rss_file", "uss", "malloc_free", "pinned_cache", "comfy_pinned",
+COUNTERS = ("ram", "ram_own", "rss", "rss_anon", "rss_file", "uss", "malloc_free", "pinned_cache", "comfy_pinned",
             "vram", "vram_reserved", "vram_device")
 
 
@@ -96,11 +96,18 @@ def reading(ram, gpu):
     """Everything the clear compares, in bytes: the monitor's RAM and VRAM (what the bars show: the
     memory the kernel cannot take back, memory_sources) and what the RAM is made of (the
     process's own memory and its mapped files, the cgroup's anon / file split, glibc's free blocks,
-    pinned host memory). None where this system has no such counter."""
+    pinned host memory). None where this system has no such counter.
+
+    "ram_own" is ComfyUI's own share of "ram": in a container "ram" is the cgroup's, every process in it and the
+    kernel's memory for them, so another process that grows or shrinks moves it; ComfyUI's own is its process's
+    RssAnon + RssShmem, the same measure without the others. Outside a container "ram" is the process's already."""
     import comfy.model_management as mm
 
     out = {"t": time.time(), **ram.read(), **memory_sources.process_memory(),
            "cgroup": ram.breakdown() if ram.kind == "cgroup" else None}
+    anon, shmem = out.get("rss_anon"), out.get("rss_shmem")
+    out["ram_own"] = anon + shmem if anon is not None and shmem is not None else (
+        out.get("ram") if ram.kind == "process" else None)
     lib = memory_sources.glibc()
     out["malloc_free"] = lib.free_bytes() if lib is not None else None
     out["comfy_pinned"] = getattr(mm, "TOTAL_PINNED_MEMORY", None)  # host memory ComfyUI pinned for its models
