@@ -1,4 +1,4 @@
-# ADR-0002: Plain LoRA loaders merge, quantized and scheduled ones run beside the weights
+# Plain LoRA loaders merge, quantized and scheduled ones run beside the weights
 
 ## Status
 

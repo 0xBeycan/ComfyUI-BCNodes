@@ -7,7 +7,7 @@ A LoRA beside its weights can also change strength between model calls, which a 
 without patching the weights again (Scheduled Lora Loader).
 
 Built on core's bypass hook (`comfy.weight_adapter.bypass.BypassForwardHook`). What it adds over
-core's bypass loader as of ComfyUI 0.44.0 (the first two as Comfy-Org/ComfyUI PR #17247, open at
+core's bypass loader as of ComfyUI 0.47.0 (the first two as Comfy-Org/ComfyUI PR #17247, open at
 that version, does them):
 - an adapter on a slice of a fused weight (core's key map gives `(key, (0, start, size))`: Z-Image's
   to_q / to_k / to_v on attention.qkv, a diffusers Flux LoRA's q / k / v, ...) adds to that slice of

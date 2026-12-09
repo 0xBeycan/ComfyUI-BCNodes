@@ -1,4 +1,4 @@
-# ADR-0001: The pack applies no LoRA patch on a module's own parameter
+# The pack applies no LoRA patch on a module's own parameter
 
 ## Status
 

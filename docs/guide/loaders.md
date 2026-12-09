@@ -44,7 +44,7 @@ The same holds for every LoRA loader of the pack: Lora Loader (Unmerged), both P
 
 Why: ComfyUI's own loader merges a LoRA into the weights. On a quantized weight it dequantizes the weight, adds the LoRA's difference and quantizes the sum again with stochastic rounding. That keeps the difference on average, but each value either stays where it was or moves by a whole step of the format's grid. On a coarse grid (NVFP4: 8 magnitudes per block of 16 values) a LoRA's difference is often a fraction of a step, and the merge then adds rounding noise larger than the LoRA itself. In bypass mode the quantized layer runs as it is and the LoRA runs next to it in the activations' precision.
 
-What it does that ComfyUI's *Load LoRA (Bypass)* (0.44.0) does not:
+What it does that ComfyUI's *Load LoRA (Bypass)* (0.47.0) does not:
 
 | | ComfyUI's bypass loader | Lora Loader (Unmerged) |
 | --- | --- | --- |
