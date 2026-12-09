@@ -521,6 +521,17 @@ function fitText(f) {
             : el("span", { class: "bcpm-bad" }, `RAM ${gb(num(f, "ram_need"))} over ${gb(ramLimit)}`);
     return el("span", {}, v, ", ", r);
 }
+// How the fit check adds up RAM: with ComfyUI pinning (CUDA) every loaded model's weights stay in RAM, so the models
+// loaded now are taken out of the RAM in use and this workflow's weights added once; without, the VRAM spill
+function ramNeedNote(r) {
+    const pinned = prop(r, "weights_in_ram");
+    const now = gb(num(r, "ram_now"));
+    if (!pinned)
+        return `RAM need: the RAM in use now ${now} (ComfyUI, loaded models, the last prompt's cached outputs: an upper bound), the tensor peak and the weights that do not fit in VRAM.`;
+    return (`RAM need: the RAM in use now ${now} without the ${gb(num(pinned, "pinned_now"))} ComfyUI holds for the models loaded now ` +
+        `(it drops them when RAM runs short), this workflow's weights ${gb(num(prop(r, "current"), "weights_ram"))} ` +
+        `(ComfyUI keeps a loaded model's weights in RAM, up to ${gb(num(pinned, "pin_limit"))}; LoRAs merge into their model) and the tensor peak.`);
+}
 function renderEstimate(r) {
     const c = prop(r, "current");
     const nodes = num(r, "nodes");
@@ -528,7 +539,7 @@ function renderEstimate(r) {
     const parts = [
         el("div", { class: "bcpm-warn" }, str(r, "label")),
         el("div", {}, `Tensor RAM peak ${gb(num(c, "ram_peak"))} at node ${text(prop(c, "ram_peak_node") ?? "–")}; output cache ${gb(num(c, "cache_total"))}; `, `VRAM need ${gb(num(c, "vram_peak"))} at node ${text(prop(c, "vram_peak_node") ?? "–")}; weights ${gb(num(c, "weights_total"))}`),
-        el("div", { class: "bcpm-note" }, `RAM in use now ${gb(num(r, "ram_now"))} (ComfyUI, loaded models, the last prompt's cached outputs) is added in the fit check as an upper bound.`),
+        el("div", { class: "bcpm-note" }, ramNeedNote(r)),
         prop(r, "calibrated")
             ? el("div", { class: "bcpm-note" }, "Measured nodes of this workflow's armed run replace their formulas.")
             : null,

@@ -59,8 +59,9 @@ class Env:
              "SCAIL": {"512p": [512, 896], "704p": [704, 1280], "source": None},
              "None": {"480p": [480, 854], "720p": [720, 1280], "1080p": [1080, 1920], "source": None}}
 
-    def __init__(self, weights=None, videos=None, models=None):
+    def __init__(self, weights=None, videos=None, models=None, pinned=(None, None), loras=()):
         self.weights_fn, self.videos, self.models = weights, videos or {}, models or {}
+        self.pins, self.loras = pinned, set(loras)  # ComfyUI's pinned counters (none: no pinning); LoRA files by path
 
     def return_types(self, class_type):
         return self.TYPES.get(class_type, [])
@@ -83,6 +84,12 @@ class Env:
     def weights(self, path):
         assert self.weights_fn is not None, f"the estimate read {path}: give this Env a weights reader (weights=)"
         return self.weights_fn(path)
+
+    def is_lora(self, path):
+        return path in self.loras
+
+    def pinned(self):
+        return self.pins
 
     def video_meta(self, name):
         return self.videos.get(name)
@@ -375,6 +382,55 @@ def test_video_table_and_calibration(em):
     measured["prompt"] = old_chain()  # the workflow the armed run ran
     out = em.emulate(old_chain(), {}, env, ram_limit=None, ram_now=0, measured=measured, node_cost_s=0.0005)
     assert out["calibrated"] and out["measure_cost_s"] == pytest.approx(0.0015) and out["label"] == em.LABEL
+
+
+def test_a_lora_adds_no_weights_in_ram(em, bcnodes, tmp_path):
+    """A LoRA is merged into the model it patches: its file counts in the weights, not in the weights kept in RAM."""
+    from safetensors.torch import save_file
+
+    unet, lora = tmp_path / "unet.safetensors", tmp_path / "lora.safetensors"
+    save_file({"w": torch.zeros(1000, 250, dtype=torch.float16)}, str(unet))
+    save_file({"a": torch.zeros(100, dtype=torch.float32)}, str(lora))
+    env = Env(weights=bcnodes["libs.safetensors_info"].weights_info, loras={str(lora)},
+              models={"unet.safetensors": str(unet), "lora.safetensors": str(lora)})
+    p = {"1": N("UNETLoader", unet_name="unet.safetensors", weight_dtype="default"),
+         "2": N("LoraLoaderModelOnly", model=["1", 0], lora_name="lora.safetensors", strength_model=1.0)}
+    r = em.estimate(p, env)
+    assert (r["weights_total"], r["weights_ram"]) == (500_400, 500_000)
+
+
+def test_with_pinning_the_fit_counts_each_weight_once(em):
+    """ComfyUI that pins keeps every loaded model's weights in RAM, whether or not they fit in VRAM (a 5090 pod: the
+    RAM peak of qwen-edit-aio was its 28.8 GiB of pinned weights over the rest). RAM need is the RAM now without what
+    it holds pinned now, plus the workflow's weights in RAM, plus the tensor peak: the same cold and warm, and the
+    same for both GPUs. The pin limit caps the weights; without pinning the old rule: RAM now + tensors + VRAM spill."""
+    r = {"weights_total": 30 * GIB, "weights_ram": 28 * GIB, "ram_peak": GIB, "vram_peak": 20 * GIB}
+    cold = em.fit(r, 64 * GIB, ram_now=GIB, pinned=(0, 70 * GIB))
+    warm = em.fit(r, 64 * GIB, ram_now=GIB + 27 * GIB, pinned=(27 * GIB, 70 * GIB))  # its models loaded, held pinned
+    assert [f["ram_need"] for f in cold] == [f["ram_need"] for f in warm] == [GIB + 28 * GIB + GIB] * 2
+    assert [f["ram_need"] for f in em.fit(r, 64 * GIB, ram_now=GIB, pinned=(0, 8 * GIB))] == [GIB + 8 * GIB + GIB] * 2
+    for no_pinning in ((None, None), (0, -1)):  # a ComfyUI without the counters; no CUDA, --disable-pinned-memory
+        legacy = em.fit(r, 64 * GIB, ram_now=GIB, pinned=no_pinning)
+        assert [f["ram_need"] for f in legacy] == [GIB + GIB + 6 * GIB, GIB + GIB]  # 30 GiB over 24 and 32 GB
+
+
+def test_a_measured_node_that_loaded_a_model_counts_no_weights_as_its_tensors(em):
+    """A node that loads a model grows ComfyUI's pinned weights inside it (KSampler on the pod: 19.85 GiB, 19.09 of
+    them the model): the weights are counted from their files, so the node's transient leaves that growth out."""
+    small = 81 * 1280 * 720 * 3 * 4
+    measured = measured_chain()
+    measured["nodes"]["2"].update(ram_peak=GIB + 2 * small + 20 * GIB, pinned_start=0, pinned_end=20 * GIB)
+    as_measured = {"frames": 81, "w": 720, "h": 1280}  # the measured run's size: scaled x1
+    rows = {row["id"]: row for row in em.estimate(old_chain(), Env(videos={"clip.mp4": CLIP}), as_measured, measured)["rows"]}
+    assert rows["2"]["status"] == "measured" and rows["2"]["transient"] == small
+
+
+def test_emulate_reads_comfyuis_pinned_counters(em):
+    env = Env(videos={"clip.mp4": CLIP}, pinned=(5 * GIB, 70 * GIB))
+    out = em.emulate(old_chain(), {}, env, ram_limit=64 * GIB, ram_now=6 * GIB)
+    assert out["weights_in_ram"] == {"pinned_now": 5 * GIB, "pin_limit": 70 * GIB}
+    assert out["fit"][0]["ram_need"] == GIB + out["current"]["ram_peak"]  # no weights named: RAM now without the pinned
+    assert em.emulate(old_chain(), {}, Env(videos={"clip.mp4": CLIP}), ram_limit=None, ram_now=0)["weights_in_ram"] is None
 
 
 def measured_chain():

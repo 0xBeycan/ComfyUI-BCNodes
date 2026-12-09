@@ -71,6 +71,7 @@ class NodeStart(TypedDict):
     display: str
     class_type: str
     ram: int
+    pinned: int  # RAM ComfyUI holds pinned for its models' weights (monitor.pinned_bytes); None without the counter
     cache: int  # bytes held by ComfyUI's output cache when the node starts
     inputs: list  # [{"name", "bytes", "count", "tensors": [tensor_census.describe(t) ...]}]
     models_at_start: list  # the run's first node, when the start record has no models_loaded (NotRequired)
@@ -89,6 +90,8 @@ class NodeEnd(TypedDict, total=False):
     ram_peak: int  # the RAM reading's peak (as ram_start / ram_end, page cache out), the sampler's maximum
     peak_source: str
     ram_peak_raw: int  # cgroup memory.peak over the node, page cache included; absent without it
+    pinned_start: int  # ComfyUI's pinned weights at the node's start and end: a model the node loaded grows it
+    pinned_end: int
     vram_peak: int
     vram_reserved_peak: int
     outputs: list

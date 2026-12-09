@@ -20,9 +20,14 @@ weights not counted. A widget a link feeds (a model name, a loader's size) takes
 brings through core's primitive nodes and the pack's Seed (libs/prompt_links.widget_value, as Save
 Image follows a linked key); one whose value exists only at run time is read as unknown.
 
+Where the weights sit in RAM follows ComfyUI: one that pins (CUDA) keeps every loaded model's weights in RAM, pinned,
+whether or not they fit in VRAM, up to its pin limit, and drops them when RAM runs short (fit). A LoRA is merged
+into the model it patches: its file is read, not kept, so it adds no RAM of its own.
+
 `env` is the node layer's adapter: return_types(class_type), input_types(class_type),
-model_path(name), weights(path), video_meta(name) -> {"width", "height", "frames", "fps"} or None,
-image_size(name) -> (width, height) or None.
+model_path(name), weights(path), is_lora(path), video_meta(name) -> {"width", "height", "frames", "fps"} or None,
+image_size(name) -> (width, height) or None, pinned() -> (bytes ComfyUI holds pinned for its loaded models now, its
+pin limit), (None, None) on a ComfyUI without those counters.
 """
 
 from ...libs.prompt_links import widget_value
@@ -84,7 +89,7 @@ def _weights(node, env, cache, prompt):
             if value not in cache:
                 path = env.model_path(value)
                 try:
-                    cache[value] = None if path is None else {"name": value, **env.weights(path)}
+                    cache[value] = None if path is None else {"name": value, **env.weights(path), "lora": env.is_lora(path)}
                 except (OSError, ValueError) as e:
                     cache[value] = {"name": value, "error": f"{value} cannot be read ({type(e).__name__}: {e})"}
             info = cache[value]
@@ -136,8 +141,10 @@ def estimate(prompt, env, scenario=None, measured=None, weight_cache=None):
             # the measured node replaces the formula; downstream profiles keep the formula shapes
             added = m.get("new_bytes", m["output_bytes"])
             out_bytes = int(added * ratio)
-            # ram_peak and ram_start are the RAM reading (page cache out: memory.peak is ram_peak_raw)
-            transient = int(max(0, m["ram_peak"] - m["ram_start"] - added) * ratio)
+            # ram_peak and ram_start are the RAM reading (page cache out: memory.peak is ram_peak_raw); a model the node
+            # loaded grew ComfyUI's pinned weights in it, counted from the model's file, not as the node's tensors
+            loaded = max(0, (m.get("pinned_end") or 0) - (m.get("pinned_start") or 0))
+            transient = int(max(0, m["ram_peak"] - m["ram_start"] - added - loaded) * ratio)
             row["status"], row["note"] = "measured", measured_note
         if unreadable:  # its tensors are counted, the weights not: the node is listed with the not counted ones
             row["note"] = f"{row['note']}; weights not counted: {'; '.join(unreadable)}"
@@ -149,9 +156,11 @@ def estimate(prompt, env, scenario=None, measured=None, weight_cache=None):
         ram_peak = max(ram_peak, (at_node, nid), key=lambda x: x[0])
         vram_peak = max(vram_peak, (vram, nid), key=lambda x: x[0])
         rows.append(row)
-    weights_total = sum(w["bytes"] for w in weight_cache.values() if w and "error" not in w)
+    readable = [w for w in weight_cache.values() if w and "error" not in w]
+    weights_total = sum(w["bytes"] for w in readable)
     return {"rows": rows, "ram_peak": ram_peak[0], "ram_peak_node": ram_peak[1], "vram_peak": vram_peak[0],
             "vram_peak_node": vram_peak[1], "cache_total": cache, "weights_total": weights_total,
+            "weights_ram": sum(w["bytes"] for w in readable if not w.get("lora")),
             "not_counted": [r["id"] for r in rows if r["status"] == "not counted" or r["id"] in unread]}
 
 
@@ -218,14 +227,31 @@ def _loaded_pixels(node, env, consumed, prompt):
     return None, why
 
 
-def fit(result, ram_limit, ram_now):
-    """Per target GPU: VRAM need against it, and RAM need against the RAM limit: the RAM in use now
-    (ComfyUI, loaded models, the last prompt's cached outputs: an upper bound) + the tensor peak +
-    the weights that do not fit in VRAM."""
+def pinning(pinned):
+    """(bytes ComfyUI holds pinned now, its pin limit) when it keeps loaded models' weights pinned in RAM: pinned()
+    gave both counters and a positive limit (no CUDA, --disable-pinned-memory: a limit of 0 or below); else None."""
+    now, limit = pinned
+    if now is None or limit is None or limit <= 0:
+        return None
+    return int(now), int(limit)
+
+
+def fit(result, ram_limit, ram_now, pinned=(None, None)):
+    """Per target GPU: VRAM need against it, and RAM need against the RAM limit.
+
+    With pinning (`pinning`), RAM need is the same for every GPU: the RAM in use now without the weights ComfyUI holds
+    pinned now (the models loaded now: this workflow's, loaded again, or another's, which ComfyUI drops when RAM runs
+    short), + this workflow's weights in RAM (LoRAs left out, up to the pin limit) + the tensor peak. Without it, the
+    RAM in use now (ComfyUI, loaded models, the last prompt's cached outputs: an upper bound) + the tensor peak + the
+    weights that do not fit in VRAM."""
+    held = pinning(pinned)
     out = []
     for name, vram in GPUS:
-        spill = max(0, result["weights_total"] - vram)
-        ram_need = (ram_now or 0) + result["ram_peak"] + spill
+        if held is not None:
+            now, limit = held
+            ram_need = max(0, (ram_now or 0) - now) + min(result["weights_ram"], limit) + result["ram_peak"]
+        else:
+            ram_need = (ram_now or 0) + result["ram_peak"] + max(0, result["weights_total"] - vram)
         out.append({"gpu": name, "vram": vram, "vram_fits": result["vram_peak"] <= vram, "ram_need": ram_need,
                     "ram_limit": ram_limit, "ram_fits": ram_limit is None or ram_need <= ram_limit})
     return out
@@ -291,6 +317,7 @@ def emulate(prompt, workflow, env, ram_limit, ram_now, measured=None, node_cost_
     if changes:
         headline, measured = f"rough estimate: {changes}; arm a run again to measure it", None
     weight_cache = {}
+    pinned = env.pinned()
     current = estimate(prompt, env, None, measured, weight_cache)
     table = None
     if any(node["class_type"] in VIDEO_LOADERS for node in prompt.values()):
@@ -303,11 +330,14 @@ def emulate(prompt, workflow, env, ram_limit, ram_now, measured=None, node_cost_
             cells = []
             for n in frames:
                 r = estimate(prompt, env, {"frames": n, "w": w, "h": h}, measured, weight_cache)
-                cells.append({"ram_peak": r["ram_peak"], "vram_peak": r["vram_peak"], "fit": fit(r, ram_limit, ram_now)})
+                cells.append({"ram_peak": r["ram_peak"], "vram_peak": r["vram_peak"], "fit": fit(r, ram_limit, ram_now, pinned)})
             table["rows"].append({"label": label, "w": w, "h": h, "cells": cells})
     nodes = len(prompt)
     return {
-        "label": headline, "current": current, "ram_now": ram_now, "fit": fit(current, ram_limit, ram_now), "table": table,
+        "label": headline, "current": current, "ram_now": ram_now, "fit": fit(current, ram_limit, ram_now, pinned),
+        # how the fit counts weights in RAM: pinned (ComfyUI keeps them all) with its counters, else the VRAM spill
+        "weights_in_ram": None if (held := pinning(pinned)) is None else {"pinned_now": held[0], "pin_limit": held[1]},
+        "table": table,
         "skipped": skipped_nodes(workflow), "calibrated": bool(measured),
         "measure_cost_s": None if node_cost_s is None else node_cost_s * nodes, "nodes": nodes,
     }

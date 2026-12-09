@@ -228,6 +228,19 @@ def loaded_models():
     return out
 
 
+def pinned_bytes():
+    """Host RAM ComfyUI holds pinned for its models' weights now (model_management.TOTAL_PINNED_MEMORY, its own
+    counter: on CUDA it keeps every loaded model's weights in RAM so), None outside ComfyUI or on one without the
+    counter. Read at a node's start and end: a node that loads a model grows it, and Emulate takes that growth out of
+    the node's tensors (the weights are counted from their files)."""
+    try:
+        import comfy.model_management as mm
+    except ImportError:
+        return None
+    value = getattr(mm, "TOTAL_PINNED_MEMORY", None)
+    return int(value) if value is not None else None
+
+
 def workflow_id(extra_data):
     wf = ((extra_data or {}).get("extra_pnginfo") or {}).get("workflow") or {}
     return wf.get("id") if isinstance(wf, dict) else None
@@ -667,7 +680,7 @@ class Monitor:
         ram = self._ram_source().read()["ram"]
         record = {"type": "node", "t": time.time(), "node": call.current_item,
                   "display": call.dynprompt.get_display_node_id(call.current_item), "class_type": node["class_type"],
-                  "ram": ram, "cache": output_cache_bytes(call.caches.outputs),
+                  "ram": ram, "pinned": pinned_bytes(), "cache": output_cache_bytes(call.caches.outputs),
                   "inputs": link_inputs(node, call.execution_list, call.current_item)}
         if not run.models_known:  # the sampler started the run
             run.models_known = True
@@ -711,7 +724,7 @@ class Monitor:
             return
         start = token["record"]
         record = {"type": "node_end", "t": time.time(), "node": uid, "display": start["display"],
-                  "class_type": start["class_type"], "ram_start": start["ram"]}
+                  "class_type": start["class_type"], "ram_start": start["ram"], "pinned_start": start["pinned"]}
         entry = call.caches.outputs.get_local(uid)
         nbytes, parts = sized(getattr(entry, "outputs", entry)) if entry is not None else (0, [])
         record.update(outputs=parts[:8], output_bytes=nbytes)
@@ -727,7 +740,7 @@ class Monitor:
         # (files read meanwhile), so it is kept apart as ram_peak_raw
         record.update(state="executed" if state == "SUCCESS" else "failed", seconds=round(seconds, 4), ram_end=ram_end,
                       ram_peak=max(run.node_peak, ram_end or 0), peak_source=f"sampler maximum ({int(PERIOD * 1000)} ms)",
-                      cache=output_cache_bytes(call.caches.outputs))
+                      pinned_end=pinned_bytes(), cache=output_cache_bytes(call.caches.outputs))
         if window is not None:
             record["ram_peak_raw"] = window.close()
         if self.gpu is not None:

@@ -43,3 +43,22 @@ def test_an_image_outside_them_is_never_opened(env, comfy_folders, tmp_path, mon
         env.image_size("env_link_out.png")
     assert "elsewhere" not in str(refused.value)  # the link's target is not told
     assert opened == []
+
+
+def test_a_lora_is_a_file_in_comfyuis_lora_folders(env, comfy_folders):
+    import folder_paths
+
+    loras = folder_paths.get_folder_paths("loras")[0]
+    assert env.is_lora(os.path.join(loras, "qwen", "edit.safetensors"))
+    assert not env.is_lora(os.path.join(folder_paths.get_folder_paths("diffusion_models")[0], "unet.safetensors"))
+    assert not env.is_lora(loras + "_old" + os.sep + "edit.safetensors")  # a folder whose name only starts the same
+
+
+def test_pinned_is_comfyuis_own_counters(env, monkeypatch):
+    import comfy.model_management as mm
+
+    monkeypatch.setattr(mm, "TOTAL_PINNED_MEMORY", 7, raising=False)
+    monkeypatch.setattr(mm, "MAX_PINNED_MEMORY", 9, raising=False)
+    assert env.pinned() == (7, 9)
+    monkeypatch.delattr(mm, "TOTAL_PINNED_MEMORY")  # an older ComfyUI
+    assert env.pinned() == (None, 9)

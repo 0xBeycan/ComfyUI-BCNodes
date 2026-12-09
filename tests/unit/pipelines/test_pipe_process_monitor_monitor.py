@@ -366,6 +366,30 @@ def test_node_ram_peak_is_the_ram_reading_and_memory_peak_stays_apart(mon, hk, b
     assert end["peak_source"].startswith("sampler maximum")
 
 
+def test_a_node_records_comfyuis_pinned_weights_at_its_start_and_end(mon, hk, bcnodes, tmp_path, monkeypatch):
+    """A node that loads a model grows ComfyUI's pinned weights (model_management.TOTAL_PINNED_MEMORY): the node's
+    records carry it at its start and end, for Emulate to take the model out of the node's tensors."""
+    import comfy.model_management as mm
+
+    monkeypatch.setattr(mm, "TOTAL_PINNED_MEMORY", 3)
+    m = make_monitor(mon, tmp_path)
+
+    def loads(uid, caches, executed, execution_list):
+        mm.TOTAL_PINNED_MEMORY = 3 + 20
+        return produce(uid, caches, executed, execution_list)
+    module = fake_execution(loads)
+    m.hook = hk.Hook(module, m)
+    m.hook.install()
+    m.arm(True)
+    m.probe.prompt = "p1"
+    caches, executed, el = types.SimpleNamespace(outputs=Cache()), set(), types.SimpleNamespace(execution_cache={})
+    call_execute(module, "1", caches, executed, el)
+    with m._lock:
+        m._end_run("success")
+    start, end = [r for r in records(bcnodes, tmp_path) if r["type"] in ("node", "node_end")]
+    assert (start["pinned"], end["pinned_start"], end["pinned_end"]) == (3, 3, 23)
+
+
 @pytest.mark.parametrize("missed", ["monitor turned off", "node end failed"])
 def test_a_node_whose_end_the_monitor_misses_leaves_no_memory_peak_descriptor_open(mon, hk, tmp_path, monkeypatch, missed):
     """An armed node's memory.peak window is closed when node_end never closes it: the monitor turned off while the

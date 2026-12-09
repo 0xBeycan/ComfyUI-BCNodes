@@ -165,6 +165,20 @@ class ComfyEnv:
 
         return weights_info(path)
 
+    def is_lora(self, path):
+        """A file in one of ComfyUI's LoRA folders: merged into the model it patches, it adds no RAM of its own."""
+        import folder_paths
+
+        real = os.path.realpath(path)
+        return any(real.startswith(os.path.join(os.path.realpath(d), "")) for d in folder_paths.get_folder_paths("loras"))
+
+    def pinned(self):
+        """(bytes ComfyUI holds pinned in RAM for its loaded models' weights now, its pin limit), model_management's
+        own counters; a limit of 0 or below: it does not pin. (None, None) on a ComfyUI without them."""
+        import comfy.model_management as mm
+
+        return getattr(mm, "TOTAL_PINNED_MEMORY", None), getattr(mm, "MAX_PINNED_MEMORY", None)
+
     def _input_path(self, name):
         """The file a loader's widget names (an input file, an annotated one, or a path loader's path), or None when
         it is not there. The workflow comes from the browser's request, so a file outside ComfyUI's own folders
