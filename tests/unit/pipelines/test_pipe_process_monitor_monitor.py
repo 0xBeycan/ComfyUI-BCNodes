@@ -366,6 +366,43 @@ def test_node_ram_peak_is_the_ram_reading_and_memory_peak_stays_apart(mon, hk, b
     assert end["peak_source"].startswith("sampler maximum")
 
 
+@pytest.mark.parametrize("missed", ["monitor turned off", "node end failed"])
+def test_a_node_whose_end_the_monitor_misses_leaves_no_memory_peak_descriptor_open(mon, hk, tmp_path, monkeypatch, missed):
+    """An armed node's memory.peak window is closed when node_end never closes it: the monitor turned off while the
+    node ran (the hook calls node_end only while it is active), or node_end failing before it got to the window."""
+    path = tmp_path / "memory.peak"
+    path.write_text("0\n")
+    opened = []
+    ram = FakeRam(100)
+
+    def window():
+        opened.append(os.open(path, os.O_RDWR))
+        return mon.memory_sources.PeakWindow(opened[-1])
+    ram.open_peak_window = window
+    m = make_monitor(mon, tmp_path / "pm", ram)
+
+    def node(uid, caches, executed, execution_list):
+        if missed == "monitor turned off":
+            m.hook.uninstall()  # stop()'s first step, from a route's thread while the node runs
+        return produce(uid, caches, executed, execution_list)
+    module = fake_execution(node)
+    m.hook = hk.Hook(module, m)
+    m.hook.install()
+    m.arm(True)
+    m.probe.prompt = "p1"
+    if missed == "node end failed":
+        def gone(payload):  # node_end's message (the node's time), not node_start's (the cached nodes)
+            if any(n["state"] == "executed" for n in payload["nodes"]):
+                raise ConnectionResetError("the browser went away")
+        m.probe.push_times = gone
+        monkeypatch.setattr(hk.logging, "exception", lambda *args, **kwargs: None)  # a kept record would keep the frame
+    caches, executed, el = types.SimpleNamespace(outputs=Cache()), set(), types.SimpleNamespace(execution_cache={})
+    assert call_execute(module, "1", caches, executed, el)[0] is Result.SUCCESS
+    assert len(opened) == 1
+    with pytest.raises(OSError):
+        os.fstat(opened[0])
+
+
 def test_run_vram_peak_is_torchs_peak_across_the_node_resets(mon, hk, bcnodes, tmp_path):
     """An armed run resets torch's peak at every node start for the node's own peak; the run's peak keeps
     each node's and what came between."""

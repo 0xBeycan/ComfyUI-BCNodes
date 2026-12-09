@@ -169,6 +169,26 @@ def test_peak_window_reads_through_its_descriptor(ms, tmp_path):
     assert window.close() == 1234567
 
 
+def test_a_peak_window_dropped_unclosed_closes_its_descriptor(ms, tmp_path):
+    path = tmp_path / "peak"
+    path.write_text("1\n")
+    fd = os.open(path, os.O_RDWR)
+    ms.PeakWindow(fd)  # dropped at once, as a node's window whose end the monitor never saw
+    with pytest.raises(OSError):
+        os.fstat(fd)
+
+
+def test_a_closed_peak_window_closes_its_descriptor_once(ms, tmp_path):
+    path = tmp_path / "peak"
+    path.write_text("1\n")
+    window = ms.PeakWindow(os.open(path, os.O_RDWR))
+    assert window.close() == 1
+    reused = os.open(path, os.O_RDONLY)  # the number freed by close() can come back for another file
+    del window
+    os.fstat(reused)  # still open: the dropped window did not close its old number again
+    os.close(reused)
+
+
 def test_peak_window_reset_is_refused_on_a_read_only_file(ms, tmp_path, monkeypatch):
     root, proc = tree(tmp_path, "0::/", V2_FILES)
     peak = os.path.join(root, "memory.peak")

@@ -34,6 +34,7 @@ import os
 import re
 import sys
 import time
+import weakref
 
 import torch
 
@@ -170,10 +171,13 @@ class CgroupMemory:
 
 
 class PeakWindow:
-    """memory.peak as seen through one file descriptor: the peak since that descriptor's reset."""
+    """memory.peak as seen through one file descriptor: the peak since that descriptor's reset. The descriptor
+    belongs to the object: close() closes it, and so does dropping a window nobody closed (a node whose end the
+    monitor never saw: it was turned off while the node ran, or its end record failed), so none is left open."""
 
     def __init__(self, fd):
         self.fd = fd
+        self._release = weakref.finalize(self, os.close, fd)
 
     def close(self):
         """The peak in bytes since the reset; closes the descriptor."""
@@ -183,7 +187,7 @@ class PeakWindow:
         except (OSError, ValueError):
             return None
         finally:
-            os.close(self.fd)
+            self._release()
 
 
 def find_cgroup(host_total, root=CGROUP_ROOT, proc_self_cgroup=PROC_SELF_CGROUP):
