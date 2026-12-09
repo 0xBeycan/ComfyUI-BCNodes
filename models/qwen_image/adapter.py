@@ -8,14 +8,20 @@ Of core's Qwen-Image ControlNets the InstantX one (comfy.ldm.qwen_image.controln
 embedder of its own, replaced with the model's; the Fun ControlNet reads the diffusion model's and DiffSynth's runs
 inside the model."""
 
+from typing import TYPE_CHECKING
+
 from .dype import DyPERope
+
+if TYPE_CHECKING:  # the registry fill imports this module; models/common/dype.py loads at the first DyPE use
+    from ..common.dype import ConfigValues
 
 
 class QwenImageDyPE:
     name = "Qwen-Image"
     attribute = "pe_embedder"  # the rotary embedder of the diffusion model and of the InstantX ControlNet
     latent_scale = 8           # px per latent cell
-    defaults = {"method": "vision_yarn", "base_resolution": 1328, "dype_scale": 2.0, "yarn_alt_scaling": False}
+    defaults: "ConfigValues" = {"method": "vision_yarn", "base_resolution": 1328, "dype_scale": 2.0,
+                                "yarn_alt_scaling": False}
 
     def matches(self, model):
         """Whether the ModelPatcher `model` is a Qwen-Image model."""

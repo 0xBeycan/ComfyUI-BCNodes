@@ -41,7 +41,6 @@ def _interp(x, size):
 class Decoder(nn.Module):
     def __init__(self, channels):
         super().__init__()
-        N_dec_ipt = 64
         ic = 64
         # dec_ipt_split: the input image is folded into patches matching each
         # decoder stage, so the channel count grows with the grid size.

@@ -17,16 +17,18 @@ before custom nodes are imported):
     entry: a node module imports its pipeline, model and lib modules inside the
     methods that use them, so the package import reads and compiles only nodes/
     and what runs at registration (on a cold start, with no bytecode cached,
-    every module read is compiled first).
+    every module read is compiled first);
+  * the registered node keys, and the root docstring's node list against them.
 
-Exits non-zero when the budget, the heavy-module rule or the eager-import rule
-is broken.
+Exits non-zero when the budget, the heavy-module rule, the eager-import rule,
+the node keys or the docstring's node list is broken.
 """
 
 import importlib
 import importlib.util
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -67,6 +69,10 @@ def bind_package(execute_init):
         spec = importlib.util.spec_from_file_location(
             PKG_NAME, os.path.join(PKG_DIR, "__init__.py"), submodule_search_locations=[PKG_DIR]
         )
+        # A .py path always gets a spec with a source loader, a missing file too (exec_module then raises
+        # FileNotFoundError); None is the answer for a suffix no loader takes, which this path never has.
+        if spec is None or spec.loader is None:
+            raise ImportError(f"cannot load {os.path.join(PKG_DIR, '__init__.py')}")
         module = importlib.util.module_from_spec(spec)
         sys.modules[PKG_NAME] = module
         spec.loader.exec_module(module)
@@ -113,8 +119,8 @@ def time_module(module):
 
 
 def main():
-    import numpy  # noqa: F401
-    import torch  # noqa: F401
+    import numpy  # noqa: F401  (imported for its effect: the package is timed with numpy loaded, as under ComfyUI)
+    import torch  # noqa: F401  (imported for its effect: the package is timed with torch loaded, as under ComfyUI)
 
     failures = []
 
@@ -149,11 +155,11 @@ def main():
 
     expected = {
         "BC_LogicBoolean", "BC_IsMaskEmpty", "BC_MaskFillHoles", "BC_MaskGrow", "BC_DrawMaskOnImage", "BC_BlockifyMask",
-        "BC_RepeatMaskBatch", "BC_ImageScaleByAspectRatio", "BC_ImageResize", "BC_VAEDeGrid",
+        "BC_RepeatMaskBatch", "BC_SAM3Detect", "BC_ImageScaleByAspectRatio", "BC_ImageResize", "BC_VAEDeGrid",
         "BC_JoinImageLists", "BC_BiRefNetRemoveBackground", "BC_DepthAnythingV2", "BC_PoseConfig", "BC_PoseDetection", "BC_KandinskyImageUpscale", "BC_AutoModelDownloader",
         "BC_MathExpression", "BC_PromptList", "BC_AspectPromptList", "BC_AnySwitch", "BC_SelectSwitch", "BC_Seed", "BC_ShowText",
         "BC_QwenLM", "BC_LMConfig", "BC_LMLoader", "BC_Claude", "BC_ClaudeConfig",
-        "BC_ImageComparer", "BC_PowerLoraLoader", "BC_QuantizedPowerLoraLoader", "BC_LoraLoaderKeyFix", "BC_QuantizedLoraLoader", "BC_ScheduledLoraLoader", "BC_ScheduledLoraStack", "BC_VAELoader", "BC_LatentUpscale", "BC_PatchSageAttention", "BC_DetailBoost", "BC_QwenImageShift", "BC_Krea2Shift", "BC_Krea2ProjectorScale", "BC_KreaDualResolutionSelector", "BC_KreaTwoStageSampler", "BC_KreaThreeStageSampler", "BC_TextEncodeKrea2OstrisEdit", "BC_Krea2OstrisEditModelPatch", "BC_Krea2EditModelPatch", "BC_Krea2EditGroundedEncode", "BC_Krea2ControlLoRALoader", "BC_Krea2ControlImageEncode", "BC_Krea2ControlApply", "BC_Krea2Control", "BC_Krea2Sampler", "BC_DualSamplingShift", "BC_DyPEPatcher", "BC_DyPEConfig", "BC_DualSampler", "BC_AnythingEverywhere", "BC_FastGroupsBypasser",
+        "BC_ImageComparer", "BC_PowerLoraLoader", "BC_UnmergedPowerLoraLoader", "BC_LoraLoaderKeyFix", "BC_UnmergedLoraLoader", "BC_ScheduledLoraLoader", "BC_ScheduledLoraStack", "BC_VAELoader", "BC_LatentUpscale", "BC_PatchSageAttention", "BC_DetailBoost", "BC_QwenImageShift", "BC_Krea2Shift", "BC_Krea2ProjectorScale", "BC_KreaDualResolutionSelector", "BC_KreaTwoStageSampler", "BC_KreaThreeStageSampler", "BC_TextEncodeKrea2OstrisEdit", "BC_Krea2OstrisEditModelPatch", "BC_Krea2EditModelPatch", "BC_Krea2EditGroundedEncode", "BC_Krea2ControlLoRALoader", "BC_Krea2ControlImageEncode", "BC_Krea2ControlApply", "BC_Krea2Control", "BC_Krea2Sampler", "BC_DualSamplingShift", "BC_DyPEPatcher", "BC_DyPEConfig", "BC_DualSampler", "BC_AnythingEverywhere", "BC_FastGroupsBypasser",
         "BC_CondPipePack", "BC_CondPipeUnpack",
         "BC_SeedVR2Resize", "BC_SeedVR2VAEEncode", "BC_SeedVR2VAEDecode", "BC_SeedVR2PostProcess",
         "BC_SeedVR2PreprocessCompact", "BC_SeedVR2PostProcessCompact", "BC_SeedVR2FramingDownscale", "BC_SeedVR2ChunkSize",
@@ -166,6 +172,11 @@ def main():
     if registered != expected:
         failures.append(f"NODE_CLASS_MAPPINGS keys differ: missing={sorted(expected - registered)} extra={sorted(registered - expected)}")
     print(f"\nregistered: {', '.join(sorted(registered))}")
+    # the root docstring's node list: one line per registered key, plus the frontend-only BC_AutoBypass
+    listed = set(re.findall(r"^    (BC_\w+) ", pkg.__doc__ or "", re.MULTILINE)) - {"BC_AutoBypass"}
+    if listed != registered:
+        failures.append(f"the root __init__ docstring's node list differs: missing={sorted(registered - listed)} "
+                        f"extra={sorted(listed - registered)}")
 
     if failures:
         print("\nFAIL")

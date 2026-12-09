@@ -4,7 +4,7 @@ mask it (a) boosts the image's own high-frequency detail and (b) multiplies
 in a synthetic pore field — band-passed noise at pore scale with sparse
 darker pits — in linear light, so the texture follows the shading instead
 of sitting on it like a sticker. Highlights and deep shadows get less, and
-the whole effect fades when the face is small in the frame (pore-scale
+the whole effect fades when the tallest face is small in the frame (pore-scale
 detail has nowhere to live there).
 
 The mask comes from SAM 3 (the multiplex checkpoint under models/checkpoints,
@@ -31,15 +31,15 @@ FACE_PROMPT = "face:2"
 FACE_FULL_FRACTION = 0.30  # face height / frame height at which texture is at full strength
 
 
-def face_gate(face_mask, height):
-    """1.0 when the tallest face box spans FACE_FULL_FRACTION of the frame,
+def face_gate(boxes, height):
+    """1.0 when the tallest face box of a frame (SAM 3's boxes, {x, y, width,
+    height, score} in pixels) spans FACE_FULL_FRACTION of the frame height,
     fading linearly to 0 as the face gets smaller; 1.0 when there is no face
-    (a body-only frame keeps its texture)."""
-    if face_mask is None or not bool(face_mask.any()):
+    (a body-only frame keeps its texture). The boxes, not the union mask: two
+    small faces far apart are two small faces."""
+    if not boxes:
         return 1.0
-    rows = face_mask.flatten(0, 0).any(dim=-1).any(dim=0) if face_mask.ndim == 3 else face_mask.any(dim=-1)
-    ys = torch.where(rows)[0]
-    face_h = float(ys.max() - ys.min() + 1) / float(height)
+    face_h = max(float(box["height"]) for box in boxes) / float(height)
     return float(min(1.0, face_h / FACE_FULL_FRACTION))
 
 
@@ -55,7 +55,7 @@ def run(image, sam3_model, texture, detail, pore_scale, feather, seed, threshold
         skin_cond, drop_cond = text_condition(clip, SKIN_PROMPT), text_condition(clip, EXCLUDE_PROMPT)
         if want_image:  # the face only gates the texture: one gate for the batch, before any frame is textured
             face_cond = text_condition(clip, FACE_PROMPT)
-            gate = min(face_gate(detect(model, face_cond, float_frame(image[i:i + 1]), threshold)[0][0], h) for i in range(b))
+            gate = min(face_gate(detect(model, face_cond, float_frame(image[i:i + 1]), threshold)[1][0], h) for i in range(b))
 
     skin_out = torch.empty((b, h, w), dtype=output_dtype(image))
     out = torch.empty((b if want_image else 0, h, w, 3), dtype=output_dtype(image))

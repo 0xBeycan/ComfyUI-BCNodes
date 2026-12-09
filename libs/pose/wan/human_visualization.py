@@ -14,7 +14,14 @@
 # - the hand colours come from colorsys instead of matplotlib, the same colours;
 # - the defaults are dead (the 0.6 thresholds, hand_stick_width 4, stickwidth_type): see the note
 #   above draw_handpose_new.
-# - cv2 is imported inside the functions that use it (the pack's import-time rule).
+# - cv2 is imported inside the functions that use it (the pack's import-time rule);
+# - draw_aapose_by_meta_new raises ValueError for a meta without its body or hand keypoints (None, as
+#   AAPoseMeta starts them), where Wan fails on its concatenate lines: numpy's ValueError when kps_body,
+#   kps_lhand or kps_rhand is None (a 0-d array), a TypeError when a score array (*_p) is None
+#   (None[:, None]);
+# - draw_aapose_new: Wan's unused new_kep_list is removed, and so is its data_to_json output (the
+#   data_to_json and idx arguments and the keypoints normalised for it), which nothing asks for and
+#   which raises AttributeError for a hand left at its None default.
 # Copied unchanged otherwise from ComfyUI-BCVideoNodes' libs/pose_utils, which vendored it.
 # Unchanged: the limbs, the colours, the 0.6 limb shade, the point radius (the stick width) and the
 # eps rule - the pose encoding Wan Animate reads.
@@ -97,7 +104,7 @@ def draw_handpose_new(canvas, keypoints, stickwidth_type='v2', hand_score_th=0.6
         # the frame, is not drawn, while one past the right or bottom edge is drawn up to the border.
         # A finger leaving the frame left or top disappears; right or bottom it runs to the edge.
         if x1 > eps and y1 > eps and x2 > eps and y2 > eps:
-            cv2.line(
+            cv2.line(  # ty: ignore[no-matching-overload]  cv2 takes the ndarray colour; its stub types a colour as a sequence or float
                 canvas,
                 (x1, y1),
                 (x2, y2),
@@ -121,6 +128,10 @@ def draw_handpose_new(canvas, keypoints, stickwidth_type='v2', hand_score_th=0.6
 
 
 def draw_aapose_by_meta_new(img, meta: AAPoseMeta, threshold=0.5, stickwidth_type='v2', body_stick_width=-1, draw_hand=True, draw_head=True, hand_stick_width=4, draw_body=True):
+    if (meta.kps_body is None or meta.kps_body_p is None or meta.kps_lhand is None or meta.kps_lhand_p is None
+            or meta.kps_rhand is None or meta.kps_rhand_p is None):
+        raise ValueError("draw_aapose_by_meta_new: the AAPoseMeta has no body or hand keypoints "
+                         "(AAPoseMeta.from_humanapi_meta, the pose step's, fills them all)")
     kp2ds = np.concatenate([meta.kps_body, meta.kps_body_p[:, None]], axis=1)
     kp2ds_lhand = np.concatenate([meta.kps_lhand, meta.kps_lhand_p[:, None]], axis=1)
     kp2ds_rhand = np.concatenate([meta.kps_rhand, meta.kps_rhand_p[:, None]], axis=1)
@@ -133,8 +144,6 @@ def draw_aapose_new(
     img,
     kp2ds,
     threshold=0.6,
-    data_to_json=None,
-    idx=-1,
     kp2ds_lhand=None,
     kp2ds_rhand=None,
     draw_hand=False,
@@ -160,28 +169,6 @@ def draw_aapose_new(
     """
     import cv2
 
-    new_kep_list = [
-        "Nose",
-        "Neck",
-        "RShoulder",
-        "RElbow",
-        "RWrist",  # No.4
-        "LShoulder",
-        "LElbow",
-        "LWrist",  # No.7
-        "RHip",
-        "RKnee",
-        "RAnkle",  # No.10
-        "LHip",
-        "LKnee",
-        "LAnkle",  # No.13
-        "REye",
-        "LEye",
-        "REar",
-        "LEar",
-        "LToe",
-        "RToe",
-    ]
     # kp2ds_body = (kp2ds.copy()[[0, 6, 6, 8, 10, 5, 7, 9, 12, 14, 16, 11, 13, 15, 2, 1, 4, 3, 17, 20]] + \
     #              kp2ds.copy()[[0, 5, 6, 8, 10, 5, 7, 9, 12, 14, 16, 11, 13, 15, 2, 1, 4, 3, 18, 21]]) / 2
     kp2ds = kp2ds.copy()
@@ -266,7 +253,7 @@ def draw_aapose_new(
         length = ((X[0] - X[1]) ** 2 + (Y[0] - Y[1]) ** 2) ** 0.5
         angle = math.degrees(math.atan2(X[0] - X[1], Y[0] - Y[1]))
         polygon = cv2.ellipse2Poly((int(mY), int(mX)), (int(length / 2), stickwidth), int(angle), 0, 360, 1)
-        cv2.fillConvexPoly(img, polygon, [int(float(c) * 0.6) for c in color])
+        cv2.fillConvexPoly(img, polygon, [int(float(c) * 0.6) for c in color])  # ty: ignore[no-matching-overload]  ellipse2Poly returns an ndarray; its stub says a sequence of points
 
     for _idx, (keypoint, color) in enumerate(zip(kp2ds_body, colors)):
         if keypoint[-1] < threshold:
@@ -279,30 +266,4 @@ def draw_aapose_new(
         img = draw_handpose_new(img, kp2ds_lhand, stickwidth_type=stickwidth_type, hand_score_th=threshold, hand_stick_width=hand_stick_width)
         img = draw_handpose_new(img, kp2ds_rhand, stickwidth_type=stickwidth_type, hand_score_th=threshold, hand_stick_width=hand_stick_width)
 
-    kp2ds_body[:, 0] /= W
-    kp2ds_body[:, 1] /= H
-
-    if data_to_json is not None:
-        if idx == -1:
-            data_to_json.append(
-                {
-                    "image_id": "frame_{:05d}.jpg".format(len(data_to_json) + 1),
-                    "height": H,
-                    "width": W,
-                    "category_id": 1,
-                    "keypoints_body": kp2ds_body.tolist(),
-                    "keypoints_left_hand": kp2ds_lhand.tolist(),
-                    "keypoints_right_hand": kp2ds_rhand.tolist(),
-                }
-            )
-        else:
-            data_to_json[idx] = {
-                "image_id": "frame_{:05d}.jpg".format(idx + 1),
-                "height": H,
-                "width": W,
-                "category_id": 1,
-                "keypoints_body": kp2ds_body.tolist(),
-                "keypoints_left_hand": kp2ds_lhand.tolist(),
-                "keypoints_right_hand": kp2ds_rhand.tolist(),
-            }
     return img

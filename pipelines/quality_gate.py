@@ -1,5 +1,5 @@
-"""Image Quality Gate flow: shot-type profiles scale the thresholds, the five
-libs/image_metrics scores are checked three-tier (QualityCheck), folded into a verdict
+"""Image Quality Gate flow: shot-type profiles scale the thresholds; for every frame of the batch on its own,
+the five libs/image_metrics scores are checked three-tier (QualityCheck), folded into a verdict
 (PASS / SO-SO / FAIL), a text report and a badge (PIL image). cv2 and PIL are imported
 inside the functions that use them.
 """
@@ -68,10 +68,14 @@ class QualityCheck:
 
 def analyze(image, shot_type, blur_mode, blur_threshold, blur_var_threshold,
             sharpness_threshold, noise_threshold, clipping_threshold, entropy_threshold):
-    """Frame 0 of an IMAGE batch -> (badge PIL image, verdict int, report, blur, sharpness,
-    noise, clipping and entropy scores)."""
+    """Every frame of an IMAGE batch checked on its own -> one (badge PIL image, verdict int, report, blur,
+    sharpness, noise, clipping and entropy scores) per frame, in frame order; a batch's report names its frame.
+    An empty batch raises."""
     import cv2
 
+    count = image.shape[0]
+    if count == 0:
+        raise ValueError("Image Quality Gate: the image batch is empty; connect at least one image")
     profile = SHOT_PROFILES[shot_type]
 
     # Effective thresholds (custom = 1.0 multiplier = raw slider value)
@@ -81,51 +85,49 @@ def analyze(image, shot_type, blur_mode, blur_threshold, blur_var_threshold,
     eff_clip_t = clipping_threshold * profile["clipping"]
     eff_entropy_t = entropy_threshold * profile["entropy"]
     eff_block = profile["block_size"]
-
-    # Tensor to numpy
-    img_np = tensor_to_u8(image[0])  # x 255, clipped, truncated (a half image with its margin)
-    gray = cv2.cvtColor(img_np, cv2.COLOR_RGB2GRAY)
-
-    # --- Run all 5 analyses ---
     center_weighted = (blur_mode == "center-weighted")
-    blur_score = blur_detection(gray, eff_block, center_weighted, blur_var_threshold)
-    sharpness_score = sharpness_hybrid(gray)
-    noise_score = noise_estimation(gray)
-    clipping_score = clipping_analysis(gray)
-    entropy_score = entropy_analysis(gray)
-
-    # --- Three-tier evaluation per metric ---
     mf = MARGIN_FACTOR
 
-    checks = [
-        evaluate_upper(f"Blur [{blur_mode}]", blur_score, eff_blur_t, mf),
-        evaluate_lower("Sharpness", sharpness_score, eff_sharp_t, mf),
-        evaluate_upper("Noise", noise_score, eff_noise_t, mf),
-        evaluate_upper("Clipping", clipping_score, eff_clip_t, mf),
-        evaluate_lower("Entropy", entropy_score, eff_entropy_t, mf),
-    ]
+    results = []
+    for i in range(count):
+        img_np = tensor_to_u8(image[i])  # x 255, clipped, truncated (a half image with its margin)
+        gray = cv2.cvtColor(img_np, cv2.COLOR_RGB2GRAY)
 
-    # --- Overall verdict ---
-    # verdict int: 0=FAIL, 1=SO-SO, 2=PASS (for Switch node routing)
-    states = [c.state for c in checks]
-    if "fail" in states:
-        verdict_label = "FAIL"
-        verdict_int = 0
-    elif "marginal" in states:
-        verdict_label = "SO-SO"
-        verdict_int = 1
-    else:
-        verdict_label = "PASS"
-        verdict_int = 2
+        # --- Run all 5 analyses ---
+        blur_score = blur_detection(gray, eff_block, center_weighted, blur_var_threshold)
+        sharpness_score = sharpness_hybrid(gray)
+        noise_score = noise_estimation(gray)
+        clipping_score = clipping_analysis(gray)
+        entropy_score = entropy_analysis(gray)
 
-    # --- Text report ---
-    report = build_report(verdict_label, shot_type, blur_mode, blur_var_threshold, checks)
+        # --- Three-tier evaluation per metric ---
+        checks = [
+            evaluate_upper(f"Blur [{blur_mode}]", blur_score, eff_blur_t, mf),
+            evaluate_lower("Sharpness", sharpness_score, eff_sharp_t, mf),
+            evaluate_upper("Noise", noise_score, eff_noise_t, mf),
+            evaluate_upper("Clipping", clipping_score, eff_clip_t, mf),
+            evaluate_lower("Entropy", entropy_score, eff_entropy_t, mf),
+        ]
 
-    # --- Visual badge ---
-    badge_image = render_badge(verdict_label, checks, shot_type, blur_mode, blur_var_threshold)
+        # --- Overall verdict ---
+        # verdict int: 0=FAIL, 1=SO-SO, 2=PASS (for Switch node routing)
+        states = [c.state for c in checks]
+        if "fail" in states:
+            verdict_label = "FAIL"
+            verdict_int = 0
+        elif "marginal" in states:
+            verdict_label = "SO-SO"
+            verdict_int = 1
+        else:
+            verdict_label = "PASS"
+            verdict_int = 2
 
-    return (badge_image, verdict_int, report, blur_score, sharpness_score,
-            noise_score, clipping_score, entropy_score)
+        frame = f"Frame {i} of a {count}-image batch" if count > 1 else None
+        report = build_report(verdict_label, shot_type, blur_mode, blur_var_threshold, checks, frame)
+        badge_image = render_badge(verdict_label, checks, shot_type, blur_mode, blur_var_threshold)
+        results.append((badge_image, verdict_int, report, blur_score, sharpness_score,
+                        noise_score, clipping_score, entropy_score))
+    return results
 
 
 # ----------------------------------------------------------------
@@ -145,8 +147,8 @@ def evaluate_upper(name, score, threshold, margin_factor):
         name=name,
         score=score,
         threshold=threshold,
-        condition=f"< {threshold:.3f}",
-        margin=f"< {margin_limit:.3f}",
+        condition=f"<= {threshold:g}",
+        margin=f"<= {margin_limit:g}",
         state=state,
     )
 
@@ -164,8 +166,8 @@ def evaluate_lower(name, score, threshold, margin_factor):
         name=name,
         score=score,
         threshold=threshold,
-        condition=f"> {threshold:.1f}",
-        margin=f"> {margin_limit:.1f}",
+        condition=f">= {threshold:g}",
+        margin=f">= {margin_limit:g}",
         state=state,
     )
 
@@ -174,7 +176,8 @@ def evaluate_lower(name, score, threshold, margin_factor):
 # Report
 # ----------------------------------------------------------------
 
-def build_report(verdict_label, shot_type, blur_mode, var_threshold, checks):
+def build_report(verdict_label, shot_type, blur_mode, var_threshold, checks, frame=None):
+    """The text report; `frame` (which frame of a batch it is) as a line of its own under the settings."""
     lines = []
     if verdict_label == "PASS":
         lines.append("PASS — Suitable for dataset")
@@ -184,6 +187,8 @@ def build_report(verdict_label, shot_type, blur_mode, var_threshold, checks):
         lines.append("FAIL — Rejected")
     lines.append("-" * 44)
     lines.append(f"Shot: {shot_type} | Blur: {blur_mode} | Var_t: {var_threshold:.0f}")
+    if frame:
+        lines.append(frame)
     lines.append("")
     for c in checks:
         if c.state == "pass":

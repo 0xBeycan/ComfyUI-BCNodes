@@ -2,7 +2,7 @@
 every reader of it reads.
 
 Annotations only: at runtime pose_data is the plain dict it always was, and nothing converts it.
-tests/layers/pipelines/test_pipe_pose.py holds these keys, in order, to the dicts the pipeline writes. The contract
+tests/unit/pipelines/test_pipe_pose.py holds these keys, in order, to the dicts the pipeline writes. The contract
 is ComfyUI-BCVideoNodes' (POSEDATA there is the same dict), so its pose consumers read this pack's pose_data.
 """
 from typing import TypedDict

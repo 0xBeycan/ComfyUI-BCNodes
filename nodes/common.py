@@ -53,6 +53,26 @@ def slot_index(pattern, name):
     return int(m.group(1)) if m else float("inf")
 
 
+def require_input(value, node, name, kind):
+    """`value`, the input `name` of node `node`, as it is; None (nothing connected, or a node before it that gave
+    nothing, such as an Any Switch none of whose inputs holds a value) stops the node with an error naming the input,
+    the `kind` it needs ("MODEL", "IMAGE") and both causes. A node runs because its output is used (or it is an output
+    node), and None passed on would only fail a node further down."""
+    if value is None:
+        raise ValueError(f"{node}: the {name} input got no {kind}: it is not connected, or the node feeding it gave none.")
+    return value
+
+
+def blocked_output(node, name, kind, output):
+    """What an output that passes on the optional input `name` returns when nothing is on it: core's ExecutionBlocker
+    with a message. Unlinked it does nothing; the node a linked one feeds stops with the message and never runs. Not
+    an error of the node itself: the link state is not part of its cache key, so a cached output must hold the
+    blocker (as Cond Pipe Unpack's)."""
+    from comfy_execution.graph import ExecutionBlocker
+
+    return ExecutionBlocker(f"{node}: no {kind} on the {name} input. Connect {name}, or unlink {node}'s {output} output.")
+
+
 DEVICES = ["cpu", "gpu"]
 
 
@@ -275,8 +295,8 @@ def heavy_wanted(cls, prompt, unique_id, wanted=None):
                         cls.__name__, unique_id, ", ".join(sorted(missed)))
         wanted |= missed
     unlinked = [name for name in cls.HEAVY_OUTPUTS if name not in wanted]
-    if unlinked:
-        logging.info("BCNodes: %s (node %s): %s not linked, returned empty", cls.__name__, unique_id, ", ".join(unlinked))
+    if unlinked:  # the normal case (an output nobody connected): DEBUG, not a line per heavy node per run
+        logging.debug("BCNodes: %s (node %s): %s not linked, returned empty", cls.__name__, unique_id, ", ".join(unlinked))
     return wanted
 
 

@@ -11,8 +11,9 @@ features and first's weight has the image half (:64) and the control half (64:).
 
 Here the block LoRA goes through core's LoRA patches at the loader's strength (the official scale, alpha / rank x
 lora_scale with alpha = rank, is lora_scale), and the trained image half and bias replace first's own through core's
-"set" patches (the trained image half is not the base model's: the training moved it), so the model's weights stay
-under ComfyUI's model management (offload, low VRAM, quantized weights, other LoRAs). The control half is the one part
+"set" patches (the trained image half is not the base model's: the training moved it), merged through
+libs/lora_merge.py as every merge of the pack, so the model's weights stay under ComfyUI's model management (offload,
+low VRAM, quantized weights, other LoRAs) and merge as a full load merges them. The control half is the one part
 a 64-feature first cannot hold: Project, a DIFFUSION_MODEL wrapper, adds control half . control tokens to first's
 output inside each model call, through a post_input patch on that call's own options (nothing is left on the model
 after the call). The control tokens are the control latent (process_latent_in, as the official encode's normalisation)
@@ -23,7 +24,9 @@ In a step window (Krea 2 Sampler's control_end), the control runs beside the wei
 instead, one scheduled row on at 1 inside the window and at 0 outside: the block LoRA with each key's multiplier the
 loader's strength, and first's trained image half and bias as their differences from the model's own (W_t - W_o,
 b_t - b_o) beside first, so first is the trained one inside the window and the model's own outside it; Project adds
-the control half inside the window only.
+the control half inside the window only. The model's own is its weight before any patch: core's backup of it when a
+loaded clone patched it in place (the clones share the backup; another clone's "set" first may be what is live), the
+live weight otherwise.
 """
 
 from dataclasses import dataclass
@@ -130,14 +133,16 @@ def attach(patcher, path, name, strength, node, window=None):
         raise ValueError(f"{node}: the model already has the control LoRA {present.name}; one control LoRA per model.")
     lora = read(comfy.utils.load_torch_file(path, safe_load=True), patcher.model, name, node)
     if window is None:
+        from ...libs.lora_merge import merge
+
         if strength != 0:
-            patcher.add_patches(lora.blocks, strength)
-        patcher.add_patches({PREFIX + "first.weight": ("set", (lora.first_weight,)),
-                             PREFIX + "first.bias": ("set", (lora.first_bias,))}, 1.0)
+            merge(patcher, lora.blocks, strength, node, name)
+        merge(patcher, {PREFIX + "first.weight": ("set", (lora.first_weight,)),
+                        PREFIX + "first.bias": ("set", (lora.first_bias,))}, 1.0, node, name)
     else:
         from ...libs.bypass_lora import Row, add_bypass
 
-        first = {PREFIX + "first." + part: ("diff", (trained.float() - _own(patcher.model, "first." + part),))
+        first = {PREFIX + "first." + part: ("diff", (trained.float() - _own(patcher, "first." + part),))
                  for part, trained in (("weight", lora.first_weight), ("bias", lora.first_bias))}
         blocks = lora.blocks if strength != 0 else {}
         add_bypass(patcher, {**blocks, **first}, Row(node, name, 1.0, window.strength(1.0)),
@@ -145,11 +150,14 @@ def attach(patcher, path, name, strength, node, window=None):
     patcher.add_wrapper_with_key(WrappersMP.DIFFUSION_MODEL, WRAPPER_KEY, Project(lora.control_weight, name, window))
 
 
-def _own(model, key):
-    """The model's own diffusion_model.`key` in float32 on the CPU, dequantized when it is a quantized tensor."""
+def _own(patcher, key):
+    """The model's own diffusion_model.`key` in float32 on the CPU, dequantized when it is a quantized tensor: core's
+    backup of it when a loaded clone patched it in place (as core's get_key_patches reads it), the live weight
+    otherwise."""
     import comfy.utils
 
-    tensor = comfy.utils.get_attr(model, PREFIX + key).data
+    backup = patcher.backup.get(PREFIX + key)
+    tensor = (comfy.utils.get_attr(patcher.model, PREFIX + key) if backup is None else backup.weight).data
     tensor = tensor.dequantize() if hasattr(tensor, "dequantize") else tensor
     return tensor.float().cpu()
 

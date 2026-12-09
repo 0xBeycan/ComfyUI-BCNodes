@@ -1,12 +1,14 @@
 """LoRA keys ComfyUI core's loader would leave out, renamed to the names it maps.
 
-Core applies a LoRA tensor only when its key is an entry of the key map it builds for the model
-(`comfy.lora.model_lora_keys_unet`) followed by a suffix one of its formats reads
+Core's loader takes a LoRA tensor only when its key is an entry of the key map it builds for the
+model (`comfy.lora.model_lora_keys_unet`) followed by a suffix one of its formats reads
 (`.lora_A.weight`, `.lora_B.default.weight`, `.diff`, ...); any other key is left out with a
 "lora key not loaded" warning. Three exports miss the map:
 
-- lightx2v's distill LoRAs store a block's modulation difference as `<block>.diff_m`; core reads a
-  modulation difference as `<block>.modulation.diff` (the parameter is mapped under its own name);
+- lightx2v's distill LoRAs store a block's modulation difference as `<block>.diff_m`; core's loader
+  takes a modulation difference as `<block>.modulation.diff` (the parameter is mapped under its own
+  name), but ComfyUI 0.47.0's model load leaves that patch out, as every patch on a parameter of a
+  module with child layers, and the pack does not apply it either (libs/lora_merge.py);
 - PEFT exports made outside ComfyUI (DiffSynth's, e.g. SVI 2.0) name the modules without the
   `diffusion_model.` prefix of core's map;
 - PEFT exports that keep PEFT's own `base_model.model.` prefix on the model's module names (fal's

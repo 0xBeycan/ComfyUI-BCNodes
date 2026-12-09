@@ -8,7 +8,10 @@ the API — the same happens here: a seed is drawn, written back into the
 prompt and the workflow metadata, and returned. -1 is never passed on.
 """
 
+import logging
 import random
+
+from .common import require_input
 
 MAX_SEED = 0xFFFFFFFFFFFFFFFF
 # Random seeds stay below 2**53 so the frontend (JavaScript numbers) shows and
@@ -80,10 +83,10 @@ class Seed:
         return float("nan") if seed == RANDOM else seed
 
     def main(self, seed=0, prompt=None, extra_pnginfo=None, unique_id=None):
-        seed = int(seed) if seed is not None else 0
+        seed = int(require_input(seed, "Seed", "seed", "INT"))
         if seed == RANDOM:
             drawn = new_random_seed()
-            print(f"[BCNodes] Seed: -1 received from the API, using random seed {drawn}")
+            logging.info("[BCNodes] Seed: -1 received from the API, using random seed %d", drawn)
             _record(drawn, RANDOM, prompt, extra_pnginfo, unique_id)
             seed = drawn
         return (seed,)

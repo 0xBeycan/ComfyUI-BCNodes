@@ -15,6 +15,7 @@ Nodes:
     BC_DrawMaskOnImage           paint a colour through a mask onto an image
     BC_BlockifyMask              a mask as the blocks of its bounding box that hold it
     BC_RepeatMaskBatch           a mask batch repeated n times
+    BC_SAM3Detect                SAM 3: text / box / point prompts -> masks, boxes; the checkpoint loaded inside
     BC_ImageScaleByAspectRatio   scale image / mask to an aspect ratio and side length
     BC_ImageResize               resize image / mask: stretch, keep proportion, pad or crop
     BC_VAEDeGrid                 the faint 2-px grid a VAE leaves in flat areas, removed by a notch at the Nyquist frequency
@@ -39,9 +40,11 @@ Nodes:
     BC_ClaudeConfig              the Claude node's other settings (model ID, stop sequences, fallback, ...)
     BC_ImageComparer             two images, divider comparison on the node
     BC_PowerLoraLoader           MODEL + LoRA rows -> MODEL (no CLIP)
-    BC_QuantizedPowerLoraLoader  Power Lora Loader's rows in bypass mode (quantized models: LoRAs beside the weights)
+    BC_UnmergedPowerLoraLoader   Power Lora Loader's rows in bypass mode (quantized models: LoRAs beside the weights)
     BC_LoraLoaderKeyFix          MODEL + one LoRA -> MODEL, keys core's loader drops renamed first
-    BC_QuantizedLoraLoader       Lora Loader (Key Fix) in bypass mode: LoRA beside the weights, fused-weight slices too
+    BC_UnmergedLoraLoader        Lora Loader (Key Fix) in bypass mode: LoRA beside the weights, fused-weight slices too
+    BC_ScheduledLoraLoader       MODEL + one LoRA whose strength follows the run's sigma (early / mid / late), block weights
+    BC_ScheduledLoraStack        up to 4 scheduled LoRAs onto one clone of the model, in slot order
     BC_VAELoader                 VAE file for the model picked; Wan 2.1's packed-decoder (upscale 2x) VAEs decode larger
     BC_LatentUpscale             LATENT -> a model-upscaled LATENT (Wan 2.1 2x: Wan 2.1, Wan 2.2 A14B, Qwen-Image)
     BC_PatchSageAttention        MODEL -> MODEL whose attention runs one SageAttention kernel, per model

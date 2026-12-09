@@ -4,12 +4,46 @@ The expression is parsed with `ast` and only a fixed set of node types and funct
 walked; anything else is a ValueError. The caller resolves what the language cannot know on
 its own: size_of(value, name, attr) gives name.width / name.height of an input, and
 widget_value(owner, attr) gives Owner.attr, another node's widget.
+
+An integer power, left shift or round that would build a number past MAX_INT_BITS is refused
+before it runs: it is one C-level call that ComfyUI's Cancel cannot stop (9**9**9 runs for
+minutes). iif evaluates only the branch its condition picks, and / or stop at the value that
+decides. The result is a finite number a FLOAT can hold; anything else, a division by zero and
+an overflow included, is a ValueError naming the expression.
 """
 
 import ast
 import math
 import operator
 import random
+
+# the largest integer an operation may build; a FLOAT holds about 1024 bits
+MAX_INT_BITS = 4096
+
+
+def _check_bits(bits, what):
+    if bits > MAX_INT_BITS:
+        raise OverflowError(f"{what} gives an integer of about {bits:.0f} bits; the limit is {MAX_INT_BITS}")
+
+
+def _power(base, exponent):
+    if isinstance(base, int) and isinstance(exponent, int) and exponent > 0 and abs(base) > 1:
+        _check_bits(exponent * math.log2(abs(base)), "a power")
+    return operator.pow(base, exponent)
+
+
+def _lshift(value, count):
+    if isinstance(value, int) and isinstance(count, int) and count > 0 and value != 0:
+        _check_bits(value.bit_length() + count, "a left shift")
+    return operator.lshift(value, count)
+
+
+def _round(value, ndigits=None):
+    # an int rounded to -n digits is computed through 10 ** n
+    if isinstance(value, int) and isinstance(ndigits, int) and ndigits < 0:
+        _check_bits(-ndigits * math.log2(10), "round()")
+    return round(value, ndigits)
+
 
 BIN_OPS = {
     ast.Add: operator.add,
@@ -18,11 +52,11 @@ BIN_OPS = {
     ast.Div: operator.truediv,
     ast.FloorDiv: operator.floordiv,
     ast.Mod: operator.mod,
-    ast.Pow: operator.pow,
+    ast.Pow: _power,
     ast.BitAnd: operator.and_,
     ast.BitOr: operator.or_,
     ast.BitXor: operator.xor,
-    ast.LShift: operator.lshift,
+    ast.LShift: _lshift,
     ast.RShift: operator.rshift,
 }
 
@@ -42,21 +76,21 @@ COMPARE_OPS = {
     ast.LtE: operator.le,
 }
 
-# name -> (min args, max args or None, callable)
+# name -> (min args, max args or None, callable; None: iif, whose branches are evaluated lazily)
 FUNCTIONS = {
     "min": (1, None, min),
     "max": (1, None, max),
     "abs": (1, 1, abs),
-    "round": (1, 2, lambda a, b=None: round(a, b)),
+    "round": (1, 2, _round),
     "int": (1, 1, int),
     "float": (1, 1, float),
-    "pow": (2, 2, pow),
+    "pow": (2, 2, _power),
     "sqrt": (1, 1, math.sqrt),
     "floor": (1, 1, math.floor),
     "ceil": (1, 1, math.ceil),
     "randomint": (2, 2, lambda a, b: random.randint(int(a), int(b))),
     "randomchoice": (1, None, lambda *args: random.choice(args)),
-    "iif": (3, 3, lambda cond, yes, no: yes if cond else no),
+    "iif": (3, 3, None),
 }
 
 # Functions whose result changes between runs with the same arguments.
@@ -94,11 +128,12 @@ class Evaluator:
             if op is None:
                 raise ValueError(f"operator not allowed: {type(node.op).__name__}")
             return op(self.visit(node.operand))
-        if isinstance(node, ast.BoolOp):
-            values = [self.visit(v) for v in node.values]
-            if isinstance(node.op, ast.And):
-                return 1 if all(values) else 0
-            return 1 if any(values) else 0
+        if isinstance(node, ast.BoolOp):  # stops at the value that decides, as Python's and / or
+            decides = not isinstance(node.op, ast.And)  # and: the first false value; or: the first true one
+            for value in node.values:
+                if bool(self.visit(value)) == decides:
+                    return 1 if decides else 0
+            return 0 if decides else 1
         if isinstance(node, ast.Compare):
             left = self.visit(node.left)
             for op, comparator in zip(node.ops, node.comparators):
@@ -142,6 +177,8 @@ class Evaluator:
             if n < lo or (hi is not None and n > hi):
                 expected = f"{lo}" if hi == lo else (f"{lo} or more" if hi is None else f"{lo} to {hi}")
                 raise ValueError(f"{node.func.id}() takes {expected} argument(s), got {n}")
+            if fn is None:  # iif: the condition, then only the branch it picks
+                return self.visit(node.args[1] if self.visit(node.args[0]) else node.args[2])
             return fn(*[self.visit(arg) for arg in node.args])
         raise ValueError(f"not allowed in an expression: {type(node).__name__}")
 
@@ -175,12 +212,20 @@ def is_volatile(expression):
 
 
 def evaluate(expression, inputs, size_of, widget_value):
+    """The expression's value: an int, or a finite float; an int a FLOAT cannot hold, a result that is
+    not finite, a division by zero or an overflow is a ValueError naming the expression."""
     tree = _parse(expression)
     if tree is None:
         return 0
-    result = Evaluator(inputs or {}, size_of, widget_value).visit(tree)
-    if isinstance(result, bool):
-        result = int(result)
-    if not isinstance(result, (int, float)):
-        raise ValueError("expression did not produce a number")
+    text = expression.strip()
+    try:
+        result = Evaluator(inputs or {}, size_of, widget_value).visit(tree)
+        if isinstance(result, bool):
+            result = int(result)
+        if not isinstance(result, (int, float)):
+            raise ValueError("expression did not produce a number")
+        if not math.isfinite(float(result)):
+            raise ValueError(f"Math Expression {text!r} gives {result}, not a finite number")
+    except ArithmeticError as e:  # ZeroDivisionError, OverflowError (_check_bits' too)
+        raise ValueError(f"Math Expression {text!r}: {e}") from None
     return result

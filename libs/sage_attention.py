@@ -24,8 +24,9 @@ the call; the checks, the per_warp switch, nan_guard (the LSE's sum too) and the
 call's.
 
 Triton code in a kernel's calls (per_thread's quantization, the Triton kernel) compiles into the
-node's cache folder: `kernel_call` sets TRITON_CACHE_DIR for its call only and puts it back after,
-so no other code's Triton kernels move there.
+node's cache folder (`triton_cache_folder`: TRITON_CACHE_DIR when it is set, else ComfyUI's
+user/BCNodes/triton_cache): `kernel_call` sets TRITON_CACHE_DIR for its call only and puts it back
+after, so no other code's Triton kernels move to the user folder.
 
 Kernel facts come from the official code, thu-ml/SageAttention 2.2.0 (`sageattention`) and its
 `sageattn3` 1.0.0: the compute capabilities each kernel is built for (setup.py), the arguments of
@@ -168,7 +169,7 @@ def resolve(mode, quant, device, triton_cache=None):
     if version is None:
         return f"{label}: {kernel.package} is not installed"
     if kernel.package == "sageattention" and int(version.split(".", 1)[0]) < 2:
-        return (f"{label}: sageattention {version} is a 1.x release (the plain pip package, known to give black "
+        return (f"{label}: sageattention {version} is a 1.x release (the plain PyPI package, known to give black "
                 "images); install a SageAttention 2.2.x wheel built for this torch and CUDA")
     try:
         call = getattr(importlib.import_module(kernel.package), kernel.function)
@@ -222,9 +223,9 @@ def failure_message(reason, mode, device):
         return f"{head} SageAttention runs on CUDA GPUs only: set mode to disabled for this model."
     capability = tuple(torch.cuda.get_device_capability(device)) if torch.cuda.is_available() else None
     if capability is not None and capability not in kernel.capabilities:
-        return f"{head} Set mode to a kernel this GPU runs (the Modes table in docs/model.md), or to disabled."
+        return f"{head} Set mode to a kernel this GPU runs (the Modes table in docs/guide/model.md), or to disabled."
     if kernel.package != "sageattention":
-        return (f"{head} sageattn3 is built from SageAttention's sageattention3_blackwell/ (docs/model.md, Install); "
+        return (f"{head} sageattn3 is built from SageAttention's sageattention3_blackwell/ (docs/guide/model.md, Install); "
                 "or set mode to another kernel.")
     from .sage_wheels import install_advice
 
@@ -253,11 +254,20 @@ def probe(active, device):
     return None
 
 
+def triton_cache_folder():
+    """The folder the kernels' Triton code compiles into with triton_cache on (Patch Sage Attention, Kandinsky Image
+    Upscale): TRITON_CACHE_DIR's, as Triton reads it, when it is set; else ComfyUI's user/BCNodes/triton_cache. An
+    empty TRITON_CACHE_DIR names no folder."""
+    from .download import user_file
+
+    return os.environ.get(TRITON_CACHE_ENV) or user_file("triton_cache")
+
+
 def kernel_call(active, q, k, v, layout, scale, return_lse=False):
     """The kernel on q, k, v already in `layout` ("HND" or "NHD"); with return_lse its (o, lse). When
     its calls run Triton code, TRITON_CACHE_DIR is active.triton_cache for this call only and is put
-    back after it (Triton reads it at each compile), so only this node's Triton kernels compile into
-    that folder."""
+    back after it (Triton reads it at each compile), so no other Triton kernels compile into that
+    folder unless TRITON_CACHE_DIR already named it."""
     if active.triton_cache is None or not active.uses_triton:
         return _kernel(active, q, k, v, layout, scale, return_lse)
     before = os.environ.get(TRITON_CACHE_ENV)
@@ -501,15 +511,24 @@ class SageOverride:
         return out
 
     def start_run(self):
-        """A sampling run starts (the patcher's ON_PRE_RUN): the kernel line, fresh counts."""
+        """A sampling run starts (the patcher's ON_PRE_RUN): the kernel line (once per prompt, libs/run_log.py), fresh
+        counts."""
+        from .run_log import info_once_per_prompt
+
         self.stats.reset()
         self.each_call = False
-        logging.info("%s %s, nan_guard %s", PREFIX, self.active.describe(), "on" if self.nan_guard else "off")
+        info_once_per_prompt(f"{PREFIX} {self.active.describe()}, nan_guard {'on' if self.nan_guard else 'off'}")
 
     def end_run(self):
-        """A sampling run ended (the patcher's ON_CLEANUP, also after an error): the summary, then
-        fresh counts. A warning when no call ran the kernel."""
+        """A sampling run ended (the patcher's ON_CLEANUP, also after an error): the summary (a summary the prompt
+        has logged already is not logged again), then fresh counts. A warning, every run, when no call ran the
+        kernel."""
+        from .run_log import info_once_per_prompt
+
         line = self.stats.summary(self.active.label)
-        (logging.warning if self.stats.sage + self.stats.lse == 0 else logging.info)(line)
+        if self.stats.sage + self.stats.lse == 0:
+            logging.warning(line)
+        else:
+            info_once_per_prompt(line)
         self.stats.reset()
         self.each_call = False

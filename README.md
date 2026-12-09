@@ -2,17 +2,21 @@
 
 Utility nodes for ComfyUI, mostly for image work: nodes that prepare, generate, refine, check and save images, and nodes that keep a workflow simple. Every node is built to be fast and light on RAM and VRAM. The nodes sit under `BCNodes/` in the node menu, and every registration key starts with `BC_`, so the pack installs next to other node packs without a clash.
 
-## Installation
+For video work, see the sibling pack [ComfyUI-BCVideoNodes](https://github.com/0xBeycan/ComfyUI-BCVideoNodes).
 
-```
-cd ComfyUI/custom_nodes
-git clone https://github.com/0xBeycan/ComfyUI-BCNodes
-pip install -r ComfyUI-BCNodes/requirements.txt
-```
+## Install
 
-Run `pip` with the Python ComfyUI runs on, then restart ComfyUI. Needs ComfyUI 0.44.0 or later.
+- **ComfyUI-Manager**: search for *ComfyUI-BCNodes* and install, then restart ComfyUI.
+- **Comfy Registry**: `comfy node install comfyui-bcnodes`.
+- **git**: in `ComfyUI/custom_nodes/`, `git clone https://github.com/0xBeycan/ComfyUI-BCNodes`, then install its
+  requirements into the Python ComfyUI runs on and restart ComfyUI:
+  `uv pip install --python /path/to/comfyui/python -r ComfyUI-BCNodes/requirements.txt`
+  (`--python`: ComfyUI's venv `python`, or the portable build's `python_embeded/python.exe`; left out
+  with ComfyUI's venv active).
 
-`requirements.txt` holds the four packages the pack uses that ComfyUI does not ship. Each one is imported only when a node uses it, so the pack loads without any of them:
+Needs ComfyUI 0.47.0 or later on Python 3.11 or later.
+
+`requirements.txt` holds the five packages the pack uses that ComfyUI does not ship. Each one is imported only when a node uses it, so the pack loads without any of them:
 
 | Package | Used by | Without it |
 | --- | --- | --- |
@@ -20,41 +24,54 @@ Run `pip` with the Python ComfyUI runs on, then restart ComfyUI. Needs ComfyUI 0
 | `anthropic` (Anthropic's official SDK) | Claude, Claude Chat | Claude stops with Python's import error when run; a Claude Chat message shows that error |
 | [`postfx`](https://github.com/0xBeycan/postfx) | the five PostFx nodes | PostFx Apply, PostFx Theme and PostFx Signature Sheet are missing from the node list (the console logs why); PostFx Custom Look and PostFx LUT stop with an install message when run |
 | [`caption-audit`](https://github.com/0xBeycan/caption-audit) | Caption Audit | Caption Audit draws an error card that names the package and returns `critical` 1 |
+| `nvidia-ml-py` (NVIDIA's NVML binding) | the Process Monitor's GPU load and power meters, the card's VRAM as nvidia-smi sees it, its power limit and clock | no GPU load or power meter; on CUDA the card's VRAM comes from `cudaMemGetInfo` |
 
 Optional packages, in no requirements file:
 
 | Package | Enables | Without it |
 | --- | --- | --- |
-| SageAttention 2.2.x (the pack's `install.py` installs a prebuilt wheel when one matches; [install](docs/model.md#install)) | Patch Sage Attention | Patch Sage Attention stops the workflow with the reason and the command that installs it |
+| SageAttention 2.2.x (the pack's `install.py` installs a prebuilt wheel when one matches; [install](docs/guide/model.md#install)) | Patch Sage Attention | Patch Sage Attention stops the workflow with the reason and the command that installs it |
 | `sageattn3` | Patch Sage Attention's `sageattn3 (experimental)` mode | that mode stops the workflow with the reason |
 | `nvidia-vfx` (with an NVIDIA RTX GPU) | Image Resize's `nvidia_rtx_vsr` | that method stops with an install message |
 | `pillow-avif-plugin`, `pillow-jxl-plugin` | Save Image's `.avif` and `.jxl` | those extensions are not offered |
-| `nvidia-ml-py` | the Process Monitor's GPU load meter | no GPU load meter; on CUDA the device-wide VRAM comes from `cudaMemGetInfo` |
 | SesquiLSR (a custom node, in `custom_nodes`) | the Krea stage samplers' `sesquilsr_wan21` upscale | that method stops with an install message |
 
 ## Documentation
 
 Each node has a section in the page of its menu category, under a heading with its registration key.
 
-- [Logic](docs/logic.md) — booleans, arithmetic, switches and the seed
-- [Mask](docs/mask.md) — mask checks, fill / grow / draw / blockify / repeat, BiRefNet background removal
-- [Image](docs/image.md) — scaling and resizing, image lists, depth maps, pose detection, Kandinsky ImageSR upscaling, social media export, saving, skin texture, frequency merge
-- [PostFx](docs/postfx.md) — film-emulation looks: themes, custom looks, LUTs, signature sheets
-- [Analysis](docs/analysis.md) — the caption set audit and the image quality gate
-- [Text](docs/text.md) — prompt lists and showing text
-- [LM](docs/lm.md) — chat models through ComfyUI core: Qwen LM, LM Config, LM Loader, the models and their files, sampling, LoRAs, `models.yaml`; Claude through Anthropic's API with your own key: the request, images, refusals, Claude Config, and Claude Chat, the Claude tab in the left sidebar
-- [PreFlight](docs/preflight.md) — how Instagram, TikTok and X would likely treat an image or video before it is published: the observation sensor, the rules engine, reading a verdict, the feedback loop and calibration
-- [Loaders](docs/loaders.md) — LoRA loading (with the key fix for LoRAs core loads only in part), VAE loading per model (the Wan 2.1 upscale 2x VAE) and the model downloader
-- [Latent](docs/latent.md) — latent upscaling with a model (Wan 2.1 2x) for a second sampling pass
-- [Model](docs/model.md) — per-model patches: Patch Sage Attention (the modes, `qk_quant`, long sequences, the calls that run the original attention, `nan_guard`, `triton_cache`, the console, install, an A/B test), Detail Boost, Qwen Image Shift, Dual Sampling Shift, Krea 2 Shift, Krea 2 Projector Scale, DyPE Patcher and DyPE Config
-- [Sampling](docs/sampling.md) — Dual Sampler: a two-pass hires fix for any model, an optional second model for the second pass, the upscale (latent, pixel or a blend of the two), DyPE on the second pass (Z-Image, Qwen-Image), the chain of core nodes it replaces
-- [Krea 2](docs/krea2.md) — the Krea stage samplers: two or three stages on two models (Raw and Turbo) handed off at a sigma, a resize between them, and the resolution selector; reference images for Krea 2 edit LoRAs trained with ai-toolkit (`kv_cache` included); Krea 2 control LoRAs (a depth map, an expanded input projection); Krea 2 Sampler: the whole generation in one node (depth or pose control, style reference, one encode, decode, DeGrid)
-- [Detailer](docs/detailer.md) — a mask region or every face sampled again at the model's size and pasted back: the crop, the sampling, ControlNet hints, the paste; the character and `model_no_lora`, the size gate, the face and eye passes
-- [SeedVR2](docs/seedvr2.md) — the downscale factor from the framing, the SeedVR2 input stage, streaming VAE encode / decode, the chunk size and the VAE tile for the card, post-processing
-- [Workflow](docs/workflow.md) — image comparer, Anything Everywhere, group bypass, the conditioning pipe, Auto Bypass, and the Align buttons in the selection toolbox (not a node)
-- [Unused outputs](docs/unused-outputs.md) — a whole-batch image or mask output that nothing is connected to comes out empty, and its step does not run where it is a step of its own
-- [Process Monitor](docs/process-monitor.md) — not a node: RAM / VRAM live in the top bar, an estimate before a run, per-node measurement, the report of a killed run, the full clear back to the startup memory, and the drop stale outputs setting
-- [Development](docs/development.md) — installing for development, the tests and gates, the import rule
+- [Logic](docs/guide/logic.md) — booleans, arithmetic, switches and the seed
+- [Mask](docs/guide/mask.md) — mask checks, fill / grow / draw / blockify / repeat, BiRefNet background removal
+- [Image](docs/guide/image.md) — scaling and resizing, image lists, depth maps, pose detection (ViTPose-H or Sapiens2), Kandinsky ImageSR upscaling, social media export, saving, skin texture, frequency merge
+- [PostFx](docs/guide/postfx.md) — film-emulation looks: themes, custom looks, LUTs, signature sheets
+- [Analysis](docs/guide/analysis.md) — the caption set audit and the image quality gate
+- [Text](docs/guide/text.md) — prompt lists and showing text
+- [LM](docs/guide/lm.md) — chat models through ComfyUI core: Qwen LM, LM Config, LM Loader, the models and their files, sampling, LoRAs, `models.yaml`; Claude through Anthropic's API with your own key: the request, images, refusals, Claude Config, and Claude Chat, the Claude tab in the left sidebar
+- [PreFlight](docs/guide/preflight.md) — how Instagram, TikTok and X would likely treat an image or video before it is published: the observation sensor, the rules engine, reading a verdict, the feedback loop and calibration
+- [Loaders](docs/guide/loaders.md) — LoRA loading (with the key fix for LoRAs core loads only in part), VAE loading per model (the Wan 2.1 upscale 2x VAE) and the model downloader
+- [Latent](docs/guide/latent.md) — latent upscaling with a model (Wan 2.1 2x) for a second sampling pass
+- [Model](docs/guide/model.md) — per-model patches: Patch Sage Attention (the modes, `qk_quant`, long sequences, the calls that run the original attention, `nan_guard`, `triton_cache`, the console, install, an A/B test), Detail Boost, Qwen Image Shift, Dual Sampling Shift, Krea 2 Shift, Krea 2 Projector Scale, DyPE Patcher and DyPE Config
+- [Sampling](docs/guide/sampling.md) — Dual Sampler: a two-pass hires fix for any model, an optional second model for the second pass, the upscale (latent, pixel or a blend of the two), DyPE on the second pass (Z-Image, Qwen-Image), the chain of core nodes it replaces
+- [Krea 2](docs/guide/krea2.md) — the Krea stage samplers: two or three stages on two models (Raw and Turbo) handed off at a sigma, a resize between them, and the resolution selector; reference images for Krea 2 edit LoRAs trained with ai-toolkit (`kv_cache` included); Krea 2 control LoRAs (a depth map, an expanded input projection); Krea 2 Sampler: the whole generation in one node (depth or pose control, style reference, one encode, decode, DeGrid)
+- [Detailer](docs/guide/detailer.md) — a mask region or every face sampled again at the model's size and pasted back: the crop, the sampling, ControlNet hints, the paste; the character and `model_no_lora`, the size gate, the face and eye passes
+- [SeedVR2](docs/guide/seedvr2.md) — the downscale factor from the framing, the SeedVR2 input stage, streaming VAE encode / decode, the chunk size and the VAE tile for the card, post-processing
+- [Workflow](docs/guide/workflow.md) — image comparer, Anything Everywhere, group bypass, the conditioning pipe, Auto Bypass, and the Align buttons in the selection toolbox (not a node)
+- [Unused outputs](docs/guide/unused-outputs.md) — a whole-batch image or mask output that nothing is connected to comes out empty, and its step does not run where it is a step of its own
+- [Process Monitor](docs/guide/process-monitor.md) — not a node: RAM, VRAM, CPU and GPU (load, power against the host's limit) live in the top bar, an estimate before a run, per-node measurement, the report of a killed run, the full clear back to the startup memory, and the drop stale outputs setting
+
+## Contributing
+
+**Humans & agents start here.**
+
+1. **[`AGENTS.md`](./AGENTS.md)** — the project's rules.
+
+Everything else is read when a task needs it: [`docs/README.md`](./docs/README.md) maps it, the
+repo map included (the commands and what the tests need:
+[`docs/process/commands.md`](./docs/process/commands.md); the plan:
+[`docs/product/roadmap.md`](./docs/product/roadmap.md); the recent work: `git log`). Pull requests
+go to `alpha`.
+
+The project's rules live in `AGENTS.md` — nothing is duplicated here, on purpose.
 
 ## Third-party code and license
 

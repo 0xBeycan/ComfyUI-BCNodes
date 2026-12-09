@@ -241,7 +241,7 @@ def census(values=None, min_bytes=1 << 20, top=20):
         # The pass keeps a weak reference to each tensor: a tensor freed meanwhile (by another thread)
         # is freed at once; below, each one is held only while its row is made (None once it is gone),
         # and that hold is why the caller's thread matters (docstring).
-        # Guarded by test_threshold_snapshot_races_no_tuple_builder (tests/layers/pipelines/
+        # Guarded by test_threshold_snapshot_races_no_tuple_builder (tests/unit/pipelines/
         # test_pipe_process_monitor_monitor.py), test_census_scan_keeps_no_reference and
         # test_census_holds_no_tensor_while_it_describes_the_others.
         holder = []

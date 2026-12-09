@@ -33,8 +33,9 @@ class Environment:
     python: str                  # "3.12"
     torch: str                   # the minor release, "2.10"
     torch_version: str           # as torch reports it, "2.10.0+cu128"
-    cuda: Optional[str]          # torch's CUDA build, "cu128"; None for a build without CUDA
+    cuda: Optional[str]          # torch's CUDA build, "cu128"; None for a build without CUDA or without that tag
     capabilities: tuple = ()     # the visible GPUs' compute capabilities, "8.9"
+    cuda_version: Optional[str] = None  # the CUDA torch was built with ("12.9"; torch.version.cuda), None without CUDA
 
 
 def cuda_build(torch_version, cuda_version):
@@ -60,11 +61,19 @@ def environment():
     return Environment(platform=f"{sys.platform}_{machine}", python="{}.{}".format(*sys.version_info[:2]),
                        torch=".".join(torch.__version__.split("+")[0].split(".")[:2]),
                        torch_version=torch.__version__, cuda=cuda_build(torch.__version__, torch.version.cuda),
-                       capabilities=capabilities)
+                       capabilities=capabilities, cuda_version=torch.version.cuda)
 
 
 def describe(env):
-    return f"Python {env.python}, torch {env.torch_version} ({env.cuda or 'no CUDA'}), {env.platform}"
+    """The environment in one line; a CUDA build without the "+cuXYZ" tag (NVIDIA's NGC, a source build) is named
+    as such: it matches no wheel, but it has CUDA."""
+    if env.cuda:
+        build = env.cuda
+    elif env.cuda_version:
+        build = f"CUDA {env.cuda_version}, a build without the cuXYZ tag the prebuilt wheels are made for"
+    else:
+        build = "no CUDA"
+    return f"Python {env.python}, torch {env.torch_version} ({build}), {env.platform}"
 
 
 def fetch_manifest(timeout=20):
@@ -79,10 +88,14 @@ _manifest = {}
 
 def manifest_once():
     """The manifest, fetched once per session; a failed fetch raises the same error every time."""
+    import urllib.error
+
     if "value" not in _manifest:
         try:
             _manifest["value"] = fetch_manifest()
         except Exception as e:  # no network, a proxy, a moved file: the caller reports it
+            if isinstance(e, urllib.error.HTTPError):
+                e.close()  # kept for the session: the server's response it holds is not
             _manifest["value"] = e
     if isinstance(_manifest["value"], Exception):
         raise _manifest["value"]

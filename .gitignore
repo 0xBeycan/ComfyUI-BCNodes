@@ -4,7 +4,14 @@ __pycache__/
 venv/
 *.egg-info/
 .DS_Store
-.claude/
 node_modules/
+# the tests' outputs: pytest's cache, pytest-testmon's data, Playwright's results
+tests/results/
 # keep the luts/ folder but ignore user-dropped cube files
 luts/*.cube
+
+# secrets
+.env
+.env.*
+# an agent tool's personal settings (.claude/settings.local.json)
+**/*.local.json

@@ -6,7 +6,7 @@
 
 import torch
 
-from .common import LINK_INPUTS, drop_unlinked_heavy, drop_unwanted, heavy_wanted, wants
+from .common import LINK_INPUTS, drop_unlinked_heavy, drop_unwanted, heavy_wanted, require_input, wants
 
 
 def sampling_inputs():
@@ -86,10 +86,10 @@ class Detailer:
                region_size, region_crop_size, max_region_size, prompt_graph=None, unique_id=None):
         from ..pipelines.detailer import core
 
-        if image is None or image.shape[0] == 0:
+        require_input(image, "Detailer", "image", "IMAGE")
+        require_input(mask, "Detailer", "mask", "MASK")
+        if image.shape[0] == 0:
             return (torch.zeros((0, 64, 64, 3)), torch.zeros((0, 64, 64)))
-        if mask is None:
-            mask = torch.zeros((0, *image.shape[1:3]))
         settings = core.Settings(vae, positive, negative, seed, steps, cfg, sampler_name, scheduler, denoise, region_size,
                                  region_crop_size)
         wanted = heavy_wanted(type(self), prompt_graph, unique_id)
@@ -189,7 +189,7 @@ class FaceDetailer:
         from ..pipelines.detailer import core
         from ..pipelines.detailer import face as face_flow
 
-        if image is None or image.shape[0] == 0:
+        if require_input(image, "Face Detailer", "image", "IMAGE").shape[0] == 0:
             return (torch.zeros((0, 64, 64, 3)), torch.zeros((0, 64, 64)))
         face_settings = core.Settings(vae, positive, negative, seed, steps, cfg, sampler_name, scheduler, denoise, face_size,
                                       face_crop_size)

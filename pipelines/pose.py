@@ -1,8 +1,8 @@
 """Pose Detection's flow over a batch of frames: the person box (YOLO, or boxes the caller supplies), the 133
-COCO-WholeBody keypoints (ViTPose-H), and the pose images drawn from them. Ported from ComfyUI-BCVideoNodes'
-pipelines/pose.py (its ViTPose-H path): the same boxes, keypoints, pose_data and pose images. This pack's own: a
-half-precision frame is read through libs/image.float_frame (BCVideoNodes requantizes every half frame), and the
-console lines are this pack's.
+COCO-WholeBody keypoints (ViTPose-H, or with a Sapiens2 pose_model Sapiens2 and ViTPose-H's face: sapiens2_pose), and
+the pose images drawn from them. Ported from ComfyUI-BCVideoNodes' pipelines/pose.py and pipelines/sapiens2_pose.py:
+the same boxes, keypoints, pose_data and pose images. This pack's own: a half-precision frame is read through
+libs/image.float_frame (BCVideoNodes requantizes every half frame), and the console lines are this pack's.
 
 The detector and the pose model are passed in as the wrapper objects models/pose/loader.py builds; nothing here
 loads a model. SAM 3.1 Multiplex, the mask prompt and the guards named below are ComfyUI-BCVideoNodes' nodes, which
@@ -59,6 +59,8 @@ EXPERIMENTAL_DRAW_RULE = "off by default; in a diffusion comparison it gave no c
 # boxes. Pose Config shows each as "<name> (experimental)" with this in its tooltip.
 EXPERIMENTAL_BOX_SWITCH = ("off by default; in a pose comparison it gave no net gain (the errors moved between frames "
                            "rather than going away)")
+# person crops (1024x768) per Sapiens2 forward pass
+SAPIENS2_BATCH_SIZE = 4
 
 
 @dataclass
@@ -140,7 +142,7 @@ def _frame_ranges(frames):
     """[1, 2, 3, 7, 9, 10] -> '1-3, 7, 9-10'"""
     spans, start, prev = [], None, None
     for f in frames:
-        if start is not None and f == prev + 1:
+        if prev is not None and f == prev + 1:  # prev and start are set together
             prev = f
             continue
         if start is not None:
@@ -216,12 +218,19 @@ def _detected_boxes(detector, images_np, W, H, threshold, pbar):
     return bboxes, person_counts
 
 
-def _supplied_boxes(bboxes, frames):
+def _supplied_boxes(bboxes, frames, W, H):
     """The caller's boxes, (x1, y1, x2, y2) per frame or a single one for every frame, as the
     detector would have handed them over: score 1 and one person each. They then go through the
     same box logic as detections (widened by box_window, snapped when edge_snap is on), with no
-    MIN_BOX_SIDE check: a box under it is cropped all the same."""
-    return supplied_boxes(bboxes, frames), [1] * frames
+    MIN_BOX_SIDE check: a box under it is cropped all the same. A box with no part on the W x H
+    frame is an error: its crop would be black and its pose empty, on every frame it is given for."""
+    boxes = supplied_boxes(bboxes, frames)
+    for i, box in enumerate(boxes):
+        if box[0] >= W or box[2] <= 0 or box[1] >= H or box[3] <= 0:
+            raise ValueError(f"bboxes: frame {i}'s box ({', '.join(f'{v:g}' for v in box[:4])}) has no part on the "
+                             f"{W}x{H} frame; boxes are (x1, y1, x2, y2) in the frame's own pixels, not 0-1 fractions "
+                             "or another frame size's pixels")
+    return boxes, [1] * frames
 
 
 def detect(detector, pose_model, images, bboxes=None, config=None
@@ -279,9 +288,11 @@ def detect_with(detector, pose_models, keypoints, images, bboxes=None, config=No
 
     pbar = ProgressBar(B * 2)
     if bboxes is not None:
-        raw, person_counts = _supplied_boxes(bboxes, B)
+        raw, person_counts = _supplied_boxes(bboxes, B, W, H)
         pbar.update_absolute(B)
-        logging.info("%s %d frames of %dx%d, the %d supplied person boxes", PREFIX, B, W, H, len(bboxes))
+        one = all(np.array_equal(box, raw[0]) for box in raw)
+        logging.info("%s %d frames of %dx%d, %s", PREFIX, B, W, H,
+                     "one supplied person box for every frame" if one else f"{B} supplied person boxes")
     else:
         raw, person_counts = _detected_boxes(detector, images_np, W, H, config.detection_threshold, pbar)
         logging.info("%s %d frames of %dx%d, frames without a person: %d, frames with several people: %d", PREFIX, B,
@@ -294,7 +305,7 @@ def detect_with(detector, pose_models, keypoints, images, bboxes=None, config=No
     kp2ds = keypoints(images_np, boxes, lambda done: pbar.update_absolute(B + done))
     pose_metas = load_pose_metas_from_kp2ds_seq(kp2ds, width=W, height=H)
 
-    pose_data = {
+    pose_data: PoseData = {
         "pose_metas": [AAPoseMeta.from_humanapi_meta(meta) for meta in pose_metas],
         "pose_metas_original": pose_metas,
         "detections": [
@@ -446,3 +457,56 @@ def pose_outputs(pose_data: PoseData, boxes, config, body_stick_width=-1, hand_s
     else:
         pose_images = _pose_batch(pose_data["pose_metas"], 0, size, dtype)
     return pose_images, pose_data, boxes, key_frame_body_points(pose_data, draw_threshold)
+
+
+# --- a Sapiens2 pose_model ----------------------------------------------------------------------
+# The keypoints are a hybrid: COCO-WholeBody rows 23-90 (the 68 face points) are ViTPose-H's on the same boxes, exactly
+# what Pose Detection gives there; every other row is Sapiens2's, from its own crop and decode
+# (models/pose/sapiens2_decode.py, Sapiens2's UDP pipeline) and its 70 -> 133 table (models/pose/sapiens2_keypoints.py).
+# So ComfyUI-BCVideoNodes' Face Crop, the guards' face checks and the back_view_face draw rule read the same face as
+# they do after Pose Detection with ViTPose-H. Raw per frame, as with ViTPose-H: no flip test, no temporal step, the
+# confidences the raw heatmap peaks.
+
+def _frames_uint8(images_np):
+    """Frames 0..1 float -> uint8 RGB: Sapiens2's crop warps uint8 frames, as its official pipeline does."""
+    return (np.clip(images_np, 0.0, 1.0) * 255.0).round().astype(np.uint8)
+
+
+def hybrid_keypoints(sapiens2, vitpose, images_np, boxes, progress=None):
+    """[B, 133, 3] COCO-WholeBody keypoints in frame pixels: the face rows 23-90 from `vitpose` (the ViTPose-H wrapper,
+    on Pose Detection's crop of each box), every other row from `sapiens2` (models/pose/sapiens2.Sapiens2Pose, on its
+    own crop of the same box, SAPIENS2_BATCH_SIZE crops a pass). `progress(done)` after each Sapiens2 batch. The frames
+    are read in order, one at a time (a half-precision clip's each through libs/image.float_frame: _HalfFrames)."""
+    from tqdm import tqdm
+
+    from ..models.pose.sapiens2_decode import crop_input
+    from ..models.pose.sapiens2_keypoints import FACE
+
+    face = crop_keypoints(vitpose, images_np, boxes, _input_resolution(vitpose))[:, FACE]
+    out, batch = [], []
+    with tqdm(total=-(-len(boxes) // SAPIENS2_BATCH_SIZE), desc="Extracting Sapiens2 keypoints") as bar:
+        for done, (frame, box) in enumerate(zip(images_np, boxes), 1):
+            batch.append(crop_input(_frames_uint8(frame), box))
+            if len(batch) == SAPIENS2_BATCH_SIZE or done == len(boxes):
+                crops, centers, scales = zip(*batch)
+                out.append(sapiens2(np.stack(crops), np.stack(centers), np.stack(scales)))
+                batch = []
+                bar.update(1)
+                if progress is not None:
+                    progress(done)
+    keypoints = np.concatenate(out, 0)
+    keypoints[:, FACE] = face
+    return keypoints
+
+
+def sapiens2_pose(images, detector, sapiens2, vitpose, bboxes=None, config=None, body_stick_width=-1,
+                  hand_stick_width=-1, draw_head=True, draw_threshold=0.5, draw_images=True, size=None
+                  ) -> tuple[torch.Tensor, PoseData, list[tuple[float, float, float, float]], str]:
+    """Pose Detection with a Sapiens2 pose_model: what pose_detection returns, (pose_images, pose_data, bboxes,
+    key_frame_body_points), with the hybrid keypoints; `draw_images` and `size` as there. `detector` is not called
+    when `bboxes` is given and may then be None."""
+    config = config or PoseConfig()
+    pose_data, boxes = detect_with(detector, [sapiens2, vitpose], lambda frames, boxes, progress: hybrid_keypoints(
+        sapiens2, vitpose, frames, boxes, progress), images, bboxes=bboxes, config=config)
+    return pose_outputs(pose_data, boxes, config, body_stick_width, hand_stick_width, draw_head, draw_threshold,
+                        draw_images, size, images.dtype)

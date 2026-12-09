@@ -45,7 +45,7 @@ from ..libs.lm_lora import PEFT_CONFIG, PEFT_WEIGHTS, check_base, list_loras, pl
 from ..models.common import registry
 from ..models.common.download import fetch_with_progress
 from ..models.common.lm.backend import MTP_CHOICES, GenerateParams, LoraSpec
-from ..models.common.lm.catalog import SAMPLING_FIELDS, CatalogError, load_catalog
+from ..models.common.lm.catalog import SAMPLING_FIELDS, CatalogError, Sampling, load_catalog
 from ..models.common.lm.family import PromptParts
 from ..models.common.registry import LM_BACKEND, LM_FAMILY
 
@@ -154,7 +154,8 @@ class FamilyCatalog:
 def run(request: LMRequest) -> LMResult:
     """One generation; raises with what to change on any input the family, the files or the backend
     cannot take."""
-    family, model, backend = _model(request.family, request.model, request.model_folders)
+    family, model = _model(request.family, request.model, request.model_folders)
+    backend = registry.get(LM_BACKEND, model.backend)
     try:  # from here on an error unloads too (8.): a model an earlier run kept is not left held
         precision = _precision(model, request.precision)
         parts, prompt = _prompt(family, model, request.thinking, request.system, request.user, request.assistant,
@@ -175,9 +176,10 @@ def prepare(spec: LMSpec, *, node, thinking, max_new_tokens, seed, config: LMCon
     """Steps 1 and 3 - 5 for the model `spec` describes (the family's folders from the node layer): the model
     file found or downloaded, the LoRA read and checked, the sampling. Its keep_model_loaded is the caller's to
     apply (unload_backends after the node call)."""
-    family, model, backend = _model(spec.family, spec.model, model_folders)
-    return _prepare(family, model, backend, _precision(model, spec.precision), spec.lora, spec.lora_strength, thinking,
-                    config, seed, max_new_tokens, node, model_folders, text_encoder_folders)
+    family, model = _model(spec.family, spec.model, model_folders)
+    return _prepare(family, model, registry.get(LM_BACKEND, model.backend), _precision(model, spec.precision),
+                    spec.lora, spec.lora_strength, thinking, config, seed, max_new_tokens, node, model_folders,
+                    text_encoder_folders)
 
 
 def generate(prepared: Prepared, system, user, assistant, image) -> LMResult:
@@ -191,8 +193,13 @@ def generate(prepared: Prepared, system, user, assistant, image) -> LMResult:
 def lm_spec(family_key, model, precision, lora, lora_strength, keep_model_loaded, model_folders) -> LMSpec:
     """LM Loader's LMSpec, checked as far as it goes without a file read: the family registered, the model in
     its catalog (the user models.yaml of `model_folders`, the family's folders, included), the precision one of
-    that model's and the LoRA one of the family's LoRA list. Raises ValueError saying what to pick."""
-    family, model_entry, _ = _model(family_key, model, model_folders)
+    that model's and the LoRA one of the family's LoRA list. Raises ValueError saying what to pick, and KeyError
+    for a model whose backend is not registered (looked up by name: the backend itself is not touched)."""
+    family, model_entry = _model(family_key, model, model_folders)
+    backends = registry.names(LM_BACKEND)
+    if model_entry.backend not in backends:
+        raise KeyError(f"LM backend {model_entry.backend!r} of the model {model!r} is not registered; the registered "
+                       f"backends are: {', '.join(backends)}")
     _precision(model_entry, precision)
     choices = lora_choices(family_key, model_folders)
     if lora not in choices:
@@ -234,14 +241,14 @@ def lm_family(key):
 
 
 def _model(family_key, name, model_folders):
-    """1. (family, catalog model, its backend): the family, its catalog with the user models.yaml of
-    `model_folders`, the model `name` in it, the backend it names. Raises naming the models for an unknown one."""
+    """1. (family, catalog model): the family, its catalog with the user models.yaml of `model_folders`, the model
+    `name` in it. Raises naming the models for an unknown one. Its backend (LM_BACKEND, model.backend) is looked up
+    by the steps that run it; LM Loader's check (lm_spec) only asks whether its name is registered."""
     family = lm_family(family_key)
     models = _load(family, user_catalogs(model_folders))
     if name not in models:
         raise ValueError(f"model {name!r} is not in the {family.folder} catalog; the models are: {', '.join(models)}")
-    model = models[name]
-    return family, model, registry.get(LM_BACKEND, model.backend)
+    return family, models[name]
 
 
 def _precision(model, name):
@@ -332,11 +339,19 @@ def catalog_json(families) -> dict[str, FamilyInfo]:
             "node": node,
             "error": view.error,
             "models": {name: {"thinking": m.thinking, "mtp": m.mtp, "precisions": list(m.precisions),
-                              "defaults": {mode: asdict(sampling) for mode, sampling in m.defaults.items()}}
+                              "defaults": {mode: _config_values(sampling) for mode, sampling in m.defaults.items()}}
                        for name, m in view.models.items()},
             "loras": lora_choices(family_key, model_folders),
         }
     return out
+
+
+def _config_values(sampling: Sampling) -> LMConfigValues:
+    """Every field of a catalog Sampling as an LM Config value, in the Sampling's field order (asdict's): the
+    catalog route's defaults of one mode."""
+    return LMConfigValues(do_sample=sampling.do_sample, temperature=sampling.temperature, top_p=sampling.top_p,
+                          top_k=sampling.top_k, min_p=sampling.min_p, presence_penalty=sampling.presence_penalty,
+                          repetition_penalty=sampling.repetition_penalty, mtp=sampling.mtp)
 
 
 def lora_roots(family, model_folders):
@@ -345,10 +360,13 @@ def lora_roots(family, model_folders):
 
 
 def lora_choices(family_key, model_folders):
-    """The lora widget's list: NO_LORA, then every LoRA of the LoRA folders (libs/lm_lora.list_loras),
-    sorted, a name in two folders once."""
-    roots = lora_roots(registry.get(LM_FAMILY, family_key), model_folders)
-    return [NO_LORA] + sorted({name for root in roots for name in list_loras(root)})
+    """The lora widget's list: NO_LORA, then every LoRA of the LoRA folders (_loras)."""
+    return [NO_LORA] + _loras(lora_roots(registry.get(LM_FAMILY, family_key), model_folders))
+
+
+def _loras(roots):
+    """Every LoRA of the LoRA folders `roots` (libs/lm_lora.list_loras), sorted, a name in two folders once."""
+    return sorted({name for root in roots for name in list_loras(root)})
 
 
 def model_path(precision, model_folders, text_encoder_folders):
@@ -381,10 +399,13 @@ def _find_under(folder, name):
 def lora_spec(name, strength, roots, node):
     """The LoraSpec of the LoRA `name` (a path relative to one of `roots`, the first that holds it), None
     for NO_LORA or strength 0. Its key changes when the weights file or its config file (a PEFT folder's
-    adapter_config.json, a single file's <stem>.json) changes, so the backend re-plans an edited LoRA."""
+    adapter_config.json, a single file's <stem>.json) changes, so the backend re-plans an edited LoRA.
+    `name` is one of the LoRAs the folders list (_loras), the lora widget's list, before any file is read: a
+    name that comes over a link is not checked against the list by ComfyUI, and a path elsewhere would be read."""
     if name == NO_LORA or strength == 0:
         return None
-    path = next((os.path.abspath(p) for p in (os.path.join(root, name) for root in roots) if os.path.exists(p)), None)
+    path = (next((os.path.abspath(p) for p in (os.path.join(root, name) for root in roots) if os.path.exists(p)), None)
+            if name in _loras(roots) else None)
     if path is None:
         raise FileNotFoundError(f"LoRA {name} is not in {', '.join(roots)}; pick another, or put it back")
     # The weights and every file read_lora may take the config from, stamped before the read: a file replaced

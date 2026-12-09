@@ -117,7 +117,7 @@ class WindowAttention(nn.Module):
         q = q * self.scale
         attn = q @ k.transpose(-2, -1)
 
-        relative_position_bias = self.relative_position_bias_table[self.relative_position_index.view(-1)].view(
+        relative_position_bias = self.relative_position_bias_table[self.relative_position_index.view(-1)].view(  # ty: ignore[not-callable]  a registered buffer, a Tensor; ty reads it through Module.__getattr__
             self.window_size[0] * self.window_size[1], self.window_size[0] * self.window_size[1], -1
         )
         relative_position_bias = relative_position_bias.permute(2, 0, 1).contiguous()
@@ -164,15 +164,15 @@ class SwinTransformerBlock(nn.Module):
     def forward(self, x, mask_matrix):
         B, L, C = x.shape
         H, W = self.H, self.W
-        assert L == H * W, "input feature has wrong size"
+        assert L == H * W, "input feature has wrong size"  # ty: ignore[unsupported-operator]  BasicLayer.forward sets H and W before each call
 
         shortcut = x
         x = self.norm1(x)
         x = x.view(B, H, W, C)
 
         # pad feature maps to multiples of window size
-        pad_r = (self.window_size - W % self.window_size) % self.window_size
-        pad_b = (self.window_size - H % self.window_size) % self.window_size
+        pad_r = (self.window_size - W % self.window_size) % self.window_size  # ty: ignore[unsupported-operator]  W set by BasicLayer.forward
+        pad_b = (self.window_size - H % self.window_size) % self.window_size  # ty: ignore[unsupported-operator]  H set by BasicLayer.forward
         x = F.pad(x, (0, 0, 0, pad_r, 0, pad_b))
         _, Hp, Wp, _ = x.shape
 
@@ -200,7 +200,7 @@ class SwinTransformerBlock(nn.Module):
         if pad_r > 0 or pad_b > 0:
             x = x[:, :H, :W, :].contiguous()
 
-        x = x.view(B, H * W, C)
+        x = x.view(B, H * W, C)  # ty: ignore[unsupported-operator]  H and W set by BasicLayer.forward
 
         x = shortcut + self.drop_path(x)
         x = x + self.drop_path(self.mlp(self.norm2(x)))

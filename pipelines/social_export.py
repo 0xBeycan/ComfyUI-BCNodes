@@ -4,7 +4,7 @@ No ComfyUI or torch imports, so it unit-tests on its own; PIL is its only
 third-party dependency and is imported inside the functions that use it.
 
 Responsibilities:
-  * load platform specs from JSON (fresh on every call, no module caching)
+  * load platform specs from JSON (fresh on every call, no module caching); check a platform before use
   * plan the minimum crop needed to reach a platform's aspect-ratio band
   * apply the crop budget + overflow strategy (error / pad / crop)
   * render the blurred-letterbox pad fallback
@@ -18,24 +18,38 @@ from __future__ import annotations
 import functools
 import io
 import json
-from typing import Dict, Optional, Tuple, TypedDict
+import logging
+from typing import TYPE_CHECKING, Dict, Optional, Tuple, TypedDict
+
+if TYPE_CHECKING:  # the annotations only: at run time PIL is imported inside each function that uses it
+    from PIL import Image
 
 
 @functools.lru_cache(maxsize=None)
 def _srgb_icc() -> Optional[bytes]:
     """sRGB ICC profile bytes (~588 B), embedded via icc_profile= on save.
     Every standard Pillow build ships ImageCms with littleCMS; a stripped build
-    without it degrades to "no profile" rather than crashing."""
+    without it writes no profile, with one warning per process, rather than
+    crashing. Any other error raises. Such a build still imports ImageCms (its
+    C core a DeferredError) and raises the ImportError at the first call, so
+    the calls are inside the try."""
     try:
         from PIL import ImageCms
         return ImageCms.ImageCmsProfile(ImageCms.createProfile("sRGB")).tobytes()
-    except Exception:  # pragma: no cover - only on a Pillow built without littleCMS
+    except ImportError as exc:
+        logging.warning("[BCNodes] Social Media Export: this Pillow has no ImageCms (littleCMS) (%s), so the "
+                        "exports carry no sRGB profile", exc)
         return None
 
 
 # Byte-cap quality stepping.
 _QUALITY_STEP = 5
 _QUALITY_FLOOR = 70
+
+# A platform's "format" (any case) -> the file's extension and encoder.
+_EXTS = {"jpg": "jpg", "jpeg": "jpg", "webp": "webp", "png": "png"}
+_REQUIRED_FIELDS = ("ar_min", "ar_max", "max_w", "max_h")
+_NUMBER_FIELDS = _REQUIRED_FIELDS + ("min_w", "max_bytes")
 
 
 # --------------------------------------------------------------------------- #
@@ -84,20 +98,47 @@ class OverflowCropError(ValueError):
 # Spec loading
 # --------------------------------------------------------------------------- #
 
-def load_specs(path: str) -> Dict[str, dict]:
+def load_specs(path: str) -> Dict[str, PlatformSpec]:
     """Read and parse the specs JSON fresh from disk. No caching, so a user can
-    edit ``social_specs.json`` and have it picked up on the next execution."""
+    edit ``social_specs.json`` and have it picked up on the next execution.
+    The file's '_'-prefixed keys (_comment, _schema) are notes, not platforms
+    (a string, a dict of strings): they are left out here, so every value is a
+    PlatformSpec as the file gives it, unchecked: one bad platform must not
+    hide or stop the others, so each is checked (check_spec) where it is used."""
     with open(path, "r", encoding="utf-8") as fh:
-        return json.load(fh)
+        specs = json.load(fh)
+    return {k: v for k, v in specs.items() if not k.startswith("_")}
 
 
-def platform_names(specs: Dict[str, dict]) -> list:
+def check_spec(name: str, spec: PlatformSpec) -> None:
+    """ValueError naming the platform and the field when `spec` is not a usable platform: ar_min, ar_max, max_w
+    and max_h present, every number field (min_w and max_bytes too, when given; a null max_bytes is no cap) a
+    number above 0, ar_min no larger than ar_max, format (when present) one of _EXTS."""
+    where = f"social_specs.json: {name}"
+    if not isinstance(spec, dict):
+        raise ValueError(f"{where} must be an object of fields, got {spec!r}")
+    for key in _NUMBER_FIELDS:
+        if key not in spec or (key == "max_bytes" and spec[key] is None):
+            if key in _REQUIRED_FIELDS:
+                raise ValueError(f"{where}.{key} is missing; every platform needs {', '.join(_REQUIRED_FIELDS)}")
+            continue
+        value = spec[key]
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not value > 0:
+            raise ValueError(f"{where}.{key} must be a number above 0, got {value!r}")
+    if spec["ar_min"] > spec["ar_max"]:
+        raise ValueError(f"{where}: ar_min {spec['ar_min']} is above ar_max {spec['ar_max']}")
+    fmt = spec.get("format", "jpg")
+    if not isinstance(fmt, str) or fmt.lower() not in _EXTS:
+        raise ValueError(f"{where}.format must be one of {', '.join(_EXTS)}, got {fmt!r}")
+
+
+def platform_names(specs: Dict[str, PlatformSpec]) -> list:
     """Return the list of selectable platform keys, excluding '_'-prefixed
     metadata/comment keys."""
     return [k for k in specs.keys() if not k.startswith("_")]
 
 
-def get_spec(specs: Dict[str, dict], platform: str) -> PlatformSpec:
+def get_spec(specs: Dict[str, PlatformSpec], platform: str) -> PlatformSpec:
     """Fetch a platform spec, raising UnknownPlatformError (listing valid keys)
     if it is missing or is a metadata key."""
     if platform.startswith("_") or platform not in specs:
@@ -192,7 +233,7 @@ def pad_composite(img: Image.Image, box_w: int, box_h: int, allow_upscale: bool 
     cover = max(box_w / img.width, box_h / img.height)
     bg = img.resize(
         (max(1, round(img.width * cover)), max(1, round(img.height * cover))),
-        Image.LANCZOS,
+        Image.Resampling.LANCZOS,
     )
     left = (bg.width - box_w) // 2
     top = (bg.height - box_h) // 2
@@ -206,7 +247,7 @@ def pad_composite(img: Image.Image, box_w: int, box_h: int, allow_upscale: bool 
         fit = min(fit, 1.0)
     fw = max(1, round(img.width * fit))
     fh = max(1, round(img.height * fit))
-    fg = img.resize((fw, fh), Image.LANCZOS)
+    fg = img.resize((fw, fh), Image.Resampling.LANCZOS)
     bg.paste(fg, ((box_w - fw) // 2, (box_h - fh) // 2))
     return bg
 
@@ -248,7 +289,7 @@ def render(
         if overflow_strategy == "pad":
             bw, bh = pad_box(w, h, spec, allow_upscale)
             result = pad_composite(img, bw, bh, allow_upscale)
-            meta = {
+            meta: RenderMeta = {
                 "platform": platform,
                 "input": (w, h),
                 "crop": (w, h),          # nothing cropped
@@ -267,9 +308,9 @@ def render(
     if cw < w or ch < h:
         result = img.crop((ox, oy, ox + cw, oy + ch))
     if (ow, oh) != result.size:
-        result = result.resize((ow, oh), Image.LANCZOS)
+        result = result.resize((ow, oh), Image.Resampling.LANCZOS)
 
-    meta = {
+    meta: RenderMeta = {
         "platform": platform,
         "input": (w, h),
         "crop": (cw, ch),
@@ -323,7 +364,8 @@ def encode(
 
     Returns (data, final_quality, ext, exceeded) where ``ext`` is the file
     extension ('jpg'/'webp'/'png') and ``exceeded`` is True only if a byte cap
-    was set and could not be met even at the quality floor.
+    was set and could not be met even at the quality floor. A format outside
+    _EXTS is a ValueError.
 
     All workflow/prompt metadata is stripped: we build the save from pixels only
     and never pass exif/pnginfo. The sRGB ICC profile is embedded. For JPEG,
@@ -331,16 +373,18 @@ def encode(
     at every quality level otherwise.
     """
     fmt = str(spec.get("format", "jpg")).lower()
+    if fmt not in _EXTS:
+        raise ValueError(f"format must be one of {', '.join(_EXTS)}, got {fmt!r}")
+    ext = _EXTS[fmt]
     max_bytes = spec.get("max_bytes")
     rgb = flatten_to_rgb(img)
 
-    if fmt == "png":
+    if ext == "png":
         # Lossless: quality/subsampling are irrelevant; no quality loop.
         data = _encode_once(rgb, "png", 100, chroma_444, progressive)
         exceeded = bool(max_bytes) and len(data) > max_bytes
         return data, 100, "png", exceeded
 
-    ext = "webp" if fmt == "webp" else "jpg"
     q = int(quality)
     while True:
         data = _encode_once(rgb, ext, q, chroma_444, progressive)
@@ -355,14 +399,11 @@ def _encode_once(rgb: Image.Image, ext: str, q: int, chroma_444: bool, progressi
 
     icc = _srgb_icc()
     buf = io.BytesIO()
+    # The format's encoder options, of mixed types (ints, bools, the ICC bytes); the
+    # format itself is save's own argument.
+    params: Dict[str, object]
     if ext == "jpg":
-        # optimize/progressive JPEG must buffer a full scan; with the default
-        # MAXBLOCK libjpeg raises "Suspension not allowed here" on large or
-        # incompressible frames (fails to a real file too, not just BytesIO).
-        # Raising MAXBLOCK to cover this frame is Pillow's documented remedy.
-        ImageFile.MAXBLOCK = max(ImageFile.MAXBLOCK, 3 * rgb.width * rgb.height)
         params = dict(
-            format="JPEG",
             quality=int(q),
             optimize=True,
             progressive=bool(progressive),
@@ -371,17 +412,28 @@ def _encode_once(rgb: Image.Image, ext: str, q: int, chroma_444: bool, progressi
             params["subsampling"] = 0     # mandatory for true 4:4:4
         if icc:
             params["icc_profile"] = icc
-        rgb.save(buf, **params)
+        # optimize/progressive JPEG must buffer a full scan; with the default
+        # MAXBLOCK libjpeg raises "Suspension not allowed here" on large or
+        # incompressible frames (fails to a real file too, not just BytesIO).
+        # Raising MAXBLOCK to cover this frame is Pillow's documented remedy. It
+        # is Pillow's process-wide setting, read by every later save of any node,
+        # so it is put back after this one.
+        maxblock = ImageFile.MAXBLOCK
+        ImageFile.MAXBLOCK = max(maxblock, 3 * rgb.width * rgb.height)  # ty: ignore[invalid-assignment]  (Pillow's unannotated `MAXBLOCK = 65536` is a plain int it documents raising; ty reads it as Literal[65536])
+        try:
+            rgb.save(buf, format="JPEG", **params)
+        finally:
+            ImageFile.MAXBLOCK = maxblock
     elif ext == "webp":
-        params = dict(format="WEBP", quality=int(q), method=6)
+        params = dict(quality=int(q), method=6)
         if icc:
             params["icc_profile"] = icc
-        rgb.save(buf, **params)
+        rgb.save(buf, format="WEBP", **params)
     elif ext == "png":
-        params = dict(format="PNG", optimize=True)
+        params = dict(optimize=True)
         if icc:
             params["icc_profile"] = icc
-        rgb.save(buf, **params)
+        rgb.save(buf, format="PNG", **params)
     else:  # pragma: no cover - guarded by encode()
         raise ValueError(f"Unsupported format: {ext}")
     return buf.getvalue()
@@ -413,7 +465,7 @@ REPORT_HEADER = (
 
 def format_report_line(
     index: int,
-    meta: dict,
+    meta: RenderMeta,
     quality: int,
     size_bytes: int,
     ext: str,

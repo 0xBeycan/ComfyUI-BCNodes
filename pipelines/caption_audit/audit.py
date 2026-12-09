@@ -1,16 +1,18 @@
 """Caption Audit plumbing: the caption_audit package guard, AuditArgs, the allowed roots and
-resolve_dir, build_args, run_audit, the text/JSON reports and the caption-file fingerprint.
+resolve_dir, build_args, run_audit, the text/JSON reports and the dataset fingerprint.
 """
 
 import os
+
+from ...libs.files import check_in_roots, comfy_path, comfy_roots
 
 
 def _ca():
     try:
         import caption_audit
-        import caption_audit.cli  # noqa: F401  (submodule, not re-exported)
+        import caption_audit.cli  # submodule, not re-exported
     except ImportError as exc:
-        raise ImportError("Caption Audit needs the `caption-audit` package: pip install 'caption-audit>=1.3'") from exc
+        raise ImportError("Caption Audit needs the `caption-audit` package: uv pip install 'caption-audit>=1.3'") from exc
     return caption_audit
 
 
@@ -64,57 +66,31 @@ ROOTS_ENV = "BC_CAPTION_ROOTS"
 
 
 def allowed_roots():
-    """Directories a caption widget may point at, resolved and de-duplicated."""
-    roots = []
-    try:
-        import folder_paths
-        roots.append(getattr(folder_paths, "base_path", None)
-                     or os.path.dirname(folder_paths.models_dir))
-        for getter in ("get_input_directory", "get_output_directory", "get_user_directory"):
-            fn = getattr(folder_paths, getter, None)
-            if fn is not None:
-                roots.append(fn())
-    except Exception:  # outside ComfyUI (tests, a bare import): the cwd only
-        roots.append(os.getcwd())
-    roots.extend(os.environ.get(ROOTS_ENV, "").split(os.pathsep))
-
-    out = []
-    for root in roots:
-        root = str(root or "").strip()
-        if not root:
-            continue
-        real = os.path.realpath(os.path.expanduser(root))
-        if real not in out:
-            out.append(real)
-    return out
-
-
-def within(path, root):
-    """Is `path` inside `root`? Both must already be realpath'd."""
-    try:
-        return os.path.commonpath([path, root]) == root
-    except ValueError:  # different drives on Windows
-        return False
+    """Directories a caption widget may point at: ComfyUI's own folders (libs/files.comfy_roots) and the roots
+    named in ROOTS_ENV, resolved and de-duplicated."""
+    named = (root.strip() for root in os.environ.get(ROOTS_ENV, "").split(os.pathsep))
+    env = [os.path.realpath(os.path.expanduser(root)) for root in named if root]
+    return list(dict.fromkeys(comfy_roots() + env))
 
 
 def resolve_dir(path):
-    """Expand ~ and relative paths; '' means the ComfyUI process cwd.
+    """Expand ~; a relative path starts at ComfyUI's base directory and ''
+    is that directory (libs/files.comfy_path), never the process's cwd.
 
-    realpath, not abspath: '..' segments and symlinks are collapsed before the
-    result is checked against allowed_roots(). A path outside them raises
-    ValueError naming the roots, which the node draws as an error card like any
-    other audit failure.
+    The path is checked against allowed_roots() as the file system resolves
+    it ('..' segments and symlinks collapsed: check_in_roots), and returned
+    resolved. A path outside them raises ValueError naming it as given (a
+    relative one under the base directory; never where a link leads) and the
+    roots, which the node draws as an error card like any other audit failure.
     """
-    raw = str(path or "").strip()
-    resolved = os.path.realpath(os.path.expanduser(raw) or os.getcwd())
+    given = comfy_path(os.path.expanduser(str(path or "").strip()))
     roots = allowed_roots()
-    if any(within(resolved, root) for root in roots):
-        return resolved
-    raise ValueError(
-        "%s is outside the folders this node may read (%s). Put the dataset "
-        "under one of them, or name its root in the %s environment variable "
-        "('%s'-separated) and restart ComfyUI."
-        % (resolved, ", ".join(roots), ROOTS_ENV, os.pathsep))
+    check_in_roots(given, roots,
+                   "%s is outside the folders this node may read (%s). Put the dataset "
+                   "under one of them, or name its root in the %s environment variable "
+                   "('%s'-separated) and restart ComfyUI."
+                   % (given, ", ".join(roots), ROOTS_ENV, os.pathsep))
+    return os.path.realpath(given)
 
 
 def build_args(directory, trigger="", images_dir="", class_words="", fuse="",
@@ -152,6 +128,12 @@ def build_args(directory, trigger="", images_dir="", class_words="", fuse="",
 def run_audit(directory, args):
     """analyze() with the thresholds validated the way the CLI validates them.
 
+    The captions analyze() reads (the .txt files of `directory`, its
+    subfolders with `recursive`) are files in a folder resolve_dir allowed,
+    but a caption can be a link: one whose target lies outside the allowed
+    roots stops the audit before any caption is read, as resolve_dir stops a
+    folder outside them.
+
     Returns the report dict, or raises ValueError with a message meant to be
     read on the card.
     """
@@ -164,7 +146,20 @@ def run_audit(directory, args):
     if args.images_dir and not os.path.isdir(args.images_dir):
         raise ValueError("not a directory: %s" % args.images_dir)
 
-    rep = _ca().cli.analyze(directory, args)
+    ca = _ca()
+    from caption_audit.constants import CAPTION_EXT
+
+    roots = allowed_roots()
+    for p in sorted(_walk(directory, args.recursive)):
+        fn = os.path.basename(p)
+        if not fn.startswith(".") and os.path.splitext(fn)[1].lower() == CAPTION_EXT:
+            check_in_roots(p, roots,
+                           "%s is a link that leads out of the folders this node may read (%s). "
+                           "Put the caption itself in its place, or name its root in the %s "
+                           "environment variable ('%s'-separated) and restart ComfyUI."
+                           % (p, ", ".join(roots), ROOTS_ENV, os.pathsep))
+
+    rep = ca.cli.analyze(directory, args)
     if rep is None:
         raise ValueError("no .txt caption files in %s (or no trigger could be "
                          "inferred - set 'trigger')" % directory)
@@ -182,29 +177,53 @@ def report_json(rep):
     return to_json(rep)
 
 
-def dir_fingerprint(directory, recursive=False):
-    """(path, mtime, size) digest of the caption files under `directory`.
+def _walk(root, recursive):
+    """The files under `root` as caption_audit's scan_dir walks them: `recursive`, every subfolder's
+    but the dot-folders' (a link to a folder is not entered); else the files of `root` itself."""
+    if recursive:
+        for dirpath, dirnames, filenames in os.walk(root):
+            dirnames[:] = [d for d in dirnames if not d.startswith(".")]
+            for fn in filenames:
+                yield os.path.join(dirpath, fn)
+    else:
+        for fn in os.listdir(root):
+            p = os.path.join(root, fn)
+            if os.path.isfile(p):
+                yield p
 
-    Used by IS_CHANGED so editing captions re-runs the audit, while an
-    untouched dataset still hits ComfyUI's execution cache.
+
+def dir_fingerprint(directory, recursive=False, images_dir=None):
+    """(path, mtime, size) digest of every file the audit reads: the caption and image files of
+    `directory` and the image files of `images_dir` (none when it is empty), found the way
+    caption_audit's scan_dir finds them (_walk; dot-files left out). The audit pairs captions with
+    images and counts an image without a caption as critical, so an image added or removed changes
+    the digest as a caption edit does.
+
+    Used by IS_CHANGED so a changed dataset re-runs the audit, while an untouched one still hits
+    ComfyUI's execution cache.
     """
     import hashlib
+
+    _ca()
+    from caption_audit.constants import CAPTION_EXT, IMAGE_EXTS
 
     h = hashlib.sha256()
     directory = str(directory or "")
     if not os.path.isdir(directory):
         return directory
     try:
-        if recursive:
-            walker = ((dp, fn) for dp, _dn, fns in os.walk(directory) for fn in fns)
-        else:
-            walker = ((directory, fn) for fn in os.listdir(directory))
-        for dirpath, fn in sorted(walker):
-            if not fn.lower().endswith(".txt") or fn.startswith("."):
+        for root, exts in ((directory, (CAPTION_EXT, *IMAGE_EXTS)), (images_dir, tuple(IMAGE_EXTS))):
+            if not root:
                 continue
-            p = os.path.join(dirpath, fn)
-            st = os.stat(p)
-            h.update(("%s|%d|%d;" % (p, st.st_mtime_ns, st.st_size)).encode("utf-8"))
+            if not os.path.isdir(root):  # the audit stops on it; the digest moves when it appears
+                h.update(("missing:%s;" % root).encode("utf-8"))
+                continue
+            for p in sorted(_walk(root, recursive)):
+                fn = os.path.basename(p)
+                if fn.startswith(".") or os.path.splitext(fn)[1].lower() not in exts:
+                    continue
+                st = os.stat(p)
+                h.update(("%s|%d|%d;" % (p, st.st_mtime_ns, st.st_size)).encode("utf-8"))
     except OSError as exc:
         return "%s|error:%s" % (directory, exc)
     return h.hexdigest()

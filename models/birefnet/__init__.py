@@ -1,5 +1,5 @@
 """BiRefNet: the vendored architecture (arch/, MIT), the checkpoint table registered under
-the matting family (checkpoints.py), the weights (weights.py), the model cache (loader.py) and
+the matting family (checkpoints.py), the weights (weights.py), the loader into the model center (loader.py) and
 the inference (inference.py).
 
 The architecture lives in ./arch and the weights are loaded

@@ -1,10 +1,11 @@
-"""Process Monitor: server half (no node). The frontend half is web/js/process_monitor.js.
+"""Process Monitor: server half (no node). The frontend half is web/js/process_monitor.js, with
+web/js/node_times.js for the node times.
 
 This module is the ComfyUI surface of pipelines/process_monitor: its HTTP routes under
-/bcnodes/monitor/, the `bcnodes.monitor` live event, and the adapters that hand the pipeline
-ComfyUI's prompt queue, folders and node classes. It registers only inside a running ComfyUI
-server (PromptServer.instance exists); `server`, `aiohttp`, `folder_paths`, PIL and PyAV are
-imported inside the functions that use them.
+/bcnodes/monitor/, the `bcnodes.monitor` live event and the `bcnodes.monitor.times` node times, and
+the adapters that hand the pipeline ComfyUI's prompt queue, folders and node classes. It registers
+only inside a running ComfyUI server (PromptServer.instance exists); `server`, `aiohttp`,
+`folder_paths`, PIL and PyAV are imported inside the functions that use them.
 
 At startup the monitor runs when its saved setting says so (user/BCNodes/process_monitor/
 settings.json, written by the ComfyUI setting "BCNodes.ProcessMonitor.Enabled"; on when there is no
@@ -34,6 +35,7 @@ from .common import _pack_of
 FULL_CLEAR_HOOKS = "bc_full_clear_hooks"  # the attribute on PromptServer.instance (locked)
 
 EVENT = "bcnodes.monitor"
+TIMES_EVENT = "bcnodes.monitor.times"
 
 
 class ServerProbe:
@@ -66,7 +68,15 @@ class ServerProbe:
         return getattr(self.server, "last_node_id", None)
 
     def push(self, payload):
-        self.server.send_sync(EVENT, payload)
+        """The live sample to every browser on ComfyUI's websocket; with none connected, nothing is sent."""
+        if self.server.sockets:
+            self.server.send_sync(EVENT, payload)
+
+    def push_times(self, payload):
+        """Node times (Monitor._tell_times) to every browser on ComfyUI's websocket, from the execution thread as
+        ComfyUI's own executing / executed messages are; with none connected, nothing is sent."""
+        if self.server.sockets:
+            self.server.send_sync(TIMES_EVENT, payload)
 
     def busy(self):
         """Why a full clear must wait (a prompt runs or waits in the queue), or None."""
@@ -155,12 +165,35 @@ class ComfyEnv:
 
         return weights_info(path)
 
-    def _input_path(self, name):
+    def is_lora(self, path):
+        """A file in one of ComfyUI's LoRA folders: merged into the model it patches, it adds no RAM of its own."""
         import folder_paths
+
+        real = os.path.realpath(path)
+        return any(real.startswith(os.path.join(os.path.realpath(d), "")) for d in folder_paths.get_folder_paths("loras"))
+
+    def pinned(self):
+        """(bytes ComfyUI holds pinned in RAM for its loaded models' weights now, its pin limit), model_management's
+        own counters; a limit of 0 or below: it does not pin. (None, None) on a ComfyUI without them."""
+        import comfy.model_management as mm
+
+        return getattr(mm, "TOTAL_PINNED_MEMORY", None), getattr(mm, "MAX_PINNED_MEMORY", None)
+
+    def _input_path(self, name):
+        """The file a loader's widget names (an input file, an annotated one, or a path loader's path), or None when
+        it is not there. The workflow comes from the browser's request, so a file outside ComfyUI's own folders
+        (libs/files.comfy_roots, as the file system resolves it: check_in_roots) is a ValueError naming it as given,
+        which Emulate shows on the loader's row: it is never opened."""
+        import folder_paths
+
+        from ..libs.files import check_in_roots, comfy_roots
 
         if not isinstance(name, str) or not name:
             return None
         path = name if os.path.isabs(name) else folder_paths.get_annotated_filepath(name)
+        roots = comfy_roots()
+        check_in_roots(path, roots, f"{name!r} is outside ComfyUI's folders ({', '.join(roots)}): Emulate reads only "
+                                    "files inside them. Put the file into ComfyUI's input folder to have it measured.")
         return path if os.path.isfile(path) else None
 
     def video_meta(self, name):

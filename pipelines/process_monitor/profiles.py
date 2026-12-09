@@ -14,6 +14,8 @@ what the node holds (Qwen LM: its model is a catalog name, not a file).
 import math
 
 from ...libs.geometry import aspect_ratio, round_up_to_multiple, short_side_size, target_size
+from ...libs.prompt_links import widget_value
+from ...libs.resize import PADDED
 from ...libs.resize import plan as resize_plan
 
 F32, F16 = 4, 2
@@ -48,20 +50,28 @@ def is_link(value):
 
 
 class Ctx:
-    """One node as a profile sees it: its widget values, its upstream estimates, the scenario, and
-    which of its output slots some node of the prompt links (`consumed`)."""
+    """One node of `prompt` as a profile sees it: its widget values, its upstream estimates, the scenario,
+    and which of its output slots some node of the prompt links (`consumed`). A widget a link feeds takes
+    the value the link brings through core's primitive nodes (libs/prompt_links.widget_value, as Save
+    Image follows a linked key). `linked_reads`: the widgets the profile read whose value exists only at run
+    time, so their default stood in for a value the prompt does not hold."""
 
-    def __init__(self, node, upstream, scenario, env, consumed):
+    def __init__(self, node, upstream, scenario, env, consumed, prompt):
         self.inputs = node.get("inputs", {})
         self.upstream = upstream
         self.scenario = scenario
         self.env = env
         self.types = env.return_types(node["class_type"])
         self.consumed = consumed
+        self.prompt = prompt
+        self.linked_reads = []
 
     def widget(self, name, default=None):
-        value = self.inputs.get(name, default)
-        return default if is_link(value) else value
+        value, where = widget_value(self.inputs.get(name, default), self.prompt)
+        if where is not None:
+            self.linked_reads.append(name)
+            return default
+        return value
 
     def linked(self, name):
         return is_link(self.inputs.get(name))
@@ -258,6 +268,10 @@ def _resized(c, keep_dtype=False):
         # BC_ImageResize: a pillarbox_blur pad gives the mask the image's dtype
         source = img if c.widget("keep_proportion", "stretch") == "pillarbox_blur" and plan.pad else m
         out[3] = mask(m["n"], h, w, dtype_name(source) if keep_dtype else "float32")
+    elif keep_dtype and c.widget("keep_proportion", "stretch") in PADDED and c.output_linked(3):
+        # BC_ImageResize without a mask: a pad mode returns the padding as one mask per frame, in the image's dtype
+        # (computed only when linked)
+        out[3] = mask(img["n"], h, w, dtype_name(img))
     return out
 
 
@@ -302,7 +316,7 @@ def _scale_by_aspect_ratio(c):
     multiple = c.widget("round_to_multiple", "None")
     if multiple != "None":
         w, h = round_up_to_multiple(w, int(multiple)), round_up_to_multiple(h, int(multiple))
-    # without an image the image output is None; without a mask the mask is zeros, one per frame, in the
+    # without an image the image output is blocked (no tensor); without a mask the mask is zeros, one per frame, in the
     # image's dtype; each output in its input's dtype (fitted through 8-bit PIL)
     out = {1: mask(m["n"] if m else img["n"], h, w, dtype_name(m or img))}
     if img:

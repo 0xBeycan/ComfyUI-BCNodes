@@ -13,6 +13,10 @@ web/js/save_image_with_caption.js) and ComfyUI's own (%year% ... %second%, %widt
 PIL inside tensor_to_pil_u8.
 """
 
+import os
+
+from .common import require_input
+
 
 class SaveImageWithCaption:
     @classmethod
@@ -27,8 +31,8 @@ class SaveImageWithCaption:
                     "%Empty Latent Image.width% for values from nodes, %year% %month% %day% %hour% %minute% %second% "
                     "%width% %height%, %batch_num% (the image's index in the batch), and `sub/` folders.")}),
                 "output_folder": ("STRING", {"default": "output", "tooltip": (
-                    "Where to save: `output` is ComfyUI's output folder; `output/my_dataset` or `my_dataset` a folder "
-                    "inside it; an absolute path any folder (created when missing).")}),
+                    "Where to save, inside ComfyUI's output folder: `output` is the folder itself; `output/my_dataset` "
+                    "or `my_dataset` a folder inside it (created when missing). A folder outside it is an error.")}),
             },
             "optional": {
                 "caption_file_extension": ("STRING", {"default": ".txt", "tooltip": (
@@ -59,18 +63,22 @@ class SaveImageWithCaption:
         import folder_paths
         from comfy.cli_args import args
 
+        from ..libs.files import check_in_output
         from ..libs.image import tensor_to_pil_u8
-        from ..pipelines.save_image import caption_extension, caption_folder, save_with_captions
+        from ..pipelines.save_image import CAPTION_NODE, caption_extension, caption_folder, save_with_captions
 
         extension = caption_extension(caption_file_extension) if caption is not None else None
-        if images is None or len(images) == 0:
+        if len(require_input(images, "Save Image With Caption", "images", "IMAGE")) == 0:
             return ("",)
-        folder = caption_folder(output_folder, folder_paths.get_output_directory())
+        output_dir = folder_paths.get_output_directory()
+        folder = caption_folder(output_folder, output_dir)
+        # a prefix sub/ folder through a link that leads out is refused before ComfyUI makes it
+        check_in_output(os.path.join(folder, os.path.dirname(os.path.normpath(filename_prefix))), output_dir, CAPTION_NODE)
         # makes the folder; prefix sub/ folders stay inside it
         folder, filename, counter, _, _ = folder_paths.get_save_image_path(filename_prefix, folder, images[0].shape[1], images[0].shape[0])
         frames = (tensor_to_pil_u8(image) for image in images)
         return (save_with_captions(frames, folder, filename, counter, caption, extension, prompt, not args.disable_metadata,
-                                   extra_pnginfo),)
+                                   extra_pnginfo, output_dir),)
 
 
 NODE_CLASS_MAPPINGS = {"BC_SaveImageWithCaption": SaveImageWithCaption}

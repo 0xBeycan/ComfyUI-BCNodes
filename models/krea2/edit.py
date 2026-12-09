@@ -53,7 +53,8 @@ class Append:
     def __init__(self, kv):
         self.kv = kv
 
-    def __call__(self, q, k, v, pe=None, attn_mask=None, extra_options=None):
+    # extra_options is required: the cache is per block (its block_index), and core's Krea 2 attention always passes it
+    def __call__(self, q, k, v, pe=None, attn_mask=None, *, extra_options: dict):
         q, k = _roped(q, k, pe)
         ref_k, ref_v = self.kv[extra_options["block_index"]]
         return {"q": q, "k": torch.cat((k, ref_k.to(k.dtype)), dim=2), "v": torch.cat((v, ref_v.to(v.dtype)), dim=2),
@@ -106,7 +107,8 @@ def fingerprint(ref_latents, batch):
 
 
 class Cache:
-    """The cached keys and values of one patched model, by fingerprint."""
+    """The cached keys and values of one patched model, by device and fingerprint: core's multi-GPU sampling runs the
+    same wrappers on each device's thread, each with its own copy of the model."""
 
     def __init__(self):
         self.kv = {}
@@ -132,7 +134,7 @@ class RefKV:
             cached = cached if self.window.on(*call_sigmas(transformer_options)) else []
         if not cached:
             return executor(x, timesteps, context, attention_mask, ref_latents, transformer_options, **kwargs)
-        key = fingerprint(cached, x.shape[0] * (x.shape[2] if x.ndim == 5 else 1))
+        key = (x.device, *fingerprint(cached, x.shape[0] * (x.shape[2] if x.ndim == 5 else 1)))
         kv = self.cache.kv.get(key)
         if kv is None:
             kv = self.cache.kv[key] = precompute(executor.class_obj, x, timesteps, cached, transformer_options,

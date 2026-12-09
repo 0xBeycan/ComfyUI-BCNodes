@@ -15,9 +15,10 @@ DEFAULT_QUALITY = 90
 # jpeg / webp / avif / jxl / tiff only; PNG is left out because Pillow then
 # compresses at level 9 regardless of compress_level.
 OPTIMIZE = True
-# PNG is lossless at every level: the level trades file size for time. Above 6 zlib buys a few percent
-# of size for many times the time (a 1280x1920 photo: level 9 12x the time of level 6 for 5% less).
-PNG_MAX_COMPRESS_LEVEL = 6
+# PNG is lossless at every level: the level trades file size for time. Above 4 zlib buys well under 1% of
+# size for many times the time (a 3328x4992 Krea 2 image, RTX 5090 pod: level 4 1.5 s for 21.7 MiB, level 6
+# 3.9 s for 21.6 MiB, level 9 6.6 s for 21.4 MiB). Level 4 is also ComfyUI's own Save Image level.
+PNG_MAX_COMPRESS_LEVEL = 4
 PLUGINS = {".avif": "pillow_avif", ".jxl": "pillow_jxl"}
 
 
@@ -61,10 +62,12 @@ def write_image(path, img, prompt, save_metadata, extra_pnginfo, quality):
     if ext in (".avif", ".webp", ".jxl"):
         if save_metadata:
             kwargs["exif"] = exif_bytes(img, prompt, extra_pnginfo)
-        if quality == 100:
+        if quality == 100 and ext != ".avif":
             kwargs["lossless"] = True
-        else:
+        else:  # the AVIF writers (pillow_avif's, Pillow's own) have no lossless option: 100 is quality 100
             kwargs["quality"] = quality
+            if ext == ".avif" and quality == 100:
+                kwargs["subsampling"] = "4:4:4"  # full-resolution chroma, the closest to lossless either writer has
         kwargs["optimize"] = OPTIMIZE
     elif ext in (".j2k", ".jp2", ".jpc", ".jpf", ".jpx", ".j2c"):
         # Pillow's JPEG 2000 writer reads neither `exif` nor `quality`: below 100 the irreversible (lossy)
@@ -89,6 +92,6 @@ def write_image(path, img, prompt, save_metadata, extra_pnginfo, quality):
     elif ext in (".png", ".gif"):
         if save_metadata:
             kwargs["pnginfo"] = png_info(prompt, extra_pnginfo)
-        # quality 0-60 -> compress_level 0-6; above 60 stays 6
-        kwargs["compress_level"] = min(round(quality / 10), PNG_MAX_COMPRESS_LEVEL)
+        # quality in steps of 20: 1-19 -> compress_level 0, 20-39 -> 1, 40-59 -> 2, 60-79 -> 3, 80-100 -> 4
+        kwargs["compress_level"] = min(quality // 20, PNG_MAX_COMPRESS_LEVEL)
     img.save(path, **kwargs)

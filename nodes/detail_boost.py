@@ -11,6 +11,8 @@ scaling and the denoised output), the CFG functions. The sampler steps with its 
 Core chains wrappers, so the model's other patches stay; a weight or eta of 0 leaves the clone unpatched.
 """
 
+from .common import require_input
+
 
 class Boost:
     """The PREDICT_NOISE wrapper: (executor, x, timestep, model_options, seed), as CFGGuider.predict_noise."""
@@ -86,9 +88,7 @@ class DetailBoost:
                    "model is not patched.")
 
     def patch(self, model, weight, mode, eta, start_step, end_step):
-        # as the pack's other MODEL nodes: nothing to patch
-        if model is None:
-            return (model,)
+        require_input(model, "Detail Boost", "model", "MODEL")
         if end_step != -1 and end_step <= start_step:
             raise ValueError(f"Detail Boost: end_step ({end_step}) must be greater than start_step ({start_step}), "
                              "or -1 to boost to the end of the run.")

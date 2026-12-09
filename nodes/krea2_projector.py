@@ -6,6 +6,8 @@ prompt adherence above 1 (models/krea2/projector.py has the mechanism). At 1.0 t
 model without Krea 2's projector stops with an error, and so does a start not below end.
 """
 
+from .common import require_input
+
 NODE = "Krea 2 Projector Scale"
 
 
@@ -42,9 +44,7 @@ class Krea2ProjectorScale:
                    "with every LoRA on the projector scaled too. 1.0 changes nothing.")
 
     def patch(self, model, strength, start, end):
-        # as the pack's other MODEL nodes: nothing to patch
-        if model is None:
-            return (model,)
+        require_input(model, NODE, "model", "MODEL")
         from ..models.krea2.projector import check, put_on
 
         check(model, NODE)

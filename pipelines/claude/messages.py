@@ -14,6 +14,7 @@ kept by libs/download's token store under TOKEN_SERVICE.
 """
 
 import base64
+import contextlib
 import dataclasses
 import io
 import logging
@@ -110,7 +111,7 @@ def encode_image(image, image_format, number):
 
     size = resized_size(*image.size)
     if size != image.size:
-        image = image.resize(size, Image.LANCZOS)
+        image = image.resize(size, Image.Resampling.LANCZOS)
     buf = io.BytesIO()
     if image_format == "jpeg":
         image.convert("RGB").save(buf, format="JPEG", quality=JPEG_QUALITY)
@@ -193,6 +194,22 @@ def stream_message(client, params):
         return stream.get_final_message(), stream.request_id
 
 
+class APIRequestError(RuntimeError):
+    """A request the API failed: the message says what failed and what to do (api_error). This module is the one
+    that imports the SDK, so its callers catch this, never the SDK's own exceptions."""
+
+
+@contextlib.contextmanager
+def api_errors(timeout):
+    """Turns an SDK APIError raised inside into an APIRequestError with api_error's message, chained to it."""
+    import anthropic
+
+    try:
+        yield
+    except anthropic.APIError as error:
+        raise APIRequestError(api_error(error, timeout)) from error
+
+
 def api_error(error, timeout):
     """The run's error message for the SDK exception `error`: what failed and what to do."""
     import anthropic
@@ -212,8 +229,9 @@ def api_error(error, timeout):
 
 def read_answer(message, model):
     """The final `message` of a request for `model` as a ClaudeResult. A refusal (the whole fallback chain's, with
-    fallbacks on) and an answer cut at max_tokens are errors: neither is a usable answer. An answer from another
-    model (the server-side fallback) is logged."""
+    fallbacks on) and an answer cut at max_tokens or at the model's context window are errors: none is a usable
+    answer. An answer a fallback model served is logged: the API's signal for it is a `fallback_message` entry in
+    usage.iterations, not message.model, which is the canonical id even when `model` is an alias."""
     if message.stop_reason == "refusal":
         details = message.stop_details
         category = f" ({details.category})" if details and details.category else ""
@@ -223,9 +241,18 @@ def read_answer(message, model):
     if message.stop_reason == "max_tokens":
         raise RuntimeError(f"Claude: the answer stopped at max_tokens ({message.usage.output_tokens} tokens, thinking "
                            "included) before it ended. Raise max_tokens or lower effort.")
-    if message.model != model:
-        logging.warning("[BCNodes] Claude: %s declined the request and %s answered it (the server-side fallback, "
-                        "billed at its rates).", model, message.model)
+    if message.stop_reason == "model_context_window_exceeded":
+        raise RuntimeError(f"Claude: the answer stopped at the model's context window ({message.usage.output_tokens} "
+                           "output tokens, thinking included) before it ended: the system prompt, the prompt, the "
+                           "images and max_tokens together exceed it. Lower max_tokens or shorten the system prompt, "
+                           "the prompt or the images.")
+    # usage.iterations is BetaUsage's (anthropic 2.17), None when the API sends none; an entry's model is only on
+    # the message kinds (a compaction entry has none), so neither is assumed.
+    served = [getattr(it, "model", None) for it in getattr(message.usage, "iterations", None) or ()
+              if getattr(it, "type", None) == "fallback_message"]
+    if served:
+        logging.warning("[BCNodes] Claude: %s answered in place of %s (the server-side fallback, after a refusal; "
+                        "billed at its rates).", served[-1], model)
     return ClaudeResult(text="".join(block.text for block in message.content if block.type == "text"),
                         thinking="\n\n".join(block.thinking for block in message.content
                                              if block.type == "thinking" and block.thinking))
@@ -234,16 +261,12 @@ def read_answer(message, model):
 def run(request):
     """One Claude run: the client (the key checked first), the images encoded, the request streamed, the answer
     read. -> ClaudeResult."""
-    import anthropic
-
     client = make_client(request.config)
     sources = [encode_image(image, request.config.image_format, number)
                for number, image in enumerate(request.images, 1)]
     params = request_params(request, sources)
-    try:
+    with api_errors(request.config.timeout):
         message, request_id = stream_message(client, params)
-    except anthropic.APIError as error:
-        raise RuntimeError(api_error(error, request.config.timeout)) from error
     usage = message.usage
     logging.info("[BCNodes] Claude: %s, %d input (cache read %d, written %d) + %d output tokens, request %s",
                  message.model, usage.input_tokens, usage.cache_read_input_tokens or 0,

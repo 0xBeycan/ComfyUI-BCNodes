@@ -11,7 +11,7 @@ the fields changed on this node or fed by a link (the others stay automatic): a 
 kind than the one selected is an error.
 """
 
-from .common import LINK_INPUTS, edited_fields
+from .common import LINK_INPUTS, edited_fields, require_input
 
 MODE_TOOLTIP = ("enable: DyPE for every latent larger than the model's base_resolution (Z-Image 1024, Qwen-Image 1328 "
                 "px), as the original; at or below it the model runs unchanged. disable: the model is returned as it "
@@ -54,9 +54,7 @@ class DyPEPatcher:
                    "The shift is never changed. Z-Image and Qwen-Image (2512).")
 
     def patch(self, model, mode, dype_start_sigma, dype_config=None):
-        # as the pack's other MODEL nodes: nothing to patch
-        if model is None:
-            return (model,)
+        require_input(model, "DyPE Patcher", "model", "MODEL")
         from ..models.common import dype
 
         return (dype.patch(model, mode, dype_start_sigma, dype_config),)

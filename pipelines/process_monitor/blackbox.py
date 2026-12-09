@@ -8,12 +8,18 @@ so a name sort is a time sort; the last `keep` runs are kept.
 A run whose file has no end record and was written by another process (another `session`) did
 not end: crash_report explains it, with the cgroup's oom_kill counter as the confirmation when the
 cgroup is still the one the run started in (its identity in the start record).
+
+A log is read back line by line (RunFile), never whole: a long run's log is megabytes, and the reports
+keep only what they show. A line that is not a record is skipped and counted, never raised on: the
+crash check runs at the pack's import.
 """
 
 import json
 import os
+import re
 import threading
 import time
+from itertools import chain
 from typing import TypedDict
 
 FORMAT = 1
@@ -65,6 +71,7 @@ class NodeStart(TypedDict):
     display: str
     class_type: str
     ram: int
+    pinned: int  # RAM ComfyUI holds pinned for its models' weights (monitor.pinned_bytes); None without the counter
     cache: int  # bytes held by ComfyUI's output cache when the node starts
     inputs: list  # [{"name", "bytes", "count", "tensors": [tensor_census.describe(t) ...]}]
     models_at_start: list  # the run's first node, when the start record has no models_loaded (NotRequired)
@@ -80,9 +87,11 @@ class NodeEnd(TypedDict, total=False):
     seconds: float
     ram_start: int
     ram_end: int
-    ram_peak: int  # the working set's peak (as ram_start / ram_end), the sampler's maximum
+    ram_peak: int  # the RAM reading's peak (as ram_start / ram_end, page cache out), the sampler's maximum
     peak_source: str
     ram_peak_raw: int  # cgroup memory.peak over the node, page cache included; absent without it
+    pinned_start: int  # ComfyUI's pinned weights at the node's start and end: a model the node loaded grows it
+    pinned_end: int
     vram_peak: int
     vram_reserved_peak: int
     outputs: list
@@ -155,8 +164,15 @@ class RunLog:
 
 
 def run_path(runs_dir, t, prompt_id):
+    """The run file of a prompt in `runs_dir`: the time, then the prompt id's first 8 characters with any but a
+    letter, digit, `-` or `_` as `_` (ComfyUI takes the id from the client's request, and it names a file). A link
+    of that name that leads out of `runs_dir` is a ValueError naming it, before the file is opened."""
+    from ...libs.files import check_in_folder  # here, not at the top: this module loads at the pack's import
+
     stamp = time.strftime("%Y%m%d-%H%M%S", time.localtime(t)) + f"-{int(t * 1000) % 1000:03d}"
-    return os.path.join(runs_dir, f"{stamp}-{prompt_id[:8]}.jsonl")
+    path = os.path.join(runs_dir, f"{stamp}-{re.sub(r'[^A-Za-z0-9_-]', '_', prompt_id[:8])}.jsonl")
+    check_in_folder((path,), runs_dir, "Process Monitor: the run file")
+    return path
 
 
 def run_files(runs_dir):
@@ -168,26 +184,54 @@ def run_files(runs_dir):
     return [os.path.join(runs_dir, n) for n in sorted(names, reverse=True)]
 
 
-def rotate(runs_dir, keep):
-    """Deletes all but the newest keep - 1 runs, making room for the one about to start."""
+def rotate(runs_dir, keep, session):
+    """Deletes all but the newest keep - 1 runs, making room for the one about to start. An earlier session's
+    crashed run (latest_crash for `session`, the running process) stays besides them: the crash report shows it for
+    the whole session."""
+    crash = latest_crash(runs_dir, session)
     for path in run_files(runs_dir)[max(keep - 1, 0):]:
-        os.remove(path)
+        if path != crash:
+            os.remove(path)
+
+
+def _record(line):
+    """The record a line holds (a JSON object), else None: a line cut by the kill, or damaged."""
+    try:
+        record = json.loads(line)
+    except ValueError:
+        return None
+    return record if isinstance(record, dict) else None
+
+
+class RunFile:
+    """A run log's records, read line by line each time it is iterated. A line that is not a record is
+    skipped: the last one silently (the kill cut it), any other counted in `bad` (a disk error, a log
+    written over). A byte that is not UTF-8 is read as U+FFFD."""
+
+    def __init__(self, path):
+        self.path = path
+        self.bad = 0
+
+    def __iter__(self):
+        self.bad = 0
+        skipped = False  # the line before was not a record: damage, unless it was the last line
+        with open(self.path, encoding="utf-8", errors="replace") as f:
+            for line in f:
+                if skipped:
+                    self.bad += 1
+                    skipped = False
+                if not line.strip():
+                    continue
+                record = _record(line)
+                if record is None:
+                    skipped = True
+                else:
+                    yield record
 
 
 def read_records(path):
-    """The file's records. A last line cut by the kill is dropped; any other bad line raises."""
-    with open(path, encoding="utf-8") as f:
-        lines = f.read().split("\n")
-    records = []
-    for i, line in enumerate(lines):
-        if not line:
-            continue
-        try:
-            records.append(json.loads(line))
-        except ValueError:
-            if i < len(lines) - 2:
-                raise
-    return records
+    """The file's records, as a list (RunFile)."""
+    return list(RunFile(path))
 
 
 def ended(records):
@@ -196,27 +240,29 @@ def ended(records):
 
 def _head_and_tail(path):
     """(start record or None, whether the last line is an end record), reading only the file's first
-    line and its last 64 KB: a long run's log is megabytes."""
-    with open(path, "rb") as f:
-        first = f.readline()
-        f.seek(0, os.SEEK_END)
-        f.seek(max(0, f.tell() - 65536))
-        tail = [line for line in f.read().split(b"\n") if line.strip()]
+    line and its last 64 KB: a long run's log is megabytes. A file that cannot be read has neither."""
     try:
-        start = json.loads(first)
-    except ValueError:  # killed before the start line was complete
-        start = None
-    try:
-        last_is_end = bool(tail) and json.loads(tail[-1]).get("type") == "end"
-    except ValueError:  # the last line was cut by the kill
-        last_is_end = False
-    return start, last_is_end
+        with open(path, "rb") as f:
+            first = f.readline()
+            f.seek(0, os.SEEK_END)
+            f.seek(max(0, f.tell() - 65536))
+            tail = [line for line in f.read().split(b"\n") if line.strip()]
+    except OSError:  # gone since the listing, or not readable
+        return None, False
+    last = _record(tail[-1]) if tail else None  # None: the last line was cut by the kill
+    return _record(first), last is not None and last.get("type") == "end"
+
+
+def start_record(path):
+    """The run's start record (its first line), or None when that line is not a record."""
+    return _head_and_tail(path)[0]
 
 
 def latest_crash(runs_dir, session):
     """Path of the newest run of an earlier process (another session) when it has no end record, else
     None. This session's runs are passed over, so the crash stays visible for the whole session; a
-    later run of an earlier session that ended means the crash is history."""
+    later run of an earlier session that ended means the crash is history. A file without a start
+    record is passed over."""
     for path in run_files(runs_dir):
         start, last_is_end = _head_and_tail(path)
         if start is None or start.get("session") == session:
@@ -226,35 +272,45 @@ def latest_crash(runs_dir, session):
 
 
 def latest_finished(runs_dir):
-    """Records of the newest run with an end record, or None."""
+    """Path of the newest run with a start and an end record, or None."""
     for path in run_files(runs_dir):
-        if _head_and_tail(path)[1]:
-            return read_records(path)
+        start, last_is_end = _head_and_tail(path)
+        if start is not None and last_is_end:
+            return path
     return None
 
 
-def _of(records, kind):
-    return [r for r in records if r.get("type") == kind]
+def _curve(points, t0):
+    """At most about _CURVE_POINTS of the samples' (t, ram), evenly spaced, t from the run's start."""
+    step = max(1, len(points) // _CURVE_POINTS)
+    return [[round(t - t0, 2), ram] for t, ram in points[::step]]
 
 
-def _curve(samples, t0):
-    step = max(1, len(samples) // _CURVE_POINTS)
-    return [[round(s["t"] - t0, 2), s.get("ram")] for s in samples[::step]]
+class _Swap:
+    """'fell into swap' on a host without an OOM kill: where host swap first grew by _SWAP_STEP, fed one
+    sample at a time."""
 
+    def __init__(self):
+        self.span = None  # (the first sample's swap, the highest)
+        self.first = None  # the first sample _SWAP_STEP above the first one
 
-def _swap_note(samples):
-    """'fell into swap' on a host without an OOM kill: where host swap first grew by _SWAP_STEP."""
-    swaps = [s for s in samples if s.get("swap") is not None]
-    if not swaps:
-        return None
-    base = swaps[0]["swap"]
-    for s in swaps:
-        if s["swap"] - base >= _SWAP_STEP:
-            grown = max(x["swap"] for x in swaps) - base
-            return {"text": f"fell into swap: host swap grew by {grown / 2**30:.1f} GiB during the run, first at node "
-                            f"{s.get('node')} ({s.get('class_type')}), line {s.get('line')}",
-                    "t": s["t"], "node": s.get("node"), "line": s.get("line"), "grown": grown}
-    return None
+    def add(self, sample):
+        swap = sample.get("swap")
+        if swap is None:
+            return
+        base, top = self.span or (swap, swap)
+        self.span = (base, max(top, swap))
+        if self.first is None and swap - base >= _SWAP_STEP:
+            self.first = sample
+
+    def note(self):
+        s, span = self.first, self.span
+        if s is None or span is None:
+            return None
+        grown = span[1] - span[0]
+        return {"text": f"fell into swap: host swap grew by {grown / 2**30:.1f} GiB during the run, first at node "
+                        f"{s.get('node')} ({s.get('class_type')}), line {s.get('line')}",
+                "t": s["t"], "node": s.get("node"), "line": s.get("line"), "grown": grown}
 
 
 def _cause(start, oom_kills_now, container_now, ram_last, platform):
@@ -290,16 +346,27 @@ def _cause(start, oom_kills_now, container_now, ram_last, platform):
 def crash_report(records, oom_kills_now, container_now, platform):
     """Why the run of `records` (no end record) died: cause, node, line, RAM at node start, the growth
     curve, the tensors alive at the threshold snapshot and the cache total. oom_kills_now and
-    container_now are the RAM source's counter and identity now."""
-    start = records[0]
-    samples, nodes, snaps = _of(records, "sample"), _of(records, "node"), _of(records, "snapshot")
-    last = samples[-1] if samples else {}
-    node = nodes[-1] if nodes else None
-    t_last = records[-1].get("t", start["t"])
-    recent = [s for s in samples if s["t"] >= t_last - 3.0 and s.get("ram") is not None]
+    container_now are the RAM source's counter and identity now. `records` is read once, in order (a
+    RunFile streams them): of the samples only their (t, ram), the last one and the swap note's are kept."""
+    records = iter(records)
+    start = next(records)
+    last, node, snapshot, t_last = {}, None, None, start["t"]
+    points, swap = [], _Swap()  # (t, ram) of every sample
+    for r in chain((start,), records):
+        t_last = r.get("t", start["t"])
+        kind = r.get("type")
+        if kind == "sample":
+            last = r
+            points.append((r["t"], r.get("ram")))
+            swap.add(r)
+        elif kind == "node":
+            node = r
+        elif kind == "snapshot":
+            snapshot = r
+    recent = [(t, ram) for t, ram in points if t >= t_last - 3.0 and ram is not None]
     growth = None
-    if len(recent) >= 2 and recent[-1]["t"] > recent[0]["t"]:
-        growth = (recent[-1]["ram"] - recent[0]["ram"]) / (recent[-1]["t"] - recent[0]["t"])
+    if len(recent) >= 2 and recent[-1][0] > recent[0][0]:
+        growth = (recent[-1][1] - recent[0][1]) / (recent[-1][0] - recent[0][0])
     return {
         "prompt_id": start["prompt_id"], "workflow_id": start.get("workflow_id"), "started": start["t"],
         "ran_s": round(t_last - start["t"], 2), "cause": _cause(start, oom_kills_now, container_now, last.get("ram"), platform),
@@ -307,8 +374,8 @@ def crash_report(records, oom_kills_now, container_now, platform):
         "node": last.get("node") or (node or {}).get("node"), "class_type": last.get("class_type") or (node or {}).get("class_type"),
         "line": last.get("line"), "top": last.get("top"), "ram_last": last.get("ram"),
         "node_start": node, "cache": (node or {}).get("cache"), "growth_per_s": growth,
-        "curve": _curve(samples, start["t"]), "snapshot": snaps[-1] if snaps else None,
-        "swap": _swap_note(samples), "samples": len(samples),
+        "curve": _curve(points, start["t"]), "snapshot": snapshot,
+        "swap": swap.note(), "samples": len(points),
     }
 
 
@@ -321,30 +388,49 @@ def _timeline(start, node_starts, end):
             for r, t in zip(node_starts, ends)]
 
 
-def _node_rows(records):
+def _node_rows(ends, cached):
     """The armed run's node_end records, preceded by the nodes that were in the cache when it started
-    and never ran (ComfyUI does not call execute for them): "from cache, not measured", never 0."""
-    ends = _of(records, "node_end")
+    and never ran (ComfyUI does not call execute for them; `cached`, its cached records): "from cache,
+    not measured", never 0."""
     seen = {r["node"] for r in ends}
-    listed = [n for r in _of(records, "cached") for n in r["nodes"] if n["node"] not in seen]
+    listed = [n for r in cached for n in r["nodes"] if n["node"] not in seen]
     return [{"type": "node_end", "node": n["node"], "display": n["node"], "class_type": n["class_type"], "state": "cached",
              "output_bytes": n["output_bytes"], "outputs": []} for n in listed] + ends
 
 
-def _models_at_start(start, records):
+def _models_at_start(start, node_starts):
     """ComfyUI's loaded models when the run started, or None when they were not read: the start record's,
     else the first node record's (the sampler thread started the run and never reads them)."""
     if start.get("models_loaded") is not None:
         return start["models_loaded"]
-    return next((r["models_at_start"] for r in _of(records, "node") if "models_at_start" in r), None)
+    return next((r["models_at_start"] for r in node_starts if "models_at_start" in r), None)
+
+
+def _peak(peak, value):
+    return value if peak is None or (value is not None and value > peak) else peak
 
 
 def run_report(records):
     """The Last run tab: status, the monitor's own time, peaks, and the per-node table of an armed run
-    (or the node timeline the hook recorded)."""
-    start, end = records[0], records[-1]
-    samples = _of(records, "sample")
-    loaded = _models_at_start(start, records)
+    (or the node timeline the hook recorded). `records` is read once, in order (a RunFile streams them):
+    of the samples only their peaks and the swap note are kept."""
+    records = iter(records)
+    start = end = next(records)
+    ram_peak = vram_peak = device_peak = snapshot = None
+    kept = {"node": [], "node_end": [], "cached": []}
+    swap = _Swap()
+    for r in chain((start,), records):
+        end = r
+        kind = r.get("type")
+        if kind == "sample":
+            ram_peak, vram_peak = _peak(ram_peak, r.get("ram")), _peak(vram_peak, r.get("vram"))
+            device_peak = _peak(device_peak, r.get("vram_device"))
+            swap.add(r)
+        elif kind == "snapshot":
+            snapshot = r
+        elif kind in kept:
+            kept[kind].append(r)
+    loaded = _models_at_start(start, kept["node"])
     if loaded is None:
         profile = "models loaded at the start: not read (no node ran through the monitor's hook)"
     elif loaded:
@@ -354,20 +440,18 @@ def run_report(records):
         profile = "first run: no model was loaded at the start"
     seconds = end.get("seconds") or 0.0
     monitor = end.get("monitor") or {}
-    snaps = _of(records, "snapshot")
     return {
         "prompt_id": start["prompt_id"], "workflow_id": start.get("workflow_id"), "started": start["t"],
         "status": end.get("status"), "seconds": seconds, "monitor": monitor,
         "overhead_pct": 100.0 * monitor.get("total_s", 0.0) / seconds if seconds else None,
         "armed": start.get("armed", False), "profile": profile,
         "ram_source": start.get("ram_source"), "ram_limit": start.get("ram_limit"),
-        "ram_peak": max((s["ram"] for s in samples if s.get("ram") is not None), default=None),
+        "ram_peak": ram_peak,
         # torch's own peak over the run where it keeps one (CUDA), else the sampled maximum (MPS, older logs)
-        "vram_peak": max((v for v in [end.get("vram_peak")] + [s.get("vram") for s in samples] if v is not None),
-                         default=None),
-        "vram_device_peak": max((s["vram_device"] for s in samples if s.get("vram_device") is not None), default=None),
-        "nodes": _node_rows(records),
-        "timeline": _timeline(start, _of(records, "node"), end),
-        "snapshot": snaps[-1] if snaps else None,
-        "swap": _swap_note(samples) if start.get("platform") == "darwin" else None,
+        "vram_peak": _peak(vram_peak, end.get("vram_peak")),
+        "vram_device_peak": device_peak,
+        "nodes": _node_rows(kept["node_end"], kept["cached"]),
+        "timeline": _timeline(start, kept["node"], end),
+        "snapshot": snapshot,
+        "swap": swap.note() if start.get("platform") == "darwin" else None,
     }

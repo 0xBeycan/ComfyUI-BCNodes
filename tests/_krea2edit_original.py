@@ -1,6 +1,8 @@
 # Test-only oracle, not part of the pack: lines 1-524 of __init__.py of lbouaraba/comfyui-krea2edit v2.0.0
-# (https://github.com/lbouaraba/comfyui-krea2edit, commit 13ef60f), copied verbatim; the file's last lines (its version
-# read from pyproject.toml and the load message printed at import) are left out. Apache License, Version 2.0; the
+# (https://github.com/lbouaraba/comfyui-krea2edit, commit 13ef60f), copied with two lint fixes that change no
+# behaviour (two unused imports, apply_rope and optimized_attention_masked, removed; the f prefix dropped from a
+# warning with no placeholders); the file's last lines (its version read from pyproject.toml and the load message
+# printed at import) are left out. Apache License, Version 2.0; the
 # license text is in THIRD_PARTY_NOTICES. The tests compare models/krea2/identity_edit.py and
 # pipelines/krea2_identity_edit.py against it; it imports ComfyUI and einops at module level, as the original.
 """ComfyUI-Krea2Edit — in-context edit forward for the Krea2 model.
@@ -28,8 +30,6 @@ import comfy.patcher_extension
 import comfy.utils
 import comfy.ldm.common_dit
 from comfy.ldm.flux.layers import timestep_embedding
-from comfy.ldm.flux.math import apply_rope
-from comfy.ldm.modules.attention import optimized_attention_masked
 
 
 def _imgids(bs, frame, h_, w_, device):
@@ -354,9 +354,9 @@ class Krea2EditModelPatch:
         state = {"announced": False}
 
         if fit_mode == "fit" and (vae is None or source_image is None):
-            print(f"[krea2edit] WARNING: fit_mode='fit' has NO EFFECT — it needs both "
-                  f"'vae' and 'source_image' connected (the pixel path). Falling back to the "
-                  f"latent crop path.", flush=True)
+            print("[krea2edit] WARNING: fit_mode='fit' has NO EFFECT — it needs both "
+                  "'vae' and 'source_image' connected (the pixel path). Falling back to the "
+                  "latent crop path.", flush=True)
 
         # Pre-encode OUTSIDE the sampling window. vae.encode -> load_models_gpu ->
         # free_memory(keep_loaded=[]), which partially unloads whatever is resident —

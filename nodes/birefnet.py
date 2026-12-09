@@ -5,7 +5,7 @@
 
 import torch
 
-from .common import LINK_INPUTS, drop_unwanted, heavy_wanted, wants
+from .common import LINK_INPUTS, drop_unwanted, heavy_wanted, require_input, wants
 
 
 class BiRefNetRemoveBackground:
@@ -54,7 +54,7 @@ class BiRefNetRemoveBackground:
                           unique_id=None):
         from ..pipelines import matting
 
-        if image is None or image.shape[0] == 0:
+        if require_input(image, "BiRefNet Remove Background", "image", "IMAGE").shape[0] == 0:
             return (torch.zeros((0, 64, 64, 4)), torch.zeros((0, 64, 64)), torch.zeros((0, 64, 64, 3)))
         wanted = heavy_wanted(type(self), prompt_graph, unique_id)
         return drop_unwanted(type(self), matting.remove_background(

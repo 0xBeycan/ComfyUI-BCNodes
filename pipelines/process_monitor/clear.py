@@ -30,8 +30,9 @@ on the clear's thread), and no prompt may start while ComfyUI's cast buffers and
 reset, which ComfyUI itself does only between nodes on its worker. A POST /prompt meanwhile waits
 until the steps end (seconds).
 
-Last, with the queue still held, one census of the live tensors (libs/tensor_census.census): what
-something still references after the clear. What a restart would free and the clear cannot: memory held by another pack's own
+Before malloc_trim, with the queue still held, one census of the live tensors (libs/tensor_census.census):
+what something still references after the clear; the trim then gives back what the census itself
+allocated and freed. What a restart would free and the clear cannot: memory held by another pack's own
 cache (it shows in the census), libraries and kernels loaded during the run (the CUDA context grows on
 first use). Page cache (files read or mapped, the cgroup's `file`) is reported, not dropped: the
 kernel reclaims it under pressure, and a restart of the process does not free it either.
@@ -56,7 +57,7 @@ from .monitor import loaded_models
 FREE_TIMEOUT_S = 300.0  # ComfyUI's free offloads every loaded model: a big one takes a while
 POLL_S = 0.05
 # the counters of a reading a step can free
-COUNTERS = ("ram", "rss", "rss_anon", "rss_file", "uss", "malloc_free", "pinned_cache", "comfy_pinned",
+COUNTERS = ("ram", "ram_own", "rss", "rss_anon", "rss_file", "uss", "malloc_free", "pinned_cache", "comfy_pinned",
             "vram", "vram_reserved", "vram_device")
 
 
@@ -93,13 +94,20 @@ def _gb(n):
 
 def reading(ram, gpu):
     """Everything the clear compares, in bytes: the monitor's RAM and VRAM (what the bars show: the
-    cgroup's working set in a container, else the process RSS) and what the RAM is made of (the
+    memory the kernel cannot take back, memory_sources) and what the RAM is made of (the
     process's own memory and its mapped files, the cgroup's anon / file split, glibc's free blocks,
-    pinned host memory). None where this system has no such counter."""
+    pinned host memory). None where this system has no such counter.
+
+    "ram_own" is ComfyUI's own share of "ram": in a container "ram" is the cgroup's, every process in it and the
+    kernel's memory for them, so another process that grows or shrinks moves it; ComfyUI's own is its process's
+    RssAnon + RssShmem, the same measure without the others. Outside a container "ram" is the process's already."""
     import comfy.model_management as mm
 
     out = {"t": time.time(), **ram.read(), **memory_sources.process_memory(),
            "cgroup": ram.breakdown() if ram.kind == "cgroup" else None}
+    anon, shmem = out.get("rss_anon"), out.get("rss_shmem")
+    out["ram_own"] = anon + shmem if anon is not None and shmem is not None else (
+        out.get("ram") if ram.kind == "process" else None)
     lib = memory_sources.glibc()
     out["malloc_free"] = lib.free_bytes() if lib is not None else None
     out["comfy_pinned"] = getattr(mm, "TOTAL_PINNED_MEMORY", None)  # host memory ComfyUI pinned for its models
@@ -131,11 +139,10 @@ def _comfyui_free(clear):
 
 
 def release_pack_models():
-    """This pack's full-clear hook: drops its model slots (BiRefNet, Depth Anything V2 and 3, SAM 3, the Wan
-    2.1 latent upscaler, Kandinsky ImageSR's transformer and VAE, SesquiLSR's upscaler, the pose detector and pose
-    model) and unloads every registered LM backend
-    (models/common/registry.py LM_BACKEND: the LM nodes' model file and LoRA clone); {model name: bytes of its
-    weights}."""
+    """This pack's full-clear hook: drops the models its loaders keep in the model center (BiRefNet, Depth Anything
+    V2 and 3, SAM 3, the Wan 2.1 latent upscaler, Kandinsky ImageSR's transformer and VAE, SesquiLSR's upscaler, the
+    pose detector and the pose models) and unloads every registered LM backend (models/common/registry.py LM_BACKEND: the
+    LM nodes' model file and LoRA clone); {model name: bytes of its weights}."""
     from ...models.birefnet import loader as birefnet
     from ...models.common import registry
     from ...models.common.registry import LM_BACKEND
@@ -269,10 +276,10 @@ class FullClear:
                                   freed=_freed(last, now), detail=detail))
                 last = now
 
-            (name, text, fn), *rest = STEPS
+            (name, text, fn), *rest, trim = STEPS
             t0 = time.perf_counter()
             found, detail = fn(self)  # ComfyUI's free, on its worker: the queue open
-            with self.probe.hold():  # the worker cannot take a prompt until the census is taken
+            with self.probe.hold():  # the worker cannot take a prompt until the last step ends
                 message = self.probe.busy()
                 if message:
                     raise Busy(f"a prompt was queued during ComfyUI's free; the clear stopped after it. {message}")
@@ -280,7 +287,10 @@ class FullClear:
                 for name, text, fn in rest:
                     t0 = time.perf_counter()
                     measured(name, text, t0, *fn(self))
-                remaining = census(top=12)
+                remaining = census(top=12)  # before the trim: what it allocates and frees goes back with the rest
+                name, text, fn = trim
+                t0 = time.perf_counter()
+                measured(name, text, t0, *fn(self))
             return Report(baseline=self.baseline, before=before, after=last, steps=steps, remaining=remaining)
         finally:
             self._lock.release()

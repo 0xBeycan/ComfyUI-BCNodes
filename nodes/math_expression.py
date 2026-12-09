@@ -8,16 +8,23 @@ node types and functions is walked; anything else is a ValueError.
     a.width / a.height   size of an IMAGE or LATENT input
     Loader.width         a widget of another node, by node title or type
     iif(a > b, a, b)     comparisons yield 1 / 0
+
+An empty expression gives no result: the node a linked output feeds stops with a message.
 """
 
 from .common import ANY
 
 
 def _size_of(value, name, attr):
-    """width / height of an IMAGE (B, H, W, C) or LATENT ({"samples": (B, C, H/8, W/8)})."""
+    """width / height of an IMAGE (B, H, W, C) or LATENT ({"samples": (..., H / r, W / r)}, 4-D or 5-D):
+    the latent's last two axes times r, its downscale_ratio_spacial when it carries one (core's empty
+    latents do), else 8. A latent of another rank (an audio latent) has no width or height: an error."""
     if isinstance(value, dict) and "samples" in value:
         shape = value["samples"].shape
-        return (shape[3] if attr == "width" else shape[2]) * 8
+        if len(shape) not in (4, 5):
+            raise ValueError(f"{name}.{attr}: {name} is a LATENT of shape {tuple(shape)}, not an image or video "
+                             "latent (4-D or 5-D), so it has no width or height")
+        return (shape[-1] if attr == "width" else shape[-2]) * (value.get("downscale_ratio_spacial") or 8)
     if hasattr(value, "shape") and len(value.shape) >= 3:
         shape = value.shape
         return shape[2] if attr == "width" else shape[1]
@@ -81,6 +88,12 @@ class MathExpression:
     def run(self, expression, prompt=None, extra_pnginfo=None, a=None, b=None, c=None):
         from ..libs.math_expression import evaluate
 
+        if not (expression or "").strip():  # nothing to compute: no number is made up for the outputs
+            from comfy_execution.graph import ExecutionBlocker
+
+            blocked = ExecutionBlocker("Math Expression: the expression is empty. Write one, or unlink Math "
+                                       "Expression's INT and FLOAT outputs.")
+            return {"ui": {"value": []}, "result": (blocked, blocked)}
         result = evaluate(expression, {"a": a, "b": b, "c": c}, _size_of, lambda owner, attr: _widget_value(extra_pnginfo, prompt, owner, attr))
         return {"ui": {"value": [result]}, "result": (int(result), float(result))}
 

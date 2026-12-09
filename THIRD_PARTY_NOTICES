@@ -63,8 +63,9 @@ lbouaraba/comfyui-krea2edit (v2.0.0, commit 13ef60f)
 https://github.com/lbouaraba/comfyui-krea2edit
 Used in: nodes/krea2_identity_edit.py, pipelines/krea2_identity_edit.py,
 models/krea2/identity_edit.py (Krea 2 Edit Model Patch, Krea 2 Edit Grounded
-Encode); tests/_krea2edit_original.py is a verbatim copy of the original's code,
-used by the tests only. The ported files state what was changed.
+Encode); tests/_krea2edit_original.py is a copy of the original's code with
+two lint fixes that change no behaviour, used by the tests only. The ported
+files state what was changed.
 --------------------------------------------------------------------------------
 
                                  Apache License

@@ -1,6 +1,7 @@
 # Vendored from spacepxl's Wan 2.1 latent upscaler (MIT License, see LICENSE in this directory).
 # Kept as released, minus the unused weight init and the commented-out layers: the module and
-# parameter names are the weight file's keys.
+# parameter names are the weight file's keys. LayerNorm3d.forward names its argument `input`, as the
+# nn.LayerNorm.forward it overrides does (spacepxl's names it x; every call passes it positionally).
 
 import torch
 import torch.nn as nn
@@ -11,8 +12,8 @@ class LayerNorm3d(nn.LayerNorm):
     def __init__(self, num_channels, eps=1e-6, affine=True):
         super().__init__(num_channels, eps=eps, elementwise_affine=affine)
 
-    def forward(self, x: torch.Tensor) -> torch.Tensor:
-        x = x.permute(0, 2, 3, 4, 1)
+    def forward(self, input: torch.Tensor) -> torch.Tensor:
+        x = input.permute(0, 2, 3, 4, 1)
         x = F.layer_norm(x, self.normalized_shape, self.weight, self.bias, self.eps)
         x = x.permute(0, 4, 1, 2, 3)
         return x

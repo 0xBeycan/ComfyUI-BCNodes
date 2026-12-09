@@ -6,7 +6,10 @@
 Image Scale By Aspect Ratio: five outputs, with integer-truncation size arithmetic and round-up
 to the multiple. The MASK output is never None — with no usable mask it is a zero mask of the
 output size — and the two failure cases raise instead of returning `(None, None, None, 0, 0)`.
-PIL is imported inside the function.
+The IMAGE output is never None either: an empty batch gives an empty batch of the output size, and
+with no image connected (a mask alone) it is blocked: the node it feeds stops with a message.
+Frames are fitted in float32 (PIL float images, one per channel), never through 8 bit. PIL is
+imported inside the functions.
 
 Image Resize: stretch / keep proportion / pad / crop to a width and height, frame by frame into
 one preallocated output (libs/resize.py).
@@ -14,7 +17,7 @@ one preallocated output (libs/resize.py).
 
 import torch
 
-from .common import DEVICES, LINK_INPUTS, compute_device, drop_unwanted, heavy_wanted, wants
+from .common import DEVICES, LINK_INPUTS, blocked_output, compute_device, drop_unwanted, heavy_wanted, wants
 
 RATIOS = ["original", "custom", "1:1", "3:2", "4:3", "16:9", "2:3", "3:4", "9:16"]
 FITS = ["letterbox", "crop", "fill"]
@@ -27,14 +30,26 @@ SIDES = ["None", "longest", "shortest", "width", "height", "total_pixel(kilo pix
 PLACEHOLDER_MASK_SHAPE = (64, 64)
 
 
-def _to_pil(frame):
-    """float (H, W) or (H, W, C) in 0..1 -> 8-bit PIL image (truncated, as the
-    original does; a half frame with tensor_to_u8's margin)."""
-    from ..libs.image import tensor_to_pil_u8
+def _fit_float(frame, width, height, fit, sampler, fills):
+    """A float (H, W) or (H, W, C) frame fitted to width x height (libs/image.fit_image) in float32, channel
+    by channel as PIL float images, so no 8-bit step: `fills` holds each output channel's letterbox value
+    (a one-channel frame fills them all, a fourth channel is left out); the result is clipped to [0, 1], as
+    the filters overshoot. (height, width) for an (H, W) frame, else (height, width, len(fills)); a half
+    frame read through float_frame."""
+    import numpy as np
+    from PIL import Image
 
-    if frame.ndim == 3 and frame.shape[-1] == 1:
-        frame = frame[..., 0]
-    return tensor_to_pil_u8(frame)
+    from ..libs.image import fit_image, float_frame
+
+    planes = float_frame(frame).cpu()
+    if planes.ndim == 2:
+        planes = planes[..., None]
+    out = torch.empty((height, width, len(fills)), dtype=torch.float32)
+    for c, fill in enumerate(fills):
+        plane = Image.fromarray(planes[..., min(c, planes.shape[-1] - 1)].contiguous().numpy())
+        out[..., c] = torch.from_numpy(np.array(fit_image(plane, width, height, fit, sampler, fill)))
+    out.clamp_(0.0, 1.0)
+    return out[..., 0] if frame.ndim == 2 else out
 
 
 class ImageScaleByAspectRatio:
@@ -71,16 +86,16 @@ class ImageScaleByAspectRatio:
 
     def scale(self, aspect_ratio, proportional_width, proportional_height, fit, method, round_to_multiple,
               scale_to_side, scale_to_length, background_color, image=None, mask=None, prompt_graph=None, unique_id=None):
-        from PIL import Image
+        from PIL import Image, ImageColor
 
         from ..libs.geometry import aspect_ratio as ratio_of, round_up_to_multiple, target_size
-        from ..libs.image import fit_image, output_dtype, pil_to_tensor_hwc
+        from ..libs.image import output_dtype
 
         wanted = heavy_wanted(type(self), prompt_graph, unique_id)
 
-        frames = []
-        if isinstance(image, torch.Tensor) and image.ndim == 4 and image.shape[0] > 0:
-            frames = [f for f in image]
+        if image is not None and not (isinstance(image, torch.Tensor) and image.ndim == 4):
+            raise ValueError("BC_ImageScaleByAspectRatio: image is not an image batch (B, H, W, C)")
+        frames = [f for f in image] if image is not None else []
         mask_frames = []
         if isinstance(mask, torch.Tensor) and mask.ndim >= 2 and mask.numel() > 0:
             for m in mask.reshape(-1, mask.shape[-2], mask.shape[-1]):
@@ -119,20 +134,22 @@ class ImageScaleByAspectRatio:
         }.get(method, Image.Resampling.LANCZOS)
 
         # each output in its input's dtype when that is half precision, float32 otherwise; fitted frame by
-        # frame (8-bit PIL) into it
-        out_images = None
-        if frames:
-            out_images = torch.empty((len(frames) if wants(wanted, "image") else 0, target_height, target_width, 3),
-                                     dtype=output_dtype(image))  # 0 frames: not fitted
+        # frame (in float32) into it
+        if image is None:  # a mask alone: no image to give
+            out_images = blocked_output("Image Scale By Aspect Ratio", "image", "IMAGE", "image")
+        else:  # every frame, none of an empty batch
+            count = len(frames) if wants(wanted, "image") else 0  # 0 frames: not fitted
+            # the colour is read only where a letterbox fills with it (crop and fill take any text there)
+            fills = ([c / 255.0 for c in ImageColor.getrgb(background_color)[:3]] if fit == "letterbox" and count
+                     else [0.0, 0.0, 0.0])
+            out_images = torch.empty((count, target_height, target_width, 3), dtype=output_dtype(image))
             for i in range(out_images.shape[0]):
-                out_images[i] = pil_to_tensor_hwc(fit_image(_to_pil(frames[i]).convert("RGB"), target_width, target_height,
-                                                            fit, sampler, background_color))
+                out_images[i] = _fit_float(frames[i], target_width, target_height, fit, sampler, fills)
         if mask_frames:
             out_masks = torch.empty((len(mask_frames) if wants(wanted, "mask") else 0, target_height, target_width),
                                     dtype=output_dtype(mask))
             for i in range(out_masks.shape[0]):
-                out_masks[i] = pil_to_tensor_hwc(fit_image(_to_pil(mask_frames[i]).convert("L"), target_width, target_height,
-                                                           fit, sampler, "black"))
+                out_masks[i] = _fit_float(mask_frames[i], target_width, target_height, fit, sampler, [0.0])
         else:  # zeros, one per frame, in the image's dtype
             out_masks = torch.zeros((len(frames) if wants(wanted, "mask") else 0, target_height, target_width),
                                     dtype=output_dtype(image) if frames else torch.float32)
@@ -160,25 +177,27 @@ class ImageResize:
                 "height": ("INT", {"default": 512, "min": 0, "max": MAX_RESOLUTION, "step": 1,
                                    "tooltip": "0 = the source height (or free, when the proportion is kept)."}),
                 "upscale_method": (UPSCALE_METHODS, {"tooltip": "lanczos runs on the CPU (PIL, 8-bit); nvidia_rtx_vsr "
-                                                                "needs the nvidia-vfx package and an NVIDIA RTX GPU and "
-                                                                "rounds the size to a multiple of 8."}),
+                                                                "needs the nvidia-vfx package and an NVIDIA RTX GPU; its "
+                                                                "frame is a multiple of 8 (floored with divisible_by; in a "
+                                                                "pad mode rounded inside the output)."}),
                 "keep_proportion": (KEEP_PROPORTIONS, {"default": "stretch",
                                                        "tooltip": "stretch: exactly width x height. resize: the largest size "
                                                                   "inside width x height at the source aspect. pad / pad_edge / "
-                                                                  "pad_edge_pixel / pillarbox_blur: resize, then pad out to "
-                                                                  "width x height with pad_color / the edge mean / the edge "
+                                                                  "pad_edge_pixel / pillarbox_blur: exactly width x height "
+                                                                  "(rounded up to divisible_by), the image resized inside it "
+                                                                  "and padded with pad_color / the edge mean / the edge "
                                                                   "pixels / a blurred cover of the frame. crop: crop to the "
                                                                   "target aspect, then resize. total_pixels: width x height "
                                                                   "pixels at the source aspect."}),
                 "pad_color": ("STRING", {"default": "0, 0, 0",
-                                         "tooltip": "Padding colour for pad: 'r, g, b' in 0-255 or 0-1, #rrggbb, a colour name "
-                                                    "or one grey value."}),
+                                         "tooltip": "Padding colour for pad: 'r, g, b' in 0-255 or 0-1 (all values in 0-1: "
+                                                    "scaled by 255), #rrggbb, a colour name or one grey value."}),
                 "crop_position": (CROP_POSITIONS, {"default": "center",
                                                    "tooltip": "Where the crop window sits (crop), or where the image sits "
                                                               "inside the padding (pad modes)."}),
                 "divisible_by": ("INT", {"default": 2, "min": 0, "max": 512, "step": 1,
-                                         "tooltip": "Floor both sides to a multiple of this; padding grows to the next "
-                                                    "multiple instead. 0 or 1 = off."}),
+                                         "tooltip": "Floor both sides to a multiple of this; a pad mode rounds its "
+                                                    "output up to it instead. 0 or 1 = off."}),
             },
             "optional": {
                 "mask": ("MASK",),

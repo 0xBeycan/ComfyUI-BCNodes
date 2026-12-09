@@ -7,7 +7,7 @@ A LoRA beside its weights can also change strength between model calls, which a 
 without patching the weights again (Scheduled Lora Loader).
 
 Built on core's bypass hook (`comfy.weight_adapter.bypass.BypassForwardHook`). What it adds over
-core's bypass loader as of ComfyUI 0.44.0 (the first two as Comfy-Org/ComfyUI PR #17247, open at
+core's bypass loader as of ComfyUI 0.47.0 (the first two as Comfy-Org/ComfyUI PR #17247, open at
 that version, does them):
 - an adapter on a slice of a fused weight (core's key map gives `(key, (0, start, size))`: Z-Image's
   to_q / to_k / to_v on attention.qkv, a diffusers Flux LoRA's q / k / v, ...) adds to that slice of
@@ -27,12 +27,16 @@ Rows. Each LoRA a loader adds is a Row: a constant strength, or a schedule givin
 each model call from the call's sigma (and the run's schedule), and a factor on the strength for the
 uncond chunks of a call. Each adapter of a row may carry a block multiplier. A constant row runs an
 adapter exactly as core's hook does, g(f(x) + h(x)) with the strength as the adapter's multiplier (an
-adapter with its own forward, such as GLoRA, through it), and merges every other patch of the LoRA
-(.diff, a bias difference) into its weight as core's bypass loader does. A scheduled row must change
-and turn off between model calls: its adapters must be additive (LoRA, LoHa, LoKr: no output
-transform, no forward of their own), run at multiplier 1 and scaled by the call's strength, and its
-.diff patches run beside their module (one more matmul, or the bias added); any other patch is an
-error naming the key. At strength 0 a call skips the row's work.
+adapter with its own forward, such as GLoRA, through it). A scheduled row must change and turn off
+between model calls: its adapters must be additive (LoRA, LoHa, LoKr: no output transform, no forward
+of their own), run at multiplier 1 and scaled by the call's strength. Every row runs the .diff and the
+bias difference of a Linear or conv layer beside it too (one more matmul, or the bias added), so a
+quantized weight is not requantized with them either. A constant row merges every other patch (a
+norm's .diff, a set weight, a patch on another parameter) into its weight through
+libs/lora_merge.py, as core's bypass loader merges them (one on Wan's modulation ComfyUI 0.47.0's
+load leaves out, as libs/lora_merge.py says), and the loader names them in its console line; a scheduled row cannot change them between calls, so any of them is an error naming the
+key. At strength 0 a call skips the row's work. A DoRA file is refused by the loaders
+(pipelines/lora.py): bypass mode has no weight to take its magnitude from.
 
 The call's strengths: the injection object is also the patcher's APPLY_MODEL wrapper (`apply_model`,
 model-independent: every model's apply_model has the same arguments). It reads the call's sigma, the
@@ -76,7 +80,7 @@ class Row:
 
 @dataclass(frozen=True, eq=False)
 class Diff:
-    """A .diff (a weight's difference) or .diff_b (a bias's) of a scheduled row, run beside its module."""
+    """A .diff (a weight's difference) or .diff_b (a bias's) of a Linear or conv layer, run beside it."""
     tensor: torch.Tensor
     bias: bool
 
@@ -84,7 +88,7 @@ class Diff:
 @dataclass(frozen=True, eq=False)
 class Adapter:
     module: object        # the adapted torch module (its `weight` is the LoRA key's target)
-    adapter: object       # core's WeightAdapterBase (LoRA, LoHa, LoKr, OFT, BOFT, GLoRA), or a scheduled row's Diff
+    adapter: object       # core's WeightAdapterBase (LoRA, LoHa, LoKr, OFT, BOFT, GLoRA), or a Diff
     offset: "tuple | None"  # (0, start, size): the output features it covers; None: all of them
     row: Row
     weight: float = 1.0   # the block multiplier on the row's strength
@@ -92,9 +96,9 @@ class Adapter:
 
 @dataclass(frozen=True)
 class Applied:
-    bypass: int   # adapters (and a scheduled row's differences) run beside their weights
+    bypass: int   # adapters and Linear / conv differences run beside their layers
     sliced: int   # of those, on a slice of a fused weight
-    merged: int   # other patches (.diff, set, a bias difference) merged into their weights
+    merged: list  # keys of the other patches (a norm's .diff, set, another parameter's), merged into their weights
     missed: list  # keys applied neither way
 
 
@@ -202,7 +206,7 @@ def _scaled(part, strength):
 @functools.cache
 def _hook_classes():
     """(Hook, DiffHook): core's bypass hook with an output slice, a copy of its adapter and a strength per model
-    call; and the hook of a scheduled row's difference. Made on first use, as ComfyUI is imported here."""
+    call; and the hook of a Linear or conv layer's difference. Made on first use, as ComfyUI is imported here."""
     import comfy.model_management
     import torch.nn.functional as F
     from comfy.weight_adapter.base import WeightAdapterBase
@@ -215,14 +219,23 @@ def _hook_classes():
             strength = 1.0 if entry.row.scheduled else entry.row.strength * entry.weight
             super().__init__(entry.module, copy.copy(entry.adapter), multiplier=strength)
             self.offset = entry.offset
-            self.out_dim = 1 if self.adapter.is_conv else -1
+            # the module's kind: the value core's __init__ above wrote into adapter.is_conv from this same call, read
+            # here from the module because core's WeightAdapterBase does not declare is_conv
+            self.out_dim = 1 if get_module_type_info(entry.module)["is_conv"] else -1
 
         def _slice(self, out):
             return out.narrow(self.out_dim, self.offset[1], self.offset[2])
 
+        def _module_forward(self, x, *args, **kwargs):
+            """The forward inject replaced (the module's, or an earlier hook's on a module with several adapters);
+            eject clears it."""
+            if self.original_forward is None:
+                raise RuntimeError(f"bypass LoRA: the hook on a {type(self.module).__name__} ran after its eject.")
+            return self.original_forward(x, *args, **kwargs)
+
         def _bypass_forward(self, x, *args, **kwargs):
             if self.entry.row.scheduled:
-                out = self.original_forward(x, *args, **kwargs)
+                out = self._module_forward(x, *args, **kwargs)
                 strength = self.bypass.strength(self.entry)
                 if not _zero(strength):
                     part = out if self.offset is None else self._slice(out)
@@ -230,7 +243,7 @@ def _hook_classes():
                 return out
             if self.offset is None:
                 return super()._bypass_forward(x, *args, **kwargs)
-            out = self.original_forward(x, *args, **kwargs)
+            out = self._module_forward(x, *args, **kwargs)
             part = self._slice(out)
             if type(self.adapter).bypass_forward is WeightAdapterBase.bypass_forward:
                 part.copy_(self.adapter.g(part + self.adapter.h(x, part)))
@@ -239,12 +252,12 @@ def _hook_classes():
             return out
 
         def _sliced_forward(self, x, *args, **kwargs):
-            return self._slice(self.original_forward(x, *args, **kwargs))
+            return self._slice(self._module_forward(x, *args, **kwargs))
 
     conv = {1: F.conv1d, 2: F.conv2d, 3: F.conv3d}
 
     class DiffHook:
-        """A scheduled row's .diff / .diff_b beside its module: out += strength x (x . diff), or + strength x bias."""
+        """A .diff / .diff_b beside its Linear or conv layer: out += strength x (x . diff), or + strength x bias."""
 
         def __init__(self, entry, bypass):
             self.entry, self.bypass, self.module = entry, bypass, entry.module
@@ -266,6 +279,8 @@ def _hook_classes():
             self.tensor, self.original_forward = None, None
 
         def _forward(self, x, *args, **kwargs):
+            if self.original_forward is None or self.tensor is None:
+                raise RuntimeError(f"bypass LoRA: the difference on a {type(self.module).__name__} ran after its eject.")
             out = self.original_forward(x, *args, **kwargs)
             strength = self.bypass.strength(self.entry)
             if _zero(strength):
@@ -302,23 +317,35 @@ def _parameter(model, key):
     return None, None
 
 
-def _beside(row, key, patch, module, param):
-    """A scheduled row's patch that is not an adapter on a weight: its Diff, or an error naming the key."""
+def _beside(patch, module, param):
+    """A patch that is not an adapter on a weight, as the Diff that runs it beside its layer: a .diff or .diff_b of a
+    Linear or conv layer, not padded to another shape. None for any other patch (a norm's difference, a set weight,
+    another parameter's patch, a padded difference)."""
+    if not (isinstance(patch, tuple) and len(patch) == 2 and patch[0] == "diff" and module is not None):
+        return None
     # torch's Linear / Conv, or a quantized layer of core's (comfy/ops.py mixed_precision_ops: a torch.nn.Module named
     # Linear), told by its class name as core's get_module_type_info tells a quantized conv
     name = type(module).__name__.lower()
-    linear = (isinstance(module, (torch.nn.Linear, torch.nn.Conv1d, torch.nn.Conv2d, torch.nn.Conv3d))
-              or "linear" in name or "conv" in name)
-    if (isinstance(patch, tuple) and len(patch) == 2 and patch[0] == "diff" and module is not None
-            and (param == "bias" or linear)):
+    if not (isinstance(module, (torch.nn.Linear, torch.nn.Conv1d, torch.nn.Conv2d, torch.nn.Conv3d))
+            or "linear" in name or "conv" in name):
+        return None
+    data = patch[1]
+    if len(data) > 1 and isinstance(data[1], dict) and data[1].get("pad_weight"):
+        return None
+    return Diff(data[0], param == "bias")
+
+
+def _unbesidable(row, key, patch, module):
+    """The error for a scheduled row's patch that cannot run beside a layer, naming the key and what it is."""
+    if isinstance(patch, tuple) and len(patch) == 2 and patch[0] == "diff":
         data = patch[1]
-        if len(data) > 1 and isinstance(data[1], dict) and data[1].get("pad_weight"):
-            raise ValueError(f"{row.node}: {row.name}: the padded difference at {key} cannot run beside its weight; "
-                             "load the LoRA with a constant strength.")
-        return Diff(data[0], param == "bias")
-    kind = patch[0] if isinstance(patch, tuple) else type(patch).__name__
-    raise ValueError(f"{row.node}: {row.name}: the {kind} patch at {key} cannot run beside its weight, so its strength "
-                     "cannot change during a run: load the LoRA with a constant strength.")
+        padded = len(data) > 1 and isinstance(data[1], dict) and data[1].get("pad_weight")
+        kind = ("padded difference" if padded else
+                "difference" if module is None else f"difference on a {type(module).__name__}")
+    else:
+        kind = f"{patch[0]} patch" if isinstance(patch, tuple) else f"{type(patch).__name__} patch"
+    return ValueError(f"{row.node}: {row.name}: the {kind} at {key} cannot run beside its layer, so its strength cannot "
+                      "change during a run: load the LoRA with a constant strength.")
 
 
 def _check_additive(row, key, adapter):
@@ -336,13 +363,15 @@ def _check_additive(row, key, adapter):
 def add_bypass(patcher, patches, row, weights=None):
     """Core's LoRA patches (`comfy.lora.load_lora`'s dict: a weight key, or (key, offset) for a
     slice, -> its patch) on `patcher`, a clone the caller owns, as `row`; `weights` gives a weight
-    key's block multiplier (1 for a key it lacks). Every adapter on a module's weight runs beside it,
-    next to the adapters earlier loaders put on this model. A constant row merges every other patch
-    through `add_patches` at its strength times the key's multiplier, as core's bypass loader does
-    (an adapter on another parameter too: core merges it where bypass has no module to hook); a
-    scheduled row runs its differences beside their modules and refuses any other patch."""
+    key's block multiplier (1 for a key it lacks). Every adapter on a module's weight, and every
+    .diff / .diff_b of a Linear or conv layer, runs beside it, next to the adapters earlier loaders
+    put on this model. A constant row merges every other patch (libs/lora_merge.merge) at its strength
+    times the key's multiplier, as core's bypass loader merges them (an adapter on another parameter
+    too: core merges it where bypass has no module to hook); a scheduled row refuses them."""
     from comfy.patcher_extension import WrappersMP
     from comfy.weight_adapter import WeightAdapterBase
+
+    from .lora_merge import merge
 
     weights = weights or {}
     held = patcher.get_injections(INJECTION)
@@ -357,8 +386,10 @@ def add_bypass(patcher, patches, row, weights=None):
             if row.scheduled:
                 _check_additive(row, weight_key, patch)
             adapters.append(Adapter(module, patch, offset, row, weight))
+        elif (diff := _beside(patch, module, param)) is not None:
+            adapters.append(Adapter(module, diff, offset, row, weight))
         elif row.scheduled:
-            adapters.append(Adapter(module, _beside(row, weight_key, patch, module, param), offset, row, weight))
+            raise _unbesidable(row, weight_key, patch, module)
         else:
             regular.setdefault(weight, {})[key] = patch
             continue
@@ -368,7 +399,7 @@ def add_bypass(patcher, patches, row, weights=None):
     # input's injection object, whose hooks are the ones in the modules
     merged = set()
     for weight, group in regular.items():
-        merged.update(patcher.add_patches(group, row.strength * weight))
+        merged.update(merge(patcher, group, row.strength * weight, row.node, row.name))
     if added:
         bypass = _Bypass(adapters)
         patcher.set_injections(INJECTION, [bypass])
@@ -376,4 +407,4 @@ def add_bypass(patcher, patches, row, weights=None):
         if bypass.rows:
             patcher.add_wrapper_with_key(WrappersMP.APPLY_MODEL, WRAPPER, bypass.apply_model)
     keys = [k for group in regular.values() for k in group]
-    return Applied(added, sliced, len(merged), [k for k in keys if k not in merged])
+    return Applied(added, sliced, [k for k in keys if k in merged], [k for k in keys if k not in merged])

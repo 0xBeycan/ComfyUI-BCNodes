@@ -3,7 +3,7 @@ ComfyUI core's text generation); a runner outside core is a second implementatio
 registered under its own name in models/common/registry.py (LM_BACKEND)."""
 
 from dataclasses import dataclass
-from typing import Callable, Protocol
+from typing import Callable, Protocol, runtime_checkable
 
 # The values of GenerateParams.mtp, as the config node offers them: auto (the backend picks the draft
 # depth), off, or a fixed draft depth.
@@ -34,6 +34,7 @@ class LoraSpec:
     build: Callable[[dict, dict], dict]
 
 
+@runtime_checkable  # registry.get checks an LM_BACKEND entry against it
 class LMBackend(Protocol):
     name: str
 

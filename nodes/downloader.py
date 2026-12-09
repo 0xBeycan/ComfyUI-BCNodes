@@ -7,7 +7,8 @@ flags: "HF token needed" (gated Hugging Face repos) and "Civitai token needed".
 The node has two halves:
 
   * the node itself — when the prompt runs it fetches whatever is missing, so
-    a workflow queued through the API (no browser) still gets its models;
+    a workflow queued through the API (no browser) still gets its models, and
+    tells every open browser which files it fetched (EVENT, "downloaded");
   * HTTP routes the frontend (web/js/auto_model_downloader.js) uses to check
     what is missing, start a download job, follow it and remember that the
     first-open prompt was already answered.
@@ -20,6 +21,7 @@ them, `folder_paths` inside those modules' functions.
 """
 
 import hashlib
+import logging
 import threading
 import time
 
@@ -58,12 +60,15 @@ def _send(data):
         instance.send_sync(EVENT, data)
 
 
-def _download_item(item, on_progress):
-    """One resolved item, announced on the console first (the job runner and the node)."""
+def _download_item(item, on_progress, interrupt=None):
+    """One resolved item, announced on the console first (the job runner and the node). libs/download writes a file
+    from one thread at a time: the job, the node or another node's own download; a file another one finished
+    meanwhile is not fetched again. `interrupt`: the node's (ComfyUI's interrupt check), which also ends a wait for
+    another writer; never the job's (the interrupt flag belongs to the running prompt)."""
     from ..libs.download import download_file
 
-    print(f"[BCNodes] downloading {item['url']} -> models/{item['dir']}/{item['filename']}")
-    download_file(item["url"], item["path"], on_progress)
+    logging.info("[BCNodes] downloading %s -> models/%s/%s", item["url"], item["dir"], item["filename"])
+    download_file(item["url"], item["path"], on_progress, interrupt=interrupt)
 
 
 def _run_job(job):
@@ -81,7 +86,7 @@ def _run_job(job):
             _send({"event": "file_done", **base})
         except Exception as e:  # keep going with the next file, report at the end
             job["errors"].append({"filename": item["filename"], "error": str(e)})
-            print(f"[BCNodes] failed {item['filename']}: {e}")
+            logging.warning("[BCNodes] failed %s: %s", item["filename"], e)
             _send({"event": "file_error", "error": str(e), **base})
     job["running"] = False
     _send({"event": "done", "job": job["id"], "errors": job["errors"], "count": len(items)})
@@ -102,8 +107,12 @@ def start_job(items):
 # Routes
 # ---------------------------------------------------------------------------
 
-if getattr(PromptServer, "instance", None) is not None:
-    routes = PromptServer.instance.routes
+# PromptServer.__init__ sets the class's `instance`: there is none outside a running server. The handlers take
+# json_response bound here, where aiohttp is known to be imported.
+_server = getattr(PromptServer, "instance", None)
+if _server is not None and web is not None:
+    routes = _server.routes
+    json_response = web.json_response
 
     @routes.post("/bcnodes/downloader/check")
     async def _check(request):
@@ -114,7 +123,7 @@ if getattr(PromptServer, "instance", None) is not None:
         items = describe(body.get("entries") or [])
         valid = [i for i in items if not i.get("error")]
         key = entries_key(valid)
-        return web.json_response({
+        return json_response({
             "items": items, "key": key, "seen": key in read_seen(),
             "missing": sum(1 for i in valid if not i["exists"]), "errors": sum(1 for i in items if i.get("error")),
             "tokens": tokens_present(), "missing_tokens": missing_tokens(valid),
@@ -125,15 +134,18 @@ if getattr(PromptServer, "instance", None) is not None:
     async def _tokens_get(request):
         from ..libs.download import tokens_present
 
-        return web.json_response({"tokens": tokens_present()})
+        return json_response({"tokens": tokens_present()})
 
     @routes.post("/bcnodes/downloader/tokens")
     async def _tokens_set(request):
         from ..libs.download import SERVICE_NAMES, save_tokens, tokens_present
 
         body = await request.json()
-        save_tokens({k: body.get(k) for k in SERVICE_NAMES if k in body})
-        return web.json_response({"tokens": tokens_present()})
+        try:
+            save_tokens({k: body.get(k) for k in SERVICE_NAMES if k in body})
+        except (OSError, ValueError) as e:  # a token file that cannot be read is never overwritten: the UI shows why
+            return json_response({"error": str(e), "tokens": tokens_present()}, status=500)
+        return json_response({"tokens": tokens_present()})
 
     @routes.post("/bcnodes/downloader/dismiss")
     async def _dismiss(request):
@@ -143,7 +155,7 @@ if getattr(PromptServer, "instance", None) is not None:
         key = body.get("key")
         if key:
             mark_seen(key)
-        return web.json_response({"ok": True})
+        return json_response({"ok": True})
 
     @routes.post("/bcnodes/downloader/start")
     async def _start(request):
@@ -153,17 +165,17 @@ if getattr(PromptServer, "instance", None) is not None:
         valid = [i for i in describe(body.get("entries") or []) if not i.get("error")]
         missing = [i for i in valid if not i["exists"]]
         if not missing:
-            return web.json_response({"started": False, "reason": "nothing to download", "job": _Job.snapshot()})
+            return json_response({"started": False, "reason": "nothing to download", "job": _Job.snapshot()})
         needed = missing_tokens(valid)
         if needed:
-            return web.json_response({"started": False, "error": missing_tokens_message(needed), "missing_tokens": needed}, status=400)
+            return json_response({"started": False, "error": missing_tokens_message(needed), "missing_tokens": needed}, status=400)
         mark_seen(entries_key(valid))  # the user chose to download; no need to ask again
         job, started = start_job(missing)
-        return web.json_response({"started": started, "job": _Job.snapshot()})
+        return json_response({"started": started, "job": _Job.snapshot()})
 
     @routes.get("/bcnodes/downloader/status")
     async def _status(request):
-        return web.json_response({"job": _Job.snapshot()})
+        return json_response({"job": _Job.snapshot()})
 
 
 # ---------------------------------------------------------------------------
@@ -190,14 +202,18 @@ class AutoModelDownloader:
         return float("nan")  # always check: a file may have been deleted meanwhile
 
     def download(self, entries):
+        import comfy.model_management
         from comfy.utils import ProgressBar
 
+        from ..libs.download import ProgressLog
         from ..pipelines.model_download import describe, entries_key, mark_seen, missing_tokens, missing_tokens_message, parse_entries
 
         items = describe(parse_entries(entries))
-        bad = [i for i in items if i.get("error")]
-        if bad:
-            raise ValueError("; ".join(i["error"] for i in bad))
+        # A DescribedError's message. A TypedDict is open, so "error" in an item does not rule out a DescribedItem
+        # for the checker: the value's type is the test.
+        errors = [error for i in items if isinstance(error := i.get("error"), str)]
+        if errors:
+            raise ValueError("; ".join(errors))
         missing = [i for i in items if not i["exists"]]
         needed = missing_tokens(items)
         if needed:
@@ -206,17 +222,18 @@ class AutoModelDownloader:
             mark_seen(entries_key(items))
 
         pbar = ProgressBar(max(len(missing), 1))
-        for item in missing:
-            state = {"pct": -1}
-
-            def on_progress(downloaded, total, item=item, state=state):
-                pct = int(100 * downloaded / total) if total else 0
-                if pct // 10 != state["pct"] // 10:
-                    state["pct"] = pct
-                    print(f"[BCNodes] {item['filename']} {pct}% ({downloaded / 1e6:.0f}/{total / 1e6:.0f} MB)")
-
-            _download_item(item, on_progress)
-            pbar.update(1)
+        fetched = []
+        try:
+            for item in missing:
+                _download_item(item, ProgressLog(item["filename"]),
+                               interrupt=comfy.model_management.throw_exception_if_processing_interrupted)
+                fetched.append(item["filename"])
+                pbar.update(1)
+        finally:
+            # The files on disk changed: every open browser checks its nodes again, as after the job's "done" (a run
+            # stopped by a failure or Cancel names the files it finished first).
+            if fetched:
+                _send({"event": "downloaded", "files": fetched})
         if not missing:
             pbar.update(1)
 

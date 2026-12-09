@@ -33,6 +33,8 @@ model (both nodes set the shift). A node after it that replaces model_sampling s
 wrappers: the model's other wrappers stay; a Dual Sampling Shift already on the model is replaced.
 """
 
+from .common import require_input
+
 WRAPPER_KEY = "bcnodes_dual_sampling_shift"
 QWEN_IMAGE_SHIFT_KEY = "bcnodes_qwen_image_shift"  # nodes/qwen_image_shift.py WRAPPER_KEY
 PREFIX = "[BCNodes] Dual Sampling Shift:"
@@ -103,9 +105,7 @@ class DualSamplingShift:
                    "together with Qwen Image Shift.")
 
     def patch(self, model, shift_1, shift_2):
-        # as the pack's other MODEL nodes: nothing to patch
-        if model is None:
-            return (model,)
+        require_input(model, "Dual Sampling Shift", "model", "MODEL")
         from comfy.model_sampling import ModelSamplingAV, ModelSamplingDiscreteFlow, ModelSamplingFlux
         from comfy.patcher_extension import WrappersMP
 

@@ -5,17 +5,16 @@ The constants and the IMAGE-batch check they share live here.
 
 The encode, decode and post-process nodes follow ComfyUI's own
 comfy/ldm/seedvr/vae.py and comfy_extras/nodes_seedvr.py (GPL-3.0) step for
-step; what they change is where the frames live, not what is computed. Encode
-and decode unload every other model first when the free VRAM is below the
-VAE's working set (ComfyUI will not evict one dynamic model for another).
+step; what they change is where the frames live, not what is computed (the
+decode's one exception, a faster slice where the card holds it, is
+models/seedvr2/vae.py plan_decode). Encode and decode unload every other model
+first when the free VRAM is below the VAE's working set (ComfyUI will not evict
+one dynamic model for another).
 """
 
 import torch
 
 FRAMES_PER_CHUNK = 4
-# Slices between allocator-pool trims in the VAE slice loops: fragmentation built up over
-# ~100 slices in the run that showed it; a trim costs a free/re-alloc of the working set.
-TRIM_EVERY = 16
 
 
 def require_image_batch(x, message):

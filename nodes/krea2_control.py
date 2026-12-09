@@ -17,6 +17,8 @@ no image: core's plain Krea 2 encode). The mode is chosen here and each branch c
 nodes/preflight.py, an exception to the one-pipeline-call rule (CLAUDE.md).
 """
 
+from .common import require_input
+
 CONTROL_TYPES = ("depth", "pose", "none")
 NODE = "Krea 2 Control"
 
@@ -50,9 +52,7 @@ class Krea2ControlLoRALoader:
                    "keep working. Follow it with Krea 2 Control Apply: sampling without a control latent stops.")
 
     def load(self, model, lora_name, strength):
-        # as the pack's other MODEL nodes: nothing to patch
-        if model is None:
-            return (model,)
+        require_input(model, "Krea 2 Control LoRA Loader", "model", "MODEL")
         import folder_paths
 
         from ..models.krea2.control import attach
@@ -126,9 +126,7 @@ class Krea2ControlApply:
                    "then gets the control image's tokens beside the noisy ones, cond and uncond alike.")
 
     def apply(self, model, control_latent, strength):
-        # as the pack's other MODEL nodes: nothing to patch
-        if model is None:
-            return (model,)
+        require_input(model, "Krea 2 Control Apply", "model", "MODEL")
         from ..models.krea2.control import on_model, set_control
 
         if on_model(model) is None:
@@ -196,6 +194,10 @@ class Krea2Control:
             what = "a depth map (near = white)" if control_type == "depth" else "a pose map (skeleton on black)"
             raise ValueError(f"{NODE}: control_type {control_type} needs control_image: connect {what}, or set "
                              "control_type to none.")
+        if control_type == "pose" and control_image.shape[0] > 1:
+            raise ValueError(f"{NODE}: control_type pose takes one control_image, and it holds {control_image.shape[0]} "
+                             "images (the pose map is the edit encode's reference, which takes one image). Link one "
+                             "image.")
         from ..models.krea2.weights import FILES, lora_path
 
         path, name = lora_path(control_type), FILES[control_type]
@@ -212,7 +214,7 @@ class Krea2Control:
         from ..pipelines.lora import add_lora
 
         put_kv_cache(patched, True)
-        add_lora(patched, path, strength, NODE, name, log_clean=True, with_metadata=False)
+        add_lora(patched, path, strength, NODE, name, with_metadata=False)
         scale = vae.spacial_compression_encode()
         height, width = latent["samples"].shape[-2] * scale, latent["samples"].shape[-1] * scale
         pose_map = resize_image(control_image, None, width, height, "bicubic", "crop", "0, 0, 0", "center", 1,

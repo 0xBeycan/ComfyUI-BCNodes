@@ -16,9 +16,15 @@ PIL and folder_paths are imported inside the methods; the IMAGE tensor goes
 to 8 bits through libs/image.tensor_to_u8.
 """
 
+import logging
 import os
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:  # the annotation only: at run time the pipeline is imported inside the methods that use it
+    from ..pipelines.social_export import PlatformSpec
 
 _SPECS_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "social_specs.json")
+NODE = "Social Media Export"  # the node in its errors
 
 # Platforms whose checkbox starts ON when the node is first dropped in.
 _DEFAULT_ON = {"instagram_feed", "instagram_story"}
@@ -39,7 +45,7 @@ def _pretty(name: str) -> str:
     return name.replace("_", " ").title()
 
 
-def _platform_tooltip(name: str, spec: dict) -> str:
+def _platform_tooltip(name: str, spec: "PlatformSpec") -> str:
     """Short, plain-language description of what this platform's export targets."""
     lo, hi = spec.get("ar_min"), spec.get("ar_max")
     mw, mh = spec.get("max_w"), spec.get("max_h")
@@ -82,18 +88,29 @@ class SocialMediaExport:
         try:
             specs = core.load_specs(_SPECS_PATH)
             names = core.platform_names(specs)
-        except Exception:
+        except Exception as exc:  # the node still loads, with no checkbox; a run stops with the same reason
+            logging.error("[BCNodes] Social Media Export: %s cannot be used (%s: %s); the node shows no platform "
+                          "checkbox until the file is fixed and the page reloaded", _SPECS_PATH, type(exc).__name__, exc)
             specs, names = {}, []
 
         required = {"images": ("IMAGE",)}
 
         # --- one checkbox per platform (auto-generated) ----------------------
+        # A platform that fails its checks keeps its checkbox (a saved workflow's widget values stay in place);
+        # a run that ticks it stops with the same reason.
         for name in names:
+            try:
+                core.check_spec(name, specs[name])
+                tooltip = _platform_tooltip(name, specs[name])
+            except ValueError as exc:
+                logging.error("[BCNodes] Social Media Export: %s; a run with %s ticked stops until the file is fixed",
+                              exc, name)
+                tooltip = f"{_pretty(name)} cannot be exported: {exc}."
             required[name] = ("BOOLEAN", {
                 "default": name in _DEFAULT_ON,
                 "label_on": "export",
                 "label_off": "skip",
-                "tooltip": _platform_tooltip(name, specs[name]),
+                "tooltip": tooltip,
             })
 
         # --- the single aspect-ratio decision, in plain language -------------
@@ -162,6 +179,7 @@ class SocialMediaExport:
                **platform_flags):
         import folder_paths
 
+        from ..libs.files import check_in_output
         from ..pipelines import social_export as core
 
         # Fresh spec load every execution so edits to social_specs.json apply
@@ -175,6 +193,8 @@ class SocialMediaExport:
                 "SocialMediaExport: no platform selected. Turn on at least one "
                 "platform checkbox (for example instagram_feed)."
             )
+        for platform in requested:  # every ticked platform before the first file is written
+            core.check_spec(platform, specs[platform])
 
         # Map the single, user-facing resize_mode onto the core engine's two
         # controls. 'crop' = always crop-to-fill with no ceiling; 'pad' = never
@@ -186,6 +206,8 @@ class SocialMediaExport:
             overflow_strategy, max_crop_ratio = "crop", 1.0
 
         output_dir = folder_paths.get_output_directory()
+        # the prefix's folder, before any file is written (a `..` step, an absolute path, a link that leads out)
+        check_in_output(os.path.join(output_dir, os.path.dirname(os.path.normpath(filename_prefix))), output_dir, NODE)
         lines = [core.REPORT_HEADER]
 
         for idx, image in enumerate(images):
@@ -222,8 +244,11 @@ class SocialMediaExport:
     @staticmethod
     def _write(data, ext, output_dir, filename_prefix, platform, width, height):
         """Write bytes under the output directory, letting ComfyUI resolve the
-        subfolder + auto-incrementing counter (creating directories as needed)."""
+        subfolder + auto-incrementing counter (creating directories as needed);
+        the file is checked to lie inside the output directory first."""
         import folder_paths
+
+        from ..libs.files import check_in_output
 
         prefix = f"{filename_prefix}_{platform}"
         full_output_folder, filename, counter, subfolder, _ = folder_paths.get_save_image_path(
@@ -231,7 +256,7 @@ class SocialMediaExport:
         )
         os.makedirs(full_output_folder, exist_ok=True)
         fname = f"{filename}_{counter:05}_.{ext}"
-        with open(os.path.join(full_output_folder, fname), "wb") as fh:
+        with open(check_in_output(os.path.join(full_output_folder, fname), output_dir, NODE), "wb") as fh:
             fh.write(data)
         return subfolder, fname
 

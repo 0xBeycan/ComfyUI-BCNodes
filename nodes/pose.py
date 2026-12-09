@@ -1,9 +1,9 @@
 """BC_PoseConfig (Pose Config), BC_PoseDetection (Pose Detection)
 
-Ported from ComfyUI-BCVideoNodes' Pose Config and Pose Detection (its ViTPose-H path; no Sapiens2, so no pose_model
-widget): the same inputs, defaults and outputs, the model files at its paths (models/pose/weights.py). The types
-(POSE_CONFIG, POSEDATA, BBOX) are BCVideoNodes', so either pack's pose nodes connect to the other's. The flow is
-pipelines/pose.py.
+Ported from ComfyUI-BCVideoNodes' Pose Config and Pose Detection, its pose_model widget included (ViTPose-H, or a
+Sapiens2 model): the same inputs, defaults, tooltips and outputs, the model files at its paths (models/pose/weights.py).
+The types (POSE_CONFIG, POSEDATA, BBOX) are BCVideoNodes', so either pack's pose nodes connect to the other's. The flow
+is pipelines/pose.py.
 """
 
 from .common import LINK_INPUTS, drop_unwanted, heavy_wanted, wants
@@ -14,6 +14,20 @@ SIZE_TOOLTIP = ("Optional, with the other one: the pose images are drawn at widt
                 "to it (a -1 stick width picked from that size); a frame of another aspect is cut centred first, as core's "
                 "ControlNet cuts a hint of another aspect ('center'). Not connected: drawn at the frame size. pose_data, "
                 "bboxes and key_frame_body_points stay at the frame size.")
+
+# Pose Detection's `pose_model` widget: the pose family's names (models/pose/choices.py: ViTPose-H, the default, then
+# the Sapiens2 models by size and precision, the largest first, the names ComfyUI-BCVideoNodes' widget shows).
+VITPOSE = "ViTPose-H"
+POSE_MODEL_TOOLTIP = ("The pose model: ViTPose-H, or a Sapiens2 model (body, feet and hands from Sapiens2 on its own "
+                      "1024x768 crop, the 68 face points from ViTPose-H on the same box). int8 convrot is the int8 "
+                      "ConvRot quantized file, computing in bf16. The models are downloaded on first use.")
+
+
+def _pose_models():
+    """The `pose_model` choices, in the widget's order."""
+    from ..models.common import registry
+
+    return registry.names(registry.POSE)
 
 
 def _draw_size(width, height):
@@ -99,6 +113,8 @@ class PoseDetection:
                 # sockets, not widgets
                 "width": ("INT", {"forceInput": True, "min": 1, "max": MAX_SIZE, "tooltip": SIZE_TOOLTIP}),
                 "height": ("INT", {"forceInput": True, "min": 1, "max": MAX_SIZE, "tooltip": SIZE_TOOLTIP}),
+                # the last widget, so a workflow saved before it keeps its widget values and runs ViTPose-H
+                "pose_model": (_pose_models(), {"default": VITPOSE, "tooltip": POSE_MODEL_TOOLTIP}),
             },
             "hidden": dict(LINK_INPUTS),
         }
@@ -111,24 +127,33 @@ class PoseDetection:
     CATEGORY = "BCNodes/image"
     SEARCH_ALIASES = ["BCNodes", "pose detection", "pose", "openpose", "vitpose", "yolo", "skeleton", "dwpose"]
     DESCRIPTION = ("Wholebody pose on every frame: YOLOv10x finds the person (skipped when bboxes are connected) and "
-                   "ViTPose-H gives the 133 keypoints. The pose images (the skeleton on black) are drawn at the frame "
-                   "size, or at width x height when both are connected. key_frame_body_points is frame 0's confident "
-                   "body keypoints as a points JSON string (KJNodes PointsEditor format). The models are downloaded on "
-                   "first use into models/detection, the files ComfyUI-BCVideoNodes uses.")
+                   "the pose model gives the 133 keypoints: ViTPose-H, or with a Sapiens2 pose_model Sapiens2 (Meta) "
+                   "for the body, the feet and the hands, on its own 1024x768 crop, with the 68 face keypoints from "
+                   "ViTPose-H on the same box, so ComfyUI-BCVideoNodes' Face Crop and guards read the face ViTPose-H "
+                   "gives. The pose images (the skeleton on black) are drawn at the frame size, or at width x height "
+                   "when both are connected. key_frame_body_points is frame 0's confident body keypoints as a points "
+                   "JSON string (KJNodes PointsEditor format). The models are downloaded on first use into "
+                   "models/detection, the files ComfyUI-BCVideoNodes uses.")
 
     def detect(self, images, body_stick_width, hand_stick_width, draw_head, draw_threshold, bboxes=None, pose_config=None,
-               width=None, height=None, prompt_graph=None, unique_id=None):
-        from ..models.pose.loader import load_pose_models
-        from ..pipelines.pose import pose_detection
+               width=None, height=None, pose_model=VITPOSE, prompt_graph=None, unique_id=None):
+        from ..models.pose import loader
+        from ..pipelines import pose
 
+        models = _pose_models()
+        if pose_model not in models:
+            raise ValueError(f"pose_model {pose_model!r}: expected one of {', '.join(models)}")
         size = _draw_size(width, height)
         wanted = heavy_wanted(type(self), prompt_graph, unique_id)
-        # supplied boxes skip the detector, so it is not loaded either
-        detector, vitpose = load_pose_models(detector=bboxes is None)
-        outputs = pose_detection(images, detector, vitpose, bboxes=bboxes, config=pose_config,
-                                 body_stick_width=body_stick_width, hand_stick_width=hand_stick_width,
-                                 draw_head=draw_head, draw_threshold=draw_threshold,
-                                 draw_images=wants(wanted, "pose_images"), size=size)
+        # supplied boxes skip the detector, so it is not loaded either; ViTPose-H also gives Sapiens2's face
+        detector, vitpose = loader.load_pose_models(detector=bboxes is None)
+        widgets = dict(bboxes=bboxes, config=pose_config, body_stick_width=body_stick_width,
+                       hand_stick_width=hand_stick_width, draw_head=draw_head, draw_threshold=draw_threshold,
+                       draw_images=wants(wanted, "pose_images"), size=size)
+        if pose_model == VITPOSE:
+            outputs = pose.pose_detection(images, detector, vitpose, **widgets)
+        else:
+            outputs = pose.sapiens2_pose(images, detector, loader.load_pose_estimator(pose_model), vitpose, **widgets)
         return drop_unwanted(type(self), outputs, wanted)
 
 

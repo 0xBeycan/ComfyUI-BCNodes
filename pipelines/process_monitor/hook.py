@@ -33,6 +33,20 @@ class Call(NamedTuple):
     execution_list: object
 
 
+def in_chain(current, wrapper, left_under=None):
+    """Whether `wrapper` still runs when `current`, the hooked attribute now, is called: it is `current`, or
+    `current` reaches it through __wrapped__ (functools.wraps), or reaches `left_under`, the wrapper another
+    pack had put around it when it was uninstalled (left in place as a pass-through)."""
+    seen = set()
+    fn = current
+    while fn is not None and id(fn) not in seen:
+        if fn is wrapper or (left_under is not None and fn is left_under):
+            return True
+        seen.add(id(fn))
+        fn = getattr(fn, "__wrapped__", None)
+    return False
+
+
 def find():
     """(execution module, None) when the hook point is there, else (None, reason)."""
     try:
@@ -68,19 +82,31 @@ class Hook:
         self.error = None
         self.seconds = 0.0  # the monitor's own time inside the wrapper
         self.wrapper = self._wrap()
+        self.placed = False  # the wrapper is on execute, or in another pack's chain there
+        self.left_under = None  # that pack's wrapper, when uninstall left this one in its chain
 
     def install(self):
+        """Puts the wrapper on execute; when it is still in another pack's chain (uninstall left it there),
+        only turns it on again: putting it on top would cut that pack out."""
         self.error = None
         self.active = True
-        if self.module.execute is not self.wrapper:
+        if not in_chain(self.module.execute, self.wrapper, self.left_under):
             self.module.execute = self.wrapper
+        self.placed = True
 
     def uninstall(self):
         """Restores the original. When another pack wrapped execute after this one, the wrapper stays
-        in its chain as a plain pass-through instead of cutting that pack out."""
+        in its chain as a plain pass-through instead of cutting that pack out. Again after that, or
+        before any install, it changes nothing."""
         self.active = False
-        if self.module.execute is self.wrapper:
+        if not self.placed:
+            return
+        current = self.module.execute
+        if current is self.wrapper:
             self.module.execute = self.original
+            self.placed, self.left_under = False, None
+        else:
+            self.left_under = current
 
     def _failed(self, stage, error):
         self.active = False

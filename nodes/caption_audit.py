@@ -7,6 +7,7 @@ that use them: the package is a pip dependency, and a missing install must not
 take the rest of the pack down with it.
 """
 
+import logging
 import os
 
 
@@ -79,7 +80,9 @@ class CaptionAudit:
                 "directory": ("STRING", {"default": "", "multiline": False,
                     "tooltip": "Folder holding the caption set: images plus "
                                ".txt sidecars sharing each image's basename. "
-                               "Empty = ComfyUI's working directory."}),
+                               "A relative path starts at ComfyUI's base "
+                               "directory (its root, or --base-directory), "
+                               "e.g. input/my_set; empty = that directory."}),
                 "trigger": ("STRING", {"default": "", "multiline": False,
                     "tooltip": "The trigger word this LoRA is supposed to own. "
                                "Leave empty to have it inferred from the "
@@ -127,26 +130,30 @@ class CaptionAudit:
             "optional": {
                 "images_dir": ("STRING", {"default": "", "multiline": False,
                     "tooltip": "Where the images live, when captions are kept "
-                               "in a separate folder. Empty = alongside the "
-                               "captions; with no images anywhere the audit "
+                               "in a separate folder (a relative path starts "
+                               "at ComfyUI's base directory). Empty = alongside "
+                               "the captions; with no images anywhere the audit "
                                "runs in caption-only mode."}),
             },
         }
 
     @classmethod
-    def IS_CHANGED(cls, directory="", recursive=False, **kwargs):
-        # Captions are edited outside the graph, so widget values alone do not
-        # say whether a re-run is needed. Fingerprint the .txt files instead:
-        # an untouched dataset still hits the execution cache.
+    def IS_CHANGED(cls, directory="", recursive=False, images_dir="", **kwargs):
+        # Captions and images change outside the graph, so widget values alone
+        # do not say whether a re-run is needed. Fingerprint the files the audit
+        # reads instead (the captions and images of directory, the images of
+        # images_dir): an untouched dataset still hits the execution cache.
         from ..pipelines.caption_audit.audit import dir_fingerprint, resolve_dir
 
         try:
             resolved = resolve_dir(directory)
+            imgs = str(images_dir or "").strip()
+            images = resolve_dir(imgs) if imgs else None
         except ValueError as exc:
             # A rejected path is a stable state, not a change: returning the
             # message keeps the node cached on the error card it already drew.
             return "rejected:%s" % exc
-        return dir_fingerprint(resolved, recursive)
+        return dir_fingerprint(resolved, recursive, images)
 
     def audit(self, directory, trigger, class_words, fuse, critical_threshold,
               warn_threshold, info_threshold, ngram_max, no_stopwords,
@@ -168,6 +175,11 @@ class CaptionAudit:
                 ngram_max=ngram_max, no_stopwords=no_stopwords, recursive=recursive)
             rep = run_audit(resolved, args)
         except Exception as exc:  # never raise into the graph; show the failure
+            if isinstance(exc, (ValueError, ImportError)):
+                # the user's path or thresholds, or caption-audit not installed: the card says what to do
+                logging.warning("[BCNodes] Caption Audit: %s", exc)
+            else:  # unexpected: its traceback for a bug report, the card only names it
+                logging.exception("[BCNodes] Caption Audit: the audit failed")
             img = render_error_card("%s: %s" % (type(exc).__name__, exc),
                                          shown, table_rows)
             ui, _path = save_temp_preview(img)

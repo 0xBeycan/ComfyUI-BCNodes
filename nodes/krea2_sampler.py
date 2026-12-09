@@ -171,10 +171,10 @@ class Krea2Sampler:
         notes, pose_map = [], None
         if style:
             path = lora_path("style", NODE)
-            patches, _ = lora_patches(sampling, path, NODE, FILES["style"], log_clean=True)
-            put_patches(output_model, patches, style_strength)
+            patches, _ = lora_patches(sampling, path, NODE, FILES["style"])
+            put_patches(output_model, patches, style_strength, NODE, FILES["style"])
             if style_window.whole:
-                put_patches(sampling, patches, style_strength)
+                put_patches(sampling, patches, style_strength, NODE, FILES["style"])
             else:
                 add_bypass(sampling, patches, Row(NODE, FILES["style"], style_strength,
                                                   style_window.strength(style_strength)))
@@ -194,9 +194,9 @@ class Krea2Sampler:
             # core's own pass
             put_kv_cache(sampling, True, keep=-1, window=partial)
             if partial is None:
-                add_lora(sampling, path, control_strength, NODE, FILES["pose"], log_clean=True, with_metadata=False)
+                add_lora(sampling, path, control_strength, NODE, FILES["pose"], with_metadata=False)
             else:
-                add_bypass_lora(sampling, path, control_strength, NODE, FILES["pose"], log_clean=True,
+                add_bypass_lora(sampling, path, control_strength, NODE, FILES["pose"],
                                 with_metadata=False, schedule=partial.strength(control_strength))
             detector, vitpose = load_pose_models()
             # the photo fitted to the latent's pixel size (cover, centre crop, as the depth map), the map drawn at it

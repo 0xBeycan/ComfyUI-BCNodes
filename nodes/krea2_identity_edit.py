@@ -11,6 +11,8 @@ encoded with the source image(s) in Qwen3-VL's prompt, as the LoRA is trained. S
 nodes, which are for ai-toolkit edit LoRAs.
 """
 
+from .common import require_input
+
 
 class Krea2EditModelPatch:
     @classmethod
@@ -81,9 +83,7 @@ class Krea2EditModelPatch:
     def patch(self, model, source_latent=None, source_latent_b=None, ref_boost=1.0, ref_boost_a=1.0, fit_mode="fit",
               ref_boost_mask=None, vae=None, source_image=None, source_image_b=None, target_latent=None,
               ref_position="aligned (trained)", ref_position_a="aligned (trained)"):
-        # as the pack's other MODEL nodes: nothing to patch
-        if model is None:
-            return (model,)
+        require_input(model, "Krea 2 Edit Model Patch", "model", "MODEL")
         from ..pipelines.krea2_identity_edit import patch
 
         return (patch(model, source_latent, source_latent_b, ref_boost, ref_boost_a, ref_boost_mask, vae, source_image,

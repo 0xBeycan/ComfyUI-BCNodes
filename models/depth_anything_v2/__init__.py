@@ -1,5 +1,5 @@
 """Depth Anything V2 Small: the vendored architecture (arch/, Apache-2.0), the weights
-(weights.py), the model cache (loader.py) and the inference (inference.py), registered as
+(weights.py), the loader into the model center (loader.py) and the inference (inference.py), registered as
 "v2-small" in the depth family.
 
 Only the ViT-S checkpoint is supported: it is the only Depth Anything V2 size released under

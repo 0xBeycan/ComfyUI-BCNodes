@@ -6,7 +6,7 @@ updating the pack; it can also be run by hand: `<ComfyUI's python> install.py`.
 The wheel is the one the manifest on Hugging Face lists for this platform, Python, torch minor release
 and CUDA build (libs/sage_wheels.py); it is checked against its sha256 and installed with --no-deps, so
 torch is never touched. Nothing is compiled here. A SageAttention 2.2 that passes a small test call is
-left as it is; a 1.x (the plain pip package, which gives black images on Qwen-Image and Wan) is removed.
+left as it is; a 1.x (the plain PyPI package, which gives black images on Qwen-Image and Wan) is removed.
 Without a matching wheel nothing is installed and Patch Sage Attention stops with the reason and the
 build command (tools/install_sageattention.sh, never run from here). Every problem here is a warning:
 the exit code is always 0, so the pack's install never fails because of SageAttention.
@@ -39,6 +39,10 @@ def say(line):
 def load_wheels():
     path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "libs", "sage_wheels.py")
     spec = importlib.util.spec_from_file_location("bcnodes_sage_wheels", path)
+    # A .py path always gets a spec with a source loader, a missing file too (exec_module then raises
+    # FileNotFoundError); None is the answer for a suffix no loader takes, which this path never has.
+    if spec is None or spec.loader is None:
+        raise ImportError(f"no source loader for {path}")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
@@ -95,9 +99,15 @@ def torch_version():
 def main():
     wheels = load_wheels()
     try:
-        env = wheels.environment()
+        importlib.import_module("torch")  # apart from environment(), which also queries the GPUs
     except Exception as e:
         say(f"WARNING: torch cannot be imported ({type(e).__name__}: {e}); no SageAttention wheel installed.")
+        return
+    try:
+        env = wheels.environment()
+    except Exception as e:  # a driver that does not match, a CUDA that does not start
+        say(f"WARNING: torch imports, but reading its CUDA build or the GPUs failed ({type(e).__name__}: {e}); "
+            "no SageAttention wheel installed.")
         return
     version = installed()
     if version and version.startswith("2.2.") and works():

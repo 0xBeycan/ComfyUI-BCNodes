@@ -4,9 +4,10 @@ Off: no thread, no hook, no file write. On: one sampler thread wakes every 100 m
 looks whether a prompt runs and reads RAM / VRAM once a second for the live bars. During a run it
 reads every tick and, with the black box on, logs a line (RAM, VRAM, the executing node, the line
 the execution thread is on). With the hook, every node start is logged too; an armed run adds the
-per-node measurement. When RAM crosses the threshold, the execution thread's stack is logged at once,
-and the census of the live tensors when the running node ends (on the execution thread, through the
-hook).
+per-node measurement. Every run with the hook, armed or not, also tells the browsers each node's time
+as the node ends (_tell_times). When RAM crosses the threshold, the execution thread's stack is logged
+at once, and the census of the live tensors when the running node ends (on the execution thread,
+through the hook).
 
 The sampler thread frees nothing of another thread: whatever it held of another thread's objects (a
 frame, a tensor, a model patcher) would become the last reference when that thread dropped its own,
@@ -17,10 +18,17 @@ record, which reads torch's peak, is written on this thread or the execution thr
 
 Run boundaries come from the prompt queue (`probe.running()`), which every ComfyUI version has; the
 hook starts a run as soon as its first node runs. The monitor counts its own time: the hook's time
-on the execution thread, the sampler's CPU time and the snapshot.
+on the execution thread, the sampler's CPU time and the snapshot; a run's end work (its measurement,
+its end record) is its own, on the thread that ends it, never the idle sampler's or the next run's.
+
+One sampler runs at a time: start() and stop() switch under a lock, and each sampler has a stop event
+of its own, so one that outlives stop()'s wait stops after its current tick. Whether an earlier
+process was killed during a run is read once, when the monitor is made: the runs of an earlier process
+do not change while this one runs.
 
 The probe is the node layer's adapter over ComfyUI's server: running() -> (prompt_id, extra_data)
-or None, status(prompt_id) -> str, last_node() -> node id or None, push(payload).
+or None, status(prompt_id) -> str, last_node() -> node id or None, push(payload) (the live sample),
+push_times(payload) (node times).
 """
 
 import ast
@@ -40,6 +48,7 @@ from dataclasses import asdict
 from functools import lru_cache, partial
 from itertools import accumulate, chain, repeat, starmap, takewhile
 from operator import is_not, methodcaller
+from typing import Optional, TypedDict
 
 from ...libs import memory_sources
 from ...libs.tensor_census import Covered, census, sized, storage_bytes
@@ -48,6 +57,7 @@ from .hook import MIN_COMFYUI, Hook, find
 
 PERIOD = 0.1
 LIVE_EVERY = 10  # ticks: the live bars update once a second
+STOP_TIMEOUT_S = 5.0  # how long stop() waits for the sampler's current tick
 _LIBRARY_DIRS = tuple(p for p in {sysconfig.get_paths().get("stdlib"), sysconfig.get_paths().get("platstdlib")} if p)
 # the stack read (thread_stack): C callables only
 _ONCE = ((),)  # starmap's one call
@@ -96,6 +106,8 @@ def _filename(quoted):
 def _entry(text):
     """(filename, line, name) of a frame's repr: <frame at 0x.., file '/x.py', line 12, code fn>."""
     match = _FRAME_REPR.fullmatch(text)
+    if match is None:  # CPython's frame_repr always has this form
+        raise ValueError(f"not a frame repr: {text!r}")
     return _filename(match[1]), int(match[2]), match[3]
 
 
@@ -191,22 +203,42 @@ def cached_nodes(dynprompt, outputs_cache):
 
 def loaded_models():
     """[{"id", "name", "bytes"}] of ComfyUI's loaded models (bytes on their device), [] outside
-    ComfyUI. Only on the execution thread between nodes, or with the prompt queue held and empty:
-    a LoadedModel holds its patcher by a weak reference, so the strong one taken here is the last when
-    the execution thread drops the patcher meanwhile, and the patcher, its weights and its finalizers
-    (cleanup_models) then go on the calling thread."""
+    ComfyUI. The name is the module's class; a model the BC packs' model center holds
+    (models/shared/center.py) adds its file and the pack that loaded it. Only on the execution thread
+    between nodes, or with the prompt queue held and empty: a LoadedModel holds its patcher by a weak
+    reference, so the strong one taken here is the last when the execution thread drops the patcher
+    meanwhile, and the patcher, its weights and its finalizers (cleanup_models) then go on the calling
+    thread."""
     try:
         import comfy.model_management as mm
     except ImportError:
         return []
+    from ...models.shared import center
+
     out = []
     for lm in list(mm.current_loaded_models):
         patcher = lm.model
         if patcher is None:
             continue
-        inner = getattr(patcher, "model", patcher)
-        out.append({"id": id(patcher), "name": type(inner).__name__, "bytes": lm.model_loaded_memory()})
+        name = type(getattr(patcher, "model", patcher)).__name__
+        held = center.find(patcher)
+        if held is not None:
+            name = f"{name} ({os.path.basename(held[0])}, {held[2]})"
+        out.append({"id": id(patcher), "name": name, "bytes": lm.model_loaded_memory()})
     return out
+
+
+def pinned_bytes():
+    """Host RAM ComfyUI holds pinned for its models' weights now (model_management.TOTAL_PINNED_MEMORY, its own
+    counter: on CUDA it keeps every loaded model's weights in RAM so), None outside ComfyUI or on one without the
+    counter. Read at a node's start and end: a node that loads a model grows it, and Emulate takes that growth out of
+    the node's tensors (the weights are counted from their files)."""
+    try:
+        import comfy.model_management as mm
+    except ImportError:
+        return None
+    value = getattr(mm, "TOTAL_PINNED_MEMORY", None)
+    return int(value) if value is not None else None
 
 
 def workflow_id(extra_data):
@@ -216,10 +248,15 @@ def workflow_id(extra_data):
 
 def _measurement_path(directory, workflow):
     """The calibration file of a workflow id, or None for an id that is not a plain token: the id comes
-    from the client and names a file."""
+    from the client and names a file. The file, or the temporary file it is written through, that is a
+    link leading out of `directory` is a ValueError naming it, before either is read or written."""
+    from ...libs.files import check_in_folder  # here, not at the top: this module loads at the pack's import
+
     if not isinstance(workflow, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,80}", workflow):
         return None
-    return os.path.join(directory, f"{workflow}.json")
+    path = os.path.join(directory, f"{workflow}.json")
+    check_in_folder((path, path + ".tmp"), directory, "Process Monitor: the measurement file")
+    return path
 
 
 class Run:
@@ -235,12 +272,28 @@ class Run:
         self.node = None
         self.class_type = None
         self.node_peak = 0
+        # an armed run's node starts, counted: the sampler folds a reading into node_peak only when no node started
+        # since it took it (the reading belongs to the node before); both under peak_lock
+        self.node_seq = 0
+        self.peak_lock = threading.Lock()
         self.vram_peak = 0  # torch's peak over the run, folded in before every per-node reset
         self.snapshot_done = False
         self.census_due = None  # the threshold's stack record, until the execution thread adds the census
         self.models_known = False  # ComfyUI's loaded models at the start are in the log
         self.cached_listed = False
+        self.times_told = False  # the browsers were told the run started (_tell_start)
         self.pending = {}  # node id -> seconds of its PENDING execute calls
+        self.prompt = None  # an armed run's workflow ({node id: {"class_type", "inputs"}}), copied at its first node
+        self.measured = []  # an armed run's node and node_end records, as logged: its measurement, never read back
+
+
+class NodeToken(TypedDict):
+    """What node_start hands node_end for a node of an armed run: the run, the node's start record, the RAM peak
+    window opened at its start (None where the kernel gives none) and ComfyUI's loaded models then."""
+    run: Run
+    record: dict
+    window: Optional[memory_sources.PeakWindow]
+    models: list[dict]
 
 
 class Monitor:
@@ -253,7 +306,7 @@ class Monitor:
         self.runs_dir = os.path.join(directory, "runs")
         self.measure_dir = os.path.join(directory, "measurements")
         self.settings = settings_mod.load(self.settings_path)
-        self.ram = self.gpu = None
+        self.ram = self.gpu = self.cpu = None
         self.hook = None
         self.hook_reason = None
         self.run = None
@@ -264,14 +317,19 @@ class Monitor:
         self.idle_sampler_s = 0.0
         self.node_cost = []  # the hook's seconds per node of finished armed runs (for Emulate)
         self._lock = threading.RLock()
+        self._switch = threading.Lock()  # start() and stop(): the routes run them on pool threads
         self._thread = None
-        self._stop = threading.Event()
+        self._stop = threading.Event()  # the running sampler's own stop event: start() makes one for each
+        self._crash = self._find_crash()
+        self._crash_told = False  # the crash's warning is logged once per session
 
     # -- switching -------------------------------------------------------------------------------
 
     @property
     def enabled(self):
-        return self._thread is not None
+        """A sampler runs: off when it was never started, was stopped, or died of an error."""
+        thread = self._thread
+        return thread is not None and thread.is_alive()
 
     def set_enabled(self, enabled):
         """Applies the toggle live and persists it."""
@@ -284,34 +342,41 @@ class Monitor:
             self.stop()
 
     def start(self):
-        if self._thread is not None:
-            return
-        self.ram = memory_sources.ram_source()
-        self.gpu = memory_sources.gpu_source()
-        module, self.hook_reason = find()
-        if module is not None and self.hook is None:
-            self.hook = Hook(module, self)
-        if self.hook is not None:
-            self.hook.install()
-        self.error = None
-        self._stop.clear()
-        self._thread = threading.Thread(target=self._loop, name="bcnodes-process-monitor", daemon=True)
-        self._thread.start()
-        crash = self.crash_flag()
-        if crash:
-            logging.warning("[BCNodes] Process Monitor: the last run (prompt %s) ended without an end record; "
-                            "see the monitor's Crash tab.", crash)
+        """Starts a sampler, unless one runs; after a sampler died of an error, a new one."""
+        with self._switch:
+            if self.enabled:
+                return
+            self.ram = memory_sources.ram_source()
+            self.gpu = memory_sources.gpu_source()
+            self.cpu = memory_sources.cpu_source()
+            module, self.hook_reason = find()
+            if module is not None and self.hook is None:
+                self.hook = Hook(module, self)
+            if self.hook is not None:
+                self.hook.install()
+            self.error = None
+            self._stop = threading.Event()
+            self._thread = threading.Thread(target=self._loop, args=(self._stop,), name="bcnodes-process-monitor",
+                                            daemon=True)
+            self._thread.start()
+            crash = self.crash_flag()
+            if crash and not self._crash_told:
+                self._crash_told = True
+                logging.warning("[BCNodes] Process Monitor: the last run (prompt %s) ended without an end record; "
+                                "see the monitor's Crash tab.", crash)
 
     def stop(self):
         """Removes the hook, then stops the sampler, which ends a running run on its way out (the end
-        record reads torch's peak: a CUDA call the calling thread, a route's, must not make)."""
-        if self._thread is None:
-            return
-        if self.hook is not None:
-            self.hook.uninstall()
-        self._stop.set()
-        self._thread.join(timeout=5)
-        self._thread = None
+        record reads torch's peak: a CUDA call the calling thread, a route's, must not make). A sampler
+        still inside a tick after STOP_TIMEOUT_S stops when the tick ends."""
+        with self._switch:
+            if self._thread is None:
+                return
+            if self.hook is not None:
+                self.hook.uninstall()
+            self._stop.set()
+            self._thread.join(timeout=STOP_TIMEOUT_S)
+            self._thread = None
 
     def update_settings(self, changes):
         self.settings = settings_mod.apply(self.settings, {k: v for k, v in changes.items() if k != "enabled"})
@@ -333,8 +398,11 @@ class Monitor:
 
     # -- the sampler thread ----------------------------------------------------------------------
 
-    def _loop(self):
+    def _loop(self, stop):
+        """The sampler thread's loop until `stop`, its own event, is set. A sampler that stop() gave up
+        waiting for leaves the run and the hook to the sampler started since, if any."""
         status = "monitor turned off during the run"
+        current = threading.current_thread()
         try:
             if self.gpu is not None:
                 try:
@@ -343,10 +411,10 @@ class Monitor:
                     self.gpu = None  # no CUDA read is safe on this thread, not even the end record's
                     raise
             tick = 0
-            while not self._stop.wait(PERIOD):
+            while not stop.wait(PERIOD):
                 t0 = time.thread_time()
-                self._tick(tick % LIVE_EVERY == 0)
-                spent = time.thread_time() - t0
+                ended = self._tick(tick % LIVE_EVERY == 0)
+                spent = time.thread_time() - t0 - ended  # a run it ended counted its own end work
                 run = self.run
                 if run is not None:
                     run.sampler_s += spent
@@ -354,20 +422,25 @@ class Monitor:
                     self.idle_sampler_s += spent
                 tick += 1
         except Exception as e:  # keep the workflow running; the status shows the error
-            self.error = f"the sampler stopped after an error: {e!r}"
-            logging.exception("[BCNodes] Process Monitor: %s", self.error)
-            if self.hook is not None:
-                self.hook.uninstall()  # no run starts without the sampler that ends it
-            status = f"monitor stopped during the run: {self.error}"  # the run did not crash, the monitor did
+            error = f"the sampler stopped after an error: {e!r}"
+            logging.exception("[BCNodes] Process Monitor: %s", error)
+            if self._thread is current:  # not a sampler stop() gave up waiting for
+                self.error = error
+                if self.hook is not None:
+                    self.hook.uninstall()  # no run starts without the sampler that ends it
+            status = f"monitor stopped during the run: {error}"  # the run did not crash, the monitor did
         with self._lock:
-            if self.run is not None:  # its end record, written here: it reads torch's peak
-                self._end_run(status)
+            if self.run is not None and self._thread in (None, current):  # its end record, written here: it reads torch's peak
+                self._end_run(status, sampler=True)
 
     def _tick(self, live):
+        """One tick of the sampler. Returns the seconds it spent ending a run: that run's own time, already
+        in its end record."""
         running = self.probe.running()
+        ended = 0.0
         with self._lock:
             if self.run is not None and (running is None or running[0] != self.run.prompt_id):
-                self._end_run(self.probe.status(self.run.prompt_id))
+                ended = self._end_run(self.probe.status(self.run.prompt_id), sampler=True)
             if running is not None and self.run is None:
                 self._start_run(*running)
             run = self.run
@@ -375,7 +448,7 @@ class Monitor:
             if live:
                 self.last = self._read()
                 self.probe.push(self._live(self.last))
-            return
+            return ended
         sample = self._sample(run)
         if run.log is not None:
             run.log.write(sample)
@@ -383,14 +456,25 @@ class Monitor:
                 self._snapshot(run, sample)
         if live:
             self.probe.push(self._live(sample))
+        return ended
+
+    def _ram_source(self):
+        """The RAM source start() opened. The sampler and the hook, the only readers here, run after start(), and
+        stop() keeps the source."""
+        if self.ram is None:
+            raise RuntimeError("Process Monitor: RAM read before start() opened the RAM source")
+        return self.ram
 
     def _read(self):
-        out = dict(self.ram.read())
+        out = dict(self._ram_source().read())
+        if self.cpu is not None:
+            out.update(self.cpu.read())
         if self.gpu is not None:
             out.update(self.gpu.read())
         return out
 
     def _sample(self, run):
+        seq = run.node_seq  # before the reading: a node that starts meanwhile does not get it
         sample = {"type": "sample", "t": time.time(), **self._read(),
                   "node": run.node or self.probe.last_node(), "class_type": run.class_type}
         stack = self._execution_stack()
@@ -399,7 +483,9 @@ class Monitor:
             if top:
                 sample["top"] = top
         if sample.get("ram") is not None:
-            run.node_peak = max(run.node_peak, sample["ram"])
+            with run.peak_lock:
+                if run.node_seq == seq:
+                    run.node_peak = max(run.node_peak, sample["ram"])
         self.last = sample
         return sample
 
@@ -461,7 +547,7 @@ class Monitor:
         log = None
         if self.settings.black_box or armed:
             os.makedirs(self.runs_dir, exist_ok=True)
-            blackbox.rotate(self.runs_dir, self.settings.keep_runs)
+            blackbox.rotate(self.runs_dir, self.settings.keep_runs, self.session)
             log = blackbox.RunLog(blackbox.run_path(self.runs_dir, time.time(), prompt_id))
         run = Run(prompt_id, extra_data, armed, log, self.hook.seconds if self.hook else 0.0)
         run.models_known = models is not None
@@ -470,29 +556,47 @@ class Monitor:
         if self.gpu is not None:
             self.gpu.reset_peak()
         if log is not None:
+            ram = self._ram_source()
             log.write({"type": "start", "v": blackbox.FORMAT, "session": self.session, "prompt_id": prompt_id,
                        "workflow_id": run.workflow_id, "t": run.t0, "pid": os.getpid(), "platform": self.platform,
-                       "ram_source": self.ram.describe(), "ram_limit": self.ram.limit, "oom_kills": self.ram.oom_kills(),
-                       "container": self.ram.identity(),
+                       "ram_source": ram.describe(), "ram_limit": ram.limit, "oom_kills": ram.oom_kills(),
+                       "container": ram.identity(),
                        "models_loaded": None if models is None else [{"name": m["name"], "bytes": m["bytes"]} for m in models],
                        "armed": armed, "threshold": self.settings.threshold})
         return run
 
-    def _end_run(self, status):
-        """On the sampler thread or the execution thread only: _fold_vram_peak is a CUDA call."""
+    def _end_run(self, status, sampler=False):
+        """On the sampler thread (`sampler`) or the execution thread only: _fold_vram_peak is a CUDA call.
+        Its own work is the run's: timed on the calling thread's clock (the sampler's CPU time, or the
+        hook's wall time) and added to the run's sampler or hook time in the end record, which is
+        written even when keeping the measurement fails. Returns the seconds it took, for the caller not
+        to count them again."""
+        clock = time.thread_time if sampler else time.perf_counter
+        t0 = clock()
         run, self.run = self.run, None
+        if run is None:  # every caller checks under the lock that a run is open
+            raise RuntimeError("Process Monitor: _end_run called with no run open")
         hook_s = (self.hook.seconds if self.hook else 0.0) - run.hook_s0 - run.snapshot_s  # the census ran inside the hook
         seconds = time.time() - run.t0
-        monitor = {"hook_s": round(hook_s, 4), "sampler_s": round(run.sampler_s, 4), "snapshot_s": round(run.snapshot_s, 4),
-                   "total_s": round(hook_s + run.sampler_s + run.snapshot_s, 4)}
         if run.log is None:
-            return
-        end = {"type": "end", "t": time.time(), "status": status, "seconds": round(seconds, 3), "monitor": monitor}
-        if self._fold_vram_peak(run):
-            end["vram_peak"] = run.vram_peak
-        run.log.finish(end)
-        if run.armed:
-            self._keep_measurement(run, hook_s)
+            return clock() - t0
+        try:
+            if run.armed:
+                self._keep_measurement(run, hook_s)
+        finally:
+            end = {"type": "end", "t": time.time(), "status": status, "seconds": round(seconds, 3)}
+            if self._fold_vram_peak(run):
+                end["vram_peak"] = run.vram_peak
+            spent = clock() - t0
+            if sampler:
+                run.sampler_s += spent
+            else:
+                hook_s += spent
+            end["monitor"] = {"hook_s": round(hook_s, 4), "sampler_s": round(run.sampler_s, 4),
+                              "snapshot_s": round(run.snapshot_s, 4),
+                              "total_s": round(hook_s + run.sampler_s + run.snapshot_s, 4)}
+            run.log.finish(end)
+        return clock() - t0
 
     def _fold_vram_peak(self, run):
         """Folds torch's peak since its last reset into the run's; False when the device keeps none (MPS)."""
@@ -503,16 +607,25 @@ class Monitor:
         return True
 
     def _ensure_run(self, prompt_id, extra_data):
+        """The run of the prompt whose node starts (on the execution thread, in the hook). A run of another
+        prompt the sampler has not seen end yet is ended here: its end work is its own hook time, and
+        the hook counts this whole node start, so the new run leaves it out."""
         with self._lock:
+            ended = 0.0
             if self.run is not None and self.run.prompt_id != prompt_id:
+                t0 = time.perf_counter()
                 self._end_run(self.probe.status(self.run.prompt_id))
-            return self.run or self._start_run(prompt_id, extra_data, loaded_models())
+                ended = time.perf_counter() - t0
+            if self.run is None:
+                run = self._start_run(prompt_id, extra_data, loaded_models())
+                run.hook_s0 += ended
+            return self.run
 
     def _keep_measurement(self, run, hook_s):
-        """The armed run's per-node records, per workflow, for Emulate's calibration."""
-        records = blackbox.read_records(run.log.path)
+        """The armed run's per-node records, per workflow, for Emulate's calibration: the records it logged,
+        kept as it ran (run.measured), as the log has them."""
         starts, nodes = {}, []
-        for r in records:
+        for r in json.loads(json.dumps(run.measured, default=str)):
             if r.get("type") == "node":
                 starts[r["node"]] = r
             elif r.get("type") == "node_end":
@@ -526,27 +639,48 @@ class Monitor:
             return
         os.makedirs(self.measure_dir, exist_ok=True)
         with open(path + ".tmp", "w", encoding="utf-8") as f:
-            json.dump({"prompt_id": run.prompt_id, "t": run.t0, "nodes": {r["node"]: r for r in nodes}}, f)
+            json.dump({"prompt_id": run.prompt_id, "t": run.t0, "prompt": run.prompt, "nodes": {r["node"]: r for r in nodes}}, f)
         os.replace(path + ".tmp", path)
 
     # -- the hook's recorder ---------------------------------------------------------------------
 
-    def node_start(self, call):
+    def _tell_times(self, run, nodes):
+        """Node times, for the browsers to draw on the nodes (web/js/node_times.js): the run's prompt and workflow
+        ids, and [{"id": the node's id in the prompt, "node": its id as the frontend knows it (its display id: a node
+        that another node expanded into shows on that node), "state": "executed" | "cached" | "failed", "seconds":
+        the time it ran, None when served from the cache}]. A new prompt id tells the browsers to drop the last run's times.
+        On the execution thread, between two nodes: one small message, handed to the server's loop."""
+        self.probe.push_times({"prompt_id": run.prompt_id, "workflow": run.workflow_id, "nodes": nodes})
+
+    def _tell_start(self, run, call):
+        """At the run's first node start: the run to the browsers, with the nodes the output cache serves (ComfyUI
+        never calls execute for most of them: only an output node is served through it)."""
+        run.times_told = True
+        outputs = call.caches.outputs
+        self._tell_times(run, [{"id": nid, "node": nid, "state": "cached", "seconds": None}
+                               for nid in call.dynprompt.get_original_prompt() if outputs.get_local(nid) is not None])
+
+    def node_start(self, call) -> Optional[NodeToken]:
         run = self._ensure_run(call.prompt_id, call.extra_data)
         node = call.dynprompt.get_node(call.current_item)
         run.node, run.class_type = call.current_item, node["class_type"]
         self.exec_thread = threading.get_ident()
+        if not run.times_told:
+            self._tell_start(run, call)
         if run.log is None:
             return None
         if run.census_due is not None:
             self._census(run, f"before node {call.current_item} started")
+        if run.armed and run.prompt is None:  # the workflow the measurement stands for (Emulate tells a change by it)
+            run.prompt = json.loads(json.dumps({nid: {"class_type": n.get("class_type"), "inputs": n.get("inputs", {})}
+                                                for nid, n in call.dynprompt.get_original_prompt().items()}))
         if run.armed and not run.cached_listed:
             run.cached_listed = True
             run.log.write({"type": "cached", "t": time.time(), "nodes": cached_nodes(call.dynprompt, call.caches.outputs)})
-        ram = self.ram.read()["ram"]
+        ram = self._ram_source().read()["ram"]
         record = {"type": "node", "t": time.time(), "node": call.current_item,
                   "display": call.dynprompt.get_display_node_id(call.current_item), "class_type": node["class_type"],
-                  "ram": ram, "cache": output_cache_bytes(call.caches.outputs),
+                  "ram": ram, "pinned": pinned_bytes(), "cache": output_cache_bytes(call.caches.outputs),
                   "inputs": link_inputs(node, call.execution_list, call.current_item)}
         if not run.models_known:  # the sampler started the run
             run.models_known = True
@@ -554,20 +688,25 @@ class Monitor:
         run.log.write(record)
         if not run.armed:
             return None
+        run.measured.append(record)
         if self.gpu is not None:
             self._fold_vram_peak(run)  # the reset below starts the node's peak: the run's keeps what came before
             self.gpu.reset_peak()
-        run.node_peak = ram or 0
-        return {"run": run, "record": record, "window": self.ram.open_peak_window(), "models": loaded_models()}
+        with run.peak_lock:
+            run.node_seq += 1
+            run.node_peak = ram or 0
+        return {"run": run, "record": record, "window": self._ram_source().open_peak_window(), "models": loaded_models()}
 
-    def node_end(self, token, call, result, seconds):
-        """After every node; token is node_start's (None when it measures nothing)."""
+    def node_end(self, token: Optional[NodeToken], call, result, seconds):
+        """After every node; token is node_start's (None when it measures nothing). A node's last call (not a PENDING
+        one: it runs again later) tells the browsers its time, its PENDING calls' time added (_tell_times); an armed
+        run also records it."""
         run = self.run if token is None else token["run"]
-        if run is not None and run.census_due is not None:
-            self._census(run, f"when node {call.current_item} ended")
-        if token is None:
+        if run is None:  # the monitor was turned off while the node ran
             return
-        start, window = token["record"], token["window"]
+        if run.census_due is not None:
+            self._census(run, f"when node {call.current_item} ended")
+        window = None if token is None else token["window"]
         state = getattr(result[0], "name", "FAILURE") if result else "FAILURE"
         uid = call.current_item
         if state == "PENDING":  # runs again later (lazy inputs, subgraph expansion, async): time adds up
@@ -577,8 +716,15 @@ class Monitor:
             return
         seconds += run.pending.pop(uid, 0.0)
         executed = uid in call.executed
+        cached = state == "SUCCESS" and not executed
+        self._tell_times(run, [{"id": uid, "node": call.dynprompt.get_display_node_id(uid),
+                                "state": "cached" if cached else "executed" if state == "SUCCESS" else "failed",
+                                "seconds": None if cached else round(seconds, 4)}])
+        if token is None:
+            return
+        start = token["record"]
         record = {"type": "node_end", "t": time.time(), "node": uid, "display": start["display"],
-                  "class_type": start["class_type"], "ram_start": start["ram"]}
+                  "class_type": start["class_type"], "ram_start": start["ram"], "pinned_start": start["pinned"]}
         entry = call.caches.outputs.get_local(uid)
         nbytes, parts = sized(getattr(entry, "outputs", entry)) if entry is not None else (0, [])
         record.update(outputs=parts[:8], output_bytes=nbytes)
@@ -587,13 +733,14 @@ class Monitor:
             if window is not None:
                 window.close()
             run.log.write(record)
+            run.measured.append(record)
             return
-        ram_end = self.ram.read()["ram"]
-        # ram_start, ram_end and the sampled ram are the working set; memory.peak also counts page cache
+        ram_end = self._ram_source().read()["ram"]
+        # ram_start, ram_end and the sampled ram are the RAM reading, page cache out; memory.peak also counts page cache
         # (files read meanwhile), so it is kept apart as ram_peak_raw
         record.update(state="executed" if state == "SUCCESS" else "failed", seconds=round(seconds, 4), ram_end=ram_end,
                       ram_peak=max(run.node_peak, ram_end or 0), peak_source=f"sampler maximum ({int(PERIOD * 1000)} ms)",
-                      cache=output_cache_bytes(call.caches.outputs))
+                      pinned_end=pinned_bytes(), cache=output_cache_bytes(call.caches.outputs))
         if window is not None:
             record["ram_peak_raw"] = window.close()
         if self.gpu is not None:
@@ -605,25 +752,44 @@ class Monitor:
         record["models_loaded"] = [{"name": m["name"], "bytes": m["bytes"]} for m in after if m["id"] not in before_ids]
         record["models_unloaded"] = [{"name": m["name"], "bytes": m["bytes"]} for m in token["models"] if m["id"] not in after_ids]
         run.log.write(record)
+        run.measured.append(record)
 
     # -- reports for the routes ------------------------------------------------------------------
 
+    def _find_crash(self):
+        """(path, prompt id) of the newest run of an earlier process when it ended without an end record
+        (blackbox.latest_crash), else None. Never raises: it runs at the pack's import, and a runs folder
+        it cannot list shows no crash, with the reason logged."""
+        try:
+            path = blackbox.latest_crash(self.runs_dir, self.session)
+            start = blackbox.start_record(path) if path else None
+        except OSError as e:
+            logging.warning("[BCNodes] Process Monitor: the run logs in %s cannot be read (%s); no crash is shown.",
+                            self.runs_dir, e)
+            return None
+        return (path, start.get("prompt_id")) if start else None
+
     def crash_flag(self):
-        """The prompt id of the newest run of an earlier process when it ended without an end record, else
-        None (blackbox.latest_crash)."""
-        path = blackbox.latest_crash(self.runs_dir, self.session)
-        return blackbox.read_records(path)[0]["prompt_id"] if path else None
+        """The prompt id of the earlier process's run that ended without an end record, else None (read
+        once: _find_crash)."""
+        return self._crash[1] if self._crash else None
 
     def crash(self):
-        path = blackbox.latest_crash(self.runs_dir, self.session)
-        if path is None:
+        """The Crash tab: blackbox.crash_report of that run, with the count of its log's damaged lines."""
+        if self._crash is None:
             return None
         ram = self.ram or memory_sources.ram_source()
-        return blackbox.crash_report(blackbox.read_records(path), ram.oom_kills(), ram.identity(), self.platform)
+        log = blackbox.RunFile(self._crash[0])
+        return {**blackbox.crash_report(log, ram.oom_kills(), ram.identity(), self.platform), "bad_lines": log.bad}
 
     def last_run(self):
-        records = blackbox.latest_finished(self.runs_dir)
-        return blackbox.run_report(records) if records else None
+        """The Last run tab: blackbox.run_report of the newest finished run, with the count of its log's
+        damaged lines."""
+        path = blackbox.latest_finished(self.runs_dir)
+        if path is None:
+            return None
+        log = blackbox.RunFile(path)
+        return {**blackbox.run_report(log), "bad_lines": log.bad}
 
     def measurement(self, workflow):
         path = _measurement_path(self.measure_dir, workflow)
@@ -650,7 +816,9 @@ class Monitor:
             "hook": {"available": self.hook is not None and not self.hook.error, "message": self.hook_message(),
                      "min_version": MIN_COMFYUI},
             "sources": {"ram": ram.describe() if ram else None,
-                        "vram": self.gpu.describe() if self.gpu is not None else "no CUDA or MPS device"},
+                        "vram": self.gpu.describe() if self.gpu is not None else "no CUDA or MPS device",
+                        "cpu": self.cpu.describe() if self.cpu is not None else None},
+            "gpu": self.gpu.info() if self.gpu is not None else None,
             "error": self.error, "crash": self.crash_flag(), "running": run.prompt_id if run else None,
             "idle_sampler_s": round(self.idle_sampler_s, 4),
             "node_cost_s": self.node_cost_s(),

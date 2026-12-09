@@ -17,6 +17,17 @@ as it always does. Two places hold them:
 
 A ControlNet of another kind cannot be cut: the Detailer raises an error that names its class instead of
 sampling a crop with the whole image's hint.
+
+A conditioning mask (Conditioning (Set Mask)) is cut too: core stretches it over whatever latent is sampled
+(samplers.py resolve_areas_and_cond_masks_multidim: common_upscale, no centre cut), so the whole image's mask
+would land stretched over each crop.
+
+An area is laid onto the crop's latent once it is encoded (place_areas): core reads it in cells of whatever latent is
+sampled (samplers.py get_area_and_mult), so the whole image's area would land on other pixels of each crop. Core's
+areas: "area", (sizes..., offsets...) in latent cells, which Conditioning (Set Area) makes from px // 8, or
+("percentage", sizes..., offsets...) in fractions of the latent's sides (Set Area Percentage, and Set Area Percentage
+Video with time first); and GLIGEN Textbox Apply's boxes ("gligen": ("position", model, [(pooled, h, w, y, x)])),
+cells of 8 px from the corner of what core narrows the latent to (the entry's area, else the whole latent).
 """
 
 import copy
@@ -105,15 +116,102 @@ def _crop_control(control, crop, image_width, image_height, done):
 
 
 def crop_conditioning(conditioning, crop, image_width, image_height, done):
-    """`conditioning` with every ControlNet chain in it cut to `crop` of an image_width x image_height
-    image; the input is left as it is. `done` ({}, then handed to the negative too) keeps one copy of a
-    chain the positive and the negative share, as core's Apply ControlNet makes it."""
+    """`conditioning` with every ControlNet chain and conditioning mask in it cut to `crop` of an image_width x
+    image_height image; the input is left as it is. `done` ({}, then handed to the negative too) keeps one copy of
+    a chain the positive and the negative share, as core's Apply ControlNet makes it. Areas are left to
+    place_areas, which needs the crop's latent."""
     out = []
     for t in conditioning:
         extra = t[1]
+        if extra.get("mask") is not None:
+            extra = dict(extra, mask=_cut(extra["mask"], crop, image_width, image_height, centre=False))
         if extra.get("control") is not None:
             extra = dict(extra, control=_crop_control(extra["control"], crop, image_width, image_height, done))
         out.append([t[0], extra])
+    return out
+
+
+CELL = 8  # px a latent cell of core's Conditioning (Set Area) and GLIGEN Textbox Apply (they keep px // 8)
+
+
+def _span(start, end, low, high, cells):
+    """(size, offset) in latent cells of the px [start, end) of an image side inside the crop's [low, high) px of it,
+    sampled as `cells` latent cells: each edge rounded to the nearest cell, at least one cell, inside the latent (as
+    core resolves a percentage area: at least one cell). None when the two do not overlap."""
+    start, end = max(start, low), min(end, high)
+    if end <= start:
+        return None
+    first = min(round((start - low) * cells / (high - low)), cells - 1)
+    return max(1, round((end - low) * cells / (high - low)) - first), first
+
+
+def _place_area(area, crop, image_width, image_height, dims):
+    """(core's area of `area` on `crop` sampled as a latent of `dims` (its shape past batch and channels), in cells:
+    a size per dim of the latent, then an offset per dim; the px (top, left) of `area` in the image), or None when it
+    misses the crop. Its last two dims (height, width): a percentage's fractions of the image's sides, else cells of
+    CELL px, cut to the crop. Its leading dims (time), matched from the last: as core resolves them (a percentage
+    max(1, round(f * n)) cells from round(o * n), cells as they are), the latent's whole extent where the area has
+    none (core's add_area_dims), and left out where the latent has none."""
+    percentage = area[0] == "percentage"
+    a = area[1:] if percentage else area
+    n = len(a) // 2
+    spans, origin = [], []
+    for k, low, high, side, cells in ((n - 2, crop.y0, crop.y1, image_height, dims[-2]),
+                                      (n - 1, crop.x0, crop.x1, image_width, dims[-1])):
+        px = side if percentage else CELL
+        origin.append(a[n + k] * px)
+        spans.append(_span(a[n + k] * px, (a[n + k] + a[k]) * px, low, high, cells))
+    if None in spans:
+        return None
+    lead = []
+    for j, cells in enumerate(dims[:-2]):
+        k = j - len(dims) + n
+        lead.append((cells, 0) if k < 0 else (max(1, round(a[k] * cells)), round(a[n + k] * cells)) if percentage
+                    else (a[k], a[n + k]))
+    spans = lead + spans
+    return tuple(size for size, _ in spans) + tuple(offset for _, offset in spans), origin
+
+
+def _place_boxes(boxes, origin, corner, crop, dims):
+    """GLIGEN's boxes (pooled, h, w, y, x), cells of CELL px from `origin` (px (top, left) in the image), on `crop`
+    sampled as a latent of `dims`, in cells from `corner` (cells (y, x) in that latent); a box that misses the crop is
+    left out."""
+    out = []
+    for pooled, h, w, y, x in boxes:
+        top, left = origin[0] + y * CELL, origin[1] + x * CELL
+        rows = _span(top, top + h * CELL, crop.y0, crop.y1, dims[-2])
+        cols = _span(left, left + w * CELL, crop.x0, crop.x1, dims[-1])
+        if rows is not None and cols is not None:
+            out.append((pooled, rows[0], cols[0], rows[1] - corner[0], cols[1] - corner[1]))
+    return out
+
+
+def place_areas(conditioning, crop, image_width, image_height, dims, name):
+    """`conditioning` (the `name` input) with every area and GLIGEN box in it laid onto `crop` of an image_width x
+    image_height image, sampled as a latent of `dims` (its shape past batch and channels), on the image pixels it
+    covers in the whole image (_place_area, _place_boxes), as cells of that latent; the input is left as it is. An
+    entry whose area misses the crop is left out: it conditions nothing there, as core's area conditions nothing
+    outside it. A conditioning that had entries and has none left is an error: nothing would condition the crop (an
+    empty one is passed on as it is)."""
+    out = []
+    for t in conditioning:
+        extra = t[1]
+        origin, corner = (0, 0), (0, 0)
+        if extra.get("area") is not None:
+            placed = _place_area(extra["area"], crop, image_width, image_height, dims)
+            if placed is None:
+                continue
+            area, origin = placed
+            extra, corner = dict(extra, area=area), area[-2:]
+        gligen = extra.get("gligen")
+        if gligen is not None and gligen[0] == "position":
+            extra = dict(extra, gligen=(*gligen[:2], _place_boxes(gligen[2], origin, corner, crop, dims)))
+        out.append([t[0], extra])
+    if conditioning and not out:
+        raise ValueError(f"Detailer: every entry of the {name} conditioning has an area outside the crop ({crop.x0}, "
+                         f"{crop.y0}) to ({crop.x1}, {crop.y1}) px of a region (Conditioning (Set Area) and the nodes like "
+                         "it): nothing would condition the region. Add an entry without an area (Conditioning (Combine)), "
+                         "or an area that covers the region.")
     return out
 
 

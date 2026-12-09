@@ -10,8 +10,10 @@ import urllib.parse
 from typing import List, TypedDict, Union
 
 from ..libs.download import SERVICE_NAMES, read_tokens, service_of, user_file
+from ..libs.files import inside
 
 MODEL_EXTS = (".safetensors", ".sft", ".ckpt", ".pt", ".pth", ".bin", ".gguf", ".onnx", ".pkl", ".msgpack", ".yaml", ".json")
+ENDINGS = ", ".join(MODEL_EXTS[:-1]) + " or " + MODEL_EXTS[-1]  # the endings, as the messages list them
 
 
 class ResolvedEntry(TypedDict):
@@ -88,26 +90,36 @@ def resolve_entry(entry) -> ResolvedEntry:
 
     import folder_paths
 
-    # "dir/name.safetensors" renames the file; "dir" keeps the name from the URL.
+    # "dir/name.safetensors" renames the file; "dir" keeps the name from the URL. A URL file with another ending is
+    # not a model: advice to write a name after the directory would save it under a model's name. A last part with
+    # no ending is either no name (Civitai's links, whose name comes only with the download) or a file such as
+    # LICENSE, which the URL alone cannot tell apart: the message gives the way out of each.
     if target.lower().endswith(MODEL_EXTS):
         rel_dir, filename = os.path.split(target)
     else:
         rel_dir, filename = target, filename_from_url(url)
-    if not filename.lower().endswith(MODEL_EXTS):
-        raise ValueError(f"cannot tell the file name from {url}; write it after the directory, e.g. {target}/model.safetensors")
+        if os.path.splitext(filename)[1] and not filename.lower().endswith(MODEL_EXTS):
+            raise ValueError(f"{filename!r} ({url}) is not a model file: the downloader saves only names ending in "
+                             f"{ENDINGS}. Link the model file itself, or put this file into models/ by hand")
+        if not filename.lower().endswith(MODEL_EXTS):
+            raise ValueError(f"{url} names no model file: when the link carries no file name (Civitai's download "
+                             f"links), write one after the directory, ending in {ENDINGS}, e.g. "
+                             f"{target}/model.safetensors; otherwise link the model file itself")
     # The URL name is decoded after the split, so "%2F" or "%5C" can smuggle a separator in.
     if "/" in filename or "\\" in filename or ".." in filename:
         raise ValueError(f"invalid file name {filename!r} from {url}")
 
     models_dir = os.path.abspath(folder_paths.models_dir)
     dest_dir = os.path.abspath(os.path.join(models_dir, rel_dir))
+    if dest_dir == models_dir:  # the models/ root ("", ".", "loras/.."), where no loader lists a file
+        raise ValueError(f"the folder under models/ is missing in {target!r}: write it as <folder>/{filename}, "
+                         f"e.g. diffusion_models/{filename}")
     if os.path.commonpath([dest_dir, models_dir]) != models_dir:
         raise ValueError(f"directory must stay under models/: {target}")
     # The final file must land in dest_dir itself. Compared against dest_dir's
     # realpath rather than models/, so a models/ subfolder symlinked to another volume
     # (common on pods) still works.
-    real_dir = os.path.realpath(dest_dir)
-    if os.path.commonpath([os.path.realpath(os.path.join(dest_dir, filename)), real_dir]) != real_dir:
+    if not inside(os.path.join(dest_dir, filename), dest_dir):
         raise ValueError(f"file must stay under models/{rel_dir}: {filename}")
     legacy = bool(entry.get("token"))  # older lines carried one flag; the host said which token
     return {
@@ -125,12 +137,13 @@ def entries_key(items):
 
 def describe(entries) -> List[Union[DescribedItem, DescribedError]]:
     """Resolves every entry; bad ones come back with an "error" instead of a path."""
-    items = []
+    items: List[Union[DescribedItem, DescribedError]] = []
     for entry in entries:
+        item: Union[DescribedItem, DescribedError]
         try:
-            item = resolve_entry(entry)
-            item["exists"] = os.path.isfile(item["path"])
-            item["size"] = os.path.getsize(item["path"]) if item["exists"] else 0
+            resolved = resolve_entry(entry)
+            exists = os.path.isfile(resolved["path"])
+            item = DescribedItem(**resolved, exists=exists, size=os.path.getsize(resolved["path"]) if exists else 0)
         except ValueError as e:
             item = {"url": (entry.get("url") or "").strip(), "dir": (entry.get("dir") or "").strip(), "filename": "", "path": "",
                     "exists": False, "size": 0, "service": None, "hf": bool(entry.get("hf")), "civitai": bool(entry.get("civitai")), "error": str(e)}
