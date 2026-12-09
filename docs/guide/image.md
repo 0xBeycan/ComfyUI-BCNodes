@@ -114,7 +114,7 @@ Licenses: the Depth Anything V2 and DINOv2 code is Apache-2.0 (see [`models/dept
 
 ## `BC_PoseDetection` — Pose Detection
 
-Ported from ComfyUI-BCVideoNodes' Pose Detection, its ViTPose-H path (no Sapiens2, so no `pose_model` widget): the same inputs, defaults, outputs and model files. YOLOv10x finds the person, ViTPose-H gives the 133 COCO-WholeBody keypoints on every frame from the person box, and the pose images (the skeleton on black) are drawn. The types `POSE_CONFIG`, `POSEDATA` and `BBOX` are BCVideoNodes', so its pose consumers (Face Crop, SAM 3.1 Multiplex, the guards) read this node's outputs.
+Ported from ComfyUI-BCVideoNodes' Pose Detection, its `pose_model` widget included: the same inputs, defaults, outputs and model files. YOLOv10x finds the person, the pose model gives the 133 COCO-WholeBody keypoints on every frame from the person box (ViTPose-H, or Sapiens2 with ViTPose-H's face), and the pose images (the skeleton on black) are drawn. The types `POSE_CONFIG`, `POSEDATA` and `BBOX` are BCVideoNodes', so its pose consumers (Face Crop, SAM 3.1 Multiplex, the guards) read this node's outputs.
 
 - in: `images`; optional `bboxes` (`BBOX`, one `(x1, y1, x2, y2)` per frame or one for all: the detector is then skipped, and not loaded), `pose_config` (`POSE_CONFIG`), `width`, `height` (`INT` sockets, 1 to 16384, both or neither)
 - out: `pose_images` (`IMAGE`), `pose_data` (`POSEDATA`), `bboxes` (`BBOX`, the person box per frame as everything downstream sees it), `key_frame_body_points` (`STRING`: frame 0's nose, neck, shoulders, hips and ankles that reach `draw_threshold` and lie in the frame, in the KJNodes PointsEditor `positive_coords` JSON format)
@@ -125,10 +125,13 @@ Ported from ComfyUI-BCVideoNodes' Pose Detection, its ViTPose-H path (no Sapiens
 | `hand_stick_width` | -1 | -1 to 20 | the hand sticks' width; 0 leaves the hands out, -1 picks half the body's -1 width, at least 1 (1 at 720p) |
 | `draw_head` | on | | draws the head keypoints |
 | `draw_threshold` | 0.5 | 0 to 1, step 0.05 | a limb is drawn when both its ends reach this confidence; `key_frame_body_points` uses the same threshold; carried in `pose_data` |
+| `pose_model` | `ViTPose-H` | `ViTPose-H` or a Sapiens2 model | the pose model (below); the last widget, so a workflow saved before it keeps its widget values and runs ViTPose-H |
 
 With `width` and `height` connected the pose images are drawn at that size directly (a ControlNet hint at exactly the latent's pixel size, say): the keypoints are scaled to it, a frame of another aspect is cut centred first as core's ControlNet cuts a hint (`center`), and a -1 stick width is picked from that size. `pose_data`, `bboxes` and `key_frame_body_points` stay at the frame size. Not connected, the pose images are drawn at the frame size. `pose_images` is not drawn when nothing is connected to it ([Unused outputs](unused-outputs.md)).
 
 The person box. The detector sees every frame resized to 640 x 640. Of the boxes scoring above Pose Config's `detection_threshold`, those whose long side is at least 0.4 of the longest compete and the largest area wins (Wan's rule): a bigger box beats a more confident one, and each frame chooses alone. A frame with no usable box (none above the threshold, or one under 10 px on a side) gets the whole frame as its box, score -1 and 0 persons in `pose_data`, and its pose is cut from the whole frame, far coarser than from a person crop. The persons count is the boxes scoring 0.3 or more, kept as data. Connected `bboxes` count as detections with score 1 and one person each, with no 10 px check; `detection_threshold` is then not read, and one console line says so. They are in the frame's own pixels: a box with no part on the frame (another frame size's coordinates, say) stops the run with an error naming the frame and the box.
+
+`pose_model`: `ViTPose-H` (default) gives every keypoint. `Sapiens2 <model>` runs Meta's Sapiens2 for the body, the feet and the hands on the same person box (YOLOv10x, or the connected `bboxes`), with the same `pose_config`, drawing, `width` / `height` and outputs: Sapiens2 gives the body, feet and hand keypoints on its own 1024x768 crop, mapped to COCO-WholeBody by name, and the 68 face keypoints come from ViTPose-H on the same box, so BCVideoNodes' Face Crop, its guards and `back_view_face` read the same face as with ViTPose-H. The models: `5b int8 convrot`, `5b bf16`, `1b int8 convrot`, `1b bf16`, `0.8b int8 convrot`, `0.8b bf16`, `0.4b int8 convrot`, `0.4b bf16`; `int8 convrot` is the int8 ConvRot quantized file, computing in bf16. ViTPose-H is downloaded and loaded with every `pose_model`, the chosen Sapiens2 file only with it.
 
 Half precision: a float16 or bfloat16 clip is read a frame at a time through the pack's half-frame read (above); the pose images come out in the input's dtype. BCVideoNodes requantizes every half frame to 8-bit levels instead: on an 8-bit float16 clip the two agree.
 
@@ -138,8 +141,11 @@ Models, downloaded on first use into `ComfyUI/models/detection/` (a file already
 |---|---|---|---|
 | YOLOv10x, the person detector | `yolov10x_fp32.safetensors` (fp32) | [beycanai/utility-models](https://huggingface.co/beycanai/utility-models), `detection/` | AGPL-3.0 |
 | ViTPose-H wholebody | `vitpose_h_wholebody_fp16.safetensors` (fp16) | [beycanai/utility-models](https://huggingface.co/beycanai/utility-models), `detection/` | Apache-2.0 |
+| Sapiens2 pose, the chosen `pose_model` | `sapiens2_pose_<size>_<precision>.safetensors` (bf16, or int8 ConvRot computing in bf16) | [beycanai/sapiens2-convrot](https://huggingface.co/beycanai/sapiens2-convrot), top level | Sapiens2 License (Meta) |
 
-Both are native torch modules built from the config in the file's metadata (no `onnx`), loaded once per process under ComfyUI's model management; the full clear drops them. The pose drawing and heatmap decoding are Wan2.2's (`libs/pose/wan/`, Apache-2.0). Needs `opencv-python`.
+`<size>` is `5b`, `1b`, `0.8b` or `0.4b` and `<precision>` `int8_convrot` or `bf16`: one file per Sapiens2 choice ("Sapiens2 1b int8 convrot" is `sapiens2_pose_1b_int8_convrot.safetensors`). They are converted from Meta's `facebook/sapiens2-pose-<size>` checkpoints by ComfyUI-BCVideoNodes' `scripts/convert_sapiens2.py`, the int8 ConvRot ones then quantized with convert_to_quant; the repository's README has the recipe and the licence.
+
+All are native torch modules built from the config in the file's metadata (no `onnx`), loaded once per process under ComfyUI's model management; the full clear drops them. The pose drawing and ViTPose-H's heatmap decoding are Wan2.2's (`libs/pose/wan/`, Apache-2.0); Sapiens2's crop and heatmap decoding are its official UDP pipeline's (facebookresearch/sapiens2). Needs `opencv-python`.
 
 ## `BC_PoseConfig` — Pose Config
 

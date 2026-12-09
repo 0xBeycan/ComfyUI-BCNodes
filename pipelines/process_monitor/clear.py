@@ -134,7 +134,7 @@ def _comfyui_free(clear):
 def release_pack_models():
     """This pack's full-clear hook: drops the models its loaders keep in the model center (BiRefNet, Depth Anything
     V2 and 3, SAM 3, the Wan 2.1 latent upscaler, Kandinsky ImageSR's transformer and VAE, SesquiLSR's upscaler, the
-    pose detector and pose model) and unloads every registered LM backend (models/common/registry.py LM_BACKEND: the
+    pose detector and the pose models) and unloads every registered LM backend (models/common/registry.py LM_BACKEND: the
     LM nodes' model file and LoRA clone); {model name: bytes of its weights}."""
     from ...models.birefnet import loader as birefnet
     from ...models.common import registry

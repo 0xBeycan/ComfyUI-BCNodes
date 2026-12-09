@@ -23,7 +23,7 @@ def registry(bcnodes, monkeypatch):
 
 
 def test_every_entry_the_pack_registers_passes_get(registry):
-    families = (registry.MATTING, registry.DEPTH, registry.LM_FAMILY, registry.LM_BACKEND, registry.VAE,
+    families = (registry.MATTING, registry.POSE, registry.DEPTH, registry.LM_FAMILY, registry.LM_BACKEND, registry.VAE,
                 registry.LATENT_UPSCALE, registry.DYPE)
     assert all(registry.names(family) for family in families)
     for family in families:

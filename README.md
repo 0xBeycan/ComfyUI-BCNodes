@@ -42,7 +42,7 @@ Each node has a section in the page of its menu category, under a heading with i
 
 - [Logic](docs/guide/logic.md) — booleans, arithmetic, switches and the seed
 - [Mask](docs/guide/mask.md) — mask checks, fill / grow / draw / blockify / repeat, BiRefNet background removal
-- [Image](docs/guide/image.md) — scaling and resizing, image lists, depth maps, pose detection, Kandinsky ImageSR upscaling, social media export, saving, skin texture, frequency merge
+- [Image](docs/guide/image.md) — scaling and resizing, image lists, depth maps, pose detection (ViTPose-H or Sapiens2), Kandinsky ImageSR upscaling, social media export, saving, skin texture, frequency merge
 - [PostFx](docs/guide/postfx.md) — film-emulation looks: themes, custom looks, LUTs, signature sheets
 - [Analysis](docs/guide/analysis.md) — the caption set audit and the image quality gate
 - [Text](docs/guide/text.md) — prompt lists and showing text

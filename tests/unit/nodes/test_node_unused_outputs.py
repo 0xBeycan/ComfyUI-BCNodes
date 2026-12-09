@@ -540,17 +540,20 @@ def test_krea_stage_samplers_decode_only_the_linked_images(bcnodes, common, monk
 
 
 @pytest.mark.parametrize("linked", [(), ("pose_images",)])
-def test_pose_detection_draws_the_pose_images_only_when_linked(bcnodes, common, monkeypatch, linked):
+@pytest.mark.parametrize("pose_model", ["ViTPose-H", "Sapiens2 0.4b bf16"])
+def test_pose_detection_draws_the_pose_images_only_when_linked(bcnodes, common, monkeypatch, linked, pose_model):
     from _pose_fakes import FakeDetector, FakePose, frames
     from _pose_fakes import same as same_pose
+    from _sapiens2_fakes import FakeSapiens2
 
-    cls, flow = bcnodes["pose"].PoseDetection, bcnodes["pipelines.pose"]
+    cls, flow, loader = bcnodes["pose"].PoseDetection, bcnodes["pipelines.pose"], bcnodes["models.pose.loader"]
     monkeypatch.setattr(flow, "_to_device", lambda *models: None)
-    monkeypatch.setattr(bcnodes["models.pose.loader"], "load_pose_models",
+    monkeypatch.setattr(loader, "load_pose_models",
                         lambda detector=True: (FakeDetector() if detector else None, FakePose()))
-    full = cls().detect(frames(), -1, -1, True, 0.5)
+    monkeypatch.setattr(loader, "load_pose_estimator", lambda name: FakeSapiens2())
+    full = cls().detect(frames(), -1, -1, True, 0.5, pose_model=pose_model)
     drawn = spy(monkeypatch, flow, "draw")
-    out = cls().detect(frames(), -1, -1, True, 0.5, **hidden(common, cls, linked))
+    out = cls().detect(frames(), -1, -1, True, 0.5, pose_model=pose_model, **hidden(common, cls, linked))
     # pose_data holds AAPoseMeta objects and arrays: compared field by field
     assert emptied(out[0], full[0]) if not linked else same(out[0], full[0])
     assert same_pose(out[1:], full[1:])

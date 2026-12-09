@@ -66,12 +66,12 @@ reference between runs. The model is in core's ModelPatcher (a CLIP's or a VAE's
 `load_models_gpu` loads before every use, so ComfyUI's free and its memory pressure can offload it. A
 model only this pack loads has a kind of its own (`bcnodes/...`), one file of it held at a time (the
 LM nodes' LoRA clone stays with the LM backend, `models/common/lm/core_backend.py`). A model both BC
-packs load (SAM 3, the pose detector and pose model) is loaded through `models/shared/`, so with
-ComfyUI-BCVideoNodes installed too each file is loaded once and both packs' nodes run the same
-object. `models/shared/` is byte for byte the same in both packs and imports neither; each pack works
-alone. The full clear calls every entry of `bc_full_clear_hooks`, this pack's `release_pack_models`
-among them, which drops them from the center, and the next node call loads the model again
-(`pipelines/process_monitor/clear.py`).
+packs load (SAM 3, the pose detector, the pose models ViTPose-H and Sapiens2) is loaded through
+`models/shared/`, so with ComfyUI-BCVideoNodes installed too each file is loaded once and both packs'
+nodes run the same object. `models/shared/` is byte for byte the same in both packs and imports
+neither; each pack works alone. The full clear calls every entry of `bc_full_clear_hooks`, this pack's
+`release_pack_models` among them, which drops them from the center, and the next node call loads the
+model again (`pipelines/process_monitor/clear.py`).
 
 ## Single sources of truth
 

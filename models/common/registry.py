@@ -86,6 +86,9 @@ def _dype_adapter() -> type[Adapter]:
 # A matting entry is a row of models/birefnet/checkpoints (matting's one implementation), which narrows it there:
 # the registry takes any object.
 MATTING = Family("matting", lambda: object)
+# A pose entry is a row of models/pose/choices (Pose Detection's pose_model: ViTPose-H, then the Sapiens2 models),
+# which narrows it there: the registry takes any object.
+POSE = Family("pose", lambda: object)
 DEPTH = Family("depth", lambda: DepthLoader)
 # An LM family entry is a models.common.lm.family.LMFamily: one family of chat models (its folder, built-in
 # catalog, prompt templates, image preparation and output split), served by one LM node.
