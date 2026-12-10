@@ -6,14 +6,17 @@ downloader's Hugging Face and Civitai tokens, and the Claude node's
 Anthropic API key (pipelines/claude/messages.py), which no download ever sends.
 """
 
+import glob
 import json
 import logging
 import os
 import re
 import shutil
 import subprocess
+import sys
 import threading
 import time
+import types
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -172,18 +175,16 @@ def _read_record(meta):
 
 
 def _start_over(part, meta, url, why):
-    """Drops a .part that does not fit url's file, its record and aria2's control file, with a console line; -> 0,
-    the bytes kept."""
+    """Drops a .part that does not fit url's file and its record, with a console line; -> 0, the bytes kept."""
     logging.warning("[BCNodes] %s not resumed (%s): downloading %s from the start", os.path.basename(part), why, url)
     _remove(part)
     _remove(meta)
-    _remove(part + ".aria2")
     return 0
 
 
-# One lock per file (its realpath), across every thread that downloads: the downloader's job, a node's download.
-_WRITERS_GUARD = threading.Lock()
-_WRITERS = {}
+# One lock per file (its realpath), across every thread that downloads: the downloader's job, a node's download, and
+# ComfyUI-BCVideoNodes', which downloads some of the same files and finds these locks in sys.modules.
+_WRITERS = sys.modules.setdefault("bc_packs_downloads", types.ModuleType("bc_packs_downloads")).__dict__.setdefault("locks", {})
 
 
 class ProgressLog:
@@ -217,8 +218,7 @@ def download_file(url, path, on_progress=None, interrupt=None):
     on_progress(downloaded, total). interrupt(): called after each chunk and while waiting, raises to stop
     (ComfyUI's Cancel); the .part and its record stay, so the next call resumes."""
     name = os.path.basename(path)
-    with _WRITERS_GUARD:
-        lock = _WRITERS.setdefault(os.path.realpath(path), threading.Lock())
+    lock = _WRITERS.setdefault(os.path.realpath(path), threading.Lock())
     if not lock.acquire(blocking=False):
         logging.info("[BCNodes] %s is being downloaded already (the downloader's job or a node): waiting for it", name)
         while not lock.acquire(timeout=0.5):
@@ -242,14 +242,13 @@ def _fetch(url, path, on_progress, interrupt, plain=False):
     of the file's folder is a ValueError naming it, before anything is fetched, read or written.
 
     A file the host hands to another host (Hugging Face and Civitai both do, with a link of its own) is aria2's to
-    transfer where aria2c is installed. Its .part has holes until it is whole, so its size says nothing: the record
-    says "aria2", and only aria2, with its control file (.part.aria2) and the validator unchanged, goes on with it.
-    plain: not by aria2, which could not fetch the file."""
+    transfer where aria2c is installed and no .part is there to go on from. plain: not by aria2, which could not
+    fetch the file."""
     from .files import check_in_folder  # here, not at the top: this module loads at the pack's import
 
     os.makedirs(os.path.dirname(path), exist_ok=True)
     part, meta = path + ".part", path + ".part.meta"
-    check_in_folder((part, meta, part + ".aria2"), os.path.dirname(path), "The download's file")
+    check_in_folder((part, meta), os.path.dirname(path), "The download's file")
     request_url, headers = _auth(url)  # url itself stays token-free: it goes into every message below
 
     have = os.path.getsize(part) if os.path.isfile(part) else 0
@@ -257,8 +256,7 @@ def _fetch(url, path, on_progress, interrupt, plain=False):
     if have and (record is None or record.get("url") != url):
         why = "no record of the URL and file it came from" if record is None else f"it came from {record.get('url')}"
         have, record = _start_over(part, meta, url, why), None
-    pieces = record if record is not None and record.get("aria2") else None
-    if have and not pieces:
+    if have:
         headers["Range"] = f"bytes={have}-"
         if record is not None and record.get("validator"):
             headers["If-Range"] = record["validator"]
@@ -271,9 +269,7 @@ def _fetch(url, path, on_progress, interrupt, plain=False):
         if e.code == 416 and have:  # nothing after the .part's end
             size = _content_range(e.headers.get("Content-Range"))[1]
             if size == have:  # the .part is the whole file
-                os.replace(part, path)
-                _remove(meta)
-                return
+                return _finish(part, meta, path)
             _start_over(part, meta, url, f"it holds {have} bytes, the file {'?' if size is None else size}")
             return _fetch(url, path, on_progress, interrupt)
         hint = ""
@@ -287,47 +283,49 @@ def _fetch(url, path, on_progress, interrupt, plain=False):
     with resp:
         if resp.headers.get("Content-Type", "").startswith("text/html"):
             raise RuntimeError(f"{url} returned a web page instead of a file (login or consent required?)")
-        aria2 = _aria2c() if not plain and _host(resp.url) != _host(request_url) else None
-        if pieces and not (aria2 and os.path.isfile(part + ".aria2")
-                           and pieces.get("validator") == _validator(resp.headers)):
-            why = "aria2 left it in pieces, and the file changed since, or aria2 or its .aria2 file is gone"
-            have, pieces = _start_over(part, meta, url, why), None
-        kept = have if pieces else _kept(resp, url, part, meta, have)
+        validator = _validator(resp.headers)
+        handed_over = not (plain or have) and validator and _host(resp.url) != _host(request_url)
+        aria2 = _aria2c() if handed_over else None
         length = resp.headers.get("Content-Length")
         total = int(length) + (have if resp.status == 206 else 0) if length else 0
-        if kept is None:
-            received = None
-        elif aria2:
-            _write_record(meta, url, resp, aria2=True)
+        if aria2 and validator:
+            pieces = f"{part}.pieces-{re.sub(r'[^0-9A-Za-z]', '', validator)}"
+            check_in_folder((pieces, pieces + ".aria2"), os.path.dirname(path), "The download's file")
+            kept = os.path.isfile(pieces)
             link = resp.url
             resp.close()
             try:
-                received = _aria2(aria2, link, part, total, on_progress, interrupt)
+                received = _aria2(aria2, link, pieces, total, on_progress, interrupt)
+                if received is not None:
+                    os.replace(pieces, part)
             except Aria2Error as e:
                 if kept:
                     raise RuntimeError(f"{e} for {url} (run again to resume)") from e
                 logging.warning("[BCNodes] %s for %s: downloading it over one connection", e, url)
                 received, plain = None, True
         else:
-            received = _receive(resp, part, kept, total, on_progress, interrupt)
+            kept = _kept(resp, url, part, meta, have)
+            received = None if kept is None else _receive(resp, part, kept, total, on_progress, interrupt)
     if received is None:  # a range the .part cannot take, a link that ran out on aria2: asked again
         return _fetch(url, path, on_progress, interrupt, plain)
     downloaded, total = received
     if total and downloaded < total:
         raise RuntimeError(f"connection closed early for {url}: {downloaded}/{total} bytes (run again to resume)")
-    os.replace(part, path)
-    _remove(meta)
+    _finish(part, meta, path)
     if on_progress:
         on_progress(downloaded, total or downloaded)
 
 
+def _finish(part, meta, path):
+    """The whole .part becomes the file; its record goes, and any pieces aria2 left of the file."""
+    os.replace(part, path)
+    _remove(meta)
+    for pieces in glob.glob(glob.escape(part) + ".pieces-*"):
+        _remove(pieces)
+
+
 def _host(url):
     return urllib.parse.urlparse(url).hostname
-
-
-def _write_record(meta, url, resp, **more):
-    with open(meta, "w", encoding="utf-8") as f:
-        json.dump({"url": url, "validator": _validator(resp.headers), **more}, f)
 
 
 def _kept(resp, url, part, meta, have):
@@ -341,8 +339,8 @@ def _kept(resp, url, part, meta, have):
     elif have:
         have = _start_over(part, meta, url, "the server sent the whole file: it changed since, or takes no ranges")
     if not have:
-        _remove(part + ".aria2")
-        _write_record(meta, url, resp)
+        with open(meta, "w", encoding="utf-8") as f:
+            json.dump({"url": url, "validator": _validator(resp.headers)}, f)
     return have
 
 
@@ -363,16 +361,21 @@ class Aria2Error(RuntimeError):
     """aria2 fetched nothing."""
 
 
-def _aria2(program, link, part, total, on_progress, interrupt):
-    """aria2's transfer of `link` into the .part, over ARIA2_CONNECTIONS connections, going on from what the .part
-    holds; -> (bytes in the .part, `total`). None when it failed after it fetched something: the link ran out, and
-    _fetch asks for a new one. `link` is the one the host answered with: the token is not in it, but it opens the
-    file by itself, so aria2 reads it from stdin (a command line is public on the machine) and no message names it."""
-    folder, name = os.path.split(part)
+def _aria2(program, link, pieces, total, on_progress, interrupt):
+    """aria2's transfer of `link` into the file `pieces`, over ARIA2_CONNECTIONS connections, going on from what it
+    holds; -> (its bytes, `total`). None when it failed after it fetched something: the link ran out, and _fetch asks
+    for a new one. `link` is the one the host answered with: the token is not in it, but it opens the file by itself,
+    so aria2 reads it from stdin (a command line is public on the machine) and no message names it.
+
+    The file has holes until it is whole: only aria2, with the control file it keeps beside it, can go on from it,
+    never a plain download, this pack's or ComfyUI-BCVideoNodes', which goes on from a .part's size. So it is never
+    the .part: it is <file>.part.pieces-<the validator>, the name ComfyUI-BCVideoNodes gives it too."""
+    folder, name = os.path.split(pieces)
     if not name.isprintable():  # it goes into aria2's input below, where a line break would start another option
         raise Aria2Error(f"aria2 cannot take the file name {name!r}")
     command = [program, "--no-conf=true", "--no-netrc=true", "--follow-torrent=false", "--follow-metalink=false",
-               "--input-file=-", f"--dir={folder}", "--continue=true", "--auto-file-renaming=false",
+               "--input-file=-", f"--dir={folder}", "--auto-file-renaming=false",
+               "--allow-overwrite=true",  # pieces without their control file: from the start
                "--file-allocation=none", f"--split={ARIA2_CONNECTIONS}",
                f"--max-connection-per-server={ARIA2_CONNECTIONS}", f"--stop-with-process={os.getpid()}",
                "--human-readable=false", "--summary-interval=0", "--download-result=hide", "--console-log-level=error",
@@ -400,11 +403,11 @@ def _aria2(program, link, part, total, on_progress, interrupt):
             aria2.wait()
             raise
     if aria2.returncode == 0:
-        return os.path.getsize(part), total
+        return os.path.getsize(pieces), total
     error = f"aria2 stopped (error {error or aria2.returncode})"
     if first is None or downloaded <= first:
         raise Aria2Error(error)
-    logging.warning("[BCNodes] %s: %s is asked for again and goes on", error, name.removesuffix(".part"))
+    logging.warning("[BCNodes] %s: %s is asked for again and goes on", error, name.rsplit(".part", 1)[0])
     return None
 
 

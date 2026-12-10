@@ -13,7 +13,7 @@ naming it, before anything is fetched, read or written.
 
 With aria2 installed (the real aria2c, against a local server), a file its host hands to another one is fetched in
 several connections: aria2 gets the link the host answered with, never the token and never on its command line; a
-stop leaves pieces the next call goes on with, a .part of the plain download is continued, and pieces nothing
+stop leaves pieces, under a name no plain download takes, that the next call goes on with, and pieces nothing
 vouches for (aria2 or its control file gone, a file changed upstream) are downloaded again from the start. A link
 that runs out midway is asked for again; a file aria2 is refused comes over one connection, and pieces it is refused
 are kept, with an error that names the URL, not the link.
@@ -29,6 +29,7 @@ import pathlib
 import random
 import re
 import stat
+import sys
 import threading
 import time
 
@@ -228,7 +229,7 @@ def test_a_part_without_a_readable_record_starts_over_and_says_so(dl, remote, tm
     assert os.listdir(tmp_path / "models") == ["m.safetensors"]  # the .part's record, if any, gone with it
 
 
-@pytest.mark.parametrize("suffix", [".part", ".part.meta", ".part.aria2"])
+@pytest.mark.parametrize("suffix", [".part", ".part.meta"])
 @pytest.mark.parametrize("planted", [b"", None])  # a link to a file there, a link to none yet
 def test_a_part_or_its_record_that_is_a_link_out_stops_before_anything_is_fetched(dl, remote, tmp_path, suffix, planted):
     folder, elsewhere = tmp_path / "models", tmp_path / "elsewhere"
@@ -293,6 +294,14 @@ def test_an_interrupt_ends_the_wait_for_another_writer(dl, remote, tmp_path, mon
         gate.set()
         first.join(10)
     assert pathlib.Path(path).read_bytes() == b"0123456789" and len(remote.requests) == 1
+
+
+def test_a_file_comfyui_bcvideonodes_is_downloading_is_waited_for(dl, remote, tmp_path):
+    path = str(tmp_path / "m.safetensors")
+    theirs = sys.modules["bc_packs_downloads"].locks.setdefault(os.path.realpath(path), threading.Lock())
+    with theirs, pytest.raises(Cancelled):
+        dl.download_file(URL, path, interrupt=stop_after(1))
+    assert remote.requests == []
 
 
 def test_progress_log_steps_at_most_every_5_seconds_then_the_end_once(dl, monkeypatch, caplog):
@@ -414,7 +423,8 @@ def host(dl):
 
 
 def stopped_in_pieces(dl, host, path):
-    """A download by aria2 that Cancel stops after some bytes: its .part and aria2's control file stay."""
+    """A download by aria2 that Cancel stops after some bytes: its pieces and aria2's control file stay, and no .part,
+    which ComfyUI-BCVideoNodes' plain download of the same file would go on from."""
     host.slow = True
 
     def cancel_at(downloaded, total):
@@ -424,7 +434,8 @@ def stopped_in_pieces(dl, host, path):
     with pytest.raises(Cancelled):
         dl.download_file(host.url, path, cancel_at)
     host.slow = False
-    assert os.path.isfile(path + ".part") and os.path.isfile(path + ".part.aria2") and not os.path.exists(path)
+    name = os.path.basename(path)
+    assert sorted(os.listdir(os.path.dirname(path))) == [name + ".part.pieces-a", name + ".part.pieces-a.aria2"]
     host.requests.clear()
     host.sent = 0
 
@@ -454,33 +465,44 @@ def test_cancel_stops_aria2_and_the_next_call_goes_on_with_its_pieces(dl, host, 
 
 
 @pytest.mark.parametrize("gone", ["aria2", "its control file"])
-def test_pieces_aria2_cannot_go_on_with_start_over(dl, host, tmp_path, monkeypatch, caplog, gone):
+def test_pieces_aria2_cannot_go_on_with_start_over(dl, host, tmp_path, monkeypatch, gone):
     path = str(tmp_path / "models" / "m.safetensors")
     stopped_in_pieces(dl, host, path)
     if gone == "aria2":
         monkeypatch.setattr(dl.shutil, "which", lambda name: None)
     else:
-        os.remove(path + ".part.aria2")
-    with caplog.at_level("WARNING"):
-        dl.download_file(host.url, path)
-    assert pathlib.Path(path).read_bytes() == host.body and "from the start" in caplog.text
+        os.remove(path + ".part.pieces-a.aria2")
+    dl.download_file(host.url, path)
+    assert pathlib.Path(path).read_bytes() == host.body
     assert os.listdir(tmp_path / "models") == ["m.safetensors"]
 
 
-def test_pieces_of_a_file_changed_upstream_start_over(dl, host, tmp_path, caplog):
+def test_pieces_that_are_a_link_out_stop_before_aria2_writes(dl, host, tmp_path):
+    folder, elsewhere = tmp_path / "models", tmp_path / "elsewhere"
+    folder.mkdir()
+    elsewhere.write_bytes(b"theirs")
+    path = str(folder / "m.safetensors")
+    os.symlink(elsewhere, path + ".part.pieces-a")
+    with pytest.raises(ValueError, match="m.safetensors.part.pieces-a is a link that leads out of its folder"):
+        dl.download_file(host.url, path)
+    assert elsewhere.read_bytes() == b"theirs" and not host.pieces()
+
+
+def test_pieces_of_a_file_changed_upstream_start_over(dl, host, tmp_path):
     path = str(tmp_path / "models" / "m.safetensors")
     stopped_in_pieces(dl, host, path)
     host.body, host.etag = random.Random(1).randbytes(SIZE), '"b"'
-    with caplog.at_level("WARNING"):
-        dl.download_file(host.url, path)
-    assert pathlib.Path(path).read_bytes() == host.body and "from the start" in caplog.text
+    dl.download_file(host.url, path)
+    assert pathlib.Path(path).read_bytes() == host.body
+    assert os.listdir(tmp_path / "models") == ["m.safetensors"]
 
 
-def test_aria2_goes_on_with_a_part_of_the_plain_download(dl, host, tmp_path):
+def test_a_part_of_the_plain_download_is_the_plain_downloads_to_finish(dl, host, tmp_path):
     path, kept = tmp_path / "m.safetensors", 10 << 20
     leave_part(str(path), host.body[:kept], url=host.url)
     dl.download_file(host.url, str(path))
-    assert path.read_bytes() == host.body and host.pieces() and min(host.pieces()) >= kept
+    assert path.read_bytes() == host.body and not host.pieces()
+    assert {r["range"] for r in host.requests} == {f"bytes={kept}-"}
     assert sorted(p.name for p in tmp_path.glob("m.*")) == ["m.safetensors"]
 
 
