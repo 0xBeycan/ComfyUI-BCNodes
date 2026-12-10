@@ -16,7 +16,13 @@ permissions:
   contents: read
 
 jobs:
+  # One job per group of gates, at the same time, each on a machine of its own.
   tests:
+    name: ${{ matrix.gates }}
+    strategy:
+      fail-fast: false  # each group reports, even when another failed
+      matrix:
+        gates: ${{ fromJSON(inputs.only_web && '["web"]' || '["checks", "tests", "web"]') }}
     # The published ComfyUI Mac image (linux/arm64, torch on the CPU) is the job container: the ComfyUI, Python and
     # torch the pack is built on, the same tag ComfyUI-Docker's dev/ environment uses. Its entrypoint does not run here.
     runs-on: ubuntu-24.04-arm
@@ -58,34 +64,34 @@ jobs:
 
       # Each gate runs even when an earlier one failed, so one run reports all of them.
       - name: ruff
-        if: ${{ !cancelled() && steps.setup.outcome == 'success' && !inputs.only_web }}
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' && matrix.gates == 'checks' }}
         run: uvx ruff@0.17.6 check
 
       # Known vulnerabilities (OSV): uv.lock's packages for each platform the pack runs on; --locked fails when uv.lock
       # is not in step with pyproject.toml. uv's audit is a preview feature, named so.
       - name: Audit (Python)
-        if: ${{ !cancelled() && steps.setup.outcome == 'success' && !inputs.only_web }}
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' && matrix.gates == 'checks' }}
         run: |
           for platform in linux macos windows; do
             uv audit --locked --preview-features audit-command --python-platform "$platform"
           done
 
       - name: ty (Python 3.11, the floor)
-        if: ${{ !cancelled() && steps.setup.outcome == 'success' && !inputs.only_web }}
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' && matrix.gates == 'checks' }}
         run: uvx ty@1.2.0 check --extra-search-path "$COMFYUI_DIR" --python-version 3.11 --output-format concise
 
       - name: ty (Python 3.14)
-        if: ${{ !cancelled() && steps.setup.outcome == 'success' && !inputs.only_web }}
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' && matrix.gates == 'checks' }}
         run: uvx ty@1.2.0 check --extra-search-path "$COMFYUI_DIR" --python-version 3.14 --output-format concise
 
       - name: Import time
-        if: ${{ !cancelled() && steps.setup.outcome == 'success' && !inputs.only_web }}
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' && matrix.gates == 'checks' }}
         run: python tests/test_import_time.py
 
       # Every package a test needs is in the image or uv.lock, so a skipped test is a check that did not run:
       # red in both steps below.
       - name: Unit (in process on the real ComfyUI, and the layer rule)
-        if: ${{ !cancelled() && steps.setup.outcome == 'success' && !inputs.only_web }}
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' && matrix.gates == 'tests' }}
         run: |
           PYTHONPATH="$COMFYUI_DIR" python -m pytest tests/unit -q -rs | tee "$RUNNER_TEMP/unit.log"
           if grep '^SKIPPED' "$RUNNER_TEMP/unit.log"; then
@@ -94,7 +100,7 @@ jobs:
           fi
 
       - name: Execution (the real ComfyUI server, real prompts)
-        if: ${{ !cancelled() && steps.setup.outcome == 'success' && !inputs.only_web }}
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' && matrix.gates == 'tests' }}
         run: |
           python -m pytest tests/execution -q -rs | tee "$RUNNER_TEMP/execution.log"
           if grep '^SKIPPED' "$RUNNER_TEMP/execution.log"; then
@@ -106,7 +112,7 @@ jobs:
       # system libraries it loads.
       - name: pnpm, Playwright and its Chromium
         id: playwright
-        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' && matrix.gates == 'web' }}
         run: |
           curl -fsSL -o /tmp/pnpm.tar.gz https://github.com/pnpm/pnpm/releases/download/v12.26.0/pnpm-linux-arm64.tar.gz
           echo "321767eb7939c3d09577fed77d1c0c1b0802b690000f301382ea0b9297e01c2e  /tmp/pnpm.tar.gz" | sha256sum -c -
