@@ -20,8 +20,10 @@ and pipelines/model_download.py are imported inside the functions that use
 them, `folder_paths` inside those modules' functions.
 """
 
+import collections
 import hashlib
 import logging
+import shutil
 import threading
 import time
 
@@ -33,6 +35,7 @@ except ImportError:
     web = None
 
 EVENT = "bcnodes.downloader"
+PARALLEL_FILES = 3  # the files a job downloads at once
 
 
 # ---------------------------------------------------------------------------
@@ -71,23 +74,41 @@ def _download_item(item, on_progress, interrupt=None):
     download_file(item["url"], item["path"], on_progress, interrupt=interrupt)
 
 
+def _run_item(job, index, item):
+    job["index"] = index
+    base = {"job": job["id"], "index": index, "count": len(job["items"]), "filename": item["filename"], "dir": item["dir"]}
+
+    def on_progress(downloaded, total):
+        job["progress"] = {"downloaded": downloaded, "total": total, **base}
+        _send({"event": "progress", "downloaded": downloaded, "total": total, **base})
+
+    try:
+        _download_item(item, on_progress)
+        _send({"event": "file_done", **base})
+    except Exception as e:  # keep going with the next file, report at the end
+        job["errors"].append({"filename": item["filename"], "error": str(e)})
+        logging.warning("[BCNodes] failed %s: %s", item["filename"], e)
+        _send({"event": "file_error", "error": str(e), **base})
+
+
 def _run_job(job):
     items = job["items"]
-    for index, item in enumerate(items):
-        job["index"] = index
-        base = {"job": job["id"], "index": index, "count": len(items), "filename": item["filename"], "dir": item["dir"]}
+    todo = collections.deque(enumerate(items))
 
-        def on_progress(downloaded, total, base=base):
-            job["progress"] = {"downloaded": downloaded, "total": total, **base}
-            _send({"event": "progress", "downloaded": downloaded, "total": total, **base})
+    def work():
+        while True:
+            try:
+                index, item = todo.popleft()
+            except IndexError:
+                return
+            _run_item(job, index, item)
 
-        try:
-            _download_item(item, on_progress)
-            _send({"event": "file_done", **base})
-        except Exception as e:  # keep going with the next file, report at the end
-            job["errors"].append({"filename": item["filename"], "error": str(e)})
-            logging.warning("[BCNodes] failed %s: %s", item["filename"], e)
-            _send({"event": "file_error", "error": str(e), **base})
+    # Daemon threads, not a ThreadPoolExecutor: ComfyUI's exit would wait for the pool's downloads to end.
+    threads = [threading.Thread(target=work, name="bcnodes-downloader", daemon=True) for _ in items[:PARALLEL_FILES]]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
     job["running"] = False
     _send({"event": "done", "job": job["id"], "errors": job["errors"], "count": len(items)})
 
@@ -126,7 +147,7 @@ if _server is not None and web is not None:
         return json_response({
             "items": items, "key": key, "seen": key in read_seen(),
             "missing": sum(1 for i in valid if not i["exists"]), "errors": sum(1 for i in items if i.get("error")),
-            "tokens": tokens_present(), "missing_tokens": missing_tokens(valid),
+            "tokens": tokens_present(), "missing_tokens": missing_tokens(valid), "aria2": shutil.which("aria2c") is not None,
             "job": _Job.snapshot(),
         })
 
@@ -217,7 +238,7 @@ class AutoModelDownloader:
         missing = [i for i in items if not i["exists"]]
         needed = missing_tokens(items)
         if needed:
-            raise ValueError(missing_tokens_message(needed) + " — enter it on the node")
+            raise ValueError(missing_tokens_message(needed) + " — enter it on the node or in Settings -> BCNodes -> Downloads")
         if items:
             mark_seen(entries_key(items))
 

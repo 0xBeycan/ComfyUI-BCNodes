@@ -4,6 +4,7 @@ import { api } from "../../../scripts/api.js";
 import { callJson } from "./bcnodes_api.js";
 import { after, widget } from "./edited_fields.js";
 import { errorText, isRecord, isString, list, num, prop, str, text } from "./narrow.js";
+import { SAVED, tokenField } from "./token_field.js";
 
 // Auto Model Downloader — the frontend half of nodes/downloader.py.
 //
@@ -12,8 +13,10 @@ import { errorText, isRecord, isString, list, num, prop, str, text } from "./nar
 // "Remove last line" pair, a download button whose label follows the state of
 // the files on disk, and a status row. The lines are UI only; their content
 // lives in the hidden `entries` widget as JSON, which is what gets saved with
-// the workflow and sent to the backend. Tokens are saved on the server and
-// never written back into the UI or the workflow.
+// the workflow and sent to the backend. Tokens are saved on the server, one of
+// each for every workflow, from the node, the dialog or ComfyUI's settings
+// (BCNodes -> Downloads), and never written back into the UI or the workflow: a
+// box whose token is saved shows dots.
 //
 // On first open of a workflow whose models are missing, one modal asks to
 // download them (progress bars inside). The answer is remembered server side.
@@ -51,6 +54,7 @@ type Info = {
 	missing: number;
 	tokens: Tokens | null;
 	missingTokens: Record<string, string[]>;
+	aria2: boolean;
 	running: boolean;
 };
 type Start = { started: boolean; running: boolean; id: string; count: number; files: string[] };
@@ -83,6 +87,7 @@ function infoOf(data: unknown): Info {
 		missing: num(data, "missing") ?? 0,
 		tokens: tokensOf(prop(data, "tokens")),
 		missingTokens,
+		aria2: !!prop(data, "aria2"),
 		running: !!prop(prop(data, "job"), "running"),
 	};
 }
@@ -286,8 +291,8 @@ function setButton(node: LGraphNode, label: string, disabled: boolean): void {
 }
 
 // ---------------------------------------------------------------------------
-// Tokens — typed on the node or in the dialog, stored on the server; the box
-// is emptied again after saving so the secret never sits in the canvas.
+// Tokens — typed on the node, in the dialog or in the settings, stored on the
+// server; the box shows dots after saving so the secret never sits in the canvas.
 // ---------------------------------------------------------------------------
 
 let tokensPresent: Tokens = { huggingface: false, civitai: false };
@@ -297,18 +302,21 @@ function applyTokenLabels(node: LGraphNode): void {
 	if (!bc) return;
 	for (const [i, s] of SERVICES.entries()) {
 		const w = bc.tokens[i];
-		if (w) w.label = tokensPresent[s.id] ? `${s.label} (saved)` : s.label;
+		if (!w) continue;
+		w.label = tokensPresent[s.id] ? `${s.label} (saved)` : s.label;
+		w.value = tokensPresent[s.id] ? SAVED : "";
 	}
 	node.setDirtyCanvas?.(true, false);
 }
 
-async function saveTokens(update: Record<string, string>): Promise<void> {
+async function saveTokens(update: Record<string, string>): Promise<unknown> {
 	const res = await call("tokens", update);
 	tokensPresent = tokensOf(prop(res, "tokens")) ?? tokensPresent;
 	for (const n of downloaderNodes()) {
 		applyTokenLabels(n);
 		scheduleRefresh(n);
 	}
+	return res;
 }
 
 function addTokenWidget(node: LGraphNode, service: Service): IBaseWidget {
@@ -318,11 +326,11 @@ function addTokenWidget(node: LGraphNode, service: Service): IBaseWidget {
 			service.widget,
 			"",
 			(value) => {
-				const token = text(value ?? "").trim();
-				setTimeout(() => {
-					w.value = "";
-					node.setDirtyCanvas?.(true, false);
-				}, 0);
+				// Pasted after the dots, or the dots edited: only what is not a dot is a token.
+				const token = text(value ?? "")
+					.replaceAll("•", "")
+					.trim();
+				setTimeout(() => applyTokenLabels(node), 0);
 				if (!token) return;
 				saveTokens({ [service.id]: token }).catch((e: unknown) => setStatus(node, `token not saved: ${errorText(e)}`));
 			},
@@ -463,6 +471,7 @@ type ActiveModal = { job: string; update: (d: Progress) => void };
 
 const consoleJobs = new Set<string>(); // jobs started from a node button: log, no modal
 const lastLogged = new Map<string, number>(); // filename -> last logged 5% step
+const downloading = new Map<string, string>(); // filename -> its progress, for the files downloading now
 let activeModal: ActiveModal | null = null;
 
 function fmtMB(bytes: number): string {
@@ -478,15 +487,18 @@ function onEvent(ev: Event): void {
 		const text = d.total
 			? `${d.filename} ${pct}% (${fmtMB(d.downloaded)} / ${fmtMB(d.total)})`
 			: `${d.filename} ${fmtMB(d.downloaded)}`;
-		for (const n of downloaderNodes()) setStatus(n, `downloading ${d.index + 1}/${d.count}: ${text}`);
+		downloading.set(d.filename, text);
+		for (const n of downloaderNodes()) setStatus(n, `downloading: ${[...downloading.values()].join(", ")}`);
 		const step = Math.floor(pct / 5);
 		if (d.job !== undefined && consoleJobs.has(d.job) && lastLogged.get(d.filename) !== step) {
 			lastLogged.set(d.filename, step);
 			console.log(`[BCNodes] ${d.index + 1}/${d.count} ${text}`);
 		}
 	} else if (d.event === "file_done") {
+		downloading.delete(d.filename);
 		if (d.job !== undefined && consoleJobs.has(d.job)) console.log(`[BCNodes] done: ${d.filename}`);
 	} else if (d.event === "file_error") {
+		downloading.delete(d.filename);
 		console.error(`[BCNodes] failed: ${d.filename}: ${d.error}`);
 	} else if (d.event === "done") {
 		lastLogged.clear();
@@ -514,7 +526,7 @@ const STYLE = `
 .bcnodes-row{padding:8px 0;border-top:1px solid #2c2c2c;font-size:13px}
 .bcnodes-row .name{font-weight:600}
 .bcnodes-row .dir{color:#9a9a9a;margin-left:6px}
-.bcnodes-row .pct{float:right;color:#9a9a9a}
+.bcnodes-row .pct{float:right;margin-left:12px;color:#9a9a9a}
 .bcnodes-bar{height:6px;background:#2c2c2c;border-radius:3px;margin-top:6px;overflow:hidden}
 .bcnodes-bar>div{height:100%;width:0;background:#4a90e2;transition:width .2s}
 .bcnodes-row.done .bcnodes-bar>div{background:#3cb371;width:100%}
@@ -529,6 +541,7 @@ const STYLE = `
 .bcnodes-tokens label b{color:#e6e6e6}
 .bcnodes-tokens .need{color:#e0b060}
 .bcnodes-tokens input{width:100%;box-sizing:border-box;padding:6px 8px;border-radius:5px;border:1px solid #3a3a3a;background:#1a1a1a;color:#e6e6e6;font-size:13px}
+.bcnodes-modal .bcnodes-hint{margin:10px 0 0;font-size:12px}
 .bcnodes-row .tag{margin-left:6px;font-size:11px;color:#e0b060}
 `;
 
@@ -623,7 +636,7 @@ function showAskModal(entries: Entry[], info: Info): Asking {
 			box.appendChild(label);
 			const input = el("input");
 			input.type = "password";
-			input.placeholder = info.tokens?.[s.id] ? "saved" : `paste your ${s.name} token`;
+			input.placeholder = info.tokens?.[s.id] ? SAVED : `paste your ${s.name} token`;
 			box.appendChild(input);
 			inputs[s.id] = input;
 		}
@@ -646,6 +659,10 @@ function showAskModal(entries: Entry[], info: Info): Asking {
 		row.appendChild(bar);
 		m.list.appendChild(row);
 		rows.set(item.filename, { row, fill, pct });
+	}
+	if (!info.aria2) {
+		const hint = "Downloads are faster with aria2 installed on the server (apt install aria2, brew install aria2).";
+		m.list.appendChild(el("p", "bcnodes-hint", hint));
 	}
 	const bad = info.items.filter((i) => i.error);
 	for (const item of bad) {
@@ -763,6 +780,16 @@ events.addEventListener(EVENT, onEvent);
 
 app.registerExtension({
 	name: "BCNodes.AutoModelDownloader",
+
+	settings: SERVICES.map((s) => ({
+		id: `BCNodes.Downloads.${s.id}`,
+		category: ["BCNodes", "Downloads", `${s.name} token`],
+		name: `${s.name} token`,
+		tooltip:
+			"One token for every workflow, the one the Auto Model Downloader's boxes save too. Kept on the ComfyUI server (user/BCNodes), never in a workflow or the settings file, and never shown again: dots say one is saved. Clear removes it.",
+		type: () => tokenField(s.id, `paste your ${s.name} token`, saveTokens),
+		defaultValue: "",
+	})),
 
 	setup() {
 		call("tokens")

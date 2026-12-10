@@ -34,6 +34,7 @@ Optional packages, in no requirements file:
 | `sageattn3` | Patch Sage Attention's `sageattn3 (experimental)` mode | that mode stops the workflow with the reason |
 | `nvidia-vfx` (with an NVIDIA RTX GPU) | Image Resize's `nvidia_rtx_vsr` | that method stops with an install message |
 | `pillow-avif-plugin`, `pillow-jxl-plugin` | Save Image's `.avif` and `.jxl` | those extensions are not offered |
+| [aria2](https://aria2.github.io/) (a program, not a Python package: `apt install aria2`, `brew install aria2`) | faster model downloads, over up to 8 connections per file | each file downloads over one connection |
 | SesquiLSR (a custom node, in `custom_nodes`) | the Krea stage samplers' `sesquilsr_wan21` upscale | that method stops with an install message |
 
 ## Documentation

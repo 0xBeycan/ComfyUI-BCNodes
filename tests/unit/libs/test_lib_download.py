@@ -11,16 +11,26 @@ the .part came from another URL or has no readable record (v2.1.1's, a record cu
 .part's own size renames it. A .part or a record that is a link leading out of the file's folder stops the download,
 naming it, before anything is fetched, read or written.
 
+With aria2 installed (the real aria2c, against a local server), a file its host hands to another one is fetched in
+several connections: aria2 gets the link the host answered with, never the token and never on its command line; a
+stop leaves pieces the next call goes on with, a .part of the plain download is continued, and pieces nothing
+vouches for (aria2 or its control file gone, a file changed upstream) are downloaded again from the start. A link
+that runs out midway is asked for again; a file aria2 is refused comes over one connection, and pieces it is refused
+are kept, with an error that names the URL, not the link.
+
 One writer per file: a second call for a file another thread is writing (the downloader's job, a node's own
 download) waits for it, its interrupt check ending the wait, and then finds the file there and fetches nothing.
 """
 
+import http.server
 import json
 import os
 import pathlib
+import random
 import re
 import stat
 import threading
+import time
 
 import pytest
 
@@ -218,7 +228,7 @@ def test_a_part_without_a_readable_record_starts_over_and_says_so(dl, remote, tm
     assert os.listdir(tmp_path / "models") == ["m.safetensors"]  # the .part's record, if any, gone with it
 
 
-@pytest.mark.parametrize("suffix", [".part", ".part.meta"])
+@pytest.mark.parametrize("suffix", [".part", ".part.meta", ".part.aria2"])
 @pytest.mark.parametrize("planted", [b"", None])  # a link to a file there, a link to none yet
 def test_a_part_or_its_record_that_is_a_link_out_stops_before_anything_is_fetched(dl, remote, tmp_path, suffix, planted):
     folder, elsewhere = tmp_path / "models", tmp_path / "elsewhere"
@@ -314,3 +324,206 @@ def test_progress_log_without_a_size_logs_only_the_end(dl, monkeypatch, caplog):
             log(int(t) * 10**6, 0)
         log(30 * 10**6, 30 * 10**6)
     assert caplog.messages == ["[BCNodes] m.safetensors downloaded: 30 MB in 20.0 s"]
+
+
+# --- aria2 -------------------------------------------------------------------------------------------
+
+
+SIZE = 64 << 20  # aria2 opens a second connection for a file over 40 MiB
+
+
+class Host:
+    """A local server that is two hosts, as Hugging Face is: 127.0.0.1/link, where the token goes, redirects to
+    localhost/file?sig=<n>, a link of its own per request that takes ranges. `slow` paces a file's bytes; `expire`
+    is the number of bytes after which the first link is refused; `refuse` refuses aria2 outright."""
+
+    def __init__(self):
+        self.body, self.etag = random.Random(0).randbytes(SIZE), '"a"'
+        self.slow, self.expire, self.refuse = False, None, False
+        self.links, self.sent, self.requests = 0, 0, []
+        host = self
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"
+
+            def log_message(self, format, *args):
+                pass
+
+            def do_GET(self):
+                host.answer(self)
+
+        self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.server.daemon_threads = True
+        self.port = self.server.server_address[1]
+        self.url = f"http://127.0.0.1:{self.port}/link"
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def expired(self, link):
+        return self.expire is not None and link == 1 and self.sent >= self.expire
+
+    def answer(self, request):
+        agent = request.headers.get("User-Agent", "")
+        rng = request.headers.get("Range")
+        self.requests.append({"path": request.path, "agent": agent, "range": rng,
+                              "authorization": request.headers.get("Authorization")})
+        if request.path == "/link":
+            self.links += 1
+            return self.reply(request, 302, Location=f"http://localhost:{self.port}/file?sig={self.links}")
+        link = int(request.path.split("=")[1])
+        aria2 = agent.startswith("aria2")
+        if aria2 and (self.refuse or self.expired(link)):
+            return self.reply(request, 403)
+        start, end = 0, SIZE
+        if rng and request.headers.get("If-Range") in (None, self.etag):
+            first, last = rng.removeprefix("bytes=").split("-")
+            start, end = int(first), int(last) + 1 if last else SIZE
+            self.reply(request, 206, end - start, **{"Content-Range": f"bytes {start}-{end - 1}/{SIZE}"})
+        else:
+            self.reply(request, 200, SIZE)
+        try:
+            for at in range(start, end, 1 << 16):
+                if aria2 and self.expired(link):
+                    request.close_connection = True
+                    return
+                chunk = self.body[at:min(at + (1 << 16), end)]
+                request.wfile.write(chunk)
+                self.sent += len(chunk) if aria2 else 0
+                if self.slow:
+                    time.sleep(0.02)
+        except OSError:  # the client has closed
+            request.close_connection = True
+
+    def reply(self, request, status, length=0, **headers):
+        request.send_response(status)
+        for name, value in {"ETag": self.etag, "Content-Length": str(length), **headers}.items():
+            request.send_header(name, value)
+        request.end_headers()
+
+    def pieces(self):
+        """The first byte of each range aria2 asked for."""
+        return [int(r["range"].split("=")[1].split("-")[0]) for r in self.requests
+                if r["agent"].startswith("aria2") and r["range"]]
+
+
+@pytest.fixture
+def host(dl):
+    server = Host()
+    yield server
+    server.server.shutdown()
+    server.server.server_close()
+
+
+def stopped_in_pieces(dl, host, path):
+    """A download by aria2 that Cancel stops after some bytes: its .part and aria2's control file stay."""
+    host.slow = True
+
+    def cancel_at(downloaded, total):
+        if downloaded > 4 << 20:
+            raise Cancelled()
+
+    with pytest.raises(Cancelled):
+        dl.download_file(host.url, path, cancel_at)
+    host.slow = False
+    assert os.path.isfile(path + ".part") and os.path.isfile(path + ".part.aria2") and not os.path.exists(path)
+    host.requests.clear()
+    host.sent = 0
+
+
+def test_aria2_fetches_a_redirected_file_in_pieces_and_never_sees_the_token(dl, host, tmp_path, monkeypatch):
+    monkeypatch.setattr(dl, "_auth", lambda url: (url, {"Authorization": "Bearer hf_x", "User-Agent": dl.USER_AGENT}))
+    started, popen = [], dl.subprocess.Popen
+    monkeypatch.setattr(dl.subprocess, "Popen", lambda args, **kwargs: started.append(args) or popen(args, **kwargs))
+    progress = []
+    path = str(tmp_path / "models" / "m.safetensors")
+    dl.download_file(host.url, path, lambda downloaded, total: progress.append((downloaded, total)))
+    assert pathlib.Path(path).read_bytes() == host.body
+    assert any(host.pieces())  # a second connection, from the middle of the file
+    assert [r["authorization"] for r in host.requests if r["path"] == "/link"] == ["Bearer hf_x"]
+    assert {r["authorization"] for r in host.requests if r["path"] != "/link"} == {None}
+    assert len(started) == 1 and not any("sig=" in arg or "hf_x" in arg for arg in started[0])  # nor on its command line
+    assert progress[-1] == (SIZE, SIZE)
+    assert os.listdir(tmp_path / "models") == ["m.safetensors"]
+
+
+def test_cancel_stops_aria2_and_the_next_call_goes_on_with_its_pieces(dl, host, tmp_path):
+    path = str(tmp_path / "models" / "m.safetensors")
+    stopped_in_pieces(dl, host, path)
+    dl.download_file(host.url, path)
+    assert pathlib.Path(path).read_bytes() == host.body and host.sent < SIZE
+    assert os.listdir(tmp_path / "models") == ["m.safetensors"]
+
+
+@pytest.mark.parametrize("gone", ["aria2", "its control file"])
+def test_pieces_aria2_cannot_go_on_with_start_over(dl, host, tmp_path, monkeypatch, caplog, gone):
+    path = str(tmp_path / "models" / "m.safetensors")
+    stopped_in_pieces(dl, host, path)
+    if gone == "aria2":
+        monkeypatch.setattr(dl.shutil, "which", lambda name: None)
+    else:
+        os.remove(path + ".part.aria2")
+    with caplog.at_level("WARNING"):
+        dl.download_file(host.url, path)
+    assert pathlib.Path(path).read_bytes() == host.body and "from the start" in caplog.text
+    assert os.listdir(tmp_path / "models") == ["m.safetensors"]
+
+
+def test_pieces_of_a_file_changed_upstream_start_over(dl, host, tmp_path, caplog):
+    path = str(tmp_path / "models" / "m.safetensors")
+    stopped_in_pieces(dl, host, path)
+    host.body, host.etag = random.Random(1).randbytes(SIZE), '"b"'
+    with caplog.at_level("WARNING"):
+        dl.download_file(host.url, path)
+    assert pathlib.Path(path).read_bytes() == host.body and "from the start" in caplog.text
+
+
+def test_aria2_goes_on_with_a_part_of_the_plain_download(dl, host, tmp_path):
+    path, kept = tmp_path / "m.safetensors", 10 << 20
+    leave_part(str(path), host.body[:kept], url=host.url)
+    dl.download_file(host.url, str(path))
+    assert path.read_bytes() == host.body and host.pieces() and min(host.pieces()) >= kept
+    assert sorted(p.name for p in tmp_path.glob("m.*")) == ["m.safetensors"]
+
+
+def test_a_link_that_runs_out_midway_is_asked_for_again(dl, host, tmp_path):
+    host.expire, host.slow = SIZE // 2, True  # paced: aria2 tells its progress once a second
+    path = str(tmp_path / "m.safetensors")
+    dl.download_file(host.url, path)
+    assert pathlib.Path(path).read_bytes() == host.body and host.links == 2
+
+
+def test_a_file_name_that_would_be_an_option_of_aria2_is_never_given_to_it(dl, host, tmp_path):
+    path = tmp_path / "models" / "m\n dir=elsewhere.safetensors"
+    dl.download_file(host.url, str(path))
+    assert path.read_bytes() == host.body and os.listdir(path.parent) == [path.name]
+    assert not any(r["agent"].startswith("aria2") for r in host.requests)
+
+
+def test_a_file_aria2_is_refused_comes_over_one_connection(dl, host, tmp_path, caplog):
+    host.refuse = True
+    path = tmp_path / "models" / "m.safetensors"
+    with caplog.at_level("WARNING"):
+        dl.download_file(host.url, str(path))
+    assert path.read_bytes() == host.body and os.listdir(path.parent) == ["m.safetensors"]
+    assert host.url in caplog.text and "sig=" not in caplog.text
+
+
+def test_pieces_aria2_is_refused_are_kept_and_the_error_names_the_url_not_the_link(dl, host, tmp_path):
+    path = str(tmp_path / "models" / "m.safetensors")
+    stopped_in_pieces(dl, host, path)
+    host.refuse = True
+    with pytest.raises(RuntimeError, match=re.escape(host.url)) as error:
+        dl.download_file(host.url, path)
+    assert "sig=" not in str(error.value) and "403" in str(error.value)
+    host.refuse = False
+    dl.download_file(host.url, path)
+    assert pathlib.Path(path).read_bytes() == host.body and host.sent < SIZE
+
+
+def test_without_aria2_the_file_comes_over_one_connection_and_the_console_says_so_once(dl, host, tmp_path, monkeypatch, caplog):
+    monkeypatch.setattr(dl.shutil, "which", lambda name: None)
+    monkeypatch.setattr(dl, "_reported", set())
+    with caplog.at_level("INFO"):
+        for name in ("a", "b"):
+            dl.download_file(host.url, str(tmp_path / name))
+            assert (tmp_path / name).read_bytes() == host.body
+    assert not host.pieces() and caplog.text.count("aria2 is not installed") == 1

@@ -115,4 +115,6 @@ Each SDK or optional package is imported in one module (`VENDOR_MODULES` in
   `install.py`.
 - `nvvfx` (NVIDIA RTX VSR): `libs/resize.py`; `pynvml`: `libs/memory_sources.py`.
 - SesquiLSR (another custom node): `models/sesqui_lsr/loader.py`.
-- Hugging Face and every other download: plain HTTP in `libs/download.py`, no SDK.
+- Hugging Face and every other download: plain HTTP in `libs/download.py`, no SDK; aria2, a program
+  run from there when it is installed, transfers the files
+  ([ADR](adr/2026-12-10-aria2-when-installed.md)).

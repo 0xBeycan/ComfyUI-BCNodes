@@ -72,6 +72,22 @@ export function shown(comfy: Comfy, id: NodeId, name: string): Promise<Shown> {
 	);
 }
 
+// A token's field in ComfyUI's settings (src/token_field.ts), opened by its setting's name.
+export async function tokenSetting(comfy: Comfy, name: string) {
+	await comfy.page.keyboard.press("Control+,");
+	const dialog = comfy.page.getByRole("dialog");
+	await dialog.getByPlaceholder(/search/i).fill(name);
+	const field = dialog.locator('input[type="password"]');
+	await expect(field).toHaveCount(1);
+	const box = field.locator("xpath=..");
+	return {
+		field,
+		status: box.locator("span"),
+		save: box.getByRole("button", { name: "Save", exact: true }),
+		clear: box.getByRole("button", { name: "Clear", exact: true }),
+	};
+}
+
 // The node's widgets by name, in order.
 export function widgetNames(comfy: Comfy, id: NodeId): Promise<string[]> {
 	return comfy.page.evaluate((id) => {
