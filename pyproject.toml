@@ -1,6 +1,6 @@
 [project]
 name = "comfyui-bcnodes"
-version = "2.2.0"
+version = "2.3.0"
 description = "Utility nodes for ComfyUI, mostly for image work: prepare, generate, refine, check and save images, and keep workflows simple. Every node is built to be fast and light on RAM and VRAM."
 authors = [{ name = "0xBeycan" }]
 license = { text = "MIT" }

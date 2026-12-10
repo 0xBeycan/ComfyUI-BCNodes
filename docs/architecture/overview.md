@@ -99,6 +99,9 @@ Locked, because code outside this repository reads them; the detail is in the co
 - Shared with ComfyUI-BCVideoNodes, when both are installed: the `bc_link_stamp` marker and
   `stamps_last` (`nodes/common.py`), `bc_full_clear_hooks` (`nodes/process_monitor.py`), and the
   model center's registry, `bc_packs_model_center` in `sys.modules` (`models/shared/center.py`).
+  A model file both download: its lock, in `bc_packs_downloads` in `sys.modules`, and the files of an
+  unfinished one, `<file>.part` (its bytes from the start) and `<file>.part.pieces-<ETag>` (aria2's)
+  (`libs/download.py`).
   ComfyUI-BCVideoNodes documents the same in its own repository.
 - The pose data and boxes Pose Detection gives, which ComfyUI-BCVideoNodes' nodes read as their
   own (`pipelines/pose.py`, `libs/pose/data.py`).
@@ -115,4 +118,6 @@ Each SDK or optional package is imported in one module (`VENDOR_MODULES` in
   `install.py`.
 - `nvvfx` (NVIDIA RTX VSR): `libs/resize.py`; `pynvml`: `libs/memory_sources.py`.
 - SesquiLSR (another custom node): `models/sesqui_lsr/loader.py`.
-- Hugging Face and every other download: plain HTTP in `libs/download.py`, no SDK.
+- Hugging Face and every other download: plain HTTP in `libs/download.py`, no SDK; aria2, a program
+  run from there when it is installed, transfers the files
+  ([ADR](adr/2026-12-10-aria2-when-installed.md)).

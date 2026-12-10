@@ -1,8 +1,9 @@
 // Claude: the image inputs grow (image_1, image_2, ...: connecting the last adds the next, disconnecting one in the
 // middle closes the gap), and the Anthropic API key is set in Settings -> BCNodes -> Claude: Save stores it on the
 // ComfyUI server (the downloader's token route, which only answers whether a key is stored), Clear removes it, the
-// field only says whether one is saved, and the key never reaches ComfyUI's settings.
+// field only says whether one is saved (dots), and the key never reaches ComfyUI's settings.
 import { expect, test } from "./fixtures.ts";
+import { tokenSetting } from "./group_c.ts";
 
 const KEY = "sk-ant-placeholder-key";
 
@@ -46,24 +47,20 @@ test("Claude's API key is saved on the server from Settings", async ({ comfy }) 
 	await comfy.page.request.post("/bcnodes/downloader/tokens", { data: { anthropic: "" } });
 	expect(await stored()).toEqual({ tokens: expect.objectContaining({ anthropic: false }) });
 
-	await comfy.page.keyboard.press("Control+,");
-	const dialog = comfy.page.getByRole("dialog");
-	await dialog.getByPlaceholder(/search/i).fill("Anthropic API key");
-	const field = dialog.getByPlaceholder("sk-ant-...");
-	await field.waitFor();
-	const box = field.locator("xpath=..");
-	const status = box.locator("span");
+	const { field, status, save, clear } = await tokenSetting(comfy, "Anthropic API key");
 	await expect(status).toHaveText("not set");
+	await expect(field).toHaveAttribute("placeholder", "sk-ant-...");
 
 	await field.fill(KEY);
-	await box.getByRole("button", { name: "Save", exact: true }).click();
+	await save.click();
 	await expect(status).toHaveText("saved");
 	await expect(field).toHaveValue("");
+	await expect(field).toHaveAttribute("placeholder", "••••••••");
 	expect(await stored()).toEqual({ tokens: expect.objectContaining({ anthropic: true }) });
 	const settings = await comfy.page.request.get("/api/settings");
 	expect(await settings.text()).not.toContain(KEY);
 
-	await box.getByRole("button", { name: "Clear", exact: true }).click();
+	await clear.click();
 	await expect(status).toHaveText("not set");
 	expect(await stored()).toEqual({ tokens: expect.objectContaining({ anthropic: false }) });
 });

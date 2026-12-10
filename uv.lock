@@ -59,7 +59,7 @@ wheels = [
 
 [[package]]
 name = "comfyui-bcnodes"
-version = "2.2.0"
+version = "2.3.0"
 source = { virtual = "." }
 dependencies = [
     { name = "anthropic" },

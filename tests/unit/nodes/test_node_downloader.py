@@ -4,6 +4,8 @@ job passes over a file the node downloaded meanwhile (libs/download's one writer
 gets ComfyUI's interrupt check; the job's never does (ComfyUI's interrupt flag belongs to the prompt). The transport
 under that lock is a stand-in.
 
+The job downloads up to three files at once, and one that fails stops none of the others.
+
 A queued run that downloaded files tells every open browser, as the job does when it ends: one "downloaded" event
 naming them (a run that stops on a failure, the files it finished first), so each node checks its files again; a run
 with nothing to download sends none.
@@ -115,3 +117,36 @@ def test_a_run_that_fails_midway_still_names_what_it_downloaded(env, bcnodes, mo
     with pytest.raises(RuntimeError, match="HTTP 500"):
         module.AutoModelDownloader().download(entries)
     assert sent == [{"event": "downloaded", "files": ["m.safetensors"]}]
+
+
+def test_the_job_downloads_three_files_at_once_and_a_failure_stops_none(env, bcnodes, monkeypatch):
+    module, transport, _items = env
+    md = bcnodes["pipelines.model_download"]
+    names = [f"m{n}.safetensors" for n in range(5)]
+    entries = json.dumps([{"url": f"https://huggingface.co/o/r/resolve/main/{n}", "dir": "checkpoints"} for n in names])
+    together, now, peak, guard = threading.Barrier(3), 0, 0, threading.Lock()
+
+    def fetch(url, path, on_progress=None, interrupt=None):
+        nonlocal now, peak
+        with guard:
+            now += 1
+            peak = max(peak, now)
+        try:
+            if os.path.basename(path) in names[:3]:
+                together.wait(10)  # passes only with the first three under way at once
+            if path.endswith(names[1]):
+                raise RuntimeError("HTTP 500")
+            transport(url, path, on_progress, interrupt)
+        finally:
+            with guard:
+                now -= 1
+
+    monkeypatch.setattr(bcnodes["libs.download"], "_fetch", fetch)
+    sent = []
+    monkeypatch.setattr(module, "_send", sent.append)
+    job, started = module.start_job([i for i in md.describe(md.parse_entries(entries)) if not i["exists"]])
+    assert started and finished(job) and peak == 3
+    assert job["errors"] == [{"filename": names[1], "error": "HTTP 500"}]
+    assert sorted(os.path.basename(path) for path, _ in transport.calls) == [n for n in names if n != names[1]]
+    assert sorted(e["filename"] for e in sent if e["event"] == "file_done") == [n for n in names if n != names[1]]
+    assert sent[-1] == {"event": "done", "job": job["id"], "errors": job["errors"], "count": 5}

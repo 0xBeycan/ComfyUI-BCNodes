@@ -1,16 +1,28 @@
 // Auto Model Downloader (docs/guide/loaders.md), by clicks and typing as a user makes them. One line per model: its URL, its
 // folder under models/ and two switches; `Add line` and `Remove last line`; the button and the status row follow the
 // files on disk as the server's check finds them; only the hidden `entries` reaches the prompt and the saved workflow.
-// Tokens are pasted into their boxes and kept on the server, never in the workflow. A workflow opened with models
+// Tokens are pasted into their boxes, or into ComfyUI's settings (BCNodes -> Downloads), and kept on the server, one
+// for every workflow, never in the workflow: a box whose token is saved shows dots. A workflow opened with models
 // missing asks once, in one dialog, for the workflow on the canvas; Not now is remembered on the server.
 //
 // No download runs: the files a line finds are the test ComfyUI's LoRAs (tests/ui/pack.ts), a missing file is one no
 // line downloads, and the Download a dialog starts is refused by the server for its missing token.
 import { type Comfy, expect, type NodeId, test } from "./fixtures.ts";
-import { isRecord, openWorkflow, press, recordCalls, savedValues, shown, typeInto, widgetNames } from "./group_c.ts";
+import {
+	isRecord,
+	openWorkflow,
+	press,
+	recordCalls,
+	savedValues,
+	shown,
+	tokenSetting,
+	typeInto,
+	widgetNames,
+} from "./group_c.ts";
 
 const REPO = "https://huggingface.co/o/r/resolve/main";
 const LINE = ["model", "dir", "hf", "civitai"];
+const DOTS = "••••••••";
 const status = async (comfy: Comfy, id: NodeId) => (await shown(comfy, id, "status")).text;
 const button = (comfy: Comfy, id: NodeId) => shown(comfy, id, "download");
 const dialogs = (comfy: Comfy) => comfy.page.locator(".bcnodes-backdrop");
@@ -148,7 +160,7 @@ test("Auto Model Downloader: a URL whose file is not a model file is told so", a
 	expect(text).not.toContain("write");
 });
 
-test("Auto Model Downloader: a pasted token is kept on the server, never in the workflow", async ({
+test("Auto Model Downloader: one token for the node, the settings and the dialog, never in the workflow", async ({
 	comfy,
 	renderer,
 }) => {
@@ -162,21 +174,94 @@ test("Auto Model Downloader: a pasted token is kept on the server, never in the 
 	await expect.poll(() => status(comfy, id)).toBe(`needs Hugging Face token: ${missing}`);
 
 	try {
-		await test.step("paste and Enter: the server keeps it, the box is emptied and reads (saved)", async () => {
+		await test.step("paste and Enter: the server keeps it, the box shows dots and reads (saved)", async () => {
 			await typeInto(comfy, id, "hf_token", token, true);
-			await expect.poll(() => shown(comfy, id, "hf_token")).toMatchObject({ label: "HF token (saved)", text: "" });
+			await expect.poll(() => shown(comfy, id, "hf_token")).toMatchObject({ label: "HF token (saved)", text: DOTS });
 			expect(calls.filter((c) => c.method === "POST").map((c) => c.body)).toEqual([{ huggingface: token }]);
 			await expect.poll(() => button(comfy, id)).toMatchObject({ text: "Download all models", disabled: false });
 			expect(await status(comfy, id)).toContain(missing);
 		});
 
-		await test.step("the token is in neither the prompt nor the saved workflow", async () => {
-			expect(JSON.stringify(await comfy.apiPrompt())).not.toContain(token);
+		await test.step("neither the token nor its dots are in the prompt or the saved workflow", async () => {
 			const saved = await comfy.page.evaluate(() => JSON.stringify(window.app?.graph.serialize()));
-			expect(saved).not.toContain(token);
+			for (const text of [JSON.stringify(await comfy.apiPrompt()), saved]) {
+				expect(text).not.toContain(token);
+				expect(text).not.toContain("•");
+			}
+		});
+
+		await test.step("Enter on the dots saves nothing", async () => {
+			await typeInto(comfy, id, "hf_token", "•••", true);
+			await expect.poll(() => shown(comfy, id, "hf_token")).toMatchObject({ label: "HF token (saved)", text: DOTS });
+			expect(calls.filter((c) => c.method === "POST")).toHaveLength(1);
+		});
+
+		await test.step("the settings show it saved; cleared and saved there, the node's box follows", async () => {
+			const { field, status, save, clear } = await tokenSetting(comfy, "Hugging Face token");
+			await expect(status).toHaveText("saved");
+			await expect(field).toHaveAttribute("placeholder", DOTS);
+			await clear.click();
+			await expect(status).toHaveText("not set");
+			await expect.poll(() => shown(comfy, id, "hf_token")).toMatchObject({ label: "HF token", text: "" });
+			await field.fill(token);
+			await save.click();
+			await expect(status).toHaveText("saved");
+			await expect.poll(() => shown(comfy, id, "hf_token")).toMatchObject({ label: "HF token (saved)", text: DOTS });
+			const settings = await comfy.page.request.get("/api/settings");
+			expect(await settings.text()).not.toContain(token);
+			await comfy.page.keyboard.press("Escape");
+		});
+
+		await test.step("the dialog of another workflow shows it saved", async () => {
+			const other = { url: `${REPO}/u_${renderer}.safetensors`, dir: "checkpoints", hf: true, civitai: false };
+			await openWorkflow(comfy, downloaderWorkflow([other]));
+			await expect(dialogs(comfy).locator("input").first()).toHaveAttribute("placeholder", DOTS);
+			await dialogs(comfy).getByRole("button", { name: "Not now" }).click();
 		});
 	} finally {
 		await comfy.page.request.post("/api/bcnodes/downloader/tokens", { data: { huggingface: "" } });
+	}
+});
+
+test("Auto Model Downloader: the status row shows every file downloading", async ({ comfy }) => {
+	const id = await comfy.addNode("BC_AutoModelDownloader", [300, 100]);
+	await expect.poll(() => status(comfy, id)).toBe("no models listed");
+	// As the server sends them (nodes/downloader.py), through the EventTarget the api is.
+	const send = (event: string, filename: string, downloaded: number) =>
+		comfy.page.evaluate(
+			(detail) => {
+				const api: EventTarget | undefined = window.app?.api;
+				api?.dispatchEvent(new CustomEvent("bcnodes.downloader", { detail }));
+			},
+			{ event, job: "a-job", index: 0, count: 2, filename, downloaded, total: 100e6 },
+		);
+	await send("progress", "a.safetensors", 57e6);
+	await send("progress", "b.safetensors", 10e6);
+	await expect
+		.poll(() => status(comfy, id))
+		.toBe("downloading: a.safetensors 57% (57 MB / 100 MB), b.safetensors 10% (10 MB / 100 MB)");
+	await send("file_done", "a.safetensors", 100e6);
+	await send("progress", "b.safetensors", 20e6);
+	await expect.poll(() => status(comfy, id)).toBe("downloading: b.safetensors 20% (20 MB / 100 MB)");
+});
+
+test("Auto Model Downloader: the dialog says aria2 is faster only where it is not installed", async ({
+	comfy,
+	renderer,
+}) => {
+	const hint = dialogs(comfy).getByText("faster with aria2");
+	const line = (name: string) => ({ url: `${REPO}/${name}_${renderer}.safetensors`, dir: "checkpoints", hf: false });
+	for (const installed of [true, false]) {
+		await comfy.page.route("**/bcnodes/downloader/check", async (route) => {
+			const response = await route.fetch();
+			const answer: unknown = await response.json();
+			await route.fulfill({ response, json: { ...(isRecord(answer) ? answer : {}), aria2: installed } });
+		});
+		await openWorkflow(comfy, downloaderWorkflow([line(`aria2_${installed}`)]));
+		await expect(dialogs(comfy)).toContainText(`aria2_${installed}`);
+		await expect(hint).toHaveCount(installed ? 0 : 1);
+		await dialogs(comfy).getByRole("button", { name: "Not now" }).click();
+		await comfy.page.unroute("**/bcnodes/downloader/check");
 	}
 });
 
