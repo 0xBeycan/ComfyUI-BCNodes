@@ -22,7 +22,7 @@ Needs ComfyUI 0.47.0 or later on Python 3.11 or later.
 | --- | --- | --- |
 | `opencv-python` | MaskGrow, Mask Fill Holes, Image Quality Gate, Pose Detection, PostFx Apply's mask | those nodes stop with Python's import error for `cv2` when run (the `opencv-python-headless` that `postfx` installs provides `cv2` too) |
 | `anthropic` (Anthropic's official SDK) | Claude, Claude Chat | Claude stops with Python's import error when run; a Claude Chat message shows that error |
-| [`postfx`](https://github.com/0xBeycan/postfx) | the five PostFx nodes | PostFx Apply, PostFx Theme and PostFx Signature Sheet are missing from the node list (the console logs why); PostFx Custom Look and PostFx LUT stop with an install message when run |
+| [`postfx`](https://github.com/0xBeycan/postfx) | the five PostFx nodes, Camera Look | PostFx Apply, PostFx Theme and PostFx Signature Sheet are missing from the node list (the console logs why); PostFx Custom Look, PostFx LUT and Camera Look stop with an install message when run |
 | [`caption-audit`](https://github.com/0xBeycan/caption-audit) | Caption Audit | Caption Audit draws an error card that names the package and returns `critical` 1 |
 | `nvidia-ml-py` (NVIDIA's NVML binding) | the Process Monitor's GPU load and power meters, the card's VRAM as nvidia-smi sees it, its power limit and clock | no GPU load or power meter; on CUDA the card's VRAM comes from `cudaMemGetInfo` |
 
@@ -45,6 +45,7 @@ Each node has a section in the page of its menu category, under a heading with i
 - [Mask](docs/guide/mask.md) — mask checks, fill / grow / draw / blockify / repeat, BiRefNet background removal
 - [Image](docs/guide/image.md) — scaling and resizing, image lists, depth maps, pose detection (ViTPose-H or Sapiens2), Kandinsky ImageSR upscaling, social media export, saving, skin texture, frequency merge
 - [PostFx](docs/guide/postfx.md) — film-emulation looks: themes, custom looks, LUTs, signature sheets
+- [Camera](docs/guide/camera.md) — an image as a chosen phone, camera, film or instant camera would have taken it
 - [Analysis](docs/guide/analysis.md) — the caption set audit and the image quality gate
 - [Text](docs/guide/text.md) — prompt lists and showing text
 - [LM](docs/guide/lm.md) — chat models through ComfyUI core: Qwen LM, LM Config, LM Loader, the models and their files, sampling, LoRAs, `models.yaml`; Claude through Anthropic's API with your own key: the request, images, refusals, Claude Config, and Claude Chat, the Claude tab in the left sidebar
@@ -82,6 +83,7 @@ MIT ([`LICENSE`](LICENSE)). These folders hold code from other projects and keep
 - `models/depth_anything_v2/arch/` — the Depth Anything V2 DPT head and its DINOv2 ViT-S backbone; Apache-2.0, notices and license text in [`models/depth_anything_v2/arch/LICENSE`](models/depth_anything_v2/arch/LICENSE).
 - `models/wan_latent_upscale/arch/` — spacepxl's Wan 2.1 latent upscaler; MIT, in [`models/wan_latent_upscale/arch/LICENSE`](models/wan_latent_upscale/arch/LICENSE).
 - `libs/pose/wan/` — Wan2.2's pose drawing and heatmap decoding (Alibaba Wan Team), through ComfyUI-BCVideoNodes; Apache-2.0, in [`libs/pose/wan/LICENSE`](libs/pose/wan/LICENSE), the changes listed in each file's header.
+- `pipelines/camera/lensfun.json` — lens numbers derived from the [Lensfun](https://github.com/lensfun/lensfun) database; CC BY-SA 3.0, that file only.
 - `libs/dype/`, `models/z_image/dype/` and `models/qwen_image/dype/` — DyPE's rotary tables and the Z-Image and Qwen-Image embedders, derived from [ComfyUI-DyPE](https://github.com/wildminder/ComfyUI-DyPE) (wildminder); Apache-2.0, the license text and the list of changes in each folder's `LICENSE` and `NOTICE`.
 
 Everything else in this pack is BCNodes' own code.

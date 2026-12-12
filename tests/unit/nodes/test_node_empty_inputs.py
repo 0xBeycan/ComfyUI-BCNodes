@@ -755,6 +755,15 @@ def run_checks(m, tmp, monkeypatch, check):
           lambda: (lambda o: float((o[0] - 0.5).abs().max()) < 1e-3 and len(o[2].splitlines()) == 3)(
               vd.run(flat + 0.01 * (1 - 2 * ((torch.arange(32)[:, None] + torch.arange(40)[None, :]) % 2)).float()[None, :, :, None], **vd_kw)) or _fail())
 
+    # --- Camera Look --------------------------------------------------------
+    look = m["camera"].CameraLook()
+    no_frames = torch.zeros(0, 24, 32, 3)
+    check("CameraLook None -> ValueError naming the input", lambda: names_input(
+        lambda: look.apply(None, "phone/iphone14_main", 1.0, "auto", 1.0, 0),
+        "Camera Look: the image input got no IMAGE: it is not connected, or the node feeding it gave none.") or _fail())
+    check("CameraLook empty batch -> the input itself",
+          lambda: look.apply(no_frames, "phone/iphone14_main", 1.0, "auto", 1.0, 0)[0] is no_frames or _fail())
+
     # --- Detailer / Face Detailer -------------------------------------------
     dt = m["detailer"]
     sampling = dict(seed=0, steps=1, cfg=1.0, sampler_name="euler", scheduler="simple", denoise=0.5)
