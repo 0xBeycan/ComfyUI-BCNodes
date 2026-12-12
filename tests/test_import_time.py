@@ -44,7 +44,7 @@ NODE_MODULES = ["logic", "mask", "image_scale", "lists", "birefnet", "depth_anyt
                 "postfx", "caption_audit", "social_media_export", "image_quality_gate", "save_image", "save_image_with_caption", "skin_texture",
                 "frequency_merge", "preflight", "qwen_image_shift", "detailer", "vae_loader", "latent_upscale", "dype", "dual_sampler",
                 "dual_sampling_shift", "krea2_shift", "krea2_projector", "krea2_stages", "krea2_edit", "krea2_control", "krea2_sampler", "vae_degrid",
-                "krea2_identity_edit", "pose", "scheduled_lora"]
+                "krea2_identity_edit", "pose", "scheduled_lora", "camera"]
 HEAVY = [
     "transformers", "timm", "scipy", "cv2", "PIL", "huggingface_hub",
     "safetensors", "kornia", "einops", "torchvision", "folder_paths",
@@ -163,7 +163,7 @@ def main():
         "BC_CondPipePack", "BC_CondPipeUnpack",
         "BC_SeedVR2Resize", "BC_SeedVR2VAEEncode", "BC_SeedVR2VAEDecode", "BC_SeedVR2PostProcess",
         "BC_SeedVR2PreprocessCompact", "BC_SeedVR2PostProcessCompact", "BC_SeedVR2FramingDownscale", "BC_SeedVR2ChunkSize",
-        "BC_PostFxApply", "BC_PostFxTheme", "BC_PostFxCustomLook", "BC_PostFxLut", "BC_PostFxSignatureSheet",
+        "BC_PostFxApply", "BC_PostFxTheme", "BC_PostFxCustomLook", "BC_PostFxLut", "BC_PostFxSignatureSheet", "BC_CameraLook",
         "BC_CaptionAudit", "BC_SocialMediaExport", "BC_ImageQualityGate", "BC_SaveImage", "BC_SaveImageWithCaption", "BC_SkinTexture",
         "BC_FrequencyMerge", "BC_Detailer", "BC_FaceDetailer",
         "BC_PreFlightObserve", "BC_PreFlightReport", "BC_PreFlightOutcome", "BC_PreFlightCalibrate",

@@ -269,3 +269,17 @@ files state what was changed.
    WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
    See the License for the specific language governing permissions and
    limitations under the License.
+
+================================================================================
+Lensfun lens database
+https://github.com/lensfun/lensfun (data/db: mil-sony.xml, slr-canon.xml, slr-nikon.xml, compact-fujifilm.xml,
+compact-ricoh.xml, compact-leica.xml, actioncams.xml, mil-fujifilm.xml; commit 698cc51 and master fetched
+2026-12-05)
+Used in: pipelines/camera/lensfun.json only (vignetting, lateral CA and distortion numbers of the camera presets
+named there, re-expressed in the camera simulation's units). That data file is shared under the same licence; no
+Lensfun data is in any other file of this pack.
+--------------------------------------------------------------------------------
+Creative Commons Attribution-ShareAlike 3.0 Unported
+https://creativecommons.org/licenses/by-sa/3.0/
+
+Copyright (c) the Lensfun contributors.
