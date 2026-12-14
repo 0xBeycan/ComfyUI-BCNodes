@@ -16,7 +16,7 @@ the pack's rules is accepted.
 | Dependency audit | `uv audit --locked` on `uv.lock` (the runtime dependencies, committed; each platform; OSV), `pnpm audit` on `pnpm-lock.yaml` | uv's, from the CI image; pnpm's own | — |
 | Frontend types | `@comfyorg/comfyui-frontend-types`, filled in `src/comfy.d.ts` | the newest version not above the frontend the CI image runs (Frontend types, below) | — |
 | Tests | pytest with pytest-testmon: unit tests in process on the real ComfyUI (`tests/unit`), execution tests on its real server (`tests/execution`); Playwright on ComfyUI's real frontend for `web/js` (`tests/ui`) | pytest, pytest-testmon and Node pinned in `tests.yml`; Playwright in `package.json`; Node 26 | — |
-| CI | GitHub Actions | `.github/workflows/tests.yml` (the full gate in the published ComfyUI image), `publish.yml` (Comfy registry, on a release) | — |
+| CI | GitHub Actions | `.github/workflows/tests.yml` (the full gate on CPU, in ComfyUI-Docker's `beycanai/comfyui:ui-rc` on an amd64 runner), `publish.yml` (Comfy registry, on a release) | — |
 | Distribution | Comfy registry, `[tool.comfy]` in `pyproject.toml` | the version in `pyproject.toml` | — |
 
 > For every vendor row, name the **one module** that imports its SDK (`skills/clean-code`, Vendor
