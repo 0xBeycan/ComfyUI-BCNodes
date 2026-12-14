@@ -312,3 +312,54 @@ test("Auto Model Downloader: a workflow opened with models missing asks once, fo
 		await expect(dialogs(comfy)).toHaveCount(0);
 	});
 });
+
+test("Auto Model Downloader: a running download hides into a corner bar and opens again from it", async ({
+	comfy,
+	renderer,
+}) => {
+	const file = `hide_${renderer}.safetensors`;
+	const pill = comfy.page.locator(".bcnodes-pill");
+	// The server's answer to Download, as a started job: no file is fetched.
+	await comfy.page.route("**/bcnodes/downloader/start", (route) =>
+		route.fulfill({ json: { started: true, job: { id: "hide-job", running: true, count: 1, files: [file] } } }),
+	);
+	const send = (detail: Record<string, unknown>) =>
+		comfy.page.evaluate((detail) => {
+			const api: EventTarget | undefined = window.app?.api;
+			api?.dispatchEvent(new CustomEvent("bcnodes.downloader", { detail }));
+		}, detail);
+	await openWorkflow(comfy, downloaderWorkflow([{ url: `${REPO}/${file}`, dir: "checkpoints", hf: false }]));
+	await dialogs(comfy).getByRole("button", { name: "Download" }).click();
+
+	await test.step("Hide frees the page; the bar shows the progress", async () => {
+		await dialogs(comfy).getByRole("button", { name: "Hide" }).click();
+		await expect(dialogs(comfy)).toBeHidden();
+		await send({
+			event: "progress",
+			job: "hide-job",
+			index: 0,
+			count: 1,
+			filename: file,
+			downloaded: 50e6,
+			total: 100e6,
+		});
+		await expect(pill).toHaveText("Downloading models · 0/1 done · 50%");
+	});
+
+	await test.step("a click on the bar opens the dialog again, and the bar goes", async () => {
+		await pill.click();
+		await expect(dialogs(comfy)).toBeVisible();
+		await expect(dialogs(comfy)).toContainText("50%");
+		await expect(pill).toHaveCount(0);
+	});
+
+	await test.step("finished while hidden: the bar says so, and Done clears everything", async () => {
+		await dialogs(comfy).getByRole("button", { name: "Hide" }).click();
+		await send({ event: "done", job: "hide-job", count: 1, errors: [] });
+		await expect(pill).toHaveText("Models downloaded (1/1)");
+		await pill.click();
+		await dialogs(comfy).getByRole("button", { name: "Done" }).click();
+		await expect(dialogs(comfy)).toHaveCount(0);
+		await expect(pill).toHaveCount(0);
+	});
+});
