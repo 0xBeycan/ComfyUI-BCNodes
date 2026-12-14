@@ -17,7 +17,8 @@ import { SAVED, tokenField } from "./token_field.js";
 // box whose token is saved shows dots.
 //
 // On first open of a workflow whose models are missing, one modal asks to
-// download them (progress bars inside). The answer is remembered server side.
+// download them (progress bars inside; Hide puts it away into a corner bar that
+// opens it again). The answer is remembered server side.
 // Downloads started from the node button report to the console and to the
 // node's status row instead, and end with a small "done" modal. A queued run
 // of the node that fetched files refreshes every node ("downloaded").
@@ -470,6 +471,7 @@ const STYLE = `
 .bcnodes-tokens input{width:100%;box-sizing:border-box;padding:6px 8px;border-radius:5px;border:1px solid #3a3a3a;background:#1a1a1a;color:#e6e6e6;font-size:13px}
 .bcnodes-modal .bcnodes-hint{margin:10px 0 0;font-size:12px}
 .bcnodes-row .tag{margin-left:6px;font-size:11px;color:#e0b060}
+.bcnodes-pill{position:fixed;right:16px;bottom:16px;z-index:10000;background:#1e1e1e;color:#e6e6e6;border:1px solid #4a90e2;border-radius:8px;padding:8px 14px;font:13px system-ui,sans-serif;cursor:pointer;box-shadow:0 6px 20px rgba(0,0,0,.5)}
 `;
 function ensureStyle() {
     if (document.getElementById("bcnodes-downloader-style"))
@@ -642,30 +644,68 @@ function showAskModal(entries, info) {
             asking = null; // answered: the download runs in it
         for (const n of downloaderNodes())
             setButton(n, "Downloading...", true);
+        // Hide puts the dialog away while the download runs: a bar in the corner shows the progress, a click on it
+        // brings the dialog back.
+        const pcts = new Map();
+        let fetched = 0;
+        let finished = null;
+        let pill = null;
+        const pillText = () => {
+            if (finished)
+                return finished;
+            const total = [...pcts.values()].reduce((a, b) => a + b, 0);
+            return `Downloading models · ${fetched}/${missing.length} done · ${Math.floor(total / missing.length)}%`;
+        };
+        const show = () => {
+            pill?.remove();
+            pill = null;
+            m.backdrop.style.display = "";
+        };
+        const hide = () => {
+            m.backdrop.style.display = "none";
+            pill = el("div", "bcnodes-pill", pillText());
+            pill.onclick = show;
+            document.body.appendChild(pill);
+        };
+        later.remove();
+        go.remove();
+        const hideButton = addButton(m.actions, "Hide", false, hide);
         activeModal = {
             job: res.id,
             update(d) {
                 const r = rows.get(d.filename);
                 if (r && d.event === "progress") {
                     const pct = d.total ? Math.floor((100 * d.downloaded) / d.total) : 0;
+                    pcts.set(d.filename, pct);
                     r.fill.style.width = `${pct}%`;
                     r.pct.textContent = d.total ? `${pct}%  ${fmtMB(d.downloaded)} / ${fmtMB(d.total)}` : fmtMB(d.downloaded);
                 }
                 else if (r && d.event === "file_done") {
                     r.row.classList.add("done");
                     r.pct.textContent = "done";
+                    pcts.set(d.filename, 100);
+                    fetched++;
                 }
                 else if (r && d.event === "file_error") {
                     r.row.classList.add("error");
                     r.pct.textContent = "failed";
+                    pcts.set(d.filename, 100);
                     r.row.appendChild(el("div", "err", d.error));
                 }
                 else if (d.event === "done") {
                     activeModal = null;
-                    later.remove();
-                    go.remove();
-                    addButton(m.actions, d.errors.length ? "Close" : "Done", true, m.close);
+                    const ok = d.count - d.errors.length;
+                    finished = d.errors.length
+                        ? `Model download finished with errors (${ok}/${d.count})`
+                        : `Models downloaded (${ok}/${d.count})`;
+                    hideButton.remove();
+                    addButton(m.actions, d.errors.length ? "Close" : "Done", true, () => {
+                        pill?.remove();
+                        m.close();
+                    });
                 }
+                if (pill)
+                    pill.textContent = pillText();
             },
         };
     });
