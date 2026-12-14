@@ -78,6 +78,61 @@ def test_no_prompt_starts_while_the_queue_is_held(worker):
     assert wait_for(lambda: worker.taken == [(0, "prompt")])
 
 
+@pytest.fixture
+def asyncio_worker(process_monitor, comfy_runtime, monkeypatch):
+    """main.py's prompt worker from ComfyUI 0.48 on: prompt_worker runs the prompt_worker_loop coroutine, which takes
+    a queued prompt without waiting (q.get(timeout=0)), then the flags and their free, and waits on an asyncio event
+    set_flag sets (the queue's on_change; a short timeout stands in for it on an older queue). Its free waits for
+    `freeing`, so a free still running can be seen."""
+    import asyncio
+
+    import execution
+
+    queue = execution.PromptQueue(comfy_runtime.server)
+    monkeypatch.setattr(comfy_runtime.server, "prompt_queue", queue)
+    stop, freeing = threading.Event(), threading.Event()
+    freed = []
+
+    def prompt_worker():
+        async def prompt_worker_loop():
+            changed = asyncio.Event()
+            loop = asyncio.get_running_loop()
+            queue.on_change = lambda: loop.call_soon_threadsafe(changed.set)
+            while not stop.is_set():
+                queue.get(timeout=0)
+                flags = queue.get_flags()
+                if flags:
+                    freeing.wait(5)
+                    freed.append(sorted(flags))
+                try:
+                    await asyncio.wait_for(changed.wait(), 0.05)
+                except TimeoutError:
+                    pass
+                changed.clear()
+
+        asyncio.run(prompt_worker_loop())
+
+    thread = threading.Thread(target=prompt_worker, daemon=True)
+    thread.start()
+    probe = process_monitor.ServerProbe(comfy_runtime.server)
+    yield types.SimpleNamespace(probe=probe, freeing=freeing, freed=freed)
+    stop.set()
+    freeing.set()
+    thread.join(5)
+
+
+def test_an_asyncio_worker_is_done_once_its_free_ends_and_it_waits_again(asyncio_worker):
+    """ComfyUI 0.48's worker waits in its event loop, never in q.get: the probe sees the free running while
+    prompt_worker_loop is on the worker's stack, and done once the coroutine waits again."""
+    assert wait_for(asyncio_worker.probe.free_done)  # idle: the coroutine waits, the event loop runs
+    asyncio_worker.probe.request_free()
+    time.sleep(0.3)  # the worker took the flags and frees (it waits for `freeing`)
+    assert not asyncio_worker.probe.free_done() and asyncio_worker.freed == []
+    asyncio_worker.freeing.set()
+    assert wait_for(asyncio_worker.probe.free_done)
+    assert asyncio_worker.freed == [["free_memory", "unload_models"]]
+
+
 def test_the_live_push_goes_out_only_to_a_connected_browser(process_monitor, comfy_runtime, monkeypatch):
     """The sampler pushes the live sample once a second, idle too, and the hook each node's time: with no browser on
     ComfyUI's websocket, nothing is sent."""
