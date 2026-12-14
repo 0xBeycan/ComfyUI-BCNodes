@@ -61,7 +61,7 @@ the pack's release.
 The Python tests, the checks (lint, typecheck, import time, audit) and the web gates do not depend on
 each other: they run at the same time, in CI as one job each.
 
-A change runs the tests it can affect: the affected unit tests by `--testmon`, plus the execution
+Every change to code runs the quick checks before it is pushed, each in seconds, so CI never meets them first: `ruff check` and `ty check` (Python 3.11 and 3.14) for Python; `pnpm typecheck`, `pnpm lint` and `pnpm format` for `src/` and `tests/`. A change runs the tests it can affect: the affected unit tests by `--testmon`, plus the execution
 files of the nodes the change touches, by name (testmon cannot see the server process), the
 import-time gate when it changes an import, an extension's UI tests when it changes `src/`, and
 the lockfile's audit when it changes `uv.lock` or `pnpm-lock.yaml`. A docs-only change runs
