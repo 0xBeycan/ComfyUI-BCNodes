@@ -422,7 +422,9 @@ class SageOverride:
         self.per_warp = (dataclasses.replace(active, kwargs={**active.kwargs, "qk_quant_gran": "per_warp"})
                          if active.kwargs.get("qk_quant_gran") == "per_thread" else None)
         self.in_model_call = False  # inside apply_model: outputs summed into `pending`, checked at its end
-        self.pending = None         # the fp32 sum of this model call's kernel outputs so far (a GPU scalar)
+        # the fp32 sum of this model call's kernel outputs so far: a scalar apply_model allocates before the model
+        # runs, added to in place; None outside a model call, or when the call carries no tensor to place it by
+        self.pending = None
         self.each_call = False      # after a non-finite model call: each call checked, to the run's end
 
     def __call__(self, func, q, k, v, heads, mask=None, attn_precision=None, skip_reshape=False,
@@ -471,8 +473,9 @@ class SageOverride:
                     total = (result[0] if return_lse else result).sum(dtype=torch.float32)  # NaN or inf when any element is
                     if return_lse:  # a NaN or inf LSE would poison the caller's combination
                         total = total + result[1].sum(dtype=torch.float32)
-                    if self.in_model_call and not self.each_call:  # checked once, at the model call's end
-                        self.pending = total if self.pending is None else self.pending + total
+                    pending = self.pending if self.in_model_call and not self.each_call else None
+                    if pending is not None and pending.device == total.device:  # checked once, at the model call's end
+                        pending.add_(total)
                     elif not bool(torch.isfinite(total)):  # checked now: one GPU sync
                         reason = "non-finite output"
                 if reason is None:
@@ -486,11 +489,20 @@ class SageOverride:
         """The model's APPLY_MODEL wrapper (nan_guard on): one GPU sync per model call instead of one per
         attention call. The kernel outputs' sums are added up during the call and checked at its end; a
         NaN or inf drops the call's result and counts and runs it again with each attention call checked
-        (a non-finite one runs the original attention), as is every later model call of the run."""
+        (a non-finite one runs the original attention), as is every later model call of the run.
+
+        The sum is allocated here, before the model runs, and the attention calls add to it in place: a model whose
+        forward compiles its allocations (ComfyUI's comfy.model_prefetch malloc graph, with dynamic VRAM) takes back
+        each block's allocations at the block's end, so a tensor allocated in one block and freed in a later one
+        aborts the process (cuMemFreeAsync: invalid argument). The model's own output buffer is allocated before
+        its graph the same way. A model call with no tensor in its arguments has no device to place the sum on: its
+        calls are checked one by one."""
         if self.in_model_call or self.each_call:
             return executor(*args, **kwargs)
         counts = self.stats.snapshot()
-        self.in_model_call, self.pending = True, None
+        device = next((a.device for a in (*args, *kwargs.values()) if isinstance(a, torch.Tensor)), None)
+        self.in_model_call = True
+        self.pending = None if device is None else torch.zeros((), dtype=torch.float32, device=device)
         try:
             out = executor(*args, **kwargs)
             total = self.pending
