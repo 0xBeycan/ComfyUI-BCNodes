@@ -97,7 +97,8 @@ def asyncio_worker(process_monitor, comfy_runtime, monkeypatch):
         async def prompt_worker_loop():
             changed = asyncio.Event()
             loop = asyncio.get_running_loop()
-            queue.on_change = lambda: loop.call_soon_threadsafe(changed.set)
+            # set by name: ComfyUI's PromptQueue has on_change from 0.48 on
+            setattr(queue, "on_change", lambda: loop.call_soon_threadsafe(changed.set))
             while not stop.is_set():
                 queue.get(timeout=0)
                 flags = queue.get_flags()
