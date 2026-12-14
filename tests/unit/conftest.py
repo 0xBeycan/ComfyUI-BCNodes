@@ -13,6 +13,7 @@ import logging
 import os
 import sys
 import uuid
+from typing import Any
 
 import pytest
 
@@ -132,7 +133,9 @@ class Runtime:
         """A PromptExecutor with its own Events, caching as ComfyUI's --cache-* flags set it."""
         import execution
 
-        return execution.PromptExecutor(Events(), cache_type=getattr(execution.CacheType, cache_type),
+        # untyped: ComfyUI 0.48 types the server as its ExecutionServer, which this stand-in is not declared as
+        server: Any = Events()
+        return execution.PromptExecutor(server, cache_type=getattr(execution.CacheType, cache_type),
                                         cache_args={"lru": lru, "ram": ram, "ram_inactive": ram_inactive})
 
     def run(self, prompt, executor=None, extra_data=None):
