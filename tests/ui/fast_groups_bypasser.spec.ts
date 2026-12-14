@@ -192,7 +192,8 @@ test("Fast Groups Bypasser lists the groups inside a subgraph and switches its n
 	// The group and its node become a subgraph: select both (Ctrl+A), Convert to Subgraph.
 	await comfy.clickEmptyCanvas();
 	await comfy.page.keyboard.press("Control+a");
-	await comfy.page.getByTestId("convert-to-subgraph-button").click();
+	// by its label: frontend 1.61 dropped the button's test id; 1.59 has the same label
+	await comfy.page.getByRole("button", { name: "Convert Selection to Subgraph", exact: true }).click();
 	await expect
 		.poll(() => comfy.page.evaluate(() => (window.app?.graph.nodes ?? []).some((n) => n.isSubgraphNode())))
 		.toBe(true);

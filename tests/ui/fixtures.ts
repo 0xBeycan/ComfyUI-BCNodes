@@ -118,6 +118,9 @@ export class Comfy {
 					app?.graph &&
 					app.canvas &&
 					app.extensionManager?.setting &&
+					// the startup workflow loaded: frontend 1.61 loads core's default workflow when it restores none, after
+					// app exists, so a graph cleared before that would get its nodes and view
+					Reflect.get(app.extensionManager.workflow, "tabsRestored") === true &&
 					app.extensions?.some((e) => e.name.startsWith(prefix)),
 				);
 			},
@@ -130,6 +133,7 @@ export class Comfy {
 			return app.extensionManager.setting.get("Comfy.VueNodes.Enabled");
 		});
 		expect(vue, "the renderer the project asks for").toBe(this.renderer === "vue");
+		await this.settle();
 		await this.page.evaluate(() => {
 			const { app } = window;
 			if (!app) throw new Error("the frontend is not loaded");
@@ -214,7 +218,13 @@ export class Comfy {
 					if (!node || !widget) return null;
 					const element = document.querySelector(`[data-node-id="${id}"] [data-widget-name="${name}"]`);
 					if (element) {
-						const target = element.querySelector("canvas") ?? element.querySelector("button") ?? element;
+						// the combobox before the button: from frontend 1.61 a combo's row starts with a Previous button, which
+						// steps the value
+						const target =
+							element.querySelector("canvas") ??
+							element.querySelector('[role="combobox"]') ??
+							element.querySelector("button") ??
+							element;
 						const r = target.getBoundingClientRect();
 						return { x: r.left, y: r.top, w: r.width, h: r.height };
 					}

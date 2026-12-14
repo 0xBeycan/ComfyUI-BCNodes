@@ -3,7 +3,7 @@
 // reads "♻️ <seed>" and puts it back. A run queued with -1 sends a drawn seed in the prompt and in the workflow that
 // goes into the images' metadata, while the widget stays -1; the node a seed feeds runs with that seed.
 import { type Comfy, expect, type NodeId, test } from "./fixtures.ts";
-import { canvasText, nodeRect, pageErrors, queueRun, savedNode, watchCanvasText } from "./group_b.ts";
+import { canvasText, nodeRect, pageErrors, queueAhead, queueRun, savedNode, watchCanvasText } from "./group_b.ts";
 
 const RANDOM_MAX = 2 ** 53 - 1;
 const LAST_LABEL = "♻️ (Use Last Queued Seed)";
@@ -68,6 +68,7 @@ test("Seed", async ({ comfy, page }) => {
 		const expression = page.locator(`[data-node-id="${math}"] textarea, textarea.comfy-multiline-input`).first();
 		await expression.click();
 		await page.keyboard.type("a");
+		await queueAhead(comfy);
 		const run = await queueRun(comfy);
 		const sent: unknown = run.prompt[seed];
 		const inputs = typeof sent === "object" && sent !== null && "inputs" in sent ? sent.inputs : undefined;

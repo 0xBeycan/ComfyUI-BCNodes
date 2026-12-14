@@ -54,8 +54,11 @@ test("PreFlight Outcome lists a prediction as soon as Report logs it", async ({ 
 		const saved = await workflow(comfy);
 		if (!isRecord(saved) || !Array.isArray(saved.nodes)) throw new Error("no saved workflow");
 		for (const node of saved.nodes)
-			if (isRecord(node) && String(node.id) === String(outcome) && Array.isArray(node.widgets_values))
+			if (isRecord(node) && String(node.id) === String(outcome) && Array.isArray(node.widgets_values)) {
 				node.widgets_values[0] = gone;
+				// frontend 1.61 restores a widget by its name when the file has named values (on by default)
+				if (isRecord(node.widgets_values_named)) node.widgets_values_named.record = gone;
+			}
 		await openWorkflow(comfy, saved);
 		// An absence: the record does not change, so there is no state to wait for; the window covers the list the
 		// loaded node asks the server for.
