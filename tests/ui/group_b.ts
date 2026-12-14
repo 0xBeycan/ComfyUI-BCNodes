@@ -162,18 +162,62 @@ export function pixel(comfy: Comfy, point: Point): Promise<number[]> {
 	}, point);
 }
 
+let fakeJobs = 0;
+
 // A node's output handed to the frontend as a run hands it: the "executed" event, which stores the output where the
-// frontend keeps every node's last output and calls the node's onExecuted.
+// frontend keeps every node's last output and calls the node's onExecuted. The event belongs to a job the frontend
+// queued, as frontend 1.61 shows only the outputs of a job of the open workflow (executionStore): the workflow is
+// queued as a user queues it, the server's answer to it stood in for with the job's id, then the job starts, gives
+// the output and ends.
 export async function executed(comfy: Comfy, id: NodeId, output: NodeOutput): Promise<void> {
-	await comfy.page.evaluate(
-		([id, output]) => {
+	const { page } = comfy;
+	fakeJobs += 1;
+	const promptId = `bcnodes-ui-job-${fakeJobs}`;
+	const route = /\/api\/prompt$/;
+	await page.route(route, (r) =>
+		r.request().method() === "POST"
+			? r.fulfill({ json: { prompt_id: promptId, number: fakeJobs, node_errors: {} } })
+			: r.fallback(),
+	);
+	const answered = page.waitForResponse(
+		(r) => new URL(r.url()).pathname === "/api/prompt" && r.request().method() === "POST",
+	);
+	await comfy.clickEmptyCanvas();
+	await page.keyboard.press("Control+Enter");
+	await answered;
+	await page.unroute(route);
+	await comfy.settle();
+	await page.evaluate(
+		([id, output, promptId]) => {
 			const { app } = window;
 			if (!app) throw new Error("the frontend is not loaded");
-			app.api.dispatchCustomEvent("executed", { node: id, display_node: id, output, prompt_id: "" });
+			app.api.dispatchCustomEvent("execution_start", { prompt_id: promptId, timestamp: Date.now() });
+			app.api.dispatchCustomEvent("executed", { node: id, display_node: id, output, prompt_id: promptId });
+			app.api.dispatchCustomEvent("execution_success", { prompt_id: promptId, timestamp: Date.now() });
 		},
-		[id, output] as const,
+		[id, output, promptId] as const,
 	);
 	await comfy.settle();
+}
+
+// Puts a prompt of core's nodes in the server's queue ahead of the next run (a blur of an image of its own, a fraction
+// of a second on the CPU), queued on /prompt so queueRun's wait for /api/prompt does not take it, its node ids none of
+// a test's. Frontend 1.61 drops the outputs of a run that ends before it has taken in the server's answer to the
+// queueing (executionStore handleExecuted: an unknown job), which a run of a few small nodes does; behind this prompt
+// the run starts after that answer.
+export async function queueAhead(comfy: Comfy): Promise<void> {
+	await comfy.page.evaluate(async () => {
+		const prompt = {
+			ahead_image: {
+				class_type: "EmptyImage",
+				inputs: { width: 1024, height: 1024, batch_size: 4, color: Math.floor(Math.random() * 0xffffff) },
+			},
+			ahead_blur: { class_type: "ImageBlur", inputs: { image: ["ahead_image", 0], blur_radius: 31, sigma: 10 } },
+			ahead_preview: { class_type: "PreviewImage", inputs: { images: ["ahead_blur", 0] } },
+		};
+		const answer = await fetch("/prompt", { method: "POST", body: JSON.stringify({ prompt }) });
+		if (!answer.ok) throw new Error(`the prompt ahead was refused: ${answer.status}`);
+	});
 }
 
 // What the frontend sent to queue a run: the API prompt and the workflow that goes into the images' metadata.

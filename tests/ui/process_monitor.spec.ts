@@ -262,7 +262,8 @@ test("Process Monitor: each node's time of the last run in its title bar", async
 		width.value = 72;
 	}, image);
 	await select(comfy, image);
-	await page.getByTestId("convert-to-subgraph-button").click();
+	// by its label: frontend 1.61 dropped the button's test id; 1.59 has the same label
+	await page.getByRole("button", { name: "Convert Selection to Subgraph", exact: true }).click();
 	await expect
 		.poll(() => page.evaluate(() => (window.app?.graph.nodes ?? []).some((n) => n.isSubgraphNode())))
 		.toBe(true);

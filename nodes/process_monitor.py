@@ -105,21 +105,31 @@ class ServerProbe:
         queue.set_flag("free_memory", True)
 
     def free_done(self):
-        """True once the prompt worker has taken the flags and waits in the queue again, so its free
-        (models unloaded, the executor's caches reset, gc.collect, empty_cache) has finished. Read from
-        its stack: a line of the queue's get (its file, its name, one of its lines), never from a frame.
-        While the flags wait, each call wakes the worker again: set_flag's notify is lost when the
-        worker is between its get_flags() and its next q.get() (its gc.collect and empty_cache after a
-        prompt), and it would then sleep in q.get(timeout=1000) with the flags set."""
+        """True once the prompt worker has taken the flags and waits again, so its free (models unloaded,
+        the executor's caches reset, gc.collect, empty_cache) has finished. Read from its stack (strings
+        and line numbers, never a frame), in either of main.py's two shapes:
+        - a loop around the queue's get (ComfyUI before 0.48): it waits in q.get, so a line of the queue's
+          get (its file, its name, one of its lines) is on its stack;
+        - an asyncio loop, main.py's prompt_worker_loop coroutine run by prompt_worker (ComfyUI 0.48 on):
+          it frees and waits inside that coroutine, so it waits once the coroutine is suspended, off the
+          stack, while the event loop runs.
+        While the flags wait, each call wakes the worker again: before 0.48 set_flag's notify is lost
+        when the worker is between its get_flags() and its next q.get() (its gc.collect and empty_cache
+        after a prompt), and it would then sleep in q.get(timeout=1000) with the flags set; 0.48 wakes
+        on set_flag itself (the queue's on_change), and the notify finds no waiter."""
         queue = self.server.prompt_queue
         with queue.mutex:
             if queue.flags:
                 queue.not_empty.notify()
                 return False
+        stack = self._worker_stack()
         get = type(queue).get.__code__
         lines = {line for _, line in dis.findlinestarts(get)}
-        return any(filename == get.co_filename and name == get.co_name and line in lines
-                   for filename, line, name in self._worker_stack())
+        if any(filename == get.co_filename and name == get.co_name and line in lines for filename, line, name in stack):
+            return True
+        in_event_loop = any(name == "run_forever" and filename.endswith(os.path.join("asyncio", "base_events.py"))
+                            for filename, _, name in stack)
+        return in_event_loop and not any(name == "prompt_worker_loop" for _, _, name in stack)
 
     def hold(self):
         """The prompt queue's lock: while it is held the worker cannot take a prompt (q.get waits for

@@ -479,14 +479,15 @@ def every_nth(n, value):
 
 
 def model_call(override, q, k, v, calls=3, after=None):
-    """One model call through the wrapper: `calls` attention calls; -> (its output, how many times the model ran)."""
+    """One model call through the wrapper, its input first as ComfyUI's APPLY_MODEL passes x: `calls` attention
+    calls; -> (its output, how many times the model ran)."""
     runs = []
 
-    def executor():
+    def executor(x):
         runs.append(1)
         out = torch.stack([override(reference, q, k, v, 4) for _ in range(calls)])
         return out if after is None else after(out)
-    return override.apply_model(executor), len(runs)
+    return override.apply_model(executor, q), len(runs)
 
 
 @pytest.fixture
@@ -558,6 +559,42 @@ def test_a_model_call_that_raises_leaves_nothing_pending(sa):
     with pytest.raises(RuntimeError, match="interrupted"):
         override.apply_model(executor)
     assert (override.in_model_call, override.pending) == (False, None)
+
+
+def test_the_model_calls_sum_is_allocated_before_the_model_and_added_to_in_place(sa):
+    """A model whose forward compiles its allocations (ComfyUI's malloc graph) takes back each block's allocations
+    at the block's end: the sum the attention calls of different blocks share is allocated by the wrapper, before
+    the model runs, on its input's device, and never replaced."""
+    q, k, v = qkv(False)
+    override = sa.SageOverride(active(sa), None, True, False)
+    seen = []
+
+    def executor(x):
+        seen.append(override.pending)
+        for _ in range(3):
+            override(reference, q, k, v, 4)
+            seen.append(override.pending)
+        return torch.zeros(1)
+
+    override.apply_model(executor, q)
+    first = seen[0]
+    assert first is not None and first.dtype == torch.float32 and first.shape == () and first.device == q.device
+    assert all(s is first for s in seen) and first.item() != 0.0  # one tensor, the outputs' sums added into it
+    assert (override.in_model_call, override.pending) == (False, None)
+
+
+def test_a_model_call_without_a_tensor_checks_each_attention_call(sa, isfinite_calls):
+    """No tensor among the wrapper's arguments: no device to allocate the sum on before the model runs, so each
+    call is checked on its own; none allocates a sum inside the model."""
+    q, k, v = qkv(False)
+    override = sa.SageOverride(active(sa), None, True, False)
+
+    def executor():
+        assert override.pending is None
+        return torch.stack([override(reference, q, k, v, 4) for _ in range(3)])
+
+    override.apply_model(executor)
+    assert len(isfinite_calls) == 3 and override.stats.sage == 3
 
 
 def test_the_check_sums_in_fp32_so_large_fp16_outputs_pass(sa):
@@ -814,12 +851,12 @@ def test_a_non_finite_lse_call_runs_its_model_call_again(sa, isfinite_calls, whe
     override = sa.SageOverride(active(sa, call=lse_poisoned(where, 3)), None, True, False)
     runs, results = [], []
 
-    def executor():
+    def executor(x):
         runs.append(1)
         results[:] = [override.attend_with_lse(q, k, v, 4) for _ in range(3)]
         return torch.zeros(1)
 
-    override.apply_model(executor)
+    override.apply_model(executor, q)
     assert len(runs) == 2 and isinstance(results[0], tuple) and isinstance(results[1], tuple)
     assert results[2] == "non-finite output"
     assert (override.stats.lse, override.stats.fallbacks, override.stats.reruns) == (2, {"non-finite output": 1}, 1)
