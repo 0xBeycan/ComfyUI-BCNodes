@@ -272,3 +272,34 @@ def signature_sheet(image, category, condition, strength, columns):
     sheet = torch.empty((1,) + rgb.shape, dtype=output_dtype(image))
     clipped_into(sheet, 0, np.asarray(rgb, dtype=np.float32))
     return (sheet,)
+
+
+# the ops a camera preset's look may set: the camera stages own lens, sharpening and encode, and a
+# config names no file, so no LUT
+CAMERA_LOOK_OPS = ("white_balance", "highlight_rolloff", "lift_gamma_gain", "split_toning", "tone_curve", "vibrance",
+                   "halation", "black_point", "clarity", "grain")
+
+
+def camera_look(srgb, look, seed):
+    """Camera Look's colour on one (3, H, W) sRGB frame, on the CPU: `look` holds CAMERA_LOOK_OPS over the postfx theme it
+    names in `theme` (none: postfx's defaults)."""
+    postfx_package()
+    from postfx import pipeline, theme
+
+    ops = {k: v for k, v in look.items() if k != "theme"}
+    bad = sorted(set(ops) - set(CAMERA_LOOK_OPS))
+    if bad:
+        raise ValueError(f"look: {', '.join(bad)} not allowed (the camera stages own lens, sharpening and encode); "
+                         f"allowed: theme, {', '.join(CAMERA_LOOK_OPS)}")
+    base = builtin_theme(look["theme"], "Camera Look: look") if look["theme"] else theme.DEFAULTS
+    cfg = {k: dict((base if k in CAMERA_LOOK_OPS else theme.DEFAULTS)[k]) for k in theme.DEFAULTS}
+    for k, v in ops.items():
+        unknown = sorted(set(v) - set(theme.DEFAULTS[k]))
+        if unknown:
+            raise ValueError(f"look.{k}: unknown key(s) {', '.join(unknown)}; valid: {', '.join(theme.DEFAULTS[k])}")
+        cfg[k].update(v)
+    if all(cfg[k] == theme.DEFAULTS[k] for k in CAMERA_LOOK_OPS):
+        return srgb
+    frame = np.ascontiguousarray(srgb.clamp(0.0, 1.0).permute(1, 2, 0).cpu().numpy())
+    out = pipeline.process(frame, cfg, None, 1.0, int(seed) % (2 ** 32))
+    return torch.from_numpy(out).permute(2, 0, 1).to(srgb.device)

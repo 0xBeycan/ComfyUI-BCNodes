@@ -86,6 +86,7 @@ Nodes:
     BC_PostFxCustomLook          build / override a look from common controls
     BC_PostFxLut                 3D .cube LUT as a look, standalone or layered
     BC_PostFxSignatureSheet      labeled contact sheet of every theme in a category
+    BC_CameraLook                an image as a chosen phone, camera or film camera would have taken it
     BC_CaptionAudit              caption-audit over a dataset folder, card drawn on the node
     BC_SocialMediaExport         per-platform derivatives of a master image, spec-driven
     BC_ImageQualityGate          blur / sharpness / noise / clipping / entropy -> PASS / SO-SO / FAIL
@@ -114,7 +115,7 @@ from .nodes import (
     image_comparer, image_quality_gate, image_scale, kandinsky, latent_upscale, lists, lm, logic, lora_key_fix, mask, math_expression, postfx,
     power_lora_loader, preflight, prompt_list, qwen_image_shift, sage_attention, save_image, save_image_with_caption, scheduled_lora, seed, seedvr2,
     select_switch, show_text, skin_texture, social_media_export, vae_loader, dual_sampler, dual_sampling_shift, krea2_shift, krea2_projector,
-    krea2_stages, krea2_edit, krea2_identity_edit, krea2_control, krea2_sampler, vae_degrid, pose,
+    krea2_stages, krea2_edit, krea2_identity_edit, krea2_control, krea2_sampler, vae_degrid, pose, camera,
 )
 from .nodes.common import register_link_stamp
 from .nodes import process_monitor  # noqa: F401  (no nodes: the monitor's routes and, when on, its sampler)
@@ -124,7 +125,7 @@ NODE_DISPLAY_NAME_MAPPINGS = {}
 for _module in (logic, mask, image_scale, vae_degrid, lists, birefnet, depth_anything, pose, kandinsky, downloader, math_expression, prompt_list, any_switch, select_switch, seed, show_text,
                 lm, claude, image_comparer, power_lora_loader, lora_key_fix, scheduled_lora, vae_loader, latent_upscale, sage_attention, detail_boost, qwen_image_shift,
                 krea2_shift, krea2_projector, dual_sampling_shift, dype, dual_sampler, krea2_stages, krea2_edit, krea2_identity_edit, krea2_control, krea2_sampler, everywhere,
-                cond_pipe, seedvr2, postfx, caption_audit, social_media_export, image_quality_gate, save_image, save_image_with_caption, skin_texture,
+                cond_pipe, seedvr2, postfx, camera, caption_audit, social_media_export, image_quality_gate, save_image, save_image_with_caption, skin_texture,
                 frequency_merge, detailer, preflight):
     NODE_CLASS_MAPPINGS.update(_module.NODE_CLASS_MAPPINGS)
     NODE_DISPLAY_NAME_MAPPINGS.update(_module.NODE_DISPLAY_NAME_MAPPINGS)

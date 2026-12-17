@@ -1,0 +1,87 @@
+{
+ "_license": "CC BY-SA 3.0 (https://creativecommons.org/licenses/by-sa/3.0/). These numbers are derived from the Lensfun lens database (https://github.com/lensfun/lensfun, data/db), (c) the Lensfun contributors; this file, and only this file, is shared under the same licence. Changes: vignetting as corner stops at the named aperture and distance, TCA as the camera simulation's CA amount, ptlens / poly3 as its distortion_k (half-diagonal convention).",
+ "_about": "pipelines/camera/presets.py merges each row's optics over its preset (after the preset, before your overrides). Research: research/skeptic/COMPLETENESS.md fill 4 (commit 698cc51) and research/round2/presets-round2.md (master, fetched 2026-12-05).",
+ "presets": {
+  "ff_35mm": {
+   "lens": "Sony FE 35mm F1.8 (mil-sony.xml), f/1.8 at infinity",
+   "lensfun_commit": "698cc51",
+   "optics": {
+    "vignette_ev": -2.77,
+    "ca": 7e-05
+   }
+  },
+  "ff_50mm": {
+   "lens": "Canon EF 50mm f/1.8 STM (slr-canon.xml), f/1.8",
+   "lensfun_commit": "698cc51",
+   "optics": {
+    "vignette_ev": -2.25,
+    "ca": 2.6e-05
+   }
+  },
+  "ff_85mm": {
+   "lens": "Nikon AF-S Nikkor 85mm f/1.8G (slr-nikon.xml), f/1.8 at 1.4 m",
+   "lensfun_commit": "698cc51",
+   "optics": {
+    "vignette_ev": -1.47,
+    "ca": 1.6e-05
+   }
+  },
+  "apsc_kit": {
+   "lens": "Canon EF-S 18-55mm IS STM (slr-canon.xml), distortion between the 18 and 55 mm rows, k ~ -k1 D^2",
+   "lensfun_commit": "698cc51",
+   "optics": {
+    "distortion_k": 0.008
+   }
+  },
+  "apsc_35mm": {
+   "lens": "Sony E 35mm F1.8 OSS (mil-sony.xml), f/1.8",
+   "lensfun_commit": "698cc51",
+   "optics": {
+    "distortion_k": 0.003,
+    "vignette_ev": -0.8
+   }
+  },
+  "fuji_x100v": {
+   "lens": "Fujifilm X100V 23 mm (compact-fujifilm.xml), f/2; CA the residual after in-camera correction",
+   "lensfun_commit": "master 2026-12-05",
+   "optics": {
+    "ca": 0.0001,
+    "distortion_k": -0.002,
+    "vignette_ev": -1.4
+   }
+  },
+  "ricoh_gr3": {
+   "lens": "Ricoh GR III 18.3 mm (compact-ricoh.xml), f/2.8",
+   "lensfun_commit": "master 2026-12-05",
+   "optics": {
+    "ca": 0.00017,
+    "distortion_k": 0.0011,
+    "vignette_ev": -1.95
+   }
+  },
+  "leica_q3": {
+   "lens": "Leica Q2 28 mm (compact-leica.xml; the Q3's lens), f/1.7",
+   "lensfun_commit": "master 2026-12-05",
+   "optics": {
+    "ca": 3e-05,
+    "vignette_ev": -1.55
+   }
+  },
+  "dji_mini4pro": {
+   "lens": "DJI FC3582 6.7 mm (actioncams.xml; Mini 3 Pro), f/1.7",
+   "lensfun_commit": "master 2026-12-05",
+   "optics": {
+    "ca": 4e-05,
+    "vignette_ev": -2.33
+   }
+  },
+  "fuji_gfx100": {
+   "lens": "Fujifilm GF63mmF2.8 R WR (mil-fujifilm.xml), f/2.8",
+   "lensfun_commit": "master 2026-12-05",
+   "optics": {
+    "ca": 2e-05,
+    "vignette_ev": -1.92
+   }
+  }
+ }
+}

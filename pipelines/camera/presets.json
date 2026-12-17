@@ -1,0 +1,1735 @@
+{
+  "_about": "Camera Look presets (docs/guide/camera.md). Each preset is merged over _base. A list of exactly six scalars is one value per light class, in the order day_sunny, overcast, indoor, night_lights, very_dark, flash: the flash and bokeh blocks and exposure.darken_first / ev_bias are indexed by the scene's ambient class, every other block by the light the photo is taken in (flash when the flash fires or the frame is already flash-lit). Values are research estimates unless a source note says otherwise; sources per preset in 'sources'.",
+  "_base": {
+    "category": "",
+    "label": "",
+    "sources": "",
+    "geometry": {"focal_mm": 0, "focal_eq_mm": 0, "f_number": 0, "sensor_long_mm": 0, "sensor_mp": 0},
+    "exposure": {
+      "program": "", "iso_min": 0, "iso_max": 0, "t1": 0.008, "t_max": 0.0667, "t_min": 0.0001,
+      "f_number_max": 16, "aperture_priority": false,
+      "night_mode": false, "merge_frames": 1, "ev_nm": 3.6, "night_t_frame": 0.333, "night_iso_cap": 1000, "night_frames_max": 10,
+      "ev_lo": 0, "ev_hi": 0, "film_over_gain": 0, "film_under_gain": 0,
+      "flash_rule": "never", "ev_bias": 0, "darken_first": [0, 0, 0, 1, 1, 0]
+    },
+    "sensor": {"model": "bayer", "fwc": 0, "iso_base": 0, "read_noise": [], "row_frac": 0.08, "binning": 1},
+    "optics": {
+      "soft_center": 0, "soft_corner": 0, "distortion_k": 0, "ca": 0, "vignette_ev": 0, "devignette": 0,
+      "bloom": 0.5, "bloom_sigma": 0, "ghost": 0, "ghost_sigma": 0.005, "smear": 0, "fringe": 0,
+      "fringe_radius_px": 1.5, "motion_px": 0, "motion_angle": 0, "shake": 0.03, "stab_stops": 0, "projection": "rectilinear",
+      "fisheye_kappa": 1.0, "fisheye_fov_deg": 0, "light_ev": 5.0
+    },
+    "flash": {"ambient_ev": [0, 0, -2, -3, -4, 0], "flash_ev": 0, "falloff": 2.0, "flatten": 0.5, "cos_n": 3.0, "subject_ev": 8.0,
+              "subject_m": 2.0, "range_m": 3.0, "mode": "ttl", "baseline_cm": 0, "angle_deg": 90, "shadow": 1.0},
+    "bokeh": {"level": 0, "focus_m": 1.5, "d_far_m": [Infinity, Infinity, 4, 30, 30, 4], "highlight_gain": 3.0, "bands": 6, "rmax_frac": 0.06,
+              "blades": 0, "blade_round": 0.5, "cat_eye": 0},
+    "isp": {
+      "sharp_amt": 0, "sharp_sig": 1.0, "halo_amt": 0, "nr_luma": 0, "smear_px": 2, "nr_chroma": 0, "chroma_px": 12,
+      "res_luma": 0, "res_chroma": 0, "blotch": 0, "blotch_px": 12, "ltm_shadow": 0, "ltm_hl": 0, "ltm_radius": 0.03,
+      "black_clip": 0, "hue_sky": 0, "awb_neut": 0, "vign": 0
+    },
+    "look": {"theme": ""},
+    "film": {
+      "frame": false, "window_mm": [79, 79], "card_mm": [88, 107], "offset_mm": [4.5, 5.5], "paper": [0.93, 0.93, 0.91],
+      "rim": 0, "spread": 0, "streaks": 0, "leak": 0, "leak_edge": "auto", "leak_width": 0.25, "dust": 0, "dust_px": 1.0,
+      "window_radius_mm": 0, "card_radius_mm": 0, "matte": [1.0, 1.0, 1.0],
+      "date": "", "date_color": [1.0, 0.45, 0.1], "date_glow": 0, "variant": "fresh", "diptych": false
+    },
+    "variants": {},
+    "encode": {"format": "jpeg", "quality": 95, "subsampling": "4:2:0", "resize_long_px": 0, "upscale_back": false}
+  },
+  "iphone14_main": {
+    "category": "phone",
+    "label": "iPhone 14 (main camera)",
+    "sources": "Geometry: Apple spec, 26 mm-eq f/1.5, 7.66 mm sensor from 4032 px x 1.9 um (track C 2.6). Noise: full well ~10,600 e- from the 1.9 um pixel x track A's e-/um2 span (COMPLETENESS gap 9), read noise of the 14 Pro Max (photonstophotos, track A 2.5; no measurement of the non-Pro). AE: HDR+ program template, ISO 32 minimum, 1/14 s single-frame limit, Night mode below EV100 ~1 (E-skeptic AE-5, track E 2.7-2.8). ISP per light: track B 3.2 table with sk-B corrections (night ghost 0.25, indoor residual luma 1.5); t1 1/60 from the EXIF fit (sk-E); the HDR burst counted as 2 merged frames outside night mode (synthesis 2.3). JPEG q96 4:2:0 (B-skeptic; track B said 94). Flash: LED ~1 cm beside the lens, subject 1.2 m, auto output, red-eye corrected in camera [estimate]. Stabilisation: sensor-shift OIS (Apple spec), 3 stops [estimate; Apple publishes none].",
+    "geometry": {"focal_mm": 5.75, "focal_eq_mm": 26, "f_number": 1.5, "sensor_long_mm": 7.66, "sensor_mp": 12},
+    "exposure": {"program": "phone", "iso_min": 32, "iso_max": 3200, "t1": 0.0167, "t_max": 0.0714, "merge_frames": 2, "night_mode": true, "ev_nm": 1.0, "night_frames_max": 10, "flash_rule": "auto_no_night"},
+    "sensor": {"fwc": 10600, "iso_base": 50, "read_noise": [[50, 3.4], [100, 3.4], [400, 1.5], [1600, 1.3], [6400, 1.35]], "row_frac": 0.08},
+    "optics": {"soft_corner": 0.3, "vignette_ev": -1.5, "devignette": 0.7, "bloom_sigma": [0.002, 0, 0.002, 0.003, 0.004, 0], "ghost": [0.3, 0, 0.1, 0.25, 0.25, 0], "stab_stops": 3},
+    "flash": {"subject_m": 1.2, "range_m": 3.0, "baseline_cm": 1.0, "angle_deg": 0},
+    "isp": {
+      "sharp_amt": [0.60, 0.60, 0.50, 0.35, 0.25, 0.50], "sharp_sig": [2.0, 2.5, 2.5, 3.0, 3.5, 2.5], "halo_amt": [0.2, 0.3, 0.25, 0.15, 0.1, 0.2],
+      "nr_luma": [0.15, 0.20, 0.35, 0.60, 0.80, 0.30], "smear_px": [2, 2, 3, 5, 8, 3], "nr_chroma": [0.6, 0.7, 0.85, 0.95, 1.0, 0.8],
+      "res_luma": [0.3, 0.7, 1.5, 2.0, 3.0, 0.8], "res_chroma": [0.05, 0.05, 0.1, 0.1, 0.4, 0.1], "blotch": [0, 0, 0.5, 1.5, 3.0, 0.3],
+      "ltm_shadow": [0.5, 0.4, 0.5, 0.65, 0.75, 0.25], "ltm_hl": [0.15, 0.1, 0.12, 0.18, 0.18, 0.12], "black_clip": [0.05, 0.05, 0.05, 0.1, 0.1, 0.1],
+      "awb_neut": [0.9, 0.9, 0.6, 0.5, 0.5, 0.9], "vign": [0, 0, 0, 0.05, 0.10, 0.15]
+    },
+    "look": {
+      "tone_curve": {"strength": [0.10, 0.12, 0.10, 0.08, 0.05, 0.15], "pivot": 0.45},
+      "vibrance": {"saturation": [1.05, 1.08, 1.03, 1.10, 1.05, 1.00]},
+      "white_balance": {"temp": [0, 0.0375, 0.10, 0.15, 0.125, 0]}
+    },
+    "encode": {"quality": 94, "subsampling": "4:2:0"}
+  },
+  "iphone14_front": {
+    "category": "phone",
+    "label": "iPhone 14 (front camera)",
+    "sources": "Geometry: Apple spec 23 mm-eq f/1.9, real focal ~2.69 mm [estimate], default portrait crop ~7 MP (track B 2.4, C 2.6). Noise: front-camera proxy, Galaxy S6 S5K2P2 class (track A 2.5). Retina screen flash, Night mode selfies (track B 2.4, E claim 7). ISP: track B 3.2 front table. Flash: the screen, an area light (no hard shadow, no red-eye), subject at arm's length 0.5 m [estimate].",
+    "geometry": {"focal_mm": 2.69, "focal_eq_mm": 23, "f_number": 1.9, "sensor_long_mm": 4.05, "sensor_mp": 7},
+    "exposure": {"program": "phone", "iso_min": 32, "iso_max": 2000, "t1": 0.0167, "t_max": 0.0667, "merge_frames": 2, "night_mode": true, "night_frames_max": 8, "flash_rule": "auto_no_night"},
+    "sensor": {"fwc": 3000, "iso_base": 50, "read_noise": [[50, 4.4], [400, 3.7], [800, 3.4], [3200, 3.0]], "row_frac": 0.08},
+    "optics": {"soft_corner": 0.4, "vignette_ev": -1.2, "devignette": 0.9, "bloom_sigma": [0.002, 0, 0.002, 0.003, 0.004, 0]},
+    "flash": {"ambient_ev": [0, 0, -1.5, -2.5, -3.5, 0], "flash_ev": -0.5, "flatten": 0.8, "cos_n": 1.0, "subject_m": 0.5, "range_m": 1.0},
+    "isp": {
+      "sharp_amt": [0.45, 0.45, 0.40, 0.25, 0.20, 0.40], "sharp_sig": [2.0, 2.5, 2.5, 3.0, 3.5, 2.5], "halo_amt": [0.10, 0.10, 0.08, 0.05, 0.04, 0.08],
+      "nr_luma": [0.30, 0.35, 0.50, 0.75, 0.90, 0.50], "smear_px": [2, 3, 4, 7, 10, 4], "nr_chroma": [0.8, 0.85, 0.9, 1.0, 1.0, 0.9],
+      "res_luma": [1.0, 1.2, 2.0, 2.0, 3.5, 1.5], "res_chroma": [0.1, 0.1, 0.2, 0.3, 0.6, 0.2], "blotch": [0, 0.3, 1.0, 2.0, 3.5, 0.5],
+      "ltm_shadow": [0.8, 0.6, 0.8, 1.0, 1.2, 0.4], "ltm_hl": [0.12, 0.1, 0.12, 0.15, 0.15, 0.1], "black_clip": [0.05, 0.05, 0.05, 0.1, 0.1, 0.05],
+      "awb_neut": [0.9, 0.9, 0.6, 0.5, 0.5, 0.8]
+    },
+    "look": {
+      "tone_curve": {"strength": [0.08, 0.10, 0.08, 0.05, 0.05, 0.10], "pivot": 0.45},
+      "vibrance": {"saturation": [1.03, 1.05, 1.02, 1.05, 1.0, 1.0]},
+      "white_balance": {"temp": [0, 0, 0.10, 0.125, 0.125, -0.0625]}
+    },
+    "encode": {"quality": [94, 94, 94, 93, 93, 94], "subsampling": "4:2:0"}
+  },
+  "pixel_main": {
+    "category": "phone",
+    "label": "Google Pixel 7 / 8 (main camera)",
+    "sources": "Geometry: Pixel 8 main ~25 mm-eq f/1.68, 1/1.31-inch class sensor [multi-source]. Noise: Pixel 3 XL row as proxy (photonstophotos, track A 3.2). AE: HDR+ (8 ms knee, 100 ms, 96x gain) and Night Sight (333 ms x 15 frames) [paper/official, track E claims 4-5]. ISP: track B 3.2 Pixel 8 table, Liba et al. Eq. 15/16 values in low light (Pixel 7: res_luma x1.15, sharp_amt -0.05). Flash: LED ~1 cm beside the lens, subject 1.2 m [estimate]. Stabilisation: OIS, 3 stops [estimate].",
+    "geometry": {"focal_mm": 6.9, "focal_eq_mm": 25, "f_number": 1.68, "sensor_long_mm": 9.8, "sensor_mp": 12.5},
+    "exposure": {"program": "phone", "iso_min": 50, "iso_max": 4800, "t_max": 0.1, "merge_frames": 2, "night_mode": true, "night_iso_cap": 1600, "night_frames_max": 15, "flash_rule": "auto_no_night", "ev_bias": -0.15},
+    "sensor": {"fwc": 7019, "iso_base": 56, "read_noise": [[56, 3.6], [100, 3.56], [400, 2.26], [1600, 2.2], [6400, 2.1]], "row_frac": 0.08},
+    "optics": {"soft_corner": 0.3, "vignette_ev": -1.5, "devignette": 0.9, "bloom_sigma": [0.002, 0, 0.002, 0.003, 0.004, 0], "ghost": [0.1, 0, 0, 0.2, 0.2, 0], "stab_stops": 3},
+    "flash": {"subject_m": 1.2, "range_m": 3.0, "baseline_cm": 1.0, "angle_deg": 0},
+    "isp": {
+      "sharp_amt": [0.50, 0.50, 0.45, 0.35, 0.30, 0.45], "sharp_sig": [2.0, 2.5, 2.5, 3.0, 3.5, 2.5], "halo_amt": [0.2, 0.3, 0.25, 0.15, 0.1, 0.2],
+      "nr_luma": [0.10, 0.12, 0.25, 0.45, 0.60, 0.20], "smear_px": [1.5, 1.5, 2, 4, 6, 2], "nr_chroma": [0.6, 0.7, 0.85, 0.95, 1.0, 0.8],
+      "res_luma": [0.5, 1.05, 1.45, 1.3, 2.5, 0.5], "res_chroma": [0.2, 0.2, 0.2, 0.2, 0.4, 0.2], "blotch": [0, 0, 0.3, 1.0, 2.0, 0.3],
+      "ltm_shadow": [0.35, 0.3, 0.4, 0.63, 0.84, 0.2], "ltm_hl": [0.15, 0.1, 0.12, 0.18, 0.18, 0.12], "black_clip": [0.1, 0.1, 0.1, 0.1, 0.1, 0.1],
+      "hue_sky": [0.5, 0.5, 0.3, 0.3, 0.2, 0.3], "awb_neut": [0.95, 0.95, 0.8, 0.8, 0.8, 0.9], "vign": [0, 0, 0, 0.03, 0.12, 0.15]
+    },
+    "look": {
+      "tone_curve": {"strength": [0.22, 0.25, 0.22, 0.25, 0.25, 0.25], "pivot": 0.45},
+      "vibrance": {"saturation": [1.05, 1.05, 1.05, 1.10, 1.16, 1.0]},
+      "white_balance": {"temp": [0, 0, 0, -0.0375, -0.0375, 0]}
+    },
+    "encode": {"quality": 94, "subsampling": "4:2:0"}
+  },
+  "galaxy_s_main": {
+    "category": "phone",
+    "label": "Samsung Galaxy S23 / S24 (main camera)",
+    "sources": "Geometry: Galaxy S23 main ~23 mm-eq f/1.8, 1/1.56-inch class [multi-source]. Noise: Galaxy S7 IMX260 full well with the S6 read noise as proxy (photonstophotos, track A 3.2). AE: ISO 25 in daylight EXIF (track B 2.3). ISP: track B 3.2 S23 table (S24: sharp_amt x0.7, halo x0.5, saturation -0.06, contrast -0.08). Flash: LED ~1 cm beside the lens, subject 1.2 m [estimate]. Stabilisation: OIS, 3 stops [estimate].",
+    "geometry": {"focal_mm": 6.3, "focal_eq_mm": 23, "f_number": 1.8, "sensor_long_mm": 8.16, "sensor_mp": 12},
+    "exposure": {"program": "phone", "iso_min": 25, "iso_max": 3200, "t_max": 0.0667, "merge_frames": 2, "night_mode": true, "night_frames_max": 10, "flash_rule": "auto_no_night"},
+    "sensor": {"fwc": 6432, "iso_base": 50, "read_noise": [[50, 4.4], [400, 3.7], [800, 3.4], [3200, 3.0]], "row_frac": 0.08},
+    "optics": {"soft_corner": 0.3, "vignette_ev": -1.5, "devignette": 0.9, "bloom_sigma": [0.002, 0, 0.002, 0.003, 0.004, 0], "ghost": [0.1, 0, 0, 0.2, 0.2, 0], "stab_stops": 3},
+    "flash": {"subject_m": 1.2, "range_m": 3.0, "baseline_cm": 1.0, "angle_deg": 0},
+    "isp": {
+      "sharp_amt": [0.80, 0.80, 0.70, 0.50, 0.40, 0.70], "sharp_sig": [2.0, 2.0, 2.0, 2.5, 3.0, 2.0], "halo_amt": [0.15, 0.15, 0.12, 0.1, 0.08, 0.1],
+      "nr_luma": [0.1, 0.12, 0.2, 0.4, 0.6, 0.2], "smear_px": [2, 2, 3, 5, 7, 3], "nr_chroma": [0.7, 0.75, 0.85, 0.95, 1.0, 0.8],
+      "res_luma": [0.9, 2.0, 2.0, 2.0, 3.5, 1.5], "res_chroma": [0.1, 0.1, 0.15, 0.2, 0.4, 0.1], "blotch": [0, 0, 0.5, 1.5, 2.5, 0.3],
+      "ltm_shadow": [0.5, 0.4, 0.5, 0.6, 0.7, 0.25], "ltm_hl": [0.19, 0.12, 0.15, 0.19, 0.19, 0.12], "black_clip": [0.05, 0.05, 0.05, 0.1, 0.1, 0.05],
+      "hue_sky": [0.4, 0.4, 0.2, 0.2, 0.1, 0.2], "awb_neut": [0.9, 0.9, 0.7, 0.7, 0.7, 0.9]
+    },
+    "look": {
+      "tone_curve": {"strength": [0.25, 0.25, 0.20, 0.15, 0.10, 0.25], "pivot": 0.45},
+      "vibrance": {"saturation": [1.15, 1.15, 1.10, 1.12, 1.08, 1.05]},
+      "white_balance": {"temp": [0, 0, 0.0625, 0.0625, 0.0625, 0]}
+    },
+    "encode": {"quality": 97, "subsampling": "4:2:0"}
+  },
+  "ff_35mm": {
+    "category": "camera",
+    "label": "Full-frame mirrorless, 35 mm f/1.8",
+    "sources": "Thin-lens bokeh at f/1.8 (track C 2.4, 2.6). Noise: Sony A7 III (photonstophotos, track A 2.5; dual gain at ISO 640-800). Lens: Sony FE 35/1.8 class, corner -2.77 EV wide open, TCA 0.00007 (COMPLETENESS fill 4, C-skeptic 6b), distortion profile-corrected (mirrorless); in-camera devignetting kappa 0.5 [estimate, COMPLETENESS gap 8] falling with ISO (track C 2.7). JPEG look: Canon Standard class, sharpness 3/7 (COMPLETENESS fill 5, track C 2.1); JPEG q95 4:2:2 [estimate]. AE: aperture priority wide open, Auto ISO to 6400 (track E 2.7). Flash (only when forced on): hot-shoe unit ~12 cm above the lens [estimate]. Stabilisation: IBIS 5 stops (Sony A7 III, CIPA, official). Aperture: 9 blades (maker spec), round wide open; cat's eye 0.5 [estimate, track C 2.5].",
+    "geometry": {"focal_mm": 35, "focal_eq_mm": 35, "f_number": 1.8, "sensor_long_mm": 36, "sensor_mp": 24},
+    "exposure": {"program": "dslr", "iso_min": 100, "iso_max": 6400, "f_number_max": 16, "aperture_priority": true, "flash_rule": "never"},
+    "sensor": {"fwc": 93703, "iso_base": 100, "read_noise": [[100, 6.4], [400, 5.0], [640, 4.8], [800, 1.4], [1600, 1.37], [6400, 1.2], [12800, 1.1]], "row_frac": 0.1},
+    "optics": {"devignette": 0.5, "bloom_sigma": 0.001, "stab_stops": 5},
+    "bokeh": {"level": 1, "focus_m": 3.0, "blades": 9, "cat_eye": 0.5},
+    "flash": {"subject_m": 3.0, "range_m": 10.0, "baseline_cm": 12},
+    "isp": {
+      "res_luma": 0.5,
+      "sharp_amt": 0.8, "sharp_sig": 2.5, "halo_amt": 0.0, "nr_luma": [0, 0, 0.1, 0.25, 0.35, 0.05], "smear_px": 1.5,
+      "nr_chroma": [0.3, 0.3, 0.6, 0.8, 0.9, 0.4], "chroma_px": 3, "ltm_shadow": 0.3, "ltm_hl": 0.2, "awb_neut": [0.8, 0.8, 0.5, 0.5, 0.5, 0.9]
+    },
+    "look": {"tone_curve": {"strength": 0.15, "pivot": 0.45}, "vibrance": {"saturation": 1.08}},
+    "encode": {"quality": 95, "subsampling": "4:2:2"}
+  },
+  "ff_50mm": {
+    "category": "camera",
+    "label": "Full-frame mirrorless, 50 mm f/1.8",
+    "sources": "As ff_35mm; 50 mm f/1.8 corner -2.25 EV wide open, TCA 0.000026 (Canon EF 50 STM, COMPLETENESS fill 4); half-body framing 2-3 m (track G 2.3). Flash (only when forced on): hot-shoe unit ~12 cm above the lens [estimate]. Stabilisation: IBIS 5 stops (A7 III class, official). Aperture: 7 blades (maker spec), round wide open; cat's eye 0.5 [estimate, track C 2.5].",
+    "geometry": {"focal_mm": 50, "focal_eq_mm": 50, "f_number": 1.8, "sensor_long_mm": 36, "sensor_mp": 24},
+    "exposure": {"program": "dslr", "iso_min": 100, "iso_max": 6400, "f_number_max": 16, "aperture_priority": true, "flash_rule": "never"},
+    "sensor": {"fwc": 93703, "iso_base": 100, "read_noise": [[100, 6.4], [400, 5.0], [640, 4.8], [800, 1.4], [1600, 1.37], [6400, 1.2], [12800, 1.1]], "row_frac": 0.1},
+    "optics": {"devignette": 0.8, "bloom_sigma": 0.001, "stab_stops": 5},
+    "bokeh": {"level": 1, "focus_m": 2.5, "blades": 7, "cat_eye": 0.5},
+    "flash": {"subject_m": 2.5, "range_m": 10.0, "baseline_cm": 12},
+    "isp": {
+      "res_luma": 0.5,
+      "sharp_amt": 0.8, "sharp_sig": 2.5, "halo_amt": 0.0, "nr_luma": [0, 0, 0.1, 0.25, 0.35, 0.05], "smear_px": 1.5,
+      "nr_chroma": [0.3, 0.3, 0.6, 0.8, 0.9, 0.4], "chroma_px": 3, "ltm_shadow": 0.3, "ltm_hl": 0.2, "awb_neut": [0.8, 0.8, 0.5, 0.5, 0.5, 0.9]
+    },
+    "look": {"tone_curve": {"strength": 0.15, "pivot": 0.45}, "vibrance": {"saturation": 1.08}},
+    "encode": {"quality": 95, "subsampling": "4:2:2"}
+  },
+  "ff_85mm": {
+    "category": "camera",
+    "label": "Full-frame mirrorless, 85 mm f/1.8",
+    "sources": "As ff_35mm; 85 mm f/1.8 corner -1.47 EV wide open at the 1.4 m portrait distance, TCA 0.000016 (Nikon 85/1.8G, C-skeptic gap 3, COMPLETENESS fill 4). Head-and-shoulders on a full frame at 85 mm is ~1.5 m (long side 0.6 m, track C 2.6), so the focus and the hint's distance say 1.5 m (track G's hint said 3 m, which frames half a body). Flash (only when forced on): hot-shoe unit ~12 cm above the lens [estimate]. Stabilisation: IBIS 5 stops (A7 III class, official). Aperture: 7 blades (maker spec), round wide open; cat's eye 0.5 [estimate, track C 2.5].",
+    "geometry": {"focal_mm": 85, "focal_eq_mm": 85, "f_number": 1.8, "sensor_long_mm": 36, "sensor_mp": 24},
+    "exposure": {"program": "dslr", "iso_min": 100, "iso_max": 6400, "f_number_max": 16, "aperture_priority": true, "flash_rule": "never"},
+    "sensor": {"fwc": 93703, "iso_base": 100, "read_noise": [[100, 6.4], [400, 5.0], [640, 4.8], [800, 1.4], [1600, 1.37], [6400, 1.2], [12800, 1.1]], "row_frac": 0.1},
+    "optics": {"devignette": 0.5, "bloom_sigma": 0.001, "stab_stops": 5},
+    "bokeh": {"level": 1, "focus_m": 1.5, "blades": 7, "cat_eye": 0.5},
+    "flash": {"subject_m": 1.5, "range_m": 10.0, "baseline_cm": 12},
+    "isp": {
+      "res_luma": 0.5,
+      "sharp_amt": 0.8, "sharp_sig": 2.5, "halo_amt": 0.0, "nr_luma": [0, 0, 0.1, 0.25, 0.35, 0.05], "smear_px": 1.5,
+      "nr_chroma": [0.3, 0.3, 0.6, 0.8, 0.9, 0.4], "chroma_px": 3, "ltm_shadow": 0.3, "ltm_hl": 0.2, "awb_neut": [0.8, 0.8, 0.5, 0.5, 0.5, 0.9]
+    },
+    "look": {"tone_curve": {"strength": 0.15, "pivot": 0.45}, "vibrance": {"saturation": 1.08}},
+    "encode": {"quality": 95, "subsampling": "4:2:2"}
+  },
+  "apsc_kit": {
+    "category": "camera",
+    "label": "APS-C DSLR, 18-55 kit zoom at 35 mm",
+    "sources": "Canon 1.6x crop, 18-55 at 35 mm f/5 [estimate between the Lensfun 18 and 55 mm rows, track C 2.3]; Canon JPEG defaults: CA and peripheral correction on, distortion correction off, so the barrel stays and CA is ~0 (track C claim 11, COMPLETENESS fill 4); distortion k in the half-diagonal convention, k ~ -k1 D^2 from a Lensfun poly3 k1 (C-skeptic gap 1). Noise: Canon 80D / Sony A6000 rows (track A 2.5). AE: P mode + Auto ISO (track E 2.7). Flash (only when forced on): pop-up ~10 cm above the lens, GN ~12 [estimate]. Stabilisation: the kit lens's IS, 4 stops (Canon EF-S 18-55 IS STM, official). Aperture: 7 blades (maker spec), round wide open; cat's eye 0.2 [estimate, track C 2.5].",
+    "geometry": {"focal_mm": 35, "focal_eq_mm": 56, "f_number": 5.0, "sensor_long_mm": 22.3, "sensor_mp": 24},
+    "exposure": {"program": "dslr", "iso_min": 100, "iso_max": 6400, "f_number_max": 16, "aperture_priority": false, "flash_rule": "never"},
+    "sensor": {"fwc": 32205, "iso_base": 100, "read_noise": [[100, 5.0], [400, 3.1], [1600, 2.38], [6400, 2.0], [12800, 1.63]], "row_frac": 0.1},
+    "optics": {"vignette_ev": -1.0, "devignette": 0.5, "bloom_sigma": 0.001, "stab_stops": 4},
+    "bokeh": {"level": 1, "focus_m": 3.0, "blades": 7, "cat_eye": 0.2},
+    "flash": {"subject_m": 3.0, "range_m": 4.0, "baseline_cm": 10},
+    "isp": {
+      "sharp_amt": 0.45, "sharp_sig": 1.0, "halo_amt": 0.06, "nr_luma": [0, 0, 0.12, 0.3, 0.4, 0.05], "smear_px": 1.5,
+      "nr_chroma": [0.3, 0.3, 0.6, 0.8, 0.9, 0.4], "chroma_px": 3, "ltm_shadow": 0.2, "ltm_hl": 0.1, "awb_neut": [0.8, 0.8, 0.5, 0.5, 0.5, 0.9]
+    },
+    "look": {"tone_curve": {"strength": 0.15, "pivot": 0.45}, "vibrance": {"saturation": 1.10}},
+    "encode": {"quality": 95, "subsampling": "4:2:2"}
+  },
+  "apsc_35mm": {
+    "category": "camera",
+    "label": "APS-C, 35 mm f/1.8 prime",
+    "sources": "1.6x crop, 35 mm f/1.8 (Nikon DX / Sony E 35 1.8 class, corner -0.5 to -0.8 EV, track C 2.3); bokeh at equal framing as FF 56 mm f/2.9 (track C 2.6). Noise: Canon 80D / Sony A6000 rows (track A 2.5). Flash (only when forced on): pop-up ~10 cm above the lens, GN ~12 [estimate]. Aperture: 7 blades (maker spec), round wide open; cat's eye 0.4 [estimate, track C 2.5].",
+    "geometry": {"focal_mm": 35, "focal_eq_mm": 56, "f_number": 1.8, "sensor_long_mm": 22.3, "sensor_mp": 24},
+    "exposure": {"program": "dslr", "iso_min": 100, "iso_max": 6400, "f_number_max": 16, "aperture_priority": true, "flash_rule": "never"},
+    "sensor": {"fwc": 32205, "iso_base": 100, "read_noise": [[100, 5.0], [400, 3.1], [1600, 2.38], [6400, 2.0], [12800, 1.63]], "row_frac": 0.1},
+    "optics": {"devignette": 0.5, "bloom_sigma": 0.001},
+    "bokeh": {"level": 1, "focus_m": 2.0, "blades": 7, "cat_eye": 0.4},
+    "flash": {"subject_m": 2.0, "range_m": 4.0, "baseline_cm": 10},
+    "isp": {
+      "res_luma": 0.5,
+      "sharp_amt": 0.8, "sharp_sig": 2.5, "halo_amt": 0.0, "nr_luma": [0, 0, 0.12, 0.3, 0.4, 0.05], "smear_px": 1.5,
+      "nr_chroma": [0.3, 0.3, 0.6, 0.8, 0.9, 0.4], "chroma_px": 3, "ltm_shadow": 0.2, "ltm_hl": 0.1, "awb_neut": [0.8, 0.8, 0.5, 0.5, 0.5, 0.9]
+    },
+    "look": {"tone_curve": {"strength": 0.15, "pivot": 0.45}, "vibrance": {"saturation": 1.10}},
+    "encode": {"quality": 95, "subsampling": "4:2:2"}
+  },
+  "polaroid_600": {
+    "category": "instant",
+    "label": "Polaroid 600 / i-Type",
+    "sources": "Polaroid 600 box camera: 106 mm (41 mm-eq) f/14.6-45 auto, 1/3-1/200 s, ISO 640 film, flash every shot (track D 2.1), so the exposure range is EV100 6.6-15.9; look, soft lens and flash: track D 3.4 Polaroid 600 block (postfx ops); CA reduced to 0.0006 (C-skeptic 6b: postfx-scale CA is far stronger than real lenses); frame: Polaroid support, window 78.9 x 76.8 mm on a 88.5 x 107.5 mm card, top 5.4 mm [estimate split] (D-skeptic 11a/b, COMPLETENESS fill 3). Flash: top flash ~8 cm above the lens, 0.6-3 m auto, red-eye beyond ~2 m (track D 2.1). Variants (film.variant): cold < 13 C (green, lighter, -15 % contrast), hot > 28 C (yellow-red), expired (faded, warm, spread failure, streaks): track D 3.4, directions official, magnitudes [estimate]. Corners: window ~1 mm (track D 2.6), card ~1 mm [estimate].",
+    "geometry": {"focal_mm": 106, "focal_eq_mm": 41, "f_number": 14.6, "sensor_long_mm": 79, "sensor_mp": 2},
+    "exposure": {"program": "fixed", "iso_min": 640, "ev_lo": 6.6, "ev_hi": 15.9, "film_over_gain": 0.5, "film_under_gain": 1.0, "flash_rule": "always"},
+    "sensor": {"model": "film"},
+    "optics": {"soft_center": [0.7, 0.7, 1.2, 1.2, 1.2, 1.0], "soft_corner": [1.2, 1.2, 1.8, 1.8, 1.8, 1.5], "distortion_k": 0.003, "ca": 0.0006, "vignette_ev": -1.0},
+    "flash": {"ambient_ev": [0, 0, -2, -4, -6, 0], "flash_ev": [-2, -1, 0, 0, 0, 0], "flatten": 0.6, "subject_m": 1.5, "range_m": 3.0, "baseline_cm": 8},
+    "look": {
+      "white_balance": {"temp": 0.10, "tint": 0.03},
+      "highlight_rolloff": {"knee": 0.55, "strength": 1.2},
+      "lift_gamma_gain": {"lift": [0.0, 0.004, 0.010], "gamma": [1.0, 1.0, 1.0], "gain": [1.0, 0.98, 0.94]},
+      "split_toning": {"shadow": [0.0, 0.0, 0.0], "highlight": [0.03, 0.015, -0.02], "strength": 0.7},
+      "tone_curve": {"strength": 0.32, "pivot": 0.50},
+      "vibrance": {"vibrance": -0.10, "saturation": 0.85, "skin_protect": 0.5},
+      "halation": {"threshold": 0.75, "radius_frac": 0.008, "tint": [1.0, 0.9, 0.8], "strength": 0.25},
+      "black_point": {"lift": [0.020, 0.022, 0.030]},
+      "grain": {"luma": 0.005, "chroma": 0.0015, "size": 1.0, "floor": 0.1}
+    },
+    "film": {"frame": true, "window_mm": [78.9, 76.8], "card_mm": [88.5, 107.5], "offset_mm": [4.8, 5.4], "paper": [0.93, 0.93, 0.91], "rim": 0.4,
+             "window_radius_mm": 1.0, "card_radius_mm": 1.0},
+    "variants": {
+      "cold": {"exposure": {"ev_bias": 0.5}, "look": {"white_balance": {"temp": -0.3, "tint": -0.1}, "vibrance": {"saturation": 0.8}, "tone_curve": {"strength": 0.27}}},
+      "hot": {"look": {"white_balance": {"temp": 0.35, "tint": 0.05}}},
+      "expired": {"look": {"white_balance": {"temp": 0.25, "tint": 0.08}, "vibrance": {"saturation": 0.65}, "black_point": {"lift": 0.05}, "tone_curve": {"strength": 0.15}}, "film": {"spread": 0.15, "streaks": 2}}
+    },
+    "encode": {"quality": 92, "subsampling": "4:2:0"}
+  },
+  "instax_mini": {
+    "category": "instant",
+    "label": "Fujifilm Instax Mini 11 / 12",
+    "sources": "Instax Mini 12: 60 mm (34 mm-eq) f/12.7, AE Lv 5.0-14.5, no headroom above EV100 12.3 (COMPLETENESS fill 2), constant firing flash 0.3-2.2 m [official, track E 2.7 / D 2.1]; look and flash: track D 3.4 Instax block (its exposure +0.3 here as ev_bias); frame 46 x 62 mm window on 54 x 86 mm, top 6 mm [estimate split] (COMPLETENESS fill 3). Flash: ~5 cm from the lens, 0.3-2.2 m auto (track D 2.1, official range). Corners: window ~1 mm, card ~3 mm (track D 2.6).",
+    "geometry": {"focal_mm": 60, "focal_eq_mm": 34, "f_number": 12.7, "sensor_long_mm": 62, "sensor_mp": 2},
+    "exposure": {"program": "fixed", "iso_min": 800, "ev_lo": 5.0, "ev_hi": 12.3, "film_over_gain": 0.8, "film_under_gain": 1.0, "flash_rule": "always", "ev_bias": 0.3},
+    "sensor": {"model": "film"},
+    "optics": {"soft_center": 0.9, "soft_corner": 1.6, "vignette_ev": -0.8},
+    "flash": {"ambient_ev": [0, 0, -0.5, -1.5, -3, 0], "flash_ev": [-2, -1, 0, 0, 0, 0], "flatten": 0.6, "subject_m": 1.2, "range_m": 2.2, "baseline_cm": 5},
+    "look": {
+      "white_balance": {"temp": -0.12, "tint": -0.02},
+      "highlight_rolloff": {"knee": 0.80, "strength": 0.3},
+      "lift_gamma_gain": {"lift": [0.010, 0.012, 0.020], "gamma": [1.0, 1.0, 1.0], "gain": [0.98, 1.0, 1.03]},
+      "split_toning": {"shadow": [-0.01, 0.0, 0.02], "highlight": [0.0, 0.005, 0.01], "strength": 0.4},
+      "tone_curve": {"strength": 0.45, "pivot": 0.40},
+      "vibrance": {"vibrance": 0.05, "saturation": 1.05, "skin_protect": 0.5},
+      "halation": {"threshold": 0.8, "radius_frac": 0.006, "tint": [1.0, 0.95, 0.9], "strength": 0.15},
+      "black_point": {"lift": 0.015},
+      "grain": {"luma": 0.004, "chroma": 0.001, "size": 1.0}
+    },
+    "film": {"frame": true, "window_mm": [46, 62], "card_mm": [54, 86], "offset_mm": [4, 6.0], "paper": [0.95, 0.95, 0.94], "rim": 0.3,
+             "window_radius_mm": 1.0, "card_radius_mm": 3.0},
+    "encode": {"quality": 92, "subsampling": "4:2:0"}
+  },
+  "disposable_35mm": {
+    "category": "film",
+    "label": "Disposable 35 mm (QuickSnap Flash 400)",
+    "sources": "Fujifilm QuickSnap Flash 400: 32 mm f/10 ~1/100 s fixed, Superia X-TRA 400, focus-free 1 m-inf, flash 1-3 m (track D 2.1), correct at EV100 11.3-11.8 (COMPLETENESS fill 2), CA halved from track D to 0.0015 (C-skeptic 6b), a sunny day ~3.7 EV over and absorbed by the negative (track E 2.7). Look: postfx superia_xtra with track D 3.4's overrides; grain x2.8 at 3 EV under (track D 2.4); minilab scan sharpening. Flash: manual (non-auto) 1-3 m, right at 3 m, ~4 cm from the lens: shadow rim ~16 px at 2 MP (track D 2.1, 3.2). Date back (film.date, off): orange seven-segment digits with halation (track D 2.6). Variant expired: base fog lifts the blacks, contrast drops, grain rises (track D 2.3, direction only; values [estimate]).",
+    "geometry": {"focal_mm": 32, "focal_eq_mm": 32, "f_number": 10, "sensor_long_mm": 36, "sensor_mp": 2},
+    "exposure": {"program": "fixed", "iso_min": 400, "ev_lo": 11.3, "ev_hi": 11.8, "film_over_gain": 0.1, "film_under_gain": 0.7, "flash_rule": "dark_classes"},
+    "sensor": {"model": "film"},
+    "optics": {"soft_center": 0.43, "soft_corner": 1.04, "distortion_k": 0.015, "ca": 0.0015, "vignette_ev": -1.3},
+    "flash": {"ambient_ev": [0, 0, -2, -4, -6, 0], "flash_ev": [0, 0, 0, 0.7, 0.7, 0], "flatten": 0.6, "subject_m": 2.0, "range_m": 3.0, "mode": "manual", "baseline_cm": 4},
+    "isp": {"sharp_amt": 0.35, "sharp_sig": 1.7, "halo_amt": 0.1},
+    "look": {
+      "theme": "signature/06_superia_xtra",
+      "highlight_rolloff": {"knee": 0.60, "strength": 0.8},
+      "tone_curve": {"strength": [0.28, 0.28, 0.38, 0.38, 0.38, 0.28], "pivot": 0.45},
+      "grain": {"luma": [0.010, 0.012, 0.020, 0.028, 0.028, 0.012], "chroma": 0.003, "size": 1.0}
+    },
+    "film": {"dust": 8, "dust_px": 1.0, "date_glow": 1.0},
+    "variants": {
+      "expired": {"look": {"black_point": {"lift": 0.04}, "tone_curve": {"strength": 0.18}, "vibrance": {"saturation": 0.85}, "grain": {"luma": [0.015, 0.018, 0.030, 0.042, 0.042, 0.018]}}}
+    },
+    "encode": {"quality": 90, "subsampling": "4:2:0"}
+  },
+  "ccd_digicam": {
+    "category": "camera",
+    "label": "2000s CCD compact (Canon A540 class)",
+    "sources": "Canon PowerShot A540: 1/2.5-inch CCD 5.8 x 4.3 mm, 6 MP, 5.8 mm (35 mm-eq) f/2.6, ISO 80-800, flash 0.45-3.5 m (track D 2.1). Noise: small CCD, FWC 3-5k e- (1/2.5-inch, below the PowerShot G5/G6 6-8k e- at ISO 50) and a flat 5-6 e- read noise (A-skeptic gap 1, photonstophotos). Auto flash when the shutter would pass 1/30 s at Auto ISO 200 (track E 2.8). Look, fringe, smear: track D 3.4 CCD block; CA ~2 px R-B at 2 MP (COMPLETENESS: a few px at 6 MP); JPEG Normal q93 4:2:2, the most common setting (track D measured DQT; Fine is ~q97). Flash: ~3 cm from the lens, 0.45-3.5 m auto (track D 2.1). Date imprint (film.date, off): plain digits without glow (track D 2.6).",
+    "geometry": {"focal_mm": 5.8, "focal_eq_mm": 35, "f_number": 2.6, "sensor_long_mm": 5.8, "sensor_mp": 6},
+    "exposure": {"program": "phone", "iso_min": 80, "iso_max": 200, "t1": 0.0167, "t_max": 0.0333, "t_min": 0.0005, "night_mode": false, "flash_rule": "auto", "ev_bias": 0.15},
+    "sensor": {"fwc": 4500, "iso_base": 80, "read_noise": [[80, 5.5], [800, 5.0]], "row_frac": 0},
+    "optics": {"distortion_k": 0.010, "ca": 0.001, "vignette_ev": -0.4, "bloom_sigma": 0.001, "smear": 8.7e-5, "fringe": 0.3},
+    "flash": {"ambient_ev": [0, 0, -2, -4, -6, 0], "flatten": 0.6, "subject_m": 2.0, "range_m": 3.5, "baseline_cm": 3},
+    "isp": {
+      "sharp_amt": 1.0, "sharp_sig": 1.7, "halo_amt": 0.0, "nr_luma": [0, 0, 0.1, 0.3, 0.4, 0.1], "nr_chroma": [0.3, 0.3, 0.5, 0.7, 0.8, 0.5],
+      "chroma_px": 4, "awb_neut": 0.9
+    },
+    "look": {
+      "white_balance": {"temp": [0, 0, 0.3, 0.3, 0.3, -0.1]},
+      "highlight_rolloff": {"knee": 0.85, "strength": 0.25},
+      "tone_curve": {"strength": 0.45, "pivot": 0.48},
+      "vibrance": {"vibrance": 0.10, "saturation": 1.15, "skin_protect": 0.3},
+      "halation": {"threshold": 0.9, "radius_frac": 0.004, "tint": [1.0, 1.0, 1.0], "strength": 0.12}
+    },
+    "encode": {"quality": 93, "subsampling": "4:2:2"}
+  },
+  "iphone15pro_main": {
+    "category": "phone",
+    "label": "iPhone 15 Pro / 16 Pro (main camera, 24 MP)",
+    "sources": "Apple tech specs 111829 (15 Pro) and 121031 (16 Pro): 48 MP, 24 mm, f/1.78, 2nd-gen sensor-shift OIS; newsroom 2023-09: 24 MP default, 48 MP HEIF; Lux 15 Pro Max review: 24 MP = 48 MP + 12 MP frame fusion, Night mode output 12 MP; EXIF lens string '6.765mm f/1.78' (sampleshots). Sensor 9.84 mm from 8064 px x 1.22 um. Noise: iPhone 14 Pro Max photonstophotos (11,146 e- @ ISO 63, same 48 MP quad-pixel family) re-expressed per 24 MP photosite (FWC/2, RN/sqrt2). AE/ISP: iPhone 14 first-round template, NR x0.85 / residual x1.1 (larger sensor, Lux: less 'watercolour'). Round 2 research. Stabilisation: 2nd-gen sensor-shift OIS (Apple spec), 3 stops [estimate, as the first round]. Flash geometry: LED ~1 cm beside the lens, subject 1.2 m [estimate, as the first-round phones].",
+    "geometry": {"focal_mm": 6.765, "focal_eq_mm": 24, "f_number": 1.78, "sensor_long_mm": 9.84, "sensor_mp": 24},
+    "exposure": {
+      "program": "phone",
+      "iso_min": 64,
+      "iso_max": 6400,
+      "t1": 0.0167,
+      "t_max": 0.0714,
+      "merge_frames": 2,
+      "night_mode": true,
+      "ev_nm": 1.0,
+      "night_frames_max": 10,
+      "flash_rule": "auto_no_night"
+    },
+    "sensor": {
+      "fwc": 5573,
+      "iso_base": 64,
+      "read_noise": [[64, 2.4], [100, 2.4], [400, 1.06], [1600, 0.92], [6400, 0.95]],
+      "row_frac": 0.08
+    },
+    "optics": {
+      "soft_corner": 0.3,
+      "vignette_ev": -1.5,
+      "devignette": 0.9,
+      "bloom_sigma": [0.002, 0, 0.002, 0.003, 0.004, 0],
+      "ghost": [0.25, 0, 0.1, 0.2, 0.2, 0],
+      "stab_stops": 3
+    },
+    "isp": {
+      "sharp_amt": [0.6, 0.6, 0.5, 0.35, 0.25, 0.5],
+      "sharp_sig": [1.0, 1.0, 1.2, 1.5, 1.8, 1.2],
+      "halo_amt": [0.15, 0.15, 0.12, 0.08, 0.05, 0.1],
+      "nr_luma": [0.128, 0.17, 0.297, 0.51, 0.68, 0.255],
+      "smear_px": [2, 2, 3, 5, 8, 3],
+      "nr_chroma": [0.6, 0.7, 0.85, 0.95, 1.0, 0.8],
+      "res_luma": [0.55, 0.77, 1.65, 0.88, 2.75, 0.88],
+      "res_chroma": [0.055, 0.055, 0.11, 0.11, 0.44, 0.11],
+      "blotch": [0.0, 0.0, 0.55, 1.65, 3.3, 0.33],
+      "ltm_shadow": [1.0, 0.8, 1.0, 1.3, 1.5, 0.5],
+      "ltm_hl": [0.6, 0.4, 0.5, 0.7, 0.7, 0.5],
+      "black_clip": [0.05, 0.05, 0.05, 0.1, 0.1, 0.1],
+      "awb_neut": [0.9, 0.9, 0.6, 0.5, 0.5, 0.9],
+      "vign": [0, 0, 0, 0.05, 0.1, 0.15]
+    },
+    "look": {
+      "tone_curve": {"strength": [0.1, 0.12, 0.1, 0.08, 0.05, 0.15], "pivot": 0.45},
+      "vibrance": {"saturation": [1.05, 1.08, 1.03, 1.1, 1.05, 1.0]},
+      "white_balance": {"temp": [0, 0.0375, 0.1, 0.15, 0.125, 0]}
+    },
+    "encode": {"quality": 96, "subsampling": "4:2:0"},
+    "flash": {"subject_m": 1.2, "range_m": 3.0, "baseline_cm": 1.0, "angle_deg": 0}
+  },
+  "iphone_ultrawide": {
+    "category": "phone",
+    "label": "iPhone 15 Pro / 16 Pro ultra-wide (13 mm)",
+    "sources": "Apple specs: 13 mm-eq, f/2.2, 120 deg FoV (15 Pro 12 MP; 16 Pro 48 MP quad-pixel, 12 MP default); EXIF lens '2.22mm f/2.2' (sampleshots). Sensor 1/2.55-inch class, 1.4 um x 4032 = 5.64 mm [multi-source]. iOS 'Lens Correction' removes distortion on ultra-wide by default (straight lines, stretched edges) [official setting; default-on estimate]. Noise FWC from the per-area constant (2,936 e-/um2, first round) [estimate]. Night mode on ultra-wide (iPhone 12+) [multi-source]; earlier trigger EV and more NR than main [estimate]. Fstoppers via PetaPixel: 'falls apart when the light drops'. Flash geometry: LED ~1 cm beside the lens, subject 1.2 m [estimate, as the first-round phones].",
+    "geometry": {"focal_mm": 2.22, "focal_eq_mm": 13, "f_number": 2.2, "sensor_long_mm": 5.64, "sensor_mp": 12},
+    "exposure": {
+      "program": "phone",
+      "iso_min": 50,
+      "iso_max": 3200,
+      "t1": 0.0333,
+      "t_max": 0.0667,
+      "merge_frames": 2,
+      "night_mode": true,
+      "ev_nm": 2.0,
+      "night_frames_max": 10,
+      "flash_rule": "auto_no_night"
+    },
+    "sensor": {
+      "fwc": 5750,
+      "iso_base": 50,
+      "read_noise": [[50, 3.0], [400, 1.8], [1600, 1.5], [3200, 1.5]],
+      "row_frac": 0.08
+    },
+    "optics": {
+      "soft_center": 0.3,
+      "soft_corner": 1.2,
+      "ca": 0.0004,
+      "vignette_ev": -2.0,
+      "devignette": 0.9,
+      "bloom_sigma": [0.002, 0, 0.002, 0.003, 0.004, 0],
+      "ghost": [0.2, 0, 0.05, 0.15, 0.15, 0]
+    },
+    "isp": {
+      "sharp_amt": [0.6, 0.6, 0.5, 0.35, 0.25, 0.5],
+      "sharp_sig": [1.0, 1.0, 1.2, 1.5, 1.8, 1.2],
+      "halo_amt": [0.15, 0.15, 0.12, 0.08, 0.05, 0.1],
+      "nr_luma": [0.18, 0.24, 0.42, 0.72, 0.96, 0.36],
+      "smear_px": [2, 2, 3, 5, 8, 3],
+      "nr_chroma": [0.6, 0.7, 0.85, 0.95, 1.0, 0.8],
+      "res_luma": [0.65, 0.91, 1.95, 1.04, 3.25, 1.04],
+      "res_chroma": [0.065, 0.065, 0.13, 0.13, 0.52, 0.13],
+      "blotch": [0.0, 0.0, 0.65, 1.95, 3.9, 0.39],
+      "ltm_shadow": [1.0, 0.8, 1.0, 1.3, 1.5, 0.5],
+      "ltm_hl": [0.6, 0.4, 0.5, 0.7, 0.7, 0.5],
+      "black_clip": [0.05, 0.05, 0.05, 0.1, 0.1, 0.1],
+      "awb_neut": [0.9, 0.9, 0.6, 0.5, 0.5, 0.9],
+      "vign": [0, 0, 0, 0.05, 0.1, 0.15]
+    },
+    "look": {
+      "tone_curve": {"strength": [0.1, 0.12, 0.1, 0.08, 0.05, 0.15], "pivot": 0.45},
+      "vibrance": {"saturation": [1.05, 1.08, 1.03, 1.1, 1.05, 1.0]},
+      "white_balance": {"temp": [0, 0.0375, 0.1, 0.15, 0.125, 0]}
+    },
+    "encode": {"quality": 96, "subsampling": "4:2:0"},
+    "flash": {"subject_m": 1.2, "range_m": 3.0, "baseline_cm": 1.0, "angle_deg": 0}
+  },
+  "iphone_tele_3x": {
+    "category": "phone",
+    "label": "iPhone 15 Pro telephoto 3x (77 mm)",
+    "sources": "Apple 111829: 12 MP 3x, 77 mm, f/2.8, OIS; EXIF lens '9mm f/2.8' (sampleshots) -> crop 8.56, sensor long 4.05 mm (1.0 um x 4032) [code]. Lux: close subjects or low light swap in a crop of the main camera (not modelled; use iphone15pro_main + crop). Noise per-area constant [estimate]. t1 1/80 from the 1/focal guideline (Lux: 1/120 for 5x) [estimate]. Stabilisation: OIS (Apple spec), 3 stops [estimate]. Flash geometry: LED ~1 cm beside the lens, subject 1.2 m [estimate, as the first-round phones].",
+    "geometry": {"focal_mm": 9.0, "focal_eq_mm": 77, "f_number": 2.8, "sensor_long_mm": 4.05, "sensor_mp": 12},
+    "exposure": {
+      "program": "phone",
+      "iso_min": 50,
+      "iso_max": 3200,
+      "t1": 0.0125,
+      "t_max": 0.0333,
+      "merge_frames": 2,
+      "night_mode": true,
+      "ev_nm": 2.5,
+      "night_frames_max": 10,
+      "flash_rule": "auto_no_night"
+    },
+    "sensor": {"fwc": 2940, "iso_base": 50, "read_noise": [[50, 3.0], [400, 2.0], [1600, 1.8]], "row_frac": 0.08},
+    "optics": {
+      "soft_corner": 0.4,
+      "vignette_ev": -1.0,
+      "devignette": 0.9,
+      "bloom_sigma": [0.002, 0, 0.002, 0.003, 0.004, 0],
+      "ghost": [0.15, 0, 0.05, 0.1, 0.1, 0],
+      "stab_stops": 3
+    },
+    "bokeh": {"level": 1, "focus_m": 2.0},
+    "isp": {
+      "sharp_amt": [0.6, 0.6, 0.5, 0.35, 0.25, 0.5],
+      "sharp_sig": [1.0, 1.0, 1.2, 1.5, 1.8, 1.2],
+      "halo_amt": [0.15, 0.15, 0.12, 0.08, 0.05, 0.1],
+      "nr_luma": [0.172, 0.23, 0.402, 0.69, 0.92, 0.345],
+      "smear_px": [2, 2, 3, 5, 8, 3],
+      "nr_chroma": [0.6, 0.7, 0.85, 0.95, 1.0, 0.8],
+      "res_luma": [0.65, 0.91, 1.95, 1.04, 3.25, 1.04],
+      "res_chroma": [0.065, 0.065, 0.13, 0.13, 0.52, 0.13],
+      "blotch": [0.0, 0.0, 0.65, 1.95, 3.9, 0.39],
+      "ltm_shadow": [1.0, 0.8, 1.0, 1.3, 1.5, 0.5],
+      "ltm_hl": [0.6, 0.4, 0.5, 0.7, 0.7, 0.5],
+      "black_clip": [0.05, 0.05, 0.05, 0.1, 0.1, 0.1],
+      "awb_neut": [0.9, 0.9, 0.6, 0.5, 0.5, 0.9],
+      "vign": [0, 0, 0, 0.05, 0.1, 0.15]
+    },
+    "look": {
+      "tone_curve": {"strength": [0.1, 0.12, 0.1, 0.08, 0.05, 0.15], "pivot": 0.45},
+      "vibrance": {"saturation": [1.05, 1.08, 1.03, 1.1, 1.05, 1.0]},
+      "white_balance": {"temp": [0, 0.0375, 0.1, 0.15, 0.125, 0]}
+    },
+    "encode": {"quality": 96, "subsampling": "4:2:0"},
+    "flash": {"subject_m": 1.2, "range_m": 3.0, "baseline_cm": 1.0, "angle_deg": 0}
+  },
+  "iphone_tele_5x": {
+    "category": "phone",
+    "label": "iPhone 15 Pro Max / 16 Pro telephoto 5x (120 mm)",
+    "sources": "Apple 121031: 12 MP 5x, 120 mm, f/2.8, 20 deg FoV, 3D sensor-shift OIS; newsroom 2023-09: 25 % larger sensor than 3x; EXIF '15.66mm f/2.8' (sampleshots, 16 Pro Max) -> crop 7.66, long side 4.52 mm (1.12 um) [code]. Lux: sharpest Apple telephoto, handheld night 'magic', 1/120 s guideline. Stabilisation: 3D sensor-shift OIS (Apple spec), 3 stops [estimate]. Flash geometry: LED ~1 cm beside the lens, subject 1.2 m [estimate, as the first-round phones].",
+    "geometry": {"focal_mm": 15.66, "focal_eq_mm": 120, "f_number": 2.8, "sensor_long_mm": 4.52, "sensor_mp": 12},
+    "exposure": {
+      "program": "phone",
+      "iso_min": 50,
+      "iso_max": 3200,
+      "t1": 0.0083,
+      "t_max": 0.0333,
+      "merge_frames": 2,
+      "night_mode": true,
+      "ev_nm": 2.5,
+      "night_frames_max": 10,
+      "flash_rule": "auto_no_night"
+    },
+    "sensor": {"fwc": 3680, "iso_base": 50, "read_noise": [[50, 3.0], [400, 1.9], [1600, 1.7]], "row_frac": 0.08},
+    "optics": {
+      "soft_corner": 0.4,
+      "vignette_ev": -0.9,
+      "devignette": 0.9,
+      "bloom_sigma": [0.002, 0, 0.002, 0.003, 0.004, 0],
+      "ghost": [0.15, 0, 0.05, 0.1, 0.1, 0],
+      "stab_stops": 3
+    },
+    "bokeh": {"level": 1, "focus_m": 3.0},
+    "isp": {
+      "sharp_amt": [0.6, 0.6, 0.5, 0.35, 0.25, 0.5],
+      "sharp_sig": [1.0, 1.0, 1.2, 1.5, 1.8, 1.2],
+      "halo_amt": [0.15, 0.15, 0.12, 0.08, 0.05, 0.1],
+      "nr_luma": [0.165, 0.22, 0.385, 0.66, 0.88, 0.33],
+      "smear_px": [2, 2, 3, 5, 8, 3],
+      "nr_chroma": [0.6, 0.7, 0.85, 0.95, 1.0, 0.8],
+      "res_luma": [0.62, 0.88, 1.88, 1.0, 3.12, 1.0],
+      "res_chroma": [0.062, 0.062, 0.125, 0.125, 0.5, 0.125],
+      "blotch": [0.0, 0.0, 0.62, 1.88, 3.75, 0.38],
+      "ltm_shadow": [1.0, 0.8, 1.0, 1.3, 1.5, 0.5],
+      "ltm_hl": [0.6, 0.4, 0.5, 0.7, 0.7, 0.5],
+      "black_clip": [0.05, 0.05, 0.05, 0.1, 0.1, 0.1],
+      "awb_neut": [0.9, 0.9, 0.6, 0.5, 0.5, 0.9],
+      "vign": [0, 0, 0, 0.05, 0.1, 0.15]
+    },
+    "look": {
+      "tone_curve": {"strength": [0.1, 0.12, 0.1, 0.08, 0.05, 0.15], "pivot": 0.45},
+      "vibrance": {"saturation": [1.05, 1.08, 1.03, 1.1, 1.05, 1.0]},
+      "white_balance": {"temp": [0, 0.0375, 0.1, 0.15, 0.125, 0]}
+    },
+    "encode": {"quality": 96, "subsampling": "4:2:0"},
+    "flash": {"subject_m": 1.2, "range_m": 3.0, "baseline_cm": 1.0, "angle_deg": 0}
+  },
+  "pixel_ultrawide": {
+    "category": "phone",
+    "label": "Google Pixel 8 ultra-wide",
+    "sources": "Google Pixel tech specs (support 7158570): Pixel 8 ultrawide 12 MP, 1.25 um, f/2.2, 125.8 deg, autofocus (Pixel 9: 48 MP f/1.7 123 deg 1/2.55-inch). 125.8 deg diagonal -> 11 mm-eq [code]; sensor 4000 x 1.25 um = 5.0 mm; real focal 1.59 mm [code]. 'Lens correction' listed for 8 Pro [official]. Noise per-area constant [estimate]. ISP: Pixel 8 first-round table, NR x1.2. Flash geometry: LED ~1 cm beside the lens, subject 1.2 m [estimate, as the first-round phones].",
+    "geometry": {"focal_mm": 1.59, "focal_eq_mm": 11, "f_number": 2.2, "sensor_long_mm": 5.0, "sensor_mp": 12},
+    "exposure": {
+      "program": "phone",
+      "iso_min": 50,
+      "iso_max": 3200,
+      "t1": 0.008,
+      "t_max": 0.1,
+      "merge_frames": 3,
+      "night_mode": true,
+      "ev_nm": 3.6,
+      "night_frames_max": 15,
+      "flash_rule": "auto_no_night"
+    },
+    "sensor": {"fwc": 4590, "iso_base": 50, "read_noise": [[50, 3.0], [400, 1.8], [1600, 1.5]], "row_frac": 0.08},
+    "optics": {
+      "soft_center": 0.3,
+      "soft_corner": 1.3,
+      "ca": 0.0004,
+      "vignette_ev": -2.0,
+      "devignette": 0.9,
+      "bloom_sigma": [0.002, 0, 0.002, 0.003, 0.004, 0]
+    },
+    "isp": {
+      "sharp_amt": [0.5, 0.5, 0.45, 0.35, 0.3, 0.45],
+      "sharp_sig": [0.9, 0.9, 1.0, 1.2, 1.4, 1.0],
+      "halo_amt": [0.08, 0.08, 0.07, 0.05, 0.04, 0.07],
+      "nr_luma": [0.12, 0.144, 0.3, 0.54, 0.72, 0.24],
+      "smear_px": [1.5, 1.5, 2, 4, 6, 2],
+      "nr_chroma": [0.6, 0.7, 0.85, 0.95, 1.0, 0.8],
+      "res_luma": [1.5, 1.75, 2.25, 1.88, 3.75, 1.5],
+      "res_chroma": [0.25, 0.25, 0.25, 0.25, 0.5, 0.25],
+      "blotch": [0.0, 0.0, 0.38, 1.25, 2.5, 0.38],
+      "ltm_shadow": [0.7, 0.6, 0.8, 1.26, 1.68, 0.4],
+      "ltm_hl": [0.6, 0.4, 0.5, 0.7, 0.7, 0.5],
+      "black_clip": 0.1,
+      "hue_sky": [0.5, 0.5, 0.3, 0.3, 0.2, 0.3],
+      "awb_neut": [0.95, 0.95, 0.8, 0.8, 0.8, 0.9],
+      "vign": [0, 0, 0, 0.1, 0.12, 0.15]
+    },
+    "look": {
+      "tone_curve": {"strength": [0.22, 0.25, 0.22, 0.25, 0.25, 0.25], "pivot": 0.45},
+      "vibrance": {"saturation": [1.05, 1.05, 1.05, 1.1, 1.16, 1.0]},
+      "white_balance": {"temp": [0, 0, 0, -0.0375, -0.0375, 0]}
+    },
+    "encode": {"quality": 95, "subsampling": "4:2:0"},
+    "flash": {"subject_m": 1.2, "range_m": 3.0, "baseline_cm": 1.0, "angle_deg": 0}
+  },
+  "pixel_tele_5x": {
+    "category": "phone",
+    "label": "Google Pixel 8 Pro / 9 Pro telephoto 5x",
+    "sources": "Google tech specs: 8 Pro telephoto 48 MP Quad PD, 0.7 um, f/2.8, 21.8 deg, 5x (9 Pro: 22 deg, 1/2.55-inch). 21.8 deg -> 112 mm-eq [code]; sensor 8000 x 0.7 um = 5.6 mm, binned 12 MP (1.4 um); real focal 18.1 mm [code]. Super Res Zoom merge [paper S17]. Noise per-area constant [estimate]. Flash geometry: LED ~1 cm beside the lens, subject 1.2 m [estimate, as the first-round phones].",
+    "geometry": {"focal_mm": 18.1, "focal_eq_mm": 112, "f_number": 2.8, "sensor_long_mm": 5.6, "sensor_mp": 12},
+    "exposure": {
+      "program": "phone",
+      "iso_min": 50,
+      "iso_max": 3200,
+      "t1": 0.0083,
+      "t_max": 0.0333,
+      "merge_frames": 3,
+      "night_mode": true,
+      "ev_nm": 4.0,
+      "night_frames_max": 15,
+      "flash_rule": "auto_no_night"
+    },
+    "sensor": {"fwc": 5750, "iso_base": 50, "read_noise": [[50, 3.0], [400, 1.8], [1600, 1.5]], "row_frac": 0.08},
+    "optics": {
+      "soft_corner": 0.4,
+      "vignette_ev": -1.0,
+      "devignette": 0.9,
+      "bloom_sigma": [0.002, 0, 0.002, 0.003, 0.004, 0]
+    },
+    "bokeh": {"level": 1, "focus_m": 3.0},
+    "isp": {
+      "sharp_amt": [0.5, 0.5, 0.45, 0.35, 0.3, 0.45],
+      "sharp_sig": [0.9, 0.9, 1.0, 1.2, 1.4, 1.0],
+      "halo_amt": [0.08, 0.08, 0.07, 0.05, 0.04, 0.07],
+      "nr_luma": [0.11, 0.132, 0.275, 0.495, 0.66, 0.22],
+      "smear_px": [1.5, 1.5, 2, 4, 6, 2],
+      "nr_chroma": [0.6, 0.7, 0.85, 0.95, 1.0, 0.8],
+      "res_luma": [1.44, 1.68, 2.16, 1.8, 3.6, 1.44],
+      "res_chroma": [0.24, 0.24, 0.24, 0.24, 0.48, 0.24],
+      "blotch": [0.0, 0.0, 0.36, 1.2, 2.4, 0.36],
+      "ltm_shadow": [0.7, 0.6, 0.8, 1.26, 1.68, 0.4],
+      "ltm_hl": [0.6, 0.4, 0.5, 0.7, 0.7, 0.5],
+      "black_clip": 0.1,
+      "hue_sky": [0.5, 0.5, 0.3, 0.3, 0.2, 0.3],
+      "awb_neut": [0.95, 0.95, 0.8, 0.8, 0.8, 0.9],
+      "vign": [0, 0, 0, 0.1, 0.12, 0.15]
+    },
+    "look": {
+      "tone_curve": {"strength": [0.22, 0.25, 0.22, 0.25, 0.25, 0.25], "pivot": 0.45},
+      "vibrance": {"saturation": [1.05, 1.05, 1.05, 1.1, 1.16, 1.0]},
+      "white_balance": {"temp": [0, 0, 0, -0.0375, -0.0375, 0]}
+    },
+    "encode": {"quality": 95, "subsampling": "4:2:0"},
+    "flash": {"subject_m": 1.2, "range_m": 3.0, "baseline_cm": 1.0, "angle_deg": 0}
+  },
+  "iphone6": {
+    "category": "phone",
+    "label": "iPhone 6 (2014)",
+    "sources": "Apple support 111954/111940: 8 MP, 1.5 um pixels, f/2.2, Focus Pixels, True Tone flash, OIS only on 6 Plus. HEIF capture needs iPhone 7 or later (support 116944) -> JPEG. Lens 4.15 mm, 29 mm-eq, 1/3-inch [multi-source: PhoneArena 1/3-inch]. No Night mode (iPhone 11+). Noise: iPhone 7 photonstophotos per-area (1,572 e-/um2 @ ISO 25) x 2.25 um2 [estimate]. AE and ISP [estimate]. Flash geometry: LED ~1 cm beside the lens, subject 1.2 m [estimate, as the first-round phones].",
+    "geometry": {"focal_mm": 4.15, "focal_eq_mm": 29, "f_number": 2.2, "sensor_long_mm": 4.9, "sensor_mp": 8},
+    "exposure": {
+      "program": "phone",
+      "iso_min": 32,
+      "iso_max": 2000,
+      "t1": 0.0333,
+      "t_max": 0.0667,
+      "merge_frames": 1,
+      "night_mode": false,
+      "flash_rule": "auto"
+    },
+    "sensor": {"fwc": 3540, "iso_base": 32, "read_noise": [[32, 2.0], [400, 1.2], [1600, 1.1]], "row_frac": 0.1},
+    "optics": {
+      "soft_corner": 0.5,
+      "ca": 0.0003,
+      "vignette_ev": -1.3,
+      "devignette": 0.8,
+      "bloom_sigma": [0.003, 0, 0.003, 0.004, 0.004, 0],
+      "ghost": [0.3, 0, 0.1, 0.3, 0.3, 0]
+    },
+    "flash": {
+      "ambient_ev": [0, 0, -2, -3, -4, 0],
+      "flatten": 0.5,
+      "subject_m": 1.2,
+      "range_m": 3.0,
+      "baseline_cm": 1.0,
+      "angle_deg": 0
+    },
+    "isp": {
+      "sharp_amt": [0.7, 0.7, 0.6, 0.45, 0.4, 0.6],
+      "sharp_sig": [1.0, 1.0, 1.1, 1.4, 1.6, 1.1],
+      "halo_amt": [0.2, 0.2, 0.18, 0.12, 0.1, 0.15],
+      "nr_luma": [0.05, 0.08, 0.25, 0.5, 0.65, 0.2],
+      "smear_px": [1.5, 1.5, 2, 3, 4, 2],
+      "nr_chroma": [0.5, 0.6, 0.75, 0.85, 0.9, 0.7],
+      "res_luma": [0.6, 0.8, 1.3, 2.0, 3.0, 1.2],
+      "res_chroma": [0.2, 0.2, 0.4, 0.8, 1.2, 0.4],
+      "blotch": [0.0, 0.0, 0.8, 2.0, 3.0, 0.5],
+      "ltm_shadow": [0.4, 0.3, 0.4, 0.4, 0.4, 0.2],
+      "ltm_hl": [0.35, 0.25, 0.3, 0.3, 0.3, 0.2],
+      "black_clip": [0.1, 0.1, 0.1, 0.2, 0.3, 0.1],
+      "awb_neut": [0.9, 0.9, 0.6, 0.5, 0.5, 0.9],
+      "vign": [0, 0, 0, 0.05, 0.1, 0.15]
+    },
+    "look": {
+      "tone_curve": {"strength": [0.18, 0.2, 0.18, 0.15, 0.12, 0.2], "pivot": 0.45},
+      "highlight_rolloff": {"knee": 0.85, "strength": 0.3},
+      "vibrance": {"saturation": [1.05, 1.08, 1.03, 1.05, 1.0, 1.0]},
+      "white_balance": {"temp": [0, 0.04, 0.15, 0.2, 0.15, 0]}
+    },
+    "encode": {"quality": 93, "subsampling": "4:2:0", "resize_long_px": 3264}
+  },
+  "iphone7": {
+    "category": "phone",
+    "label": "iPhone 7 (2016)",
+    "sources": "Apple support 111943: 12 MP, f/1.8, OIS, six-element lens, quad-LED True Tone flash, HEIF and JPEG (HEIF default from iOS 11, support 116944). 3.99 mm / 28 mm-eq, 1.22 um x 4032 = 4.92 mm [multi-source]. Noise: photonstophotos iPhone 7 (FWC 2,340 e- @ ISO 25; RN 0.91 / 0.68 / 0.70 e- at 100 / 400 / 1600) [multi-source, track A 2.5]. AE t_max with OIS and ISP [estimate]. Stabilisation: OIS (Apple spec), 3 stops [estimate]. Flash geometry: LED ~1 cm beside the lens, subject 1.2 m [estimate, as the first-round phones].",
+    "geometry": {"focal_mm": 3.99, "focal_eq_mm": 28, "f_number": 1.8, "sensor_long_mm": 4.92, "sensor_mp": 12},
+    "exposure": {
+      "program": "phone",
+      "iso_min": 20,
+      "iso_max": 2000,
+      "t1": 0.0333,
+      "t_max": 0.125,
+      "merge_frames": 1,
+      "night_mode": false,
+      "flash_rule": "auto"
+    },
+    "sensor": {
+      "fwc": 2340,
+      "iso_base": 25,
+      "read_noise": [[25, 1.2], [100, 0.91], [400, 0.68], [1600, 0.7]],
+      "row_frac": 0.1
+    },
+    "optics": {
+      "soft_corner": 0.4,
+      "ca": 0.0003,
+      "vignette_ev": -1.4,
+      "devignette": 0.85,
+      "bloom_sigma": [0.003, 0, 0.003, 0.004, 0.004, 0],
+      "ghost": [0.3, 0, 0.1, 0.3, 0.3, 0],
+      "stab_stops": 3
+    },
+    "isp": {
+      "sharp_amt": [0.7, 0.7, 0.6, 0.45, 0.4, 0.6],
+      "sharp_sig": [1.0, 1.0, 1.1, 1.4, 1.6, 1.1],
+      "halo_amt": [0.2, 0.2, 0.18, 0.12, 0.1, 0.15],
+      "nr_luma": [0.05, 0.08, 0.25, 0.5, 0.65, 0.2],
+      "smear_px": [1.5, 1.5, 2, 3, 4, 2],
+      "nr_chroma": [0.5, 0.6, 0.75, 0.85, 0.9, 0.7],
+      "res_luma": [0.9, 1.08, 2.25, 3.15, 4.05, 1.8],
+      "res_chroma": [0.18, 0.18, 0.36, 0.72, 1.08, 0.36],
+      "blotch": [0.0, 0.0, 0.72, 1.8, 2.7, 0.45],
+      "ltm_shadow": [0.4, 0.3, 0.4, 0.4, 0.4, 0.2],
+      "ltm_hl": [0.35, 0.25, 0.3, 0.3, 0.3, 0.2],
+      "black_clip": [0.1, 0.1, 0.1, 0.2, 0.3, 0.1],
+      "awb_neut": [0.9, 0.9, 0.6, 0.5, 0.5, 0.9],
+      "vign": [0, 0, 0, 0.05, 0.1, 0.15]
+    },
+    "look": {
+      "tone_curve": {"strength": [0.18, 0.2, 0.18, 0.15, 0.12, 0.2], "pivot": 0.45},
+      "highlight_rolloff": {"knee": 0.85, "strength": 0.3},
+      "vibrance": {"saturation": [1.05, 1.08, 1.03, 1.05, 1.0, 1.0]},
+      "white_balance": {"temp": [0, 0.04, 0.15, 0.2, 0.15, 0]}
+    },
+    "encode": {"quality": 93, "subsampling": "4:2:0"},
+    "flash": {"subject_m": 1.2, "range_m": 3.0, "baseline_cm": 1.0, "angle_deg": 0}
+  },
+  "iphoneX": {
+    "category": "phone",
+    "label": "iPhone X (2017, wide camera)",
+    "sources": "Apple support 111864: 12 MP wide f/1.8 + tele f/2.4, dual OIS, six-element lens, quad-LED True Tone flash with Slow Sync, Auto HDR, HEIF/JPEG. Wide 4.0 mm / 28 mm-eq [multi-source]. Noise: iPhone 7 values (same 1.22 um pixel) as proxy, FWC +10 % for the 'larger, faster sensor' [estimate]. Slow Sync keeps more ambient under flash [official feature; magnitude estimate]. Stabilisation: dual OIS (Apple spec), 3 stops [estimate]. Flash geometry: LED ~1 cm beside the lens, subject 1.2 m [estimate, as the first-round phones].",
+    "geometry": {"focal_mm": 4.0, "focal_eq_mm": 28, "f_number": 1.8, "sensor_long_mm": 4.92, "sensor_mp": 12},
+    "exposure": {
+      "program": "phone",
+      "iso_min": 20,
+      "iso_max": 2000,
+      "t1": 0.0333,
+      "t_max": 0.125,
+      "merge_frames": 2,
+      "night_mode": false,
+      "flash_rule": "auto"
+    },
+    "sensor": {
+      "fwc": 2570,
+      "iso_base": 25,
+      "read_noise": [[25, 1.2], [100, 0.9], [400, 0.68], [1600, 0.7]],
+      "row_frac": 0.1
+    },
+    "optics": {
+      "soft_corner": 0.4,
+      "ca": 0.0003,
+      "vignette_ev": -1.4,
+      "devignette": 0.85,
+      "bloom_sigma": [0.003, 0, 0.003, 0.004, 0.004, 0],
+      "ghost": [0.3, 0, 0.1, 0.3, 0.3, 0],
+      "stab_stops": 3
+    },
+    "flash": {
+      "ambient_ev": [0, 0, -1.5, -2.5, -3.5, 0],
+      "subject_m": 1.2,
+      "range_m": 3.0,
+      "baseline_cm": 1.0,
+      "angle_deg": 0
+    },
+    "isp": {
+      "sharp_amt": [0.7, 0.7, 0.6, 0.45, 0.4, 0.6],
+      "sharp_sig": [1.0, 1.0, 1.1, 1.4, 1.6, 1.1],
+      "halo_amt": [0.2, 0.2, 0.18, 0.12, 0.1, 0.15],
+      "nr_luma": [0.05, 0.08, 0.25, 0.5, 0.65, 0.2],
+      "smear_px": [1.5, 1.5, 2, 3, 4, 2],
+      "nr_chroma": [0.5, 0.6, 0.75, 0.85, 0.9, 0.7],
+      "res_luma": [0.8, 0.96, 2.0, 2.8, 3.6, 1.6],
+      "res_chroma": [0.16, 0.16, 0.32, 0.64, 0.96, 0.32],
+      "blotch": [0.0, 0.0, 0.64, 1.6, 2.4, 0.4],
+      "ltm_shadow": [0.4, 0.3, 0.4, 0.4, 0.4, 0.2],
+      "ltm_hl": [0.35, 0.25, 0.3, 0.3, 0.3, 0.2],
+      "black_clip": [0.1, 0.1, 0.1, 0.2, 0.3, 0.1],
+      "awb_neut": [0.9, 0.9, 0.6, 0.5, 0.5, 0.9],
+      "vign": [0, 0, 0, 0.05, 0.1, 0.15]
+    },
+    "look": {
+      "tone_curve": {"strength": [0.18, 0.2, 0.18, 0.15, 0.12, 0.2], "pivot": 0.45},
+      "highlight_rolloff": {"knee": 0.85, "strength": 0.3},
+      "vibrance": {"saturation": [1.05, 1.08, 1.03, 1.05, 1.0, 1.0]},
+      "white_balance": {"temp": [0, 0.04, 0.15, 0.2, 0.15, 0]}
+    },
+    "encode": {"quality": 93, "subsampling": "4:2:0"}
+  },
+  "pixel_front": {
+    "category": "phone",
+    "label": "Google Pixel 8 front camera",
+    "sources": "Google tech specs: Pixel 8 front 10.5 MP Dual PD, 1.22 um, f/2.2, fixed focus, 95 deg (8 Pro and 9: autofocus). 95 deg diagonal -> 20 mm-eq, 3648 px x 1.22 um = 4.45 mm, real focal 2.55 mm [code]. Night Sight on the front camera [official feature]. Noise per-area constant [estimate]; ISP = Pixel main with more NR (first round 4.3 front note).",
+    "geometry": {"focal_mm": 2.55, "focal_eq_mm": 20, "f_number": 2.2, "sensor_long_mm": 4.45, "sensor_mp": 10.5},
+    "exposure": {
+      "program": "phone",
+      "iso_min": 50,
+      "iso_max": 3200,
+      "t1": 0.008,
+      "t_max": 0.0667,
+      "merge_frames": 3,
+      "night_mode": true,
+      "ev_nm": 3.6,
+      "night_frames_max": 10,
+      "flash_rule": "never"
+    },
+    "sensor": {"fwc": 4370, "iso_base": 50, "read_noise": [[50, 2.8], [400, 1.9], [1600, 1.7]], "row_frac": 0.08},
+    "optics": {
+      "soft_center": 0.2,
+      "soft_corner": 0.6,
+      "vignette_ev": -1.2,
+      "devignette": 0.9,
+      "bloom_sigma": [0.002, 0, 0.002, 0.003, 0.004, 0]
+    },
+    "isp": {
+      "sharp_amt": [0.45, 0.45, 0.405, 0.315, 0.27, 0.405],
+      "sharp_sig": [0.9, 0.9, 1.0, 1.2, 1.4, 1.0],
+      "halo_amt": [0.08, 0.08, 0.07, 0.05, 0.04, 0.07],
+      "nr_luma": [0.14, 0.168, 0.35, 0.63, 0.84, 0.28],
+      "smear_px": [1.5, 1.5, 2, 4, 6, 2],
+      "nr_chroma": [0.6, 0.7, 0.85, 0.95, 1.0, 0.8],
+      "res_luma": [1.44, 1.68, 2.16, 1.8, 3.6, 1.44],
+      "res_chroma": [0.24, 0.24, 0.24, 0.24, 0.48, 0.24],
+      "blotch": [0.0, 0.0, 0.36, 1.2, 2.4, 0.36],
+      "ltm_shadow": [0.7, 0.6, 0.8, 1.26, 1.68, 0.4],
+      "ltm_hl": [0.6, 0.4, 0.5, 0.7, 0.7, 0.5],
+      "black_clip": 0.1,
+      "hue_sky": [0.5, 0.5, 0.3, 0.3, 0.2, 0.3],
+      "awb_neut": [0.95, 0.95, 0.8, 0.8, 0.8, 0.9],
+      "vign": [0, 0, 0, 0.1, 0.12, 0.15]
+    },
+    "look": {
+      "tone_curve": {"strength": [0.22, 0.25, 0.22, 0.25, 0.25, 0.25], "pivot": 0.45},
+      "vibrance": {"saturation": [1.05, 1.05, 1.05, 1.1, 1.16, 1.0]},
+      "white_balance": {"temp": [0, 0, 0, -0.0375, -0.0375, 0]}
+    },
+    "encode": {"quality": 95, "subsampling": "4:2:0"}
+  },
+  "galaxy_s_front": {
+    "category": "phone",
+    "label": "Samsung Galaxy S24 front camera",
+    "sources": "Samsung support / mobile press: S24 series front 12 MP F2.2, FoV 80 deg [official]; 1/3.2-inch, 1.12 um, 26 mm, Dual Pixel PDAF [multi-source GSMArena, SamMobile]. 4000 px x 1.12 um = 4.48 mm, real focal 3.36 mm [code]. Screen flash and Night mode on the front [multi-source]. Noise per-area [estimate]. ISP = Galaxy S first-round table with stronger NR (selfie smoothing) [estimate]. Flash: the screen, an area light (no hard shadow), subject at arm's length [estimate].",
+    "geometry": {"focal_mm": 3.36, "focal_eq_mm": 26, "f_number": 2.2, "sensor_long_mm": 4.48, "sensor_mp": 12},
+    "exposure": {
+      "program": "phone",
+      "iso_min": 50,
+      "iso_max": 3200,
+      "t1": 0.008,
+      "t_max": 0.0667,
+      "merge_frames": 2,
+      "night_mode": true,
+      "ev_nm": 3.0,
+      "night_frames_max": 8,
+      "flash_rule": "auto_no_night"
+    },
+    "sensor": {"fwc": 3680, "iso_base": 50, "read_noise": [[50, 2.8], [400, 1.9], [1600, 1.7]], "row_frac": 0.08},
+    "optics": {
+      "soft_corner": 0.4,
+      "vignette_ev": -1.2,
+      "devignette": 0.9,
+      "bloom_sigma": [0.002, 0, 0.002, 0.003, 0.004, 0]
+    },
+    "flash": {
+      "ambient_ev": [0, 0, -1.5, -2.5, -3.5, 0],
+      "flash_ev": -0.5,
+      "flatten": 0.8,
+      "cos_n": 1.0,
+      "subject_m": 0.5,
+      "range_m": 1.0
+    },
+    "isp": {
+      "sharp_amt": [0.6, 0.6, 0.5, 0.35, 0.3, 0.5],
+      "sharp_sig": [1.0, 1.0, 1.2, 1.5, 1.7, 1.2],
+      "halo_amt": [0.15, 0.15, 0.12, 0.08, 0.06, 0.1],
+      "nr_luma": [0.35, 0.4, 0.55, 0.75, 0.9, 0.5],
+      "smear_px": [2, 3, 4, 6, 9, 4],
+      "nr_chroma": [0.8, 0.85, 0.9, 1.0, 1.0, 0.9],
+      "res_luma": [0.8, 1.0, 1.6, 1.6, 3.0, 1.2],
+      "res_chroma": [0.1, 0.1, 0.2, 0.3, 0.5, 0.2],
+      "blotch": [0, 0.2, 0.8, 1.8, 3.0, 0.4],
+      "ltm_shadow": [1.0, 0.8, 1.0, 1.2, 1.4, 0.5],
+      "ltm_hl": [0.7, 0.5, 0.6, 0.7, 0.7, 0.5],
+      "black_clip": 0.05,
+      "hue_sky": [0.4, 0.4, 0.2, 0.2, 0.1, 0.2],
+      "awb_neut": [0.9, 0.9, 0.7, 0.7, 0.7, 0.8]
+    },
+    "look": {
+      "tone_curve": {"strength": [0.2, 0.2, 0.18, 0.12, 0.1, 0.2], "pivot": 0.45},
+      "vibrance": {"saturation": [1.12, 1.12, 1.08, 1.1, 1.05, 1.03]},
+      "white_balance": {"temp": [0, 0, 0.0625, 0.0625, 0.0625, -0.0625]}
+    },
+    "encode": {"quality": 95, "subsampling": "4:2:0"}
+  },
+  "budget_android": {
+    "category": "phone",
+    "label": "Budget Android (Galaxy A14 / Redmi 12 class)",
+    "sources": "Samsung India / US spec sheet: A14 50 MP f/1.8 main, 5 MP f/2.2 ultra-wide, 2 MP f/2.4 macro, 13 MP f/2.0 front; Xiaomi: Redmi 12 50 MP f/1.8 [official]. 1/2.76-inch, 0.64 um, no OIS [multi-source GSMArena]; binned 12.5 MP (1.28 um) -> 5.22 mm long, 26 mm-eq -> real 3.92 mm [code]. DXOMARK A14 5G photo 77 (v5), 'exposure instabilities' [official lab]. Night mode is a separate mode, not automatic [estimate] -> single frame. Noise per-area [estimate]. ISP character [estimate]. Flash geometry: LED ~1 cm beside the lens, subject 1.2 m [estimate, as the first-round phones], no in-camera red-eye fix [estimate].",
+    "geometry": {"focal_mm": 3.92, "focal_eq_mm": 26, "f_number": 1.8, "sensor_long_mm": 5.22, "sensor_mp": 12.5},
+    "exposure": {
+      "program": "phone",
+      "iso_min": 50,
+      "iso_max": 3200,
+      "t1": 0.0333,
+      "t_max": 0.0667,
+      "merge_frames": 1,
+      "night_mode": false,
+      "flash_rule": "auto",
+      "ev_bias": 0
+    },
+    "sensor": {
+      "fwc": 4800,
+      "iso_base": 50,
+      "read_noise": [[50, 2.8], [400, 2.0], [1600, 1.8], [3200, 1.8]],
+      "row_frac": 0.1
+    },
+    "optics": {
+      "soft_center": 0.3,
+      "soft_corner": 0.9,
+      "ca": 0.0005,
+      "vignette_ev": -1.5,
+      "devignette": 0.9,
+      "bloom_sigma": [0.003, 0, 0.003, 0.004, 0.005, 0],
+      "ghost": [0.2, 0, 0.1, 0.2, 0.2, 0]
+    },
+    "isp": {
+      "sharp_amt": [0.85, 0.85, 0.75, 0.55, 0.45, 0.7],
+      "sharp_sig": [1.0, 1.0, 1.1, 1.4, 1.6, 1.1],
+      "halo_amt": [0.25, 0.25, 0.2, 0.15, 0.12, 0.2],
+      "nr_luma": [0.2, 0.25, 0.5, 0.75, 0.9, 0.4],
+      "smear_px": [2, 2, 3, 6, 9, 3],
+      "nr_chroma": [0.7, 0.75, 0.9, 1.0, 1.0, 0.85],
+      "res_luma": [1.2, 1.5, 2.5, 3.0, 4.0, 2.0],
+      "res_chroma": [0.2, 0.2, 0.4, 0.6, 1.0, 0.3],
+      "blotch": [0, 0, 1.0, 2.5, 4.0, 0.5],
+      "ltm_shadow": [0.5, 0.4, 0.5, 0.6, 0.6, 0.3],
+      "ltm_hl": [0.4, 0.3, 0.3, 0.4, 0.4, 0.3],
+      "black_clip": [0.1, 0.1, 0.1, 0.3, 0.5, 0.1],
+      "hue_sky": [0.4, 0.4, 0.2, 0.2, 0.1, 0.2],
+      "awb_neut": [0.85, 0.85, 0.6, 0.5, 0.5, 0.85],
+      "vign": [0, 0, 0, 0.05, 0.1, 0.15]
+    },
+    "look": {
+      "tone_curve": {"strength": [0.25, 0.25, 0.22, 0.2, 0.18, 0.25], "pivot": 0.45},
+      "highlight_rolloff": {"knee": 0.85, "strength": 0.25},
+      "vibrance": {"saturation": [1.15, 1.15, 1.1, 1.1, 1.05, 1.05]},
+      "white_balance": {"temp": [0, 0, 0.12, 0.15, 0.15, 0]}
+    },
+    "encode": {"quality": 95, "subsampling": "4:2:0"},
+    "flash": {"subject_m": 1.2, "range_m": 3.0, "baseline_cm": 1.0, "angle_deg": 0}
+  },
+  "cameraphone_vga": {
+    "category": "retro_phone",
+    "label": "2003 VGA camera phone (Nokia 6600 class)",
+    "sources": "Nokia 6600 (2003): VGA 640 x 480, 2x digital zoom, no flash [multi-source Wikipedia]. Optics, sensor, AE, ISP and JPEG all [estimate]: measure 5 originals (EXIF, identify %Q) when Commons is reachable (429 at research time). Output must be 0.3 MP: NEW-OP encode.resize_long_px = 640 (_round2_new_ops); until then soft_center emulates the resolution loss. Softness: the 0.5 x 1000 / 640 px stand-in for the native resolution removed in quadrature (NEW-OP 1 resamples). Hand shake: from the shutter time (optics.shake), the per-light motion_px stand-in removed.",
+    "geometry": {"focal_mm": 4.0, "focal_eq_mm": 37, "f_number": 2.8, "sensor_long_mm": 3.6, "sensor_mp": 0.3},
+    "exposure": {
+      "program": "phone",
+      "iso_min": 64,
+      "iso_max": 400,
+      "t1": 0.0333,
+      "t_max": 0.1,
+      "merge_frames": 1,
+      "night_mode": false,
+      "flash_rule": "never"
+    },
+    "sensor": {"fwc": 12000, "iso_base": 64, "read_noise": [[64, 15.0], [400, 12.0]], "row_frac": 0.3},
+    "optics": {
+      "soft_center": 0.62,
+      "soft_corner": 1.62,
+      "distortion_k": 0.01,
+      "ca": 0.002,
+      "vignette_ev": -1.0,
+      "bloom_sigma": [0.004, 0, 0.004, 0.006, 0.006, 0],
+      "fringe": 0.3
+    },
+    "isp": {
+      "sharp_amt": [0.55, 0.55, 0.5, 0.4, 0.35, 0.5],
+      "sharp_sig": 0.9,
+      "halo_amt": [0.2, 0.2, 0.18, 0.12, 0.1, 0.18],
+      "nr_luma": [0, 0.05, 0.15, 0.3, 0.4, 0.1],
+      "smear_px": 1.5,
+      "nr_chroma": [0.3, 0.35, 0.5, 0.6, 0.7, 0.4],
+      "chroma_px": 4,
+      "res_luma": [2.0, 2.5, 4.0, 6.0, 8.0, 3.0],
+      "res_chroma": [0.5, 0.6, 1.5, 3.0, 4.0, 1.0],
+      "blotch": [0.0, 0.0, 1.0, 2.0, 3.0, 0.5],
+      "black_clip": [0.3, 0.3, 0.5, 1.0, 1.5, 0.5],
+      "awb_neut": [0.8, 0.7, 0.4, 0.3, 0.3, 0.7]
+    },
+    "look": {
+      "tone_curve": {"strength": 0.3, "pivot": 0.48},
+      "highlight_rolloff": {"knee": 0.9, "strength": 0.1},
+      "vibrance": {"saturation": 0.9},
+      "white_balance": {"temp": [0, 0, 0.35, 0.35, 0.3, 0], "tint": [0, 0, 0.05, 0.08, 0.08, 0]}
+    },
+    "encode": {"quality": 80, "subsampling": "4:2:0", "resize_long_px": 640}
+  },
+  "cameraphone_2mp": {
+    "category": "retro_phone",
+    "label": "2005-2007 2-3 MP camera phone (Sony Ericsson K750i / Nokia N73 class)",
+    "sources": "K750i: 2 MP 1632 x 1224, autofocus, LED flash, 'AF 4.8 mm 1:2.8' (2005) [multi-source Wikipedia]. N73 variant: 3.15-3.2 MP, Carl Zeiss Tessar, f/2.8, 5.6 mm, AF, LED flash [multi-source Wikipedia, mobile-review, GSMArena]. Sensor 1/3.2-inch class -> 4.57 mm, 36 mm-eq [code from 4.8 mm, estimate size]. Noise, AE, ISP, JPEG [estimate]. NEW-OP resize to 1632 px. Softness: the 0.5 x 1000 / 1632 px stand-in for the native resolution removed in quadrature (NEW-OP 1 resamples). Hand shake: from the shutter time (optics.shake), the per-light motion_px stand-in removed. Flash geometry: LED ~1 cm beside the lens, subject 1.2 m [estimate, as the first-round phones], no in-camera red-eye fix [estimate].",
+    "geometry": {"focal_mm": 4.8, "focal_eq_mm": 36, "f_number": 2.8, "sensor_long_mm": 4.57, "sensor_mp": 2.0},
+    "exposure": {
+      "program": "phone",
+      "iso_min": 64,
+      "iso_max": 400,
+      "t1": 0.0333,
+      "t_max": 0.1,
+      "merge_frames": 1,
+      "night_mode": false,
+      "flash_rule": "auto"
+    },
+    "sensor": {"fwc": 7800, "iso_base": 64, "read_noise": [[64, 8.0], [400, 6.0]], "row_frac": 0.2},
+    "optics": {
+      "soft_center": 0.52,
+      "soft_corner": 1.26,
+      "distortion_k": 0.008,
+      "ca": 0.0015,
+      "vignette_ev": -1.0,
+      "bloom_sigma": [0.003, 0, 0.003, 0.005, 0.005, 0],
+      "fringe": 0.3
+    },
+    "flash": {
+      "ambient_ev": [0, 0, -1.5, -2.5, -3.5, 0],
+      "flash_ev": -1.0,
+      "falloff": 2.0,
+      "flatten": 0.4,
+      "cos_n": 4.0,
+      "subject_m": 1.2,
+      "range_m": 3.0,
+      "baseline_cm": 1.0,
+      "angle_deg": 0
+    },
+    "isp": {
+      "sharp_amt": [0.55, 0.55, 0.5, 0.4, 0.35, 0.5],
+      "sharp_sig": 0.9,
+      "halo_amt": [0.2, 0.2, 0.18, 0.12, 0.1, 0.18],
+      "nr_luma": [0, 0.05, 0.15, 0.3, 0.4, 0.1],
+      "smear_px": 1.5,
+      "nr_chroma": [0.3, 0.35, 0.5, 0.6, 0.7, 0.4],
+      "chroma_px": 4,
+      "res_luma": [1.5, 1.88, 3.0, 4.5, 6.0, 2.25],
+      "res_chroma": [0.38, 0.45, 1.12, 2.25, 3.0, 0.75],
+      "blotch": [0.0, 0.0, 0.75, 1.5, 2.25, 0.38],
+      "black_clip": [0.3, 0.3, 0.5, 1.0, 1.5, 0.5],
+      "awb_neut": [0.8, 0.7, 0.4, 0.3, 0.3, 0.7]
+    },
+    "look": {
+      "tone_curve": {"strength": 0.3, "pivot": 0.47},
+      "highlight_rolloff": {"knee": 0.88, "strength": 0.15},
+      "vibrance": {"saturation": 1.05},
+      "white_balance": {"temp": [0, 0, 0.3, 0.3, 0.25, -0.05]}
+    },
+    "encode": {"quality": 88, "subsampling": "4:2:0", "resize_long_px": 1632}
+  },
+  "blackberry_bold": {
+    "category": "retro_phone",
+    "label": "BlackBerry Bold 9000 / Curve 8900 (2008-2009)",
+    "sources": "GSMArena review: Bold 9000 2 MP fixed-focus camera with LED flash, 'worst performer on paper'; Curve 8900: 3.15-3.2 MP autofocus + LED flash [multi-source GSMArena, Rogers spec sheet, Digital Trends]. Lens, sensor, AE, ISP, JPEG quality [estimate]. Fixed-focus softness [estimate]. NEW-OP resize to 1600 px. Softness: the 0.5 x 1000 / 1600 px stand-in for the native resolution removed in quadrature (NEW-OP 1 resamples). Hand shake: from the shutter time (optics.shake), the per-light motion_px stand-in removed. Flash geometry: LED ~1 cm beside the lens, subject 1.2 m [estimate, as the first-round phones], no in-camera red-eye fix [estimate].",
+    "geometry": {"focal_mm": 3.6, "focal_eq_mm": 35, "f_number": 2.8, "sensor_long_mm": 3.6, "sensor_mp": 2.0},
+    "exposure": {
+      "program": "phone",
+      "iso_min": 64,
+      "iso_max": 400,
+      "t1": 0.0333,
+      "t_max": 0.1,
+      "merge_frames": 1,
+      "night_mode": false,
+      "flash_rule": "auto"
+    },
+    "sensor": {"fwc": 5000, "iso_base": 64, "read_noise": [[64, 7.0], [400, 5.5]], "row_frac": 0.2},
+    "optics": {
+      "soft_center": 0.84,
+      "soft_corner": 1.57,
+      "distortion_k": 0.01,
+      "ca": 0.0015,
+      "vignette_ev": -1.1,
+      "bloom_sigma": [0.003, 0, 0.003, 0.005, 0.005, 0],
+      "fringe": 0.3
+    },
+    "flash": {
+      "ambient_ev": [0, 0, -1.5, -3, -4, 0],
+      "flash_ev": -0.7,
+      "flatten": 0.4,
+      "cos_n": 4.0,
+      "subject_m": 1.2,
+      "range_m": 3.0,
+      "baseline_cm": 1.0,
+      "angle_deg": 0
+    },
+    "isp": {
+      "sharp_amt": [0.55, 0.55, 0.5, 0.4, 0.35, 0.5],
+      "sharp_sig": 0.9,
+      "halo_amt": [0.2, 0.2, 0.18, 0.12, 0.1, 0.18],
+      "nr_luma": [0, 0.05, 0.15, 0.3, 0.4, 0.1],
+      "smear_px": 1.5,
+      "nr_chroma": [0.3, 0.35, 0.5, 0.6, 0.7, 0.4],
+      "chroma_px": 4,
+      "res_luma": [1.8, 2.25, 3.6, 5.4, 7.2, 2.7],
+      "res_chroma": [0.45, 0.54, 1.35, 2.7, 3.6, 0.9],
+      "blotch": [0.0, 0.0, 0.9, 1.8, 2.7, 0.45],
+      "black_clip": [0.3, 0.3, 0.5, 1.0, 1.5, 0.5],
+      "awb_neut": [0.8, 0.7, 0.4, 0.3, 0.3, 0.7]
+    },
+    "look": {
+      "tone_curve": {"strength": 0.28, "pivot": 0.47},
+      "highlight_rolloff": {"knee": 0.88, "strength": 0.15},
+      "vibrance": {"saturation": 0.95},
+      "white_balance": {"temp": [0, 0, 0.3, 0.3, 0.25, -0.05], "tint": [0, 0, 0.03, 0.05, 0.05, 0]}
+    },
+    "encode": {"quality": 82, "subsampling": "4:2:0", "resize_long_px": 1600}
+  },
+  "fuji_x100v": {
+    "category": "camera",
+    "label": "Fujifilm X100V / X100VI (23 mm f/2)",
+    "sources": "Fujifilm X100VI specs: 40.2 MP APS-C X-Trans CMOS 5 HR 23.5 x 15.7 mm, 23 mm (35 mm-eq) f/2-16, 8 elements, ISO 125-12800, leaf shutter 1/4000, 4-stop ND, flash GN 4.4, IBIS 6 stops; X100V 26.1 MP, ISO 160 [official]. Lensfun 'X100V & compatibles' @23 mm: vignetting f/2 -1.40 EV corner, ptlens +0.20 % (pincushion), TCA vr-vb -> 0.00051 [code, Lensfun CC BY-SA]. Noise: APS-C BSI per-area from A6000 (2,118 e-/um2) x 3.76 um pitch -> 30,000 e- @ ISO 160 [estimate]. Default film simulation PROVIA [official list order; default estimate]. JPEG quality / subsampling [estimate; measure DQT]. Stabilisation: IBIS 6 stops (X100VI, official, from this preset's sources).",
+    "geometry": {"focal_mm": 23, "focal_eq_mm": 35, "f_number": 2.0, "sensor_long_mm": 23.5, "sensor_mp": 26.1},
+    "exposure": {
+      "program": "dslr",
+      "iso_min": 160,
+      "iso_max": 3200,
+      "f_number_max": 16,
+      "aperture_priority": false,
+      "flash_rule": "never"
+    },
+    "sensor": {
+      "fwc": 30000,
+      "iso_base": 160,
+      "read_noise": [[160, 3.0], [640, 2.2], [800, 1.5], [3200, 1.3], [12800, 1.2]],
+      "row_frac": 0.08
+    },
+    "optics": {"devignette": 0.6, "bloom_sigma": 0.001, "stab_stops": 6},
+    "bokeh": {"level": 1, "focus_m": 2.0},
+    "isp": {
+      "res_luma": 0.5,
+      "sharp_amt": 0.4,
+      "sharp_sig": 2.5,
+      "halo_amt": 0.05,
+      "nr_luma": [0, 0, 0.1, 0.3, 0.45, 0.05],
+      "smear_px": 1.5,
+      "nr_chroma": [0.3, 0.3, 0.6, 0.8, 0.9, 0.4],
+      "chroma_px": 3,
+      "ltm_shadow": 0.2,
+      "ltm_hl": 0.2,
+      "awb_neut": [0.85, 0.85, 0.55, 0.5, 0.5, 0.9]
+    },
+    "look": {
+      "tone_curve": {"strength": 0.16, "pivot": 0.45},
+      "highlight_rolloff": {"knee": 0.75, "strength": 0.4},
+      "vibrance": {"saturation": 1.06, "skin_protect": 0.6}
+    },
+    "encode": {"quality": 97, "subsampling": "4:2:2"}
+  },
+  "ricoh_gr3": {
+    "category": "camera",
+    "label": "Ricoh GR III (28 mm f/2.8; GR IIIx variant 40 mm)",
+    "sources": "Ricoh GR III / IIIx specs: 24.24 MP APS-C 23.5 x 15.6 mm, 18.3 mm (28 mm-eq) / 26.1 mm (40 mm-eq), f/2.8-16, ISO 100-102400, 1/4000-30 s, 3-axis SR, 2 EV ND, no built-in flash (hot shoe), 0.1 m close focus [official]. Lensfun 'Ricoh GR III' @18.3 mm f/2.8: -1.95 EV corner, ptlens -0.11 % barrel, CA 0.00017; IIIx @26 mm: -1.16 EV, +0.89 % pincushion [code, Lensfun]. Noise: Sony A6000 24 MP APS-C proxy (photonstophotos 32,205 e- @100) [multi-source proxy]. Image control 'Standard' [official menu; character estimate]. Stabilisation: SR shake reduction 4 stops (Ricoh spec) [official; not in the round-2 file].",
+    "geometry": {"focal_mm": 18.3, "focal_eq_mm": 28, "f_number": 2.8, "sensor_long_mm": 23.5, "sensor_mp": 24.2},
+    "exposure": {
+      "program": "dslr",
+      "iso_min": 100,
+      "iso_max": 6400,
+      "f_number_max": 16,
+      "aperture_priority": false,
+      "flash_rule": "never"
+    },
+    "sensor": {
+      "fwc": 32205,
+      "iso_base": 100,
+      "read_noise": [[100, 5.0], [400, 3.1], [1600, 2.38], [6400, 2.0], [12800, 1.63]],
+      "row_frac": 0.1
+    },
+    "optics": {"devignette": 0.5, "bloom_sigma": 0.001, "stab_stops": 4},
+    "bokeh": {"level": 1, "focus_m": 2.0},
+    "isp": {
+      "sharp_amt": 0.5,
+      "sharp_sig": 0.9,
+      "halo_amt": 0.08,
+      "nr_luma": [0, 0, 0.1, 0.3, 0.45, 0.05],
+      "smear_px": 1.5,
+      "nr_chroma": [0.3, 0.3, 0.6, 0.8, 0.9, 0.4],
+      "chroma_px": 3,
+      "ltm_shadow": 0.2,
+      "ltm_hl": 0.15,
+      "awb_neut": [0.85, 0.85, 0.5, 0.45, 0.45, 0.9]
+    },
+    "look": {"tone_curve": {"strength": 0.22, "pivot": 0.45}, "vibrance": {"saturation": 1.05}},
+    "encode": {"quality": 95, "subsampling": "4:2:2"}
+  },
+  "leica_q3": {
+    "category": "camera",
+    "label": "Leica Q3 (28 mm f/1.7; Q2 variant)",
+    "sources": "Leica Q3 technical data (pm-19567) / DPReview / B&H: 60.3 MP full frame, 28 mm Summilux f/1.7-16, 11 elements / 9 groups, ISO 50-100000, mechanical 1/2000 s, electronic 1/16000 s, digital crops 35/50/75/90 mm, no flash [official + multi-source]. Lensfun 'LEICA Q2 & compatibles' (same lens): raw ptlens -7.22 % barrel, f/1.7 vignetting -1.55 EV corner [code, Lensfun]; JPEG applies the profile -> residual distortion 0 [estimate]. Noise: 60 MP BSI (A7R IV class) [estimate].",
+    "geometry": {"focal_mm": 28, "focal_eq_mm": 28, "f_number": 1.7, "sensor_long_mm": 36, "sensor_mp": 60},
+    "exposure": {
+      "program": "dslr",
+      "iso_min": 50,
+      "iso_max": 6400,
+      "f_number_max": 16,
+      "aperture_priority": false,
+      "flash_rule": "never"
+    },
+    "sensor": {
+      "fwc": 51000,
+      "iso_base": 64,
+      "read_noise": [[64, 3.0], [320, 2.7], [400, 1.4], [1600, 1.2], [6400, 1.1]],
+      "row_frac": 0.08
+    },
+    "optics": {"devignette": 0.6, "bloom_sigma": 0.001},
+    "bokeh": {"level": 1, "focus_m": 2.0},
+    "isp": {
+      "sharp_amt": 0.35,
+      "sharp_sig": 0.9,
+      "halo_amt": 0.04,
+      "nr_luma": [0, 0, 0.05, 0.2, 0.35, 0.05],
+      "smear_px": 1.5,
+      "nr_chroma": [0.3, 0.3, 0.5, 0.75, 0.85, 0.4],
+      "chroma_px": 3,
+      "ltm_shadow": 0.15,
+      "ltm_hl": 0.15,
+      "awb_neut": [0.85, 0.85, 0.55, 0.5, 0.5, 0.9]
+    },
+    "look": {"tone_curve": {"strength": 0.2, "pivot": 0.45}, "vibrance": {"saturation": 1.02}},
+    "encode": {"quality": 95, "subsampling": "4:2:2"}
+  },
+  "gopro_wide": {
+    "category": "other",
+    "label": "GoPro HERO11 / HERO12 Black (Wide photo lens)",
+    "sources": "GoPro HERO12 Black: 27 MP photos, 8:7 full sensor, 156 deg field of view in 8:7, photo lenses Wide and Linear, SuperPhoto/HDR + RAW [official product page and datasheet]. Lensfun 'HERO11 Black & compatibles': type fisheye, 2.7 mm, crop 5.54, aspect 8:7, ptlens a 0.0594752 b -0.141715 c -0.322349 (corner factor 0.80) [code, Lensfun]. Sensor long 5.88 mm (crop) [code]. f-number, ISO range, AE, ISP [estimate]. Real fisheye mapping needs NEW-OP optics.fisheye; distortion_k here is the interim barrel stand-in. Projection (NEW-OP 2): r = tan(kappa theta) / kappa, kappa fitted to the official 156 deg diagonal at 15 mm-eq (~0.30); the interim barrel stand-in distortion_k is off.",
+    "geometry": {"focal_mm": 2.7, "focal_eq_mm": 15, "f_number": 2.5, "sensor_long_mm": 5.88, "sensor_mp": 27},
+    "exposure": {
+      "program": "phone",
+      "iso_min": 100,
+      "iso_max": 3200,
+      "t1": 0.004,
+      "t_max": 0.0333,
+      "merge_frames": 1,
+      "night_mode": false,
+      "flash_rule": "never"
+    },
+    "sensor": {
+      "fwc": 3240,
+      "iso_base": 100,
+      "read_noise": [[100, 2.5], [400, 1.8], [1600, 1.6], [3200, 1.6]],
+      "row_frac": 0.1
+    },
+    "optics": {
+      "soft_center": 0.2,
+      "soft_corner": 1.5,
+      "distortion_k": 0,
+      "ca": 0.0008,
+      "vignette_ev": -0.8,
+      "devignette": 0.8,
+      "bloom_sigma": [0.003, 0, 0.003, 0.004, 0.005, 0],
+      "ghost": [0.3, 0, 0.05, 0.2, 0.2, 0],
+      "fisheye_kappa": 0.3,
+      "fisheye_fov_deg": 156
+    },
+    "isp": {
+      "sharp_amt": [0.8, 0.8, 0.7, 0.5, 0.4, 0.7],
+      "sharp_sig": [0.9, 0.9, 1.0, 1.3, 1.5, 1.0],
+      "halo_amt": [0.2, 0.2, 0.15, 0.1, 0.08, 0.15],
+      "nr_luma": [0.15, 0.2, 0.45, 0.7, 0.85, 0.4],
+      "smear_px": [2, 2, 3, 5, 8, 3],
+      "nr_chroma": [0.7, 0.75, 0.9, 1.0, 1.0, 0.85],
+      "res_luma": [1.0, 1.2, 2.5, 3.5, 4.5, 2.0],
+      "res_chroma": [0.1, 0.1, 0.3, 0.6, 1.0, 0.3],
+      "blotch": [0, 0, 1.0, 2.5, 3.5, 0.5],
+      "ltm_shadow": [0.6, 0.5, 0.5, 0.5, 0.5, 0.3],
+      "ltm_hl": [0.5, 0.4, 0.4, 0.4, 0.4, 0.3],
+      "black_clip": [0.1, 0.1, 0.1, 0.3, 0.5, 0.1],
+      "awb_neut": [0.9, 0.9, 0.7, 0.6, 0.6, 0.9]
+    },
+    "look": {"tone_curve": {"strength": 0.28, "pivot": 0.45}, "vibrance": {"vibrance": 0.12, "saturation": 1.12}},
+    "encode": {"quality": 98, "subsampling": "4:2:2"}
+  },
+  "dji_mini4pro": {
+    "category": "other",
+    "label": "DJI Mini 3 Pro / Mini 4 Pro (drone, 24 mm f/1.7)",
+    "sources": "DJI Mini 4 Pro specs: 1/1.3-inch CMOS 48 MP, FOV 82.1 deg, 24 mm-eq, f/1.7, focus 1 m-inf, photo ISO 100-6400 at 12 MP, shutter 1/16000-2 s, JPEG/DNG, Night mode for video only [official]. Lensfun DJI FC3582 (Mini 3 Pro): 6.7 mm, crop 3.6, raw ptlens +1.72 % pincushion, vignetting -2.33 EV @ f/1.7, CA 0.00004 [code, Lensfun]; JPEG dewarp default on -> residual 0 [estimate]. Sensor long 9.6 mm [code]. Noise per-area, binned 2.4 um [estimate]. ISP [estimate]. Stabilisation: 3-axis gimbal [estimate].",
+    "geometry": {"focal_mm": 6.7, "focal_eq_mm": 24, "f_number": 1.7, "sensor_long_mm": 9.6, "sensor_mp": 12},
+    "exposure": {
+      "program": "phone",
+      "iso_min": 100,
+      "iso_max": 6400,
+      "t1": 0.01,
+      "t_max": 0.125,
+      "merge_frames": 1,
+      "night_mode": false,
+      "flash_rule": "never"
+    },
+    "sensor": {
+      "fwc": 16900,
+      "iso_base": 100,
+      "read_noise": [[100, 2.5], [400, 1.3], [1600, 1.1], [6400, 1.1]],
+      "row_frac": 0.08
+    },
+    "optics": {"soft_corner": 0.5, "devignette": 0.7, "bloom_sigma": 0.002, "stab_stops": 6},
+    "isp": {
+      "sharp_amt": 0.6,
+      "sharp_sig": 1.0,
+      "halo_amt": 0.15,
+      "nr_luma": [0.1, 0.15, 0.3, 0.5, 0.7, 0.2],
+      "smear_px": [2, 2, 3, 4, 6, 3],
+      "nr_chroma": [0.6, 0.7, 0.85, 0.95, 1.0, 0.8],
+      "res_luma": [0.8, 1.0, 1.8, 2.5, 3.5, 1.5],
+      "res_chroma": [0.1, 0.1, 0.2, 0.4, 0.6, 0.2],
+      "blotch": [0, 0, 0.5, 1.5, 2.5, 0.3],
+      "ltm_shadow": 0.4,
+      "ltm_hl": 0.4,
+      "black_clip": 0.1,
+      "hue_sky": 0.3,
+      "awb_neut": 0.9
+    },
+    "look": {"tone_curve": {"strength": 0.22, "pivot": 0.45}, "vibrance": {"vibrance": 0.08, "saturation": 1.08}},
+    "encode": {"quality": 93, "subsampling": "4:2:0"}
+  },
+  "laptop_webcam": {
+    "category": "other",
+    "label": "Laptop webcam 720p (1080p variant in overrides)",
+    "sources": "OmniVision OV01A10 (720p notebook sensor): 1/11-inch, 1.116 um, 1280 x 800 [official product brief]; 1080p variant OV2740: 1/6-inch, 1.4 um, 1920 x 1080 [official]. Logitech C920s: 1080p30/720p30, 78 deg diagonal FoV [official] -> 27 mm-eq, real focal ~1.0 mm on 1.43 mm sensor [code]. 30 fps -> 1/30 s cap [code from frame rate]. f-number, NR, JPEG of the camera app [estimate]. NEW-OP resize to 1280 px and 16:9 crop (film frame used as crop here). Softness: the 0.5 x 1000 / 1280 px stand-in for the native resolution removed in quadrature (NEW-OP 1 resamples).",
+    "geometry": {"focal_mm": 1.0, "focal_eq_mm": 27, "f_number": 2.2, "sensor_long_mm": 1.43, "sensor_mp": 0.92},
+    "exposure": {
+      "program": "phone",
+      "iso_min": 100,
+      "iso_max": 1600,
+      "t1": 0.0333,
+      "t_max": 0.0333,
+      "merge_frames": 2,
+      "night_mode": false,
+      "flash_rule": "never"
+    },
+    "sensor": {"fwc": 3650, "iso_base": 100, "read_noise": [[100, 3.0], [800, 2.5], [1600, 2.5]], "row_frac": 0.15},
+    "optics": {
+      "soft_center": 0.81,
+      "soft_corner": 1.55,
+      "ca": 0.001,
+      "vignette_ev": -1.2,
+      "devignette": 0.6,
+      "bloom_sigma": 0.004
+    },
+    "isp": {
+      "sharp_amt": 0.35,
+      "sharp_sig": 1.2,
+      "halo_amt": 0.1,
+      "nr_luma": [0.4, 0.45, 0.6, 0.8, 0.9, 0.6],
+      "smear_px": [3, 3, 4, 6, 8, 4],
+      "nr_chroma": [0.8, 0.8, 0.9, 1.0, 1.0, 0.9],
+      "res_luma": [1.5, 2.0, 3.0, 4.0, 5.0, 3.0],
+      "res_chroma": [0.3, 0.3, 0.6, 1.0, 1.5, 0.6],
+      "blotch": [0, 0.3, 1.5, 3.0, 4.0, 1.5],
+      "ltm_shadow": 0.3,
+      "ltm_hl": 0.2,
+      "black_clip": [0.1, 0.1, 0.2, 0.5, 1.0, 0.2],
+      "awb_neut": [0.85, 0.85, 0.6, 0.5, 0.5, 0.7]
+    },
+    "look": {
+      "tone_curve": {"strength": 0.15, "pivot": 0.45},
+      "highlight_rolloff": {"knee": 0.9, "strength": 0.1},
+      "vibrance": {"saturation": 0.95},
+      "white_balance": {"temp": [0, 0, 0.1, 0.1, 0.05, 0], "tint": [0, 0, 0.03, 0.03, 0.03, 0]}
+    },
+    "film": {"frame": true, "window_mm": [16, 9], "card_mm": [16, 9], "offset_mm": [0, 0], "rim": 0},
+    "encode": {"quality": 88, "subsampling": "4:2:0", "resize_long_px": 1280}
+  },
+  "instax_wide": {
+    "category": "instant",
+    "label": "Fujifilm Instax Wide 300",
+    "sources": "Fujifilm Wide 300 specs: INSTAX WIDE film 86 x 108 mm, picture 62 x 99 mm, 2-element 95 mm f/14, 2-zone focus 0.9-3 m / 3 m-inf, shutter 1/64-1/200, exposure Lv 10.5-15 at ISO 800 (= EV100 7.5-12.0), automatic flash 0.9-3 m [official]. 35 mm-eq from the 116.8 mm picture diagonal; GN_100 = 3 x 14 / sqrt 8 = 14.8 [code]. Film look = Instax Mini first-round keys (same chemistry) [estimate]. Border split top 6 / bottom 18 mm [estimate; calipers]. Flash geometry: ~5 cm from the lens, subject 1.5 m [estimate, as the first-round instant / disposable].",
+    "geometry": {"focal_mm": 95, "focal_eq_mm": 35, "f_number": 14, "sensor_long_mm": 99, "sensor_mp": 2},
+    "exposure": {
+      "program": "fixed",
+      "iso_min": 800,
+      "ev_lo": 7.5,
+      "ev_hi": 12.0,
+      "film_over_gain": 0.8,
+      "film_under_gain": 1.0,
+      "flash_rule": "auto",
+      "ev_bias": 0.2
+    },
+    "sensor": {"model": "film"},
+    "optics": {"soft_center": 0.7, "soft_corner": 1.3, "vignette_ev": -0.8},
+    "flash": {
+      "ambient_ev": [0, 0, -2, -3.5, -5, 0],
+      "flash_ev": 0,
+      "flatten": 0.6,
+      "baseline_cm": 5,
+      "subject_m": 1.5,
+      "range_m": 3.0
+    },
+    "look": {
+      "white_balance": {"temp": -0.12, "tint": -0.02},
+      "highlight_rolloff": {"knee": 0.8, "strength": 0.3},
+      "lift_gamma_gain": {"lift": [0.01, 0.012, 0.02], "gamma": [1.0, 1.0, 1.0], "gain": [0.98, 1.0, 1.03]},
+      "split_toning": {"shadow": [-0.01, 0.0, 0.02], "highlight": [0.0, 0.005, 0.01], "strength": 0.4},
+      "tone_curve": {"strength": 0.45, "pivot": 0.4},
+      "vibrance": {"vibrance": 0.05, "saturation": 1.05, "skin_protect": 0.5},
+      "halation": {"threshold": 0.8, "radius_frac": 0.006, "tint": [1.0, 0.95, 0.9], "strength": 0.15},
+      "black_point": {"lift": 0.015},
+      "grain": {"luma": 0.004, "chroma": 0.001, "size": 1.0}
+    },
+    "film": {
+      "frame": true,
+      "window_mm": [99, 62],
+      "card_mm": [108, 86],
+      "offset_mm": [4.5, 6.0],
+      "paper": [0.95, 0.95, 0.94],
+      "rim": 0.3
+    },
+    "encode": {"quality": 92, "subsampling": "4:2:0"}
+  },
+  "instax_square": {
+    "category": "instant",
+    "label": "Fujifilm Instax Square SQ1",
+    "sources": "Fujifilm SQ1 specs: picture 62 x 62 mm, 2-element 65.75 mm f/12.6, shutter 1/2-1/400 with slow synchro, 0.3 m+ (selfie 0.3-0.5 m), Lv 5.0-15.5 at ISO 800 (= EV100 2.0-12.5) [official]; film card 72 x 85.6 mm [multi-source Wikipedia]. 32 mm-eq from the 87.7 mm diagonal [code]. Constant flash and range 0.3-2.7 m [estimate, Mini 12 analogue]; GN_100 ~ 12 [estimate]. Look = Instax Mini keys. Flash geometry: ~5 cm from the lens, subject 1.2 m [estimate, as the first-round instant / disposable].",
+    "geometry": {"focal_mm": 65.75, "focal_eq_mm": 32, "f_number": 12.6, "sensor_long_mm": 62, "sensor_mp": 2},
+    "exposure": {
+      "program": "fixed",
+      "iso_min": 800,
+      "ev_lo": 2.0,
+      "ev_hi": 12.5,
+      "film_over_gain": 0.8,
+      "film_under_gain": 1.0,
+      "flash_rule": "always",
+      "ev_bias": 0.3
+    },
+    "sensor": {"model": "film"},
+    "optics": {"soft_center": 0.9, "soft_corner": 1.6, "vignette_ev": -0.8, "motion_px": [0, 0, 1, 2, 2, 0]},
+    "flash": {
+      "ambient_ev": [0, 0, -0.5, -1.5, -3, 0],
+      "flash_ev": [-2, -1, 0, 0, 0, 0],
+      "flatten": 0.6,
+      "baseline_cm": 5,
+      "subject_m": 1.2,
+      "range_m": 2.2
+    },
+    "look": {
+      "white_balance": {"temp": -0.12, "tint": -0.02},
+      "highlight_rolloff": {"knee": 0.8, "strength": 0.3},
+      "lift_gamma_gain": {"lift": [0.01, 0.012, 0.02], "gamma": [1.0, 1.0, 1.0], "gain": [0.98, 1.0, 1.03]},
+      "split_toning": {"shadow": [-0.01, 0.0, 0.02], "highlight": [0.0, 0.005, 0.01], "strength": 0.4},
+      "tone_curve": {"strength": 0.45, "pivot": 0.4},
+      "vibrance": {"vibrance": 0.05, "saturation": 1.05, "skin_protect": 0.5},
+      "halation": {"threshold": 0.8, "radius_frac": 0.006, "tint": [1.0, 0.95, 0.9], "strength": 0.15},
+      "black_point": {"lift": 0.015},
+      "grain": {"luma": 0.004, "chroma": 0.001, "size": 1.0}
+    },
+    "film": {
+      "frame": true,
+      "window_mm": [62, 62],
+      "card_mm": [72, 86],
+      "offset_mm": [5, 6.0],
+      "paper": [0.95, 0.95, 0.94],
+      "rim": 0.3
+    },
+    "encode": {"quality": 92, "subsampling": "4:2:0"}
+  },
+  "polaroid_sx70": {
+    "category": "instant",
+    "label": "Polaroid SX-70 (folding SLR, SX-70 film)",
+    "sources": "SX-70: 4-element glass 116 mm f/8 (min f/22 per B&H listing; f/90 in others), focus 26.4 cm-inf, shutter 1/180 to >5 s automatic, no built-in flash (Flashbar accessory) [multi-source Wikipedia, B&H, Adorama]. SX-70 color film ISO 160 +/- 1/3 stop, image 79 x 79 mm [official Polaroid spec sheet; multi-source]. EV100 range f/8 @ 1/15 s .. f/22 @ 1/180 at ISO 160 = 9.2 .. 15.7 [code]; long exposures below give handheld shake. Look: Polaroid 600 first-round keys, softer and less saturated (first round 4.7 variant row) [estimate]. 45 mm-eq [code]. Flash: none built in; the accessory flash (SX-70 Flashbar, Holga hot shoe) is assumed in very dark scenes only (round 2 3.1: -8.5 / -10.9 EV otherwise).",
+    "geometry": {"focal_mm": 116, "focal_eq_mm": 45, "f_number": 8, "sensor_long_mm": 79, "sensor_mp": 2},
+    "exposure": {
+      "program": "fixed",
+      "iso_min": 160,
+      "ev_lo": 6.0,
+      "ev_hi": 15.7,
+      "film_over_gain": 0.5,
+      "film_under_gain": 1.0,
+      "flash_rule": "very_dark"
+    },
+    "sensor": {"model": "film"},
+    "optics": {
+      "soft_center": [0.5, 0.5, 0.8, 0.8, 0.8, 0.7],
+      "soft_corner": [0.9, 0.9, 1.3, 1.3, 1.3, 1.1],
+      "distortion_k": 0.002,
+      "ca": 0.0004,
+      "vignette_ev": -0.8,
+      "motion_px": [0, 0, 1.5, 4, 4, 0]
+    },
+    "bokeh": {"level": 1, "focus_m": 1.2},
+    "look": {
+      "white_balance": {"temp": 0.14, "tint": 0.03},
+      "highlight_rolloff": {"knee": 0.55, "strength": 1.2},
+      "lift_gamma_gain": {"lift": [0.01, 0.01, 0.012], "gamma": [1.0, 1.0, 1.0], "gain": [1.0, 0.97, 0.92]},
+      "split_toning": {"shadow": [0.0, 0.0, 0.0], "highlight": [0.03, 0.015, -0.02], "strength": 0.7},
+      "tone_curve": {"strength": 0.25, "pivot": 0.5},
+      "vibrance": {"vibrance": -0.15, "saturation": 0.78, "skin_protect": 0.5},
+      "halation": {"threshold": 0.75, "radius_frac": 0.008, "tint": [1.0, 0.9, 0.8], "strength": 0.25},
+      "black_point": {"lift": [0.03, 0.03, 0.035]},
+      "grain": {"luma": 0.004, "chroma": 0.001, "size": 1.0}
+    },
+    "film": {
+      "frame": true,
+      "window_mm": [78.9, 76.8],
+      "card_mm": [88.5, 107.5],
+      "offset_mm": [4.8, 5.4],
+      "paper": [0.93, 0.93, 0.91],
+      "rim": 0.4
+    },
+    "encode": {"quality": 92, "subsampling": "4:2:0"}
+  },
+  "holga_120n": {
+    "category": "film",
+    "label": "Holga 120N (6x6, plastic lens)",
+    "sources": "Holga 120N: plastic meniscus 60 mm, nominal f/8-f/11 but effective ~f/13 (pre-2009 switch has no effect), ~1/100 s plus bulb, zone focus 1-6 m-inf, 6x6 or 6x4.5 masks, no built-in flash on the 120N, vignetting and light leaks characteristic [multi-source Wikipedia, B&H]. Correct exposure EV100 = log2(13^2 x 100) - log2(4) = 12.0 at ISO 400 [code]. Vignette / softness / CA / leak magnitudes [estimate; measure a flat-field scan]. 33 mm-eq on 56 x 56 mm [code]. Square crop via the film frame (window = card). Flash: none built in; the accessory flash (SX-70 Flashbar, Holga hot shoe) is assumed in very dark scenes only (round 2 3.1: -8.5 / -10.9 EV otherwise).",
+    "geometry": {"focal_mm": 60, "focal_eq_mm": 33, "f_number": 13, "sensor_long_mm": 56, "sensor_mp": 2},
+    "exposure": {
+      "program": "fixed",
+      "iso_min": 400,
+      "ev_lo": 12.0,
+      "ev_hi": 12.0,
+      "film_over_gain": 0.15,
+      "film_under_gain": 0.7,
+      "flash_rule": "very_dark"
+    },
+    "sensor": {"model": "film"},
+    "optics": {"soft_center": 1.0, "soft_corner": 4.0, "distortion_k": 0.01, "ca": 0.003, "vignette_ev": -2.5},
+    "bokeh": {"level": 1, "focus_m": 1.8},
+    "look": {
+      "theme": "signature/06_superia_xtra",
+      "highlight_rolloff": {"knee": 0.6, "strength": 0.8},
+      "tone_curve": {"strength": 0.35, "pivot": 0.45},
+      "vibrance": {"vibrance": 0.1, "saturation": 1.1},
+      "grain": {"luma": 0.006, "chroma": 0.0015, "size": 0.8}
+    },
+    "film": {
+      "frame": true,
+      "window_mm": [56, 56],
+      "card_mm": [56, 56],
+      "offset_mm": [0, 0],
+      "rim": 0,
+      "leak": 0.3,
+      "leak_width": 0.3,
+      "dust": 6
+    },
+    "encode": {"quality": 90, "subsampling": "4:2:0"}
+  },
+  "lomo_lca": {
+    "category": "film",
+    "label": "Lomo LC-A (32 mm f/2.8 Minitar 1)",
+    "sources": "Lomo LC-A: Minitar 1 32 mm f/2.8, programmed AE 2 min-1/500 s, f/2.8-16, ISO 25-400, zone focus (0.8 m min) [multi-source Wikipedia, Lomography technical page]. Lomography: 'radiant colors, knockout contrast, edge vignettes'; review of the Minitar-1: soft wide open, moderate pincushion [multi-source]. EV100 range at ISO 400 f/2.8 @ 1/2 s .. f/16 @ 1/500 = 2.0 .. 15.0 [code]; long handheld exposures give shake. Magnitudes [estimate].",
+    "geometry": {"focal_mm": 32, "focal_eq_mm": 32, "f_number": 2.8, "sensor_long_mm": 36, "sensor_mp": 2},
+    "exposure": {
+      "program": "fixed",
+      "iso_min": 400,
+      "ev_lo": 2.0,
+      "ev_hi": 15.0,
+      "film_over_gain": 0.15,
+      "film_under_gain": 0.7,
+      "flash_rule": "never"
+    },
+    "sensor": {"model": "film"},
+    "optics": {
+      "soft_center": 0.5,
+      "soft_corner": 2.0,
+      "distortion_k": -0.01,
+      "ca": 0.0015,
+      "vignette_ev": -1.8,
+      "motion_px": [0, 0, 2, 5, 7, 0]
+    },
+    "bokeh": {"level": 1, "focus_m": 1.5},
+    "look": {
+      "theme": "signature/06_superia_xtra",
+      "tone_curve": {"strength": 0.42, "pivot": 0.45},
+      "vibrance": {"vibrance": 0.2, "saturation": 1.22},
+      "grain": {"luma": [0.012, 0.014, 0.02, 0.028, 0.03, 0.014], "chroma": 0.003, "size": 1.0}
+    },
+    "film": {"dust": 6},
+    "encode": {"quality": 90, "subsampling": "4:2:0"}
+  },
+  "half_frame_h35": {
+    "category": "film",
+    "label": "Kodak Ektar H35 half-frame (22 mm f/9.5)",
+    "sources": "Kodak Ektar H35: 22 mm f/9.5 2-element acrylic lens, fixed focus 1 m-inf, single 1/100 s, built-in flash, half frame (72 frames per 36-roll) [multi-source B&H, Tom's Guide, TechRadar]. Correct EV100 at ISO 400 = log2(9.5^2 x 100) - 2 = 11.1 [code]. Half frame 18 x 24 mm: 32 mm-eq, enlargement 1.44x a full frame at equal output -> grain x 1.44 (Selwyn) [code]. Flash GN, softness [estimate]. Portrait 3:4 crop via the film frame. Flash geometry: ~4 cm from the lens, subject 2.0 m [estimate, as the first-round instant / disposable].",
+    "geometry": {"focal_mm": 22, "focal_eq_mm": 32, "f_number": 9.5, "sensor_long_mm": 24, "sensor_mp": 2},
+    "exposure": {
+      "program": "fixed",
+      "iso_min": 400,
+      "ev_lo": 11.1,
+      "ev_hi": 11.1,
+      "film_over_gain": 0.1,
+      "film_under_gain": 0.7,
+      "flash_rule": "dark_classes"
+    },
+    "sensor": {"model": "film"},
+    "optics": {"soft_center": 0.8, "soft_corner": 1.8, "distortion_k": 0.012, "ca": 0.0015, "vignette_ev": -1.0},
+    "flash": {
+      "ambient_ev": [0, 0, -2, -4, -6, 0],
+      "flash_ev": [0, 0, 0, 0.5, 0.5, 0],
+      "flatten": 0.6,
+      "baseline_cm": 4,
+      "subject_m": 2.0,
+      "range_m": 3.0
+    },
+    "look": {
+      "theme": "signature/02_gold_200",
+      "highlight_rolloff": {"knee": 0.6, "strength": 0.8},
+      "tone_curve": {"strength": [0.26, 0.26, 0.36, 0.36, 0.36, 0.26], "pivot": 0.45},
+      "grain": {"luma": [0.014, 0.017, 0.028, 0.04, 0.04, 0.017], "chroma": 0.004, "size": 1.0}
+    },
+    "film": {
+      "frame": true,
+      "window_mm": [18, 24],
+      "card_mm": [18, 24],
+      "offset_mm": [0, 0],
+      "rim": 0,
+      "dust": 8,
+      "diptych": true
+    },
+    "encode": {"quality": 90, "subsampling": "4:2:0"}
+  },
+  "olympus_pen_ee2": {
+    "category": "film",
+    "label": "Olympus Pen EE-2 half-frame (28 mm f/3.5)",
+    "sources": "Science Museum Group catalogue: 24 x 18 mm half frame, D Zuiko 28 mm f/3.5, photocell-controlled automatic shutter; 4 elements / 3 groups fixed focus; shutter 1/40 and 1/200 auto; produced 1968-1977; no battery [multi-source 35mmc reviews, Wikipedia]. EV100 range at ISO 400 f/3.5 @ 1/40 .. f/22 @ 1/200 = 6.9 .. 14.6 [code]; below, the red-flag lock stops the shot (modelled as underexposure). 40 mm-eq [code]. Look, softness [estimate].",
+    "geometry": {"focal_mm": 28, "focal_eq_mm": 40, "f_number": 3.5, "sensor_long_mm": 24, "sensor_mp": 2},
+    "exposure": {
+      "program": "fixed",
+      "iso_min": 400,
+      "ev_lo": 6.9,
+      "ev_hi": 14.6,
+      "film_over_gain": 0.15,
+      "film_under_gain": 0.7,
+      "flash_rule": "never"
+    },
+    "sensor": {"model": "film"},
+    "optics": {
+      "soft_center": 0.5,
+      "soft_corner": 1.1,
+      "distortion_k": 0.006,
+      "ca": 0.0008,
+      "vignette_ev": -0.7,
+      "motion_px": [0, 0, 1, 1.5, 1.5, 0]
+    },
+    "bokeh": {"level": 1, "focus_m": 3.0},
+    "look": {
+      "theme": "signature/01_portra_400",
+      "highlight_rolloff": {"knee": 0.62, "strength": 0.7},
+      "grain": {"luma": [0.012, 0.014, 0.022, 0.03, 0.03, 0.014], "chroma": 0.003, "size": 0.9},
+      "halation": {"strength": 0.2}
+    },
+    "film": {
+      "frame": true,
+      "window_mm": [18, 24],
+      "card_mm": [18, 24],
+      "offset_mm": [0, 0],
+      "rim": 0,
+      "dust": 8,
+      "diptych": true
+    },
+    "encode": {"quality": 90, "subsampling": "4:2:0"}
+  },
+  "hasselblad_500cm_portra400": {
+    "category": "film",
+    "label": "Hasselblad 500C/M, Planar 80 mm f/2.8, Portra 400 (6x6)",
+    "sources": "Hasselblad V system: Zeiss Planar 80 mm f/2.8 C (1957-), 52 deg diagonal, 0.9 m close focus, 6x6 [multi-source lens-db, Ken Rockwell]; leaf shutter 1 s-1/500 [estimate, body spec]. Kodak Portra 400 E-4050: ISO 400 daylight, Print Grain Index 37 (135 at 4.4x) / 25 (120 6x6 at 2.6x) / 37 (6x6 at 4.4x) [official]. Grain: Superia first-round sigma 0.0072 @ 2 MP x 0.8 (finer 400 film) x 36/56 (6x6 enlargement) x 1.3 scan = 0.0048 [estimate from official PGI ratios]. Planar vignetting / distortion magnitudes [estimate; read Zeiss datasheet curve]. 44 mm-eq (diagonal) [code]. Square crop via film frame. ISO fixed 400 through iso_min = iso_max (dslr program as the metered photographer).",
+    "geometry": {"focal_mm": 80, "focal_eq_mm": 44, "f_number": 2.8, "sensor_long_mm": 56, "sensor_mp": 2},
+    "exposure": {
+      "program": "dslr",
+      "iso_min": 400,
+      "iso_max": 400,
+      "f_number_max": 22,
+      "aperture_priority": false,
+      "flash_rule": "never"
+    },
+    "sensor": {"model": "film"},
+    "optics": {"soft_center": 0.2, "soft_corner": 0.5, "distortion_k": 0.003, "ca": 0.0002, "vignette_ev": -1.3},
+    "bokeh": {"level": 1, "focus_m": 2.0},
+    "look": {
+      "theme": "signature/01_portra_400",
+      "grain": {"luma": 0.005, "chroma": 0.001, "size": 0.6},
+      "halation": {"strength": 0.15},
+      "vibrance": {"vibrance": 0.1, "saturation": 1.0}
+    },
+    "film": {"frame": true, "window_mm": [56, 56], "card_mm": [56, 56], "offset_mm": [0, 0], "rim": 0, "dust": 3},
+    "encode": {"quality": 95, "subsampling": "4:2:0"}
+  },
+  "fuji_gfx100": {
+    "category": "camera",
+    "label": "Fujifilm GFX100 / GFX100 II, GF 63 mm f/2.8 (50 mm-eq)",
+    "sources": "Fujifilm GFX100 II specs: 102 MP 43.8 x 32.9 mm, ISO 80-12800 (GFX100: 100-12800), mechanical 1/4000, electronic 1/32000, JPEG L 11648 x 8736 4:3, IBIS 8 stops, flash sync 1/125 [official]. Lensfun 'GF63mmF2.8 R WR' @ f/2.8: raw vignetting -1.92 EV, ptlens -1.99 % barrel (JPEG corrects), CA -0.000015 [code, Lensfun]. Noise: 3.76 um BSI (same pitch as 60 MP FF) -> FWC ~51,000 e- @ ISO 100 [estimate]. JPEG / film simulation PROVIA [estimate]. 4:3 crop via film frame. Stabilisation: IBIS 8 stops (official, from this preset's sources).",
+    "geometry": {"focal_mm": 63, "focal_eq_mm": 50, "f_number": 2.8, "sensor_long_mm": 43.8, "sensor_mp": 102},
+    "exposure": {
+      "program": "dslr",
+      "iso_min": 100,
+      "iso_max": 6400,
+      "f_number_max": 32,
+      "aperture_priority": true,
+      "flash_rule": "never"
+    },
+    "sensor": {
+      "fwc": 51000,
+      "iso_base": 100,
+      "read_noise": [[100, 3.0], [400, 2.6], [800, 1.3], [3200, 1.1], [12800, 1.0]],
+      "row_frac": 0.06
+    },
+    "optics": {"devignette": 0.6, "bloom_sigma": 0.001, "stab_stops": 8},
+    "bokeh": {"level": 1, "focus_m": 2.5},
+    "isp": {
+      "sharp_amt": 0.35,
+      "sharp_sig": 0.9,
+      "halo_amt": 0.03,
+      "nr_luma": [0, 0, 0.05, 0.2, 0.3, 0.05],
+      "smear_px": 1.5,
+      "nr_chroma": [0.3, 0.3, 0.5, 0.7, 0.85, 0.4],
+      "chroma_px": 3,
+      "ltm_shadow": 0.15,
+      "ltm_hl": 0.2,
+      "awb_neut": [0.85, 0.85, 0.55, 0.5, 0.5, 0.9]
+    },
+    "look": {
+      "tone_curve": {"strength": 0.15, "pivot": 0.45},
+      "highlight_rolloff": {"knee": 0.75, "strength": 0.4},
+      "vibrance": {"saturation": 1.05, "skin_protect": 0.6}
+    },
+    "film": {"frame": true, "window_mm": [4, 3], "card_mm": [4, 3], "offset_mm": [0, 0], "rim": 0},
+    "encode": {"quality": 95, "subsampling": "4:2:2"}
+  }
+}
