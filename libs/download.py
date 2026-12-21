@@ -24,19 +24,37 @@ import urllib.request
 CHUNK = 1 << 20
 ARIA2_CONNECTIONS = 8
 USER_AGENT = "ComfyUI-BCNodes"
-# The only hosts a line may download from, and the service whose token they get.
-# A shared workflow carries its URLs, so anything else - a lookalike domain, a
-# machine on the local network - is refused.
+# The only hosts the pack downloads from, and the service whose token they get. A shared workflow or a user's LM catalog
+# carries its URLs, so anything else - a lookalike domain, a machine on the local network - is refused: download_file
+# checks every download, whoever asks for it.
 HOSTS = {"huggingface.co": "huggingface", "civitai.com": "civitai"}
+# Where a listed host hands its files to by a redirect: Hugging Face's CDN, Civitai's own Cloudflare R2 account.
+FILE_HOSTS = ("hf.co", "5ac0637cfd0766c97916cefa3764fbdf.r2.cloudflarestorage.com")
+# The LM catalog's file name (pipelines/lm.py reads one in each model folder): its entries name files to download, so
+# it is written by hand and never downloaded.
+CATALOG_FILE = "models.yaml"
+
+
+def _domain(url, domains):
+    """The one of `domains` that is url's exact host or a parent of it; None for any other host or scheme."""
+    parsed = urllib.parse.urlparse(url)
+    host = (parsed.hostname or "").lower()
+    if parsed.scheme not in ("http", "https"):
+        return None
+    return next((d for d in domains if host == d or host.endswith("." + d)), None)
 
 
 def service_of(url):
     """The HOSTS service for url's exact host or a subdomain of it, else None."""
-    host = (urllib.parse.urlparse(url).hostname or "").lower()
-    for domain, service in HOSTS.items():
-        if host == domain or host.endswith("." + domain):
-            return service
-    return None
+    domain = _domain(url, HOSTS)
+    return HOSTS[domain] if domain else None
+
+
+def check_not_catalog(name):
+    """ValueError for a file name that is the LM catalog's (casefold: a file system may ignore letter case)."""
+    if name.casefold() == CATALOG_FILE:
+        raise ValueError(f"{name} is an LM catalog, whose entries name files to download: the pack never downloads one. "
+                         "Write it by hand")
 
 
 # The token store's services. "anthropic" is the Claude node's API key: it has no HOSTS entry, so a
@@ -137,12 +155,18 @@ def _auth(url):
     return url, headers
 
 
-class _StripAuthOnHostChange(urllib.request.HTTPRedirectHandler):
-    """urllib copies every request header to a redirect target, whatever its host.
-    The token stays with the host it was sent to; huggingface.co hands file
-    bodies to a CDN on another host, which does not need it (signed URL)."""
+class _ListedRedirects(urllib.request.HTTPRedirectHandler):
+    """Follows a redirect only to one of HOSTS or FILE_HOSTS. urllib copies every
+    request header to a redirect target, whatever its host: the token stays with
+    the host it was sent to; huggingface.co hands file bodies to a CDN on another
+    host, which does not need it (signed URL)."""
 
     def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if _domain(newurl, (*HOSTS, *FILE_HOSTS)) is None:
+            fp.close()  # not followed: its connection is closed here
+            # Only the host: the link may be signed, and opens the file by itself.
+            raise ValueError(f"{_host(req.full_url)} redirects to {_host(newurl)}, which is not a host the pack downloads "
+                             f"from ({', '.join((*HOSTS, *FILE_HOSTS))}): not followed")
         new = super().redirect_request(req, fp, code, msg, headers, newurl)
         if new is not None and urllib.parse.urlparse(newurl).hostname != urllib.parse.urlparse(req.full_url).hostname:
             new.remove_header("Authorization")
@@ -212,12 +236,17 @@ class ProgressLog:
 
 
 def download_file(url, path, on_progress=None, interrupt=None):
-    """Streams url into path via path + ".part" (_fetch), one writer per file: a call for a file another thread is
-    writing (the downloader's job, a node's own download) waits for it, then finds the file there and fetches
+    """Every download of the pack. A url off HOSTS, or a path that is an LM catalog's, is a ValueError before anything
+    is fetched or written. Streams url into path via path + ".part" (_fetch), one writer per file: a call for a file
+    another thread is writing (the downloader's job, a node's own download) waits for it, then finds the file there and fetches
     nothing (two writers would interleave their bytes in one .part); a file already at `path` is not fetched again.
     on_progress(downloaded, total). interrupt(): called after each chunk and while waiting, raises to stop
     (ComfyUI's Cancel); the .part and its record stay, so the next call resumes."""
     name = os.path.basename(path)
+    if service_of(url) is None:
+        raise ValueError(f"{url} is not on a host the pack downloads from ({', '.join(HOSTS)}): put {name} into "
+                         f"{os.path.dirname(path)} by hand")
+    check_not_catalog(name)
     lock = _WRITERS.setdefault(os.path.realpath(path), threading.Lock())
     if not lock.acquire(blocking=False):
         logging.info("[BCNodes] %s is being downloaded already (the downloader's job or a node): waiting for it", name)
@@ -263,7 +292,7 @@ def _fetch(url, path, on_progress, interrupt, plain=False):
 
     req = urllib.request.Request(request_url, headers=headers)
     try:
-        resp = urllib.request.build_opener(_StripAuthOnHostChange).open(req, timeout=60)
+        resp = urllib.request.build_opener(_ListedRedirects).open(req, timeout=60)
     except urllib.error.HTTPError as e:
         e.close()  # the error holds the server's response open; only its status and headers are read
         if e.code == 416 and have:  # nothing after the .part's end

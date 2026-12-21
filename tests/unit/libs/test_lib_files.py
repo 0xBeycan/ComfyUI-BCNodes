@@ -117,6 +117,7 @@ def test_comfy_roots_are_comfyuis_folders_resolved_once(files, comfy_folders, mo
     real = os.path.realpath
     assert files.comfy_roots() == [real(folder_paths.base_path), real(moved), real(comfy_folders / "temp"),
                                    real(comfy_folders / "user")]
+    assert files.data_roots() == [real(moved), real(comfy_folders / "temp")]  # neither the root nor user/
 
 
 def test_a_relative_path_starts_at_comfyuis_base_directory_never_the_working_directory(files, tmp_path, monkeypatch):

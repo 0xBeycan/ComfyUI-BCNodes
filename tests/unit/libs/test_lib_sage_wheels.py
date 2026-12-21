@@ -1,14 +1,16 @@
 """libs/sage_wheels.py: torch's CUDA build from its version, the manifest match on platform, Python,
-torch minor release and CUDA build, the manifest fetched once per session, and the install advice
-for each case (no list, no matching wheel, a GPU the wheel has no kernels for, the matching wheel
-installed and failing, a matching wheel not installed). No network: the fetch is replaced. A CUDA build
-without the cuXYZ tag (NGC) matches no wheel and is described as CUDA; install.py tells a GPU query
-that fails from a torch that does not import.
+torch minor release and CUDA build, the committed list's URLs (a commit of the wheel repository) and
+hashes, and the install advice for each case (no matching wheel, a GPU the wheel has no kernels for, the
+matching wheel installed and failing, a matching wheel not installed). A CUDA build without the cuXYZ tag
+(NGC) matches no wheel and is described as CUDA; install.py installs a wheel only when its sha256 matches,
+and tells a GPU query that fails from a torch that does not import.
 """
 
 import importlib.metadata
+import re
 import shlex
 import sys
+import urllib.parse
 
 import pytest
 
@@ -23,8 +25,7 @@ MANIFEST = {"wheels": [WHEEL, {**WHEEL, "filename": "sageattention-2.2.0+cu132to
 @pytest.fixture
 def sw(bcnodes, monkeypatch):
     lib = bcnodes["libs.sage_wheels"]
-    monkeypatch.setattr(lib, "_manifest", {})
-    monkeypatch.setattr(lib, "fetch_manifest", lambda timeout=20: MANIFEST)
+    monkeypatch.setattr(lib, "manifest", lambda: MANIFEST)
     return lib
 
 
@@ -63,39 +64,17 @@ def test_matching_needs_platform_python_torch_and_cuda(sw):
     assert sw.supported(MANIFEST) == "Python 3.12 + torch 2.10 cu128, Python 3.12 + torch 2.15 cu132"
 
 
-def test_the_manifest_is_fetched_once_and_a_failure_is_kept(sw, monkeypatch):
-    calls = []
-    monkeypatch.setattr(sw, "fetch_manifest", lambda timeout=20: calls.append(1) or MANIFEST)
-    assert sw.manifest_once() is MANIFEST and sw.manifest_once() is MANIFEST and calls == [1]
-    monkeypatch.setattr(sw, "_manifest", {})
-
-    def offline(timeout=20):
-        calls.append(2)
-        raise OSError("no network")
-
-    monkeypatch.setattr(sw, "fetch_manifest", offline)
-    for _ in range(2):
-        with pytest.raises(OSError):
-            sw.manifest_once()
-    assert calls == [1, 2]
-
-
-def test_an_http_error_is_kept_for_the_session_with_its_response_closed(sw, monkeypatch):
-    import email.message
-    import io
-    import urllib.error
-
-    response = io.BytesIO(b"Not Found")
-    error = urllib.error.HTTPError(sw.MANIFEST_URL, 404, "Not Found", email.message.Message(), response)
-
-    def missing(timeout=20):
-        raise error
-
-    monkeypatch.setattr(sw, "fetch_manifest", missing)
-    for _ in range(2):
-        with pytest.raises(urllib.error.HTTPError):
-            sw.manifest_once()
-    assert response.closed
+def test_the_committed_wheels_are_pinned_to_a_commit_with_their_sha256(bcnodes):
+    """What install.py installs changes only with a commit here: each URL names a commit of the wheel repository, never
+    a branch, and its sha256 is beside it."""
+    wheels = bcnodes["libs.sage_wheels"].manifest()["wheels"]
+    assert wheels
+    for wheel in wheels:
+        folder, _, name = wheel["url"].rpartition("/")
+        assert re.fullmatch(re.escape(bcnodes["libs.sage_wheels"].REPO_URL) + r"/resolve/[0-9a-f]{40}/cp\d+", folder)
+        assert urllib.parse.unquote(name) == wheel["filename"] and re.fullmatch("[0-9a-f]{64}", wheel["sha256"])
+    keys = [(w["platform"], w["python"], w["torch"], w["cuda"]) for w in wheels]
+    assert len(set(keys)) == len(keys)
 
 
 def advice(sw, monkeypatch, environment, capability="8.9", installed=None):
@@ -138,29 +117,41 @@ def test_advice_when_the_matching_wheel_is_installed_and_fails_is_the_build_scri
     assert lines[2:] == [f"The prebuilt wheel for your environment ({WHEEL['filename']}) is installed and fails here."] + build_lines(sw)
 
 
-def test_advice_without_the_manifest_names_its_url_and_the_build_script(sw, monkeypatch):
-    def offline(timeout=20):
-        raise OSError("no network")
-
-    monkeypatch.setattr(sw, "fetch_manifest", offline)
-    lines = advice(sw, monkeypatch, env(sw), capability=None)
-    assert lines[0] == "Environment: Python 3.12, torch 2.10.0+cu128 (cu128), linux_x86_64."
-    assert lines[1:] == [f"The list of prebuilt wheels could not be read ({sw.MANIFEST_URL}: OSError: no network)."] + build_lines(sw)
-
-
-def test_install_py_tells_a_gpu_query_failure_from_a_torch_that_does_not_import(monkeypatch, capsys):
-    """install.py (which loads this module by path): torch imports, but reading the GPUs fails (a driver that does not
-    match): the warning says that, not that torch cannot be imported. Nothing is installed either way."""
+def load_install():
     import importlib.util
     import os
 
-    import torch
     from _harness import PKG_DIR
 
     spec = importlib.util.spec_from_file_location("bcnodes_install", os.path.join(PKG_DIR, "install.py"))
     assert spec is not None and spec.loader is not None
     install = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(install)
+    return install
+
+
+@pytest.mark.parametrize("matches", [True, False])
+def test_install_py_installs_a_wheel_only_when_its_sha256_matches(sw, monkeypatch, capsys, matches):
+    install, ran, fetched = load_install(), [], []
+    monkeypatch.setattr(sw, "environment", lambda: env(sw))
+    monkeypatch.setattr(install, "load_wheels", lambda: sw)
+    monkeypatch.setattr(install, "installed", lambda: None)
+    monkeypatch.setattr(install, "package_commands", lambda: (["uninstall"], ["install"]))
+    monkeypatch.setattr(install, "download", lambda url, path: fetched.append(url) or (WHEEL["sha256"] if matches else "f" * 64))
+    monkeypatch.setattr(install, "run", ran.append)
+    monkeypatch.setattr(install, "torch_version", lambda: "2.10.0+cu128")
+    monkeypatch.setattr(install, "works", lambda: True)
+    install.main()
+    assert fetched == [WHEEL["url"]] and len(ran) == (1 if matches else 0)
+    assert ("does not match its sha256; not installed" in capsys.readouterr().out) is not matches
+
+
+def test_install_py_tells_a_gpu_query_failure_from_a_torch_that_does_not_import(monkeypatch, capsys):
+    """install.py (which loads this module by path): torch imports, but reading the GPUs fails (a driver that does not
+    match): the warning says that, not that torch cannot be imported. Nothing is installed either way."""
+    import torch
+
+    install = load_install()
 
     def capability(i):
         raise RuntimeError("CUDA driver initialization failed")

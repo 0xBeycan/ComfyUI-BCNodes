@@ -4,6 +4,8 @@ of `images_dir`, dot-files left out, and with `recursive` the subfolders but not
 
 run_audit reads a caption only inside the allowed roots, as the file system resolves it: a caption that is a link
 leading out of them stops the audit, naming it, before any caption is read. resolve_dir refuses a folder outside them.
+The roots are ComfyUI's input, output and temp folders and the ones BC_CAPTION_ROOTS names: the rest of the ComfyUI
+folder (its root, user/, models/, custom_nodes/) is outside.
 Both name the path as given, never where a link leads. A relative folder, and an empty one, start at ComfyUI's base
 directory (--base-directory), never at the process's working directory.
 """
@@ -122,4 +124,15 @@ def test_a_relative_folder_starts_at_comfyuis_base_directory_not_the_working_dir
     (cwd / "output" / "set").mkdir(parents=True)  # same name under the working directory, outside ComfyUI's folders
     monkeypatch.chdir(cwd)
     assert audit.resolve_dir(os.path.join("output", "set")) == os.path.realpath(dataset)
-    assert audit.resolve_dir("  ") == os.path.realpath(comfy_folders)
+
+
+def test_only_input_output_and_temp_are_read_in_comfyuis_folder(audit, comfy_folders, monkeypatch):
+    import folder_paths
+
+    monkeypatch.setattr(folder_paths, "base_path", str(comfy_folders))
+    monkeypatch.delenv(audit.ROOTS_ENV, raising=False)
+    for name in ("input", "output", "temp"):
+        assert audit.resolve_dir(f"{name}/set") == os.path.realpath(comfy_folders / name / "set")
+    for given in ("", ".", "user", "user/default", "models", "custom_nodes/pack", "input/../user"):
+        with pytest.raises(ValueError, match="is outside the folders this node may read"):
+            audit.resolve_dir(given)

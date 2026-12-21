@@ -23,7 +23,7 @@ when it is typed in, not when it comes over a link, and an API prompt can put a 
 any custom-type input.
 
 - A value that reaches the file system stays, by `os.path.realpath` and `os.path.commonpath`,
-  inside the one folder it may use, links followed, before anything is read, written, renamed,
+  inside the folders it may use, links followed, before anything is read, written, renamed,
   deleted or listed. The check runs at the sink, on the same string the sink opens, with the
   helpers in `libs/files.py`. A relative path starts at ComfyUI's base directory (`comfy_path`),
   never at the server process's working directory, which `--base-directory` does not move. A
@@ -32,13 +32,17 @@ any custom-type input.
   path as given, never where it resolves.
 - A dropdown value that becomes a path, a file name or a loader's argument is checked against its
   list again where it is used.
-- Downloads come only from the hosts in `libs/download.py` (`HOSTS`), compared on the parsed host
-  name: the listed domain or a subdomain of it, never a substring or a prefix. A token goes only
+- Every download goes through `download_file` in `libs/download.py`, which checks the host itself, so
+  no caller can skip it: only `HOSTS`, and by redirect also `FILE_HOSTS`, compared on the parsed host
+  name: the listed domain or a subdomain of it, never a substring or a prefix. A file whose content
+  names further downloads (the LM catalog) is never downloaded. `install.py`, which runs outside
+  ComfyUI, downloads only what a committed list names by commit and sha256. A token goes only
   to the host it belongs to and is dropped on a redirect to another host.
 - Nothing a workflow or a request supplies is run, imported, unpickled or handed to a shell.
 - Secrets stay on the server: no route or output returns them, and a check compares in constant
   time.
-- Reads count as much as writes. A fix for one finding sweeps the whole pack for every place of
+- Reads count as much as writes. A node that hands a file's content back out reads only `input/`,
+  `output/` and `temp/` (`data_roots`), not the whole ComfyUI folder (`comfy_roots`). A fix for one finding sweeps the whole pack for every place of
   the same kind.
 
 ## Dependencies & supply chain

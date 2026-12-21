@@ -40,6 +40,7 @@ import os
 from dataclasses import asdict, dataclass
 from typing import TypedDict
 
+from ..libs.download import CATALOG_FILE
 from ..libs.files import walk_once
 from ..libs.lm_lora import PEFT_CONFIG, PEFT_WEIGHTS, check_base, list_loras, plan_lora, read_lora
 from ..models.common import registry
@@ -49,7 +50,6 @@ from ..models.common.lm.catalog import SAMPLING_FIELDS, CatalogError, Sampling, 
 from ..models.common.lm.family import PromptParts
 from ..models.common.registry import LM_BACKEND, LM_FAMILY
 
-USER_CATALOG = "models.yaml"  # the user's catalog file in each model folder
 NO_LORA = "None"
 _CATALOGS = {}  # (family key, catalog files) -> (their (mtime_ns, size) stamps, {model name: CatalogModel})
 
@@ -293,8 +293,8 @@ def unload_backends():
 
 
 def user_catalogs(model_folders):
-    """The user catalog (USER_CATALOG) of each model folder that has one, in folder order."""
-    return [p for p in (os.path.join(f, USER_CATALOG) for f in model_folders) if os.path.isfile(p)]
+    """The user catalog (CATALOG_FILE) of each model folder that has one, in folder order."""
+    return [p for p in (os.path.join(f, CATALOG_FILE) for f in model_folders) if os.path.isfile(p)]
 
 
 def _load(family, user_files):

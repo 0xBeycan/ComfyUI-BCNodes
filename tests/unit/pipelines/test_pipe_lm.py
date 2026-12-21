@@ -430,6 +430,15 @@ def test_missing_file_downloads_into_the_first_model_folder(pipe, precision, tmp
     assert calls == [("https://example.org/m.safetensors", os.path.join(a, "m.safetensors"), "m.safetensors")]
 
 
+def test_a_catalog_url_off_the_listed_hosts_is_never_fetched(pipe, precision, tmp_path):
+    """A user models.yaml can name any address, a local-only service included: the download itself refuses it."""
+    folder = tmp_path / "a"
+    for url in ("http://127.0.0.1:8188/api/system_stats", precision.url):
+        with pytest.raises(ValueError, match="not on a host the pack downloads from"):
+            pipe.model_path(dataclasses.replace(precision, url=url), (str(folder),), ())
+    assert not folder.exists()
+
+
 def test_missing_file_without_url_says_where_to_put_it(pipe, precision, tmp_path, monkeypatch):
     monkeypatch.setattr(pipe, "fetch_with_progress", lambda *a: pytest.fail("no download without a url"))
     a, te = str(tmp_path / "a"), str(tmp_path / "te")

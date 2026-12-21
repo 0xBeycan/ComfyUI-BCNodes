@@ -3,9 +3,9 @@
 ComfyUI-Manager (and comfy-cli, which uses it) runs this file with ComfyUI's Python after installing or
 updating the pack; it can also be run by hand: `<ComfyUI's python> install.py`.
 
-The wheel is the one the manifest on Hugging Face lists for this platform, Python, torch minor release
-and CUDA build (libs/sage_wheels.py); it is checked against its sha256 and installed with --no-deps, so
-torch is never touched. Nothing is compiled here. A SageAttention 2.2 that passes a small test call is
+The wheel is the one the pack's own list (libs/sage_wheels.json) names for this platform, Python, torch minor
+release and CUDA build, at a fixed commit of its repository; it is checked against the sha256 in that list
+and installed with --no-deps, so torch is never touched. Nothing is compiled here. A SageAttention 2.2 that passes a small test call is
 left as it is; a 1.x (the plain PyPI package, which gives black images on Qwen-Image and Wan) is removed.
 Without a matching wheel nothing is installed and Patch Sage Attention stops with the reason and the
 build command (tools/install_sageattention.sh, never run from here). Every problem here is a warning:
@@ -122,12 +122,7 @@ def main():
         run(uninstall)
         say(f"removed sageattention {version} (1.x gives black images on Qwen-Image and Wan).")
         version = None
-    try:
-        manifest = wheels.manifest_once()
-    except Exception as e:
-        say(f"WARNING: the list of prebuilt wheels could not be read ({wheels.MANIFEST_URL}: {type(e).__name__}: {e}); "
-            "no SageAttention wheel installed.")
-        return
+    manifest = wheels.manifest()
     wheel = wheels.matching(manifest, env)
     if wheel is None:
         say(f"no prebuilt SageAttention 2.2 wheel for {wheels.describe(env)} (prebuilt: {wheels.supported(manifest)}). "

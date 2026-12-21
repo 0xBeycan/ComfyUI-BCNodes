@@ -18,6 +18,10 @@ vouches for (aria2 or its control file gone, a file changed upstream) are downlo
 that runs out midway is asked for again; a file aria2 is refused comes over one connection, and pieces it is refused
 are kept, with an error that names the URL, not the link.
 
+Every download comes from a listed host (HOSTS), and follows a redirect only to one or to the hosts those hand their
+files to (FILE_HOSTS): any other URL, a lookalike domain or another scheme is refused before anything is fetched or
+written, and so is a file named as the LM catalog, whose entries name files to download.
+
 One writer per file: a second call for a file another thread is writing (the downloader's job, a node's own
 download) waits for it, its interrupt check ending the wait, and then finds the file there and fetches nothing.
 """
@@ -335,6 +339,66 @@ def test_progress_log_without_a_size_logs_only_the_end(dl, monkeypatch, caplog):
     assert caplog.messages == ["[BCNodes] m.safetensors downloaded: 30 MB in 20.0 s"]
 
 
+# --- the hosts ---------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("url", [
+    "http://127.0.0.1:8188/api/system_stats", "http://localhost/m.safetensors", "http://192.168.1.1/m.safetensors",
+    "https://example.org/m.safetensors", "https://evilhuggingface.co/m.safetensors",
+    "https://huggingface.co.evil.com/m.safetensors", "https://evil.com/huggingface.co/m.safetensors",
+    "https://huggingface.co@evil.com/m.safetensors", "file://huggingface.co/etc/passwd", "ftp://huggingface.co/m.safetensors",
+    "https://us.aws.cdn.hf.co/m.safetensors",  # a file host is reached only by a listed host's redirect
+])
+def test_a_url_off_the_listed_hosts_is_refused_before_anything_is_fetched(dl, remote, tmp_path, url):
+    with pytest.raises(ValueError, match="not on a host the pack downloads from"):
+        dl.download_file(url, str(tmp_path / "models" / "m.safetensors"))
+    assert not remote.requests and not (tmp_path / "models").exists()
+
+
+@pytest.mark.parametrize("name", ["models.yaml", "Models.YAML"])
+def test_an_lm_catalog_is_never_downloaded(dl, remote, tmp_path, name):
+    with pytest.raises(ValueError, match="never downloads"):
+        dl.download_file("https://huggingface.co/o/r/resolve/main/models.yaml", str(tmp_path / "Qwen-LM" / name))
+    assert not remote.requests and not (tmp_path / "Qwen-LM").exists()
+
+
+@pytest.mark.parametrize("aria2", [True, False])
+def test_a_redirect_off_the_listed_hosts_is_refused_and_not_followed(dl, host, tmp_path, monkeypatch, aria2):
+    monkeypatch.setattr(dl, "FILE_HOSTS", ())
+    if not aria2:
+        monkeypatch.setattr(dl, "_aria2c", lambda: None)
+    with pytest.raises(ValueError, match="redirects to localhost, which is not a host") as refused:
+        dl.download_file(host.url, str(tmp_path / "models" / "m.safetensors"))
+    assert "sig=" not in str(refused.value)  # a signed link opens the file by itself
+    assert [r["path"] for r in host.requests] == ["/link"] and not os.listdir(tmp_path / "models")
+
+
+@pytest.mark.parametrize("target, followed", [
+    ("https://us.aws.cdn.hf.co/xet-bridge-us/m", True),  # Hugging Face's
+    ("https://huggingface.co/New-Name/r/resolve/main/m.safetensors", True),  # a renamed repository
+    ("https://b2.civitai.com/file/m.safetensors", True),  # Civitai's two
+    ("https://civitai-delivery-worker-prod.5ac0637cfd0766c97916cefa3764fbdf.r2.cloudflarestorage.com/m", True),
+    ("https://bucket.0123456789abcdef0123456789abcdef.r2.cloudflarestorage.com/m", False),  # another account's
+    ("http://169.254.169.254/latest/meta-data", False), ("https://hf.co.evil.com/m", False),
+    ("ftp://huggingface.co/m", False),
+])
+def test_the_hosts_a_redirect_is_followed_to(dl, target, followed):
+    import email.message
+    import io
+
+    request, answer = dl.urllib.request.Request(URL), io.BytesIO()
+
+    def redirect():
+        return dl._ListedRedirects().redirect_request(request, answer, 302, "Found", email.message.Message(), target)
+
+    if followed:
+        assert redirect().full_url == target
+    else:
+        with pytest.raises(ValueError, match="which is not a host"):
+            redirect()
+        assert answer.closed
+
+
 # --- aria2 -------------------------------------------------------------------------------------------
 
 
@@ -415,8 +479,10 @@ class Host:
 
 
 @pytest.fixture
-def host(dl):
+def host(dl, monkeypatch):
     server = Host()
+    monkeypatch.setattr(dl, "HOSTS", {**dl.HOSTS, "127.0.0.1": "test"})  # the tests' own server is a listed host
+    monkeypatch.setattr(dl, "FILE_HOSTS", (*dl.FILE_HOSTS, "localhost"))  # and hands its files to this one
     yield server
     server.server.shutdown()
     server.server.server_close()

@@ -1,7 +1,9 @@
-"""Prebuilt SageAttention 2.2 wheels: the manifest on Hugging Face, this environment's key in it, and
+"""Prebuilt SageAttention 2.2 wheels: the list of them (sage_wheels.json), this environment's key in it, and
 the install advice Patch Sage Attention stops with when SageAttention cannot run here.
 
-The manifest (`MANIFEST_URL`) lists one entry per wheel: filename, url, sha256, platform, python ("3.12"),
+The list (`MANIFEST`) is committed here, never fetched, so what gets installed changes only with a commit of the
+pack: a new wheel is uploaded to `REPO_URL`, then its entry goes in with the URL at that upload's commit (never a
+branch) and its sha256. One entry per wheel: filename, url, sha256, platform, python ("3.12"),
 torch (the minor release, "2.10"), cuda (torch's CUDA build, "cu128"), archs (compute capabilities with
 kernels, "8.9") and tested_gpus. A wheel is built against one torch minor release and one CUDA build,
 so an environment matches only on all four of platform, python, torch and cuda.
@@ -20,8 +22,8 @@ import sys
 from typing import Optional
 
 REPO_URL = "https://huggingface.co/beycanai/sageattention-wheels"
-MANIFEST_URL = REPO_URL + "/resolve/main/manifest.json"
 PACK_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+MANIFEST = os.path.join(PACK_DIR, "libs", "sage_wheels.json")
 INSTALLER = os.path.join(PACK_DIR, "install.py")
 BUILD_SCRIPT = os.path.join(PACK_DIR, "tools", "install_sageattention.sh")
 
@@ -76,30 +78,10 @@ def describe(env):
     return f"Python {env.python}, torch {env.torch_version} ({build}), {env.platform}"
 
 
-def fetch_manifest(timeout=20):
-    import urllib.request
-
-    with urllib.request.urlopen(MANIFEST_URL, timeout=timeout) as response:
-        return json.load(response)
-
-
-_manifest = {}
-
-
-def manifest_once():
-    """The manifest, fetched once per session; a failed fetch raises the same error every time."""
-    import urllib.error
-
-    if "value" not in _manifest:
-        try:
-            _manifest["value"] = fetch_manifest()
-        except Exception as e:  # no network, a proxy, a moved file: the caller reports it
-            if isinstance(e, urllib.error.HTTPError):
-                e.close()  # kept for the session: the server's response it holds is not
-            _manifest["value"] = e
-    if isinstance(_manifest["value"], Exception):
-        raise _manifest["value"]
-    return _manifest["value"]
+def manifest():
+    """The committed list of prebuilt wheels (MANIFEST)."""
+    with open(MANIFEST, encoding="utf-8") as f:
+        return json.load(f)
 
 
 def matching(manifest, env):
@@ -127,12 +109,9 @@ def install_advice(capability):
     lines = [f"Environment: {describe(env)}{gpu}."]
     build = ["To install SageAttention 2.2, stop ComfyUI and run:",
              f"PY={shlex.quote(sys.executable)} bash {shlex.quote(BUILD_SCRIPT)}"]
-    try:
-        manifest = manifest_once()
-    except Exception as e:
-        return lines + [f"The list of prebuilt wheels could not be read ({MANIFEST_URL}: {type(e).__name__}: {e})."] + build
-    lines.append(f"Prebuilt SageAttention 2.2 wheels ({REPO_URL}): {supported(manifest)}.")
-    wheel = matching(manifest, env)
+    wheels = manifest()
+    lines.append(f"Prebuilt SageAttention 2.2 wheels ({REPO_URL}): {supported(wheels)}.")
+    wheel = matching(wheels, env)
     if wheel is None or (capability and capability not in wheel["archs"]):
         return lines + ["No prebuilt wheel matches your environment."] + build
     try:

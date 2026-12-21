@@ -3,7 +3,9 @@
 // files on disk as the server's check finds them; only the hidden `entries` reaches the prompt and the saved workflow.
 // Tokens are pasted into their boxes, or into ComfyUI's settings (BCNodes -> Downloads), and kept on the server, one
 // for every workflow, never in the workflow: a box whose token is saved shows dots. A workflow opened with models
-// missing asks once, in one dialog, for the workflow on the canvas; Not now is remembered on the server.
+// missing asks once, in one dialog, for the workflow on the canvas; Not now is remembered on the server. The models the
+// workflow's own metadata links, as ComfyUI's templates do, are asked for the same way, with or without the node, and
+// Extensions -> BCNodes -> Download Missing Models asks again.
 //
 // No download runs: the files a line finds are the test ComfyUI's LoRAs (tests/ui/pack.ts), a missing file is one no
 // line downloads, and the Download a dialog starts is refused by the server for its missing token.
@@ -313,7 +315,7 @@ test("Auto Model Downloader: a workflow opened with models missing asks once, fo
 	});
 });
 
-test("Auto Model Downloader: a running download hides into a corner bar and opens again from it", async ({
+test("Auto Model Downloader: a running download hides into a bar at the bottom centre and opens again from it", async ({
 	comfy,
 	renderer,
 }) => {
@@ -344,6 +346,9 @@ test("Auto Model Downloader: a running download hides into a corner bar and open
 			total: 100e6,
 		});
 		await expect(pill).toHaveText("Downloading models · 0/1 done · 50%");
+		const box = await pill.boundingBox();
+		const width = comfy.page.viewportSize()?.width ?? 0;
+		expect(box && Math.abs(box.x + box.width / 2 - width / 2)).toBeLessThanOrEqual(1);
 	});
 
 	await test.step("a click on the bar opens the dialog again, and the bar goes", async () => {
@@ -362,4 +367,125 @@ test("Auto Model Downloader: a running download hides into a corner bar and open
 		await expect(dialogs(comfy)).toHaveCount(0);
 		await expect(pill).toHaveCount(0);
 	});
+});
+
+// A workflow whose loaders link their models in the node's own metadata, as ComfyUI's templates do.
+function linkedWorkflow(loaders: { type: string; directory: string; name: string; url?: string }[]) {
+	const base = downloaderWorkflow([]);
+	return {
+		...base,
+		last_node_id: loaders.length,
+		nodes: loaders.map(({ type, directory, name, url }, i) => ({
+			...base.nodes[0],
+			id: i + 1,
+			type,
+			pos: [300, 150 + 200 * i],
+			properties: { "Node name for S&R": type, models: url ? [{ name, url, directory }] : [] },
+			widgets_values: [name],
+		})),
+	};
+}
+
+test("Auto Model Downloader: a template's missing models are asked for and downloaded on the server", async ({
+	comfy,
+	renderer,
+}) => {
+	const calls = recordCalls(comfy.page, "/bcnodes/downloader/");
+	const file = `linked_${renderer}.safetensors`;
+	const vae = `linked_vae_${renderer}.safetensors`;
+	const template = linkedWorkflow([
+		{ type: "CheckpointLoaderSimple", directory: "checkpoints", name: file, url: `${REPO}/split/${file}` },
+		{ type: "VAELoader", directory: "vae", name: vae, url: `${REPO}/split/${vae}` },
+	]);
+	const entry = (dir: string, name: string) => ({
+		url: `${REPO}/split/${name}`,
+		dir: `${dir}/${name}`,
+		hf: false,
+		civitai: false,
+	});
+	const asAsked = async () => {
+		await expect(dialogs(comfy)).toHaveCount(1);
+		await expect(dialogs(comfy)).toContainText(`${file}→ models/checkpoints`);
+		await expect(dialogs(comfy)).toContainText(`${vae}→ models/vae`);
+	};
+
+	await test.step("no Auto Model Downloader in it: the dialog lists what is missing; Not now is remembered", async () => {
+		await openWorkflow(comfy, template);
+		await asAsked();
+		await dialogs(comfy).getByRole("button", { name: "Not now" }).click();
+		await openWorkflow(comfy, template);
+		// An absence: no dialog comes, so there is no state to wait for; the window covers the first-open ask.
+		await comfy.page.waitForTimeout(1500);
+		await expect(dialogs(comfy)).toHaveCount(0);
+	});
+
+	await test.step("Extensions -> BCNodes -> Download Missing Models asks again", async () => {
+		await comfy.page.evaluate(() => window.app?.extensionManager.command.execute("BCNodes.DownloadMissingModels"));
+		await asAsked();
+	});
+
+	await test.step("Download sends the links to the server; the loaders' lists are read again at the end", async () => {
+		await comfy.page.route("**/bcnodes/downloader/start", (route) =>
+			route.fulfill({
+				json: { started: true, job: { id: "linked-job", running: true, count: 2, files: [file, vae] } },
+			}),
+		);
+		await dialogs(comfy).getByRole("button", { name: "Download" }).click();
+		await expect(dialogs(comfy).getByRole("button", { name: "Hide" })).toBeVisible();
+		expect(calls.find((c) => c.path === "/bcnodes/downloader/start")?.body).toEqual({
+			entries: [entry("checkpoints", file), entry("vae", vae)],
+		});
+		const reread = comfy.page.waitForRequest((r) => new URL(r.url()).pathname === "/api/object_info");
+		await comfy.page.evaluate(() => {
+			const api: EventTarget | undefined = window.app?.api;
+			const detail = { event: "done", job: "linked-job", count: 2, errors: [] };
+			api?.dispatchEvent(new CustomEvent("bcnodes.downloader", { detail }));
+		});
+		await reread;
+		await dialogs(comfy).getByRole("button", { name: "Done" }).click();
+		await expect(dialogs(comfy)).toHaveCount(0);
+	});
+});
+
+test("Auto Model Downloader: a linked model that is there, or one with no link, is not asked for", async ({
+	comfy,
+}) => {
+	await openWorkflow(
+		comfy,
+		linkedWorkflow([
+			{
+				type: "LoraLoaderModelOnly",
+				directory: "loras",
+				name: "subject_a.safetensors",
+				url: `${REPO}/subject_a.safetensors`,
+			},
+			{ type: "VAELoader", directory: "vae", name: "no_link.safetensors" },
+		]),
+	);
+	// An absence: no dialog comes, so there is no state to wait for; the window covers the first-open ask.
+	await comfy.page.waitForTimeout(1500);
+	await expect(dialogs(comfy)).toHaveCount(0);
+	await comfy.page.evaluate(() => window.app?.extensionManager.command.execute("BCNodes.DownloadMissingModels"));
+	await expect(dialogs(comfy)).toContainText("No model with a download link is missing");
+	await dialogs(comfy).getByRole("button", { name: "Close" }).click();
+});
+
+test("Auto Model Downloader: ComfyUI's own startup workflow is not asked for", async ({ comfy }) => {
+	const { page } = comfy;
+	await page.evaluate(() => {
+		localStorage.clear();
+		sessionStorage.clear();
+	});
+	await page.reload();
+	await page.waitForFunction(() => {
+		const workflow = window.app?.extensionManager?.workflow;
+		return workflow && Reflect.get(workflow, "tabsRestored") === true;
+	});
+	// An absence: no dialog comes, so there is no state to wait for; the window covers the first-open ask.
+	await page.waitForTimeout(1500);
+	await expect(dialogs(comfy)).toHaveCount(0);
+	// It does link models: asked by hand, they are listed.
+	await page.evaluate(() => window.app?.extensionManager.command.execute("BCNodes.DownloadMissingModels"));
+	await expect(dialogs(comfy)).toContainText("→ models/");
+	await dialogs(comfy).getByRole("button", { name: "Not now" }).click();
 });
