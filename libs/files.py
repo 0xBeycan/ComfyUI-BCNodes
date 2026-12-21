@@ -2,7 +2,8 @@
 that follows links and ends on link loops; whether a path lies inside a folder as the file system
 resolves both (and the error of a path outside the folders a node may use: ComfyUI's output directory,
 the folder of a file that is a link leading out of it, any set of roots); ComfyUI's own folders, the
-ones a path a workflow names may be read from, and where a relative one starts: ComfyUI's base directory."""
+ones a path a workflow names may be read from, and its data folders alone (input, output, temp), for a
+node that hands a file's content back out; where a relative path starts: ComfyUI's base directory."""
 
 import os
 import re
@@ -107,6 +108,18 @@ def comfy_path(path):
     path from another folder than its own."""
     base = comfy_base()
     return os.path.join(base, path) if path else base
+
+
+def data_roots():
+    """ComfyUI's input/, output/ and temp/, resolved and de-duplicated: the only ones of its folders a node that hands a
+    file's content back out may read a named path from (the rest of the install is not the workflow's to read). Outside
+    ComfyUI (a bare import): none."""
+    try:
+        import folder_paths
+    except ImportError:
+        return []
+    return list(dict.fromkeys(os.path.realpath(root) for root in (
+        folder_paths.get_input_directory(), folder_paths.get_output_directory(), folder_paths.get_temp_directory())))
 
 
 def comfy_roots():

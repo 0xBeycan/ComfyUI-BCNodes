@@ -4,7 +4,7 @@ resolve_dir, build_args, run_audit, the text/JSON reports and the dataset finger
 
 import os
 
-from ...libs.files import check_in_roots, comfy_path, comfy_roots
+from ...libs.files import check_in_roots, comfy_path, data_roots
 
 
 def _ca():
@@ -58,19 +58,19 @@ def split_terms(text):
 # Widget values come out of the workflow JSON, so a path the node resolves and
 # nothing else would let any graph you open read .txt sidecars anywhere on the
 # machine and hand their names and contents straight back out through
-# report_text / report_json. The caption set is therefore confined to the
-# ComfyUI tree plus whatever roots the host - never the graph - names in
-# BC_CAPTION_ROOTS: datasets live outside ComfyUI, and that is the one place
+# report_text / report_json. The caption set is therefore confined to
+# ComfyUI's input/, output/ and temp/ plus whatever roots the host - never
+# the graph - names in BC_CAPTION_ROOTS: datasets live outside ComfyUI, and that is the one place
 # the person running the server can say so.
 ROOTS_ENV = "BC_CAPTION_ROOTS"
 
 
 def allowed_roots():
-    """Directories a caption widget may point at: ComfyUI's own folders (libs/files.comfy_roots) and the roots
-    named in ROOTS_ENV, resolved and de-duplicated."""
+    """Directories a caption widget may point at: ComfyUI's input/, output/ and temp/ (libs/files.data_roots) and
+    the roots named in ROOTS_ENV, resolved and de-duplicated."""
     named = (root.strip() for root in os.environ.get(ROOTS_ENV, "").split(os.pathsep))
     env = [os.path.realpath(os.path.expanduser(root)) for root in named if root]
-    return list(dict.fromkeys(comfy_roots() + env))
+    return list(dict.fromkeys(data_roots() + env))
 
 
 def resolve_dir(path):

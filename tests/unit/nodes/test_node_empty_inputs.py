@@ -310,7 +310,6 @@ def run_checks(m, tmp, monkeypatch, check):
             return str(e).startswith(prefix)
         return False
 
-    monkeypatch.setattr(m["libs.sage_wheels"], "fetch_manifest", lambda timeout=20: {"wheels": []})  # no network here
     check("PatchSageAttention no model -> ValueError", lambda: _raises(ValueError, lambda: psa.patch(None, "auto", "auto", True, "once")))
     check("PatchSageAttention disabled -> an unpatched clone", lambda: unpatched_clone(psa.patch(model, "disabled", "auto", True, "once")[0]) or _fail())
     check("PatchSageAttention without sageattention -> stops with the reason and the environment",

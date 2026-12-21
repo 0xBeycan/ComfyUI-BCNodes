@@ -247,7 +247,7 @@ A saved workflow stores the family's name (`models/common/lm/family.py` `LMFamil
 
 ## `models.yaml`
 
-The built-in catalog is `models/qwen_lm/models.yaml` in the pack. Your changes go into a `models.yaml` in a `Qwen-LM` folder (`ComfyUI/models/Qwen-LM/models.yaml`, or in a folder `extra_model_paths.yaml` gives the key); a pack update leaves that file alone. Every `Qwen-LM` folder may hold one; they apply in folder order, a later one over an earlier one. Same schema for both:
+The built-in catalog is `models/qwen_lm/models.yaml` in the pack. Your changes go into a `models.yaml` in a `Qwen-LM` folder (`ComfyUI/models/Qwen-LM/models.yaml`, or in a folder `extra_model_paths.yaml` gives the key); a pack update leaves that file alone, and the [Auto Model Downloader](loaders.md#bc_automodeldownloader--auto-model-downloader) never downloads one. Every `Qwen-LM` folder may hold one; they apply in folder order, a later one over an earlier one. Same schema for both:
 
 ```yaml
 models:
@@ -263,7 +263,7 @@ models:
       <precision name>: {file: <file name>, url: <download URL>}
 ```
 
-`mtp` in a defaults block is `auto`, `off`, `2`, `3`, `4` or `5` (YAML reads a bare `off` as false, which counts as `off`). `file` is a plain file name, no folder; `url` an `http(s)` address. A built-in precision has a URL; one of yours may leave it out, and the file must then be in a `Qwen-LM` or `text_encoders` folder (it is searched as above).
+`mtp` in a defaults block is `auto`, `off`, `2`, `3`, `4` or `5` (YAML reads a bare `off` as false, which counts as `off`). `file` is a plain file name, no folder; `url` an `http(s)` address, downloaded only from `huggingface.co`, `civitai.com` or their subdomains: a file linked elsewhere is put into the folder by hand, and a run that misses it says where. A built-in precision has a URL; one of yours may leave it out, and the file must then be in a `Qwen-LM` or `text_encoders` folder (it is searched as above).
 
 Merge rules:
 

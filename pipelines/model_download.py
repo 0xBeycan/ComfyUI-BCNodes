@@ -9,7 +9,7 @@ import re
 import urllib.parse
 from typing import List, TypedDict, Union
 
-from ..libs.download import SERVICE_NAMES, read_tokens, service_of, user_file
+from ..libs.download import SERVICE_NAMES, check_not_catalog, read_tokens, service_of, user_file
 from ..libs.files import inside
 
 MODEL_EXTS = (".safetensors", ".sft", ".ckpt", ".pt", ".pth", ".bin", ".gguf", ".onnx", ".pkl", ".msgpack", ".yaml", ".json")
@@ -108,6 +108,7 @@ def resolve_entry(entry) -> ResolvedEntry:
     # The URL name is decoded after the split, so "%2F" or "%5C" can smuggle a separator in.
     if "/" in filename or "\\" in filename or ".." in filename:
         raise ValueError(f"invalid file name {filename!r} from {url}")
+    check_not_catalog(filename)
 
     models_dir = os.path.abspath(folder_paths.models_dir)
     dest_dir = os.path.abspath(os.path.join(models_dir, rel_dir))

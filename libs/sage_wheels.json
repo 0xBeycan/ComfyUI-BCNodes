@@ -1,0 +1,146 @@
+{
+  "package": "sageattention",
+  "version": "2.2.0",
+  "wheels": [
+    {
+      "filename": "sageattention-2.2.0+cu128torch2.10-cp312-cp312-linux_x86_64.whl",
+      "url": "https://huggingface.co/beycanai/sageattention-wheels/resolve/2544460576570b1e4971eefc3e44590de7c7a3dc/cp312/sageattention-2.2.0%2Bcu128torch2.10-cp312-cp312-linux_x86_64.whl",
+      "sha256": "d2f98f3a0e528181b4ab68f2f876f16782d48519309d96efc118d89712c91630",
+      "platform": "linux_x86_64",
+      "python": "3.12",
+      "torch": "2.10",
+      "cuda": "cu128",
+      "archs": [
+        "8.0",
+        "8.6",
+        "8.9",
+        "12.0"
+      ],
+      "tested_gpus": [
+        "RTX 4090",
+        "RTX 5090",
+        "RTX A4000"
+      ]
+    },
+    {
+      "filename": "sageattention-2.2.0+cu130torch2.10-cp312-cp312-linux_x86_64.whl",
+      "url": "https://huggingface.co/beycanai/sageattention-wheels/resolve/2544460576570b1e4971eefc3e44590de7c7a3dc/cp312/sageattention-2.2.0%2Bcu130torch2.10-cp312-cp312-linux_x86_64.whl",
+      "sha256": "6ca00ace78ad14dc57432d318cf9df63ca61e387cc8a1381c78e27aa015d71c3",
+      "platform": "linux_x86_64",
+      "python": "3.12",
+      "torch": "2.10",
+      "cuda": "cu130",
+      "archs": [
+        "8.0",
+        "8.6",
+        "8.9",
+        "12.0"
+      ],
+      "tested_gpus": [
+        "RTX 4090",
+        "RTX 5090",
+        "RTX A4000"
+      ]
+    },
+    {
+      "filename": "sageattention-2.2.0+cu130torch2.14-cp312-cp312-linux_x86_64.whl",
+      "url": "https://huggingface.co/beycanai/sageattention-wheels/resolve/2544460576570b1e4971eefc3e44590de7c7a3dc/cp312/sageattention-2.2.0%2Bcu130torch2.14-cp312-cp312-linux_x86_64.whl",
+      "sha256": "9a1a96edf0692d5bcc0da556e0a14bc3736c913335325910f9bab1fd89b2f6ae",
+      "platform": "linux_x86_64",
+      "python": "3.12",
+      "torch": "2.14",
+      "cuda": "cu130",
+      "archs": [
+        "8.0",
+        "8.6",
+        "8.9",
+        "12.0"
+      ],
+      "tested_gpus": [
+        "RTX 4090",
+        "RTX 5090",
+        "RTX A4000"
+      ]
+    },
+    {
+      "filename": "sageattention-2.2.0+cu132torch2.14-cp312-cp312-linux_x86_64.whl",
+      "url": "https://huggingface.co/beycanai/sageattention-wheels/resolve/2544460576570b1e4971eefc3e44590de7c7a3dc/cp312/sageattention-2.2.0%2Bcu132torch2.14-cp312-cp312-linux_x86_64.whl",
+      "sha256": "dc65f9fe410652f7c903e4034958296d4e9f6ebbd24c4c54cb2df8f0557b76b3",
+      "platform": "linux_x86_64",
+      "python": "3.12",
+      "torch": "2.14",
+      "cuda": "cu132",
+      "archs": [
+        "8.0",
+        "8.6",
+        "8.9",
+        "12.0"
+      ],
+      "tested_gpus": [
+        "RTX 4090",
+        "RTX 5090",
+        "RTX A4000"
+      ]
+    },
+    {
+      "filename": "sageattention-2.2.0+cu132torch2.15-cp312-cp312-linux_x86_64.whl",
+      "url": "https://huggingface.co/beycanai/sageattention-wheels/resolve/2544460576570b1e4971eefc3e44590de7c7a3dc/cp312/sageattention-2.2.0%2Bcu132torch2.15-cp312-cp312-linux_x86_64.whl",
+      "sha256": "49f53e47aebf47f12fd2f682a697bf65f6ee74656711d508feb6cc64e4d3d0e1",
+      "platform": "linux_x86_64",
+      "python": "3.12",
+      "torch": "2.15",
+      "cuda": "cu132",
+      "archs": [
+        "8.0",
+        "8.6",
+        "8.9",
+        "12.0"
+      ],
+      "tested_gpus": [
+        "RTX 4090",
+        "RTX 5090",
+        "RTX A4000"
+      ]
+    },
+    {
+      "filename": "sageattention-2.2.0+cu134torch2.15-cp312-cp312-linux_x86_64.whl",
+      "url": "https://huggingface.co/beycanai/sageattention-wheels/resolve/2544460576570b1e4971eefc3e44590de7c7a3dc/cp312/sageattention-2.2.0%2Bcu134torch2.15-cp312-cp312-linux_x86_64.whl",
+      "sha256": "f854de0a6a846206fad899182f79fc5d369644abd7d463a7e174aa1ab3bc99a3",
+      "platform": "linux_x86_64",
+      "python": "3.12",
+      "torch": "2.15",
+      "cuda": "cu134",
+      "archs": [
+        "8.0",
+        "8.6",
+        "8.9",
+        "12.0"
+      ],
+      "tested_gpus": [
+        "RTX 4090",
+        "RTX 5090",
+        "RTX A4000"
+      ]
+    },
+    {
+      "filename": "sageattention-2.2.0+cu134torch2.15-cp314-cp314-linux_x86_64.whl",
+      "url": "https://huggingface.co/beycanai/sageattention-wheels/resolve/2544460576570b1e4971eefc3e44590de7c7a3dc/cp314/sageattention-2.2.0%2Bcu134torch2.15-cp314-cp314-linux_x86_64.whl",
+      "sha256": "85b3914134a95cb2a8ad45e5ea838aba94ac69165291d54b1bcca7fe4bddcd9f",
+      "platform": "linux_x86_64",
+      "python": "3.14",
+      "torch": "2.15",
+      "cuda": "cu134",
+      "archs": [
+        "8.0",
+        "8.6",
+        "8.9",
+        "12.0"
+      ],
+      "tested_gpus": [
+        "RTX 4090",
+        "RTX 5090",
+        "RTX A4000"
+      ]
+    }
+  ]
+}

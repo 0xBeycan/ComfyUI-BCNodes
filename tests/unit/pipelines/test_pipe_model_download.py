@@ -9,6 +9,9 @@ a model file, with the endings the downloader saves, never advised to write a na
 the file under a model's name; README.md written after the directory gets the same answer, never the advice again);
 one whose last part has no ending (Civitai's download links, which carry no name, or a file such as LICENSE) is told
 both: write the name after the directory when the link carries none, else link the model file itself.
+
+An LM catalog (models.yaml, in any letter case), whose entries name files to download, is refused, by its URL's name or
+the name written after the directory; another .yaml is a model's config and is saved.
 """
 
 import os
@@ -101,3 +104,16 @@ def test_a_url_that_names_no_model_file_says_what_to_do(md, url, target, message
 def test_a_name_written_after_the_directory_names_a_civitai_file(md, tmp_path):
     item = md.resolve_entry({"url": CIVITAI, "dir": "loras/style.safetensors"})
     assert item["path"] == str(tmp_path / "models" / "loras" / "style.safetensors")
+
+
+@pytest.mark.parametrize("url, target", [
+    (REPO + "models.yaml", "Qwen-LM"), (REPO + "Models.YAML", "Qwen-LM"), (REPO + "x.yaml", "Qwen-LM/models.yaml"),
+    (REPO + "x.safetensors", "Qwen-LM/MODELS.yaml"),
+])
+def test_an_lm_catalog_is_refused(md, url, target):
+    with pytest.raises(ValueError, match="never downloads"):
+        md.resolve_entry({"url": url, "dir": target})
+
+
+def test_a_models_config_is_saved(md):
+    assert md.resolve_entry({"url": REPO + "v1-inference.yaml", "dir": "configs"})["filename"] == "v1-inference.yaml"

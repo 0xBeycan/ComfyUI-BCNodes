@@ -12,7 +12,7 @@ The node runs again when a widget changes or when the dataset changes: it finger
 
 | Input | Default | Meaning |
 | --- | --- | --- |
-| `directory` | *(empty = ComfyUI's base directory)* | The caption set to audit. A relative path starts at ComfyUI's base directory (its root, or the folder `--base-directory` names), never at the folder the server process was started from: `input/my_set`. Confined to the ComfyUI tree and the roots named in `BC_CAPTION_ROOTS` — see below. |
+| `directory` | *(empty)* | The caption set to audit; empty gives the error card. A relative path starts at ComfyUI's base directory (its root, or the folder `--base-directory` names), never at the folder the server process was started from: `input/my_set`. Confined to ComfyUI's `input/`, `output/` and `temp/` and the roots named in `BC_CAPTION_ROOTS` — see below. |
 | `trigger` | *(empty)* | The trigger word this LoRA owns. Empty = inferred and marked **[INFERRED]** on the card. |
 | `class_words` | — | Comma-separated, e.g. `woman, car`. Shown as `EXPECTED`, never flagged; coverage is measured per word. |
 | `fuse` | — | Comma-separated attributes you *want* welded to the trigger, e.g. `red scarf`. Shown as `INTENDED`, excluded from `critical`. |
@@ -23,7 +23,7 @@ The node runs again when a widget changes or when the dataset changes: it finger
 | `table_rows` | `12` | Rows in the card's term table — the only input that changes the card's size, so the node never resizes between runs. |
 | `images_dir` *(optional)* | — | Where the images live when captions are kept apart (a relative path as in `directory`). With no images anywhere the audit runs in caption-only mode. |
 
-`directory` and `images_dir` are widget values, and a widget value comes out of the workflow JSON — a graph you downloaded could otherwise point the node at any folder on the machine and read the caption text back out through `report_text` / `report_json`. So both paths are resolved with `realpath` and must land inside the ComfyUI tree (the ComfyUI root, `input/`, `output/`, `temp/`, `user/`). Datasets normally live somewhere else, and the way to allow one is the **`BC_CAPTION_ROOTS`** environment variable — `:`-separated roots on Linux and macOS, `;`-separated on Windows — read from the environment ComfyUI starts in, never from the graph:
+`directory` and `images_dir` are widget values, and a widget value comes out of the workflow JSON — a graph you downloaded could otherwise point the node at any folder on the machine and read the caption text back out through `report_text` / `report_json`. So both paths are resolved with `realpath` and must land inside ComfyUI's `input/`, `output/` or `temp/`; the rest of the ComfyUI folder is refused like any other place. Datasets normally live somewhere else, and the way to allow one is the **`BC_CAPTION_ROOTS`** environment variable — `:`-separated roots on Linux and macOS, `;`-separated on Windows — read from the environment ComfyUI starts in, never from the graph:
 
 ```bash
 BC_CAPTION_ROOTS=/path/to/datasets python main.py
