@@ -19,8 +19,10 @@ import { SAVED, tokenField } from "./token_field.js";
 // box whose token is saved shows dots.
 //
 // On first open of a workflow whose models are missing, one modal asks to
-// download them (progress bars inside; Hide puts it away into a corner bar that
-// opens it again). The answer is remembered server side.
+// download them (progress bars inside; Hide puts it away into a bar at the bottom
+// centre that opens it again): the models of the workflow's downloader nodes and
+// the ones its own metadata links, as ComfyUI's templates do. The answer is
+// remembered server side; the command (Extensions -> BCNodes) asks again.
 // Downloads started from the node button report to the console and to the
 // node's status row instead, and end with a small "done" modal. A queued run
 // of the node that fetched files refreshes every node ("downloaded").
@@ -28,6 +30,7 @@ import { SAVED, tokenField } from "./token_field.js";
 const NODE_TYPE = "BC_AutoModelDownloader";
 const ENTRIES = "entries";
 const EVENT = "bcnodes.downloader";
+const COMMAND = "BCNodes.DownloadMissingModels";
 const LINE_RE = /^(model|dir|hf|civitai)_(\d+)$/;
 const LINE_KEYS = ["model", "dir", "hf", "civitai"] as const;
 const SERVICES = [
@@ -159,6 +162,32 @@ function mergeEntries(nodes: readonly LGraphNode[]): Entry[] {
 		}
 	}
 	return out;
+}
+
+// The models the workflow's own metadata links (a template's) and the frontend finds missing, as entries.
+async function workflowModels(): Promise<Entry[]> {
+	try {
+		const { missingModels } = await app.refreshMissingModels({ silent: true, reloadDefs: false });
+		return missingModels.map((m) => ({ url: m.url, dir: `${m.directory}/${m.name}`, hf: false, civitai: false }));
+	} catch (e) {
+		console.warn("[BCNodes] the workflow's own model list could not be read:", e);
+		return [];
+	}
+}
+
+// The file an entry lands in: `dir` when it names the file, else the URL's name in it (resolve_entry, in Python).
+function fileOf(e: Entry): string {
+	return /\.\w+$/.test(e.dir) ? e.dir : `${e.dir}/${e.url.split(/[?#]/)[0]?.split("/").pop() ?? ""}`;
+}
+
+// Every model the workflow on the canvas needs: its downloader nodes' lines, then (`withLinked`) the ones its metadata
+// links that no line downloads.
+async function neededModels(withLinked: boolean): Promise<Entry[]> {
+	const lines = mergeEntries(downloaderNodes());
+	if (!withLinked) return lines;
+	const files = new Set(lines.map(fileOf));
+	const linked = (await workflowModels()).filter((e) => !files.has(fileOf(e)) && files.add(fileOf(e)));
+	return [...lines, ...linked];
 }
 
 // ---------------------------------------------------------------------------
@@ -468,7 +497,7 @@ function progressOf(detail: unknown): Progress {
 	};
 }
 
-type ActiveModal = { job: string; update: (d: Progress) => void };
+type ActiveModal = { job: string; update: (d: Progress) => void; show: () => void };
 
 const consoleJobs = new Set<string>(); // jobs started from a node button: log, no modal
 const lastLogged = new Map<string, number>(); // filename -> last logged 5% step
@@ -510,8 +539,18 @@ function onEvent(ev: Event): void {
 			showDoneModal(d.count, errors);
 		}
 		refreshAll();
+		if (d.count > d.errors.length) void refreshLists();
 	} else if (d.event === "downloaded") {
 		refreshAll(); // a queued run of the node fetched files (nodes/downloader.py)
+	}
+}
+
+// The loaders' lists read again, so a file just downloaded can be picked and its node is no longer marked missing.
+async function refreshLists(): Promise<void> {
+	try {
+		await app.refreshMissingModels({ silent: true });
+	} catch (e) {
+		console.warn("[BCNodes] the model lists were not refreshed; press R:", e);
 	}
 }
 
@@ -544,7 +583,7 @@ const STYLE = `
 .bcnodes-tokens input{width:100%;box-sizing:border-box;padding:6px 8px;border-radius:5px;border:1px solid #3a3a3a;background:#1a1a1a;color:#e6e6e6;font-size:13px}
 .bcnodes-modal .bcnodes-hint{margin:10px 0 0;font-size:12px}
 .bcnodes-row .tag{margin-left:6px;font-size:11px;color:#e0b060}
-.bcnodes-pill{position:fixed;right:16px;bottom:16px;z-index:10000;background:#1e1e1e;color:#e6e6e6;border:1px solid #4a90e2;border-radius:8px;padding:8px 14px;font:13px system-ui,sans-serif;cursor:pointer;box-shadow:0 6px 20px rgba(0,0,0,.5)}
+.bcnodes-pill{position:fixed;left:50%;transform:translateX(-50%);bottom:16px;z-index:10000;background:#1e1e1e;color:#e6e6e6;border:1px solid #4a90e2;border-radius:8px;padding:8px 14px;font:13px system-ui,sans-serif;cursor:pointer;box-shadow:0 6px 20px rgba(0,0,0,.5)}
 `;
 
 function ensureStyle(): void {
@@ -602,6 +641,11 @@ function showDoneModal(count: number, errors: readonly { filename: string; error
 		row.appendChild(el("div", "err", e.error));
 		m.list.appendChild(row);
 	}
+	addButton(m.actions, "Close", true, m.close);
+}
+
+function showNotice(text: string): void {
+	const m = openModal("Auto Model Downloader", text);
 	addButton(m.actions, "Close", true, m.close);
 }
 
@@ -723,8 +767,8 @@ function showAskModal(entries: Entry[], info: Info): Asking {
 		if (asking === dialog) asking = null; // answered: the download runs in it
 		for (const n of downloaderNodes()) setButton(n, "Downloading...", true);
 
-		// Hide puts the dialog away while the download runs: a bar in the corner shows the progress, a click on it
-		// brings the dialog back.
+		// Hide puts the dialog away while the download runs: a bar at the bottom centre, clear of ComfyUI's own
+		// buttons, shows the progress; a click on it brings the dialog back.
 		const pcts = new Map<string, number>();
 		let fetched = 0;
 		let finished: string | null = null;
@@ -750,6 +794,7 @@ function showAskModal(entries: Entry[], info: Info): Asking {
 		const hideButton = addButton(m.actions, "Hide", false, hide);
 		activeModal = {
 			job: res.id,
+			show,
 			update(d) {
 				const r = rows.get(d.filename);
 				if (r && d.event === "progress") {
@@ -786,14 +831,21 @@ function showAskModal(entries: Entry[], info: Info): Asking {
 	return dialog;
 }
 
-async function askOnFirstOpen(): Promise<void> {
+// `again`: the command's, which asks whatever was answered before and says so when there is nothing to ask.
+async function ask(again: boolean, withLinked = true): Promise<void> {
 	const run = ++askRun;
 	if (asking?.pressed) return; // its Download is starting: it stays, and no other dialog opens
 	asking?.close();
-	const nodes = downloaderNodes();
-	if (!nodes.length) return;
-	const entries = mergeEntries(nodes);
-	if (!entries.length) return;
+	if (again && activeModal) {
+		activeModal.show();
+		return;
+	}
+	const entries = await neededModels(withLinked);
+	if (run !== askRun) return; // a graph loaded meanwhile asks for itself
+	if (!entries.length) {
+		if (again) showNotice("No model with a download link is missing in this workflow.");
+		return;
+	}
 	let info: Info;
 	try {
 		info = infoOf(await call("check", { entries }));
@@ -802,6 +854,12 @@ async function askOnFirstOpen(): Promise<void> {
 		return;
 	}
 	if (run !== askRun) return; // a graph loaded meanwhile asks for itself
+	if (again) {
+		if (info.running) showNotice("A download is already running on the server.");
+		else if (info.missing) asking = showAskModal(entries, info);
+		else showNotice(info.items.find((i) => i.error)?.error ?? "Every model this workflow links is there.");
+		return;
+	}
 	if (!info.missing || info.seen || info.running || activeModal) return;
 	asking = showAskModal(entries, info);
 }
@@ -829,6 +887,16 @@ app.registerExtension({
 		type: () => tokenField(s.id, `paste your ${s.name} token`, saveTokens),
 		defaultValue: "",
 	})),
+
+	commands: [
+		{
+			id: COMMAND,
+			label: "Download Missing Models",
+			icon: "pi pi-download",
+			function: () => ask(true),
+		},
+	],
+	menuCommands: [{ path: ["Extensions", "BCNodes"], commands: [COMMAND] }],
 
 	setup() {
 		call("tokens")
@@ -886,9 +954,14 @@ app.registerExtension({
 		});
 	},
 
-	// Graphs loaded in quick succession (the startup restore, then a workflow opened at once) are asked once.
+	// Graphs loaded in quick succession (the startup restore, then a workflow opened at once) are asked once; the dialog
+	// of the graph before goes at once, so its Download is never pressed for this one. What the page loads by itself as it
+	// opens (ComfyUI's default workflow links models too) is asked only for its downloader nodes. tabsRestored is not in
+	// the published types: false until that load has ended, missing on an older frontend, which asks for both.
 	afterConfigureGraph() {
 		clearTimeout(askTimer);
-		askTimer = setTimeout(askOnFirstOpen, 300);
+		if (!asking?.pressed) asking?.close();
+		const opened = prop(app.extensionManager.workflow, "tabsRestored") !== false;
+		askTimer = setTimeout(() => ask(false, opened), 300);
 	},
 });
