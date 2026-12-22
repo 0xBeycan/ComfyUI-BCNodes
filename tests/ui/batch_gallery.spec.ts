@@ -42,12 +42,30 @@ test("Batch Gallery", async ({ comfy, page }) => {
 		await items.nth(3).getByRole("button").click();
 		const viewer = page.locator(".bcn-gallery-viewer");
 		await expect(viewer).toContainText("4 / 5");
+		await expect(viewer).toBeFocused();
 		await page.keyboard.press("ArrowRight");
 		await page.keyboard.press("Space");
-		await expect(viewer).toContainText("5 / 5 · picked (3)");
+		await expect(viewer).toContainText("Picked (3)");
+		await expect(viewer).toContainText("5 / 5");
 		await page.keyboard.press("Escape");
 		await expect(viewer).toHaveCount(0);
 		expect(await selected(comfy, id)).toEqual({ selected: "3, 2, 5 @aa11" });
+	});
+
+	await test.step("the large view's buttons do the same", async () => {
+		await items.nth(3).hover();
+		await items.nth(3).getByRole("button").click();
+		const viewer = page.locator(".bcn-gallery-viewer");
+		await viewer.getByTitle("Next image").click();
+		await expect(viewer).toContainText("Picked (3)");
+		await viewer.getByTitle("Previous image").click();
+		await expect(viewer).toContainText("4 / 5");
+		await viewer.getByTitle("Pick (Space)").click();
+		await expect(viewer).toContainText("Picked (4)");
+		await viewer.getByTitle("Pick (Space)").click();
+		await expect(viewer).not.toContainText("Picked");
+		await viewer.getByTitle("Close (Esc)").click();
+		await expect(viewer).toHaveCount(0);
 	});
 
 	await test.step("the picks are saved with the workflow", async () => {

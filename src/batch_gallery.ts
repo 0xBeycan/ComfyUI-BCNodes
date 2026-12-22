@@ -3,6 +3,7 @@ import { app } from "../../../scripts/app.js";
 import { after } from "./edited_fields.js";
 import { list, text } from "./narrow.js";
 import { storedOutput, viewUrl } from "./node_output.js";
+import { element, iconButton, viewerBar } from "./viewer_bar.js";
 
 // Batch Gallery: the node's last output ({gallery: images, batch: [id]}, nodes/image_comparer.py) as a grid. A click
 // picks an image or drops it; the picks live in the `selected` widget ("3, 17 @<batch id>"), numbers from 1 in the
@@ -21,8 +22,9 @@ const STYLE = `
 .bcn-gallery-item .badge:empty { display: none; }
 .bcn-gallery-item button { position: absolute; top: 4px; right: 4px; opacity: 0; }
 .bcn-gallery-item:hover button, .bcn-gallery-item button:focus { opacity: 1; }
-.bcn-gallery-viewer { width: 100vw; height: 100vh; max-width: none; max-height: none; margin: 0; padding: 0; border: 0; background: #111; color: #ddd; font: 14px sans-serif; text-align: center; }
-.bcn-gallery-viewer img { width: 100%; height: calc(100vh - 32px); object-fit: contain; }
+.bcn-gallery-viewer { width: 100vw; height: 100vh; max-width: none; max-height: none; margin: 0; padding: 0; border: 0; outline: none; background: #0c0c0c; }
+.bcn-gallery-viewer[open] { display: flex; flex-direction: column; }
+.bcn-gallery-viewer img { flex: 1; min-height: 0; object-fit: contain; }
 `;
 
 class Gallery {
@@ -116,32 +118,52 @@ class Gallery {
 		});
 	}
 
-	// One image over the whole window, at its full quality. A modal dialog: the page behind it gets no key or click.
+	// One image over the whole window, at its full quality, above Image Comparer's control bar. A modal dialog: the page
+	// behind it gets no key or click.
 	private open(first: number): void {
 		let n = first;
+		const total = this.images.length;
 		const dialog = document.createElement("dialog");
 		dialog.className = "bcn-gallery-viewer";
-		const img = document.createElement("img");
-		const line = document.createElement("div");
+		dialog.tabIndex = -1;
+		const img = element("img", {}, dialog);
+		const bar = viewerBar(dialog);
+		const state = element("span", { flex: "1" }, bar);
+		const step = (by: number) => {
+			n = Math.min(total, Math.max(1, n + by));
+			draw();
+		};
+		const pick = () => {
+			this.toggle(n);
+			draw();
+		};
+		const previous = iconButton(bar, "Previous image (←)", "prev", () => step(-1));
+		const place = element("span", { fontVariantNumeric: "tabular-nums" }, bar);
+		const next = iconButton(bar, "Next image (→)", "next", () => step(1));
+		const check = iconButton(bar, "Pick (Space)", "check", pick);
+		iconButton(bar, "Close (Esc)", "close", () => dialog.close());
+		if (total < 2) previous.style.display = next.style.display = "none";
 		const draw = () => {
-			img.src = viewUrl(this.images[n - 1]);
-			const place = this.picks().indexOf(n) + 1;
-			line.textContent = `${n} / ${this.images.length}${place ? ` · picked (${place})` : ""} · ← → · Space picks · Esc closes`;
+			const url = viewUrl(this.images[n - 1]);
+			if (img.getAttribute("src") !== url) img.src = url;
+			const picked = this.picks().indexOf(n) + 1;
+			state.textContent = picked ? `Picked (${picked})` : "";
+			place.textContent = `${n} / ${total}`;
+			check.style.background = picked ? "#4a90e2" : "transparent";
 		};
 		dialog.addEventListener("keydown", (e) => {
 			e.stopPropagation();
-			if (e.key === "ArrowLeft") n = Math.max(1, n - 1);
-			else if (e.key === "ArrowRight") n = Math.min(this.images.length, n + 1);
-			else if (e.key === " ") this.toggle(n);
+			if (e.key === "ArrowLeft") step(-1);
+			else if (e.key === "ArrowRight") step(1);
+			else if (e.key === " ") pick();
 			else return;
 			e.preventDefault();
-			draw();
 		});
 		dialog.onclose = () => dialog.remove();
-		dialog.append(img, line);
 		document.body.append(dialog);
 		draw();
 		dialog.showModal();
+		dialog.focus(); // showModal focuses the first button, which then shows a ring
 	}
 }
 

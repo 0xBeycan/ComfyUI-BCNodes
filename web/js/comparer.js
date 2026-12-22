@@ -2,6 +2,7 @@ import { app } from "../../../scripts/app.js";
 import { liteGraph } from "./litegraph.js";
 import { isRecord } from "./narrow.js";
 import { storedOutput, viewUrl } from "./node_output.js";
+import { element, iconButton, viewerBar } from "./viewer_bar.js";
 // Image Comparer — drawn straight onto the node canvas, so it moves with the
 // node and never lags behind it.
 //
@@ -52,9 +53,8 @@ const BUTTON_W = 26;
 // the loupe's side in CSS pixels, and its distance from the pointer
 const LOUPE = 200;
 const LOUPE_GAP = 24;
-// the viewer: its control bar's height, its largest zoom (times 1:1), the page
-// layer it opens on (the loupe one above)
-const VIEWER_BAR_H = 44;
+// the viewer: its largest zoom (times 1:1), the page layer it opens on (the
+// loupe one above)
 const MAX_ZOOM = 8;
 const LAYER = 10000;
 // ---------------------------------------------------------------------------
@@ -709,19 +709,6 @@ function openViewer(widget) {
     viewer?.close();
     viewer = new Viewer(widget);
 }
-const ICONS = {
-    prev: '<path d="M10 3L5 8L10 13" fill="none" stroke="currentColor" stroke-width="1.8"/>',
-    next: '<path d="M6 3L11 8L6 13" fill="none" stroke="currentColor" stroke-width="1.8"/>',
-    loupe: '<circle cx="6.5" cy="6.5" r="4.5" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M10 10L14 14" stroke="currentColor" stroke-width="1.8"/>',
-    close: '<path d="M3.5 3.5l9 9M12.5 3.5l-9 9" stroke="currentColor" stroke-width="1.8"/>',
-};
-// An element with inline style, appended to `parent`.
-function element(tag, style, parent) {
-    const e = document.createElement(tag);
-    Object.assign(e.style, style);
-    parent?.append(e);
-    return e;
-}
 function setText(e, text) {
     if (e.textContent !== text)
         e.textContent = text;
@@ -758,19 +745,7 @@ class Viewer {
         }, document.body);
         const stage = element("div", { position: "relative", flex: "1", minHeight: "0", overflow: "hidden" }, this.root);
         this.canvas = element("canvas", { position: "absolute", inset: "0", width: "100%", height: "100%", cursor: "grab", touchAction: "none" }, stage);
-        const bar = element("div", {
-            height: `${VIEWER_BAR_H}px`,
-            flex: "none",
-            display: "flex",
-            alignItems: "center",
-            gap: "10px",
-            padding: "0 10px",
-            background: "#181818",
-            borderTop: "1px solid #2a2a2a",
-            color: "#bbb",
-            font: "12px sans-serif",
-            whiteSpace: "nowrap",
-        }, this.root);
+        const bar = viewerBar(this.root);
         this.names = element("span", { flex: "1", minWidth: "0", overflow: "hidden", textOverflow: "ellipsis", fontVariantNumeric: "tabular-nums" }, bar);
         this.prevButton = this.button(bar, "Previous pair (←)", () => this.widget.step(-1), "prev");
         this.pairText = element("span", { fontVariantNumeric: "tabular-nums" }, bar);
@@ -781,30 +756,11 @@ class Viewer {
         this.button(bar, "Close (Esc)", () => this.close(), "close");
     }
     button(parent, title, action, icon) {
-        const b = element("button", {
-            width: "30px",
-            height: "30px",
-            flex: "none",
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-            padding: "0",
-            border: "none",
-            borderRadius: "4px",
-            background: "transparent",
-            color: "#ddd",
-            cursor: "pointer",
-        }, parent);
-        b.title = title;
-        b.tabIndex = -1;
-        b.innerHTML = `<svg viewBox="0 0 16 16" width="16" height="16">${ICONS[icon]}</svg>`;
-        b.addEventListener("mousedown", (e) => e.preventDefault()); // keeps the focus off the button
-        b.addEventListener("click", () => guard(() => {
+        return iconButton(parent, title, icon, () => guard(() => {
             action();
             if (viewer === this)
                 this.request();
         }));
-        return b;
     }
     // Every event asks for a frame; the frame draws whatever changed.
     listen() {
