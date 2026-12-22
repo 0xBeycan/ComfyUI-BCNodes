@@ -108,3 +108,21 @@ def test_validation_rejects_image_into_float(comfy_server):
         "3": N("PreviewAny", source=["2", 0]),
     })
     assert result.prompt_id is None and result.error is not None
+
+
+def test_batch_gallery_stops_until_an_image_is_picked_then_only_it_and_what_follows_run(comfy_server):
+    def prompt(selected):
+        return {
+            "1": N("EmptyImage", width=32, height=16, batch_size=4, color=0x123456),
+            "2": N("BC_BatchGallery", images=["1", 0], selected=selected),
+            "4": N("PreviewImage", images=["2", 0]),
+        }
+    first = comfy_server.run(prompt(""))
+    assert first.error is None, first.error
+    assert len(first.outputs["2"]["gallery"]) == 4
+    assert "4" not in first.outputs
+    batch = first.outputs["2"]["batch"][0]
+    second = comfy_server.run(prompt(f"3, 1 @{batch}"))
+    assert second.error is None, second.error
+    assert len(second.outputs["4"]["images"]) == 2
+    assert "1" in second.cached

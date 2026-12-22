@@ -12,6 +12,20 @@ The node shows a large image scaled down; the two buttons show its real pixels, 
 
 Neither the loupe's state nor the viewer is saved into the workflow.
 
+## `BC_BatchGallery` — Batch Gallery
+
+An image batch as a gallery on the node: pick the images you want, run again, and only those go on.
+
+- in: `images` (`IMAGE`)
+- widget: `selected` (`STRING`, default empty): the picked images' numbers, from 1, in the order they were picked, and after `@` the batch they were picked from (`3, 17 @5f0c9a1be2d4`). The gallery fills it in; typed by hand, the numbers alone are enough
+- out: `images` (`IMAGE`): the picked images, in the order they were picked
+
+A click picks an image or drops it; its badge is its place in the output. The ⛶ on an image opens it large: Left / Right the previous / next one, Space picks it, Esc closes. `Clear` drops every pick.
+
+With nothing picked the nodes after `images` do not run, so a first run stops at the gallery. Pick, then run again: with the seeds unchanged ComfyUI reuses its cache and only the gallery and what follows it run (Save Image, an upscale). Picks belong to the batch they were made on: when another batch comes in they are dropped and nothing goes on, so an old pick never saves a new image. Numbers typed without `@` are taken for whatever batch comes in; a number the batch does not have is an error.
+
+The previews are written to ComfyUI's temp folder, like Preview Image's; the picks are saved with the workflow. Output node.
+
 ## `BC_AnythingEverywhere` — Anything Everywhere
 
 One node, any number of sources. Each source wired into the node is handed to **every unconnected input of the same type** in the workflow when the prompt is built — root graph and subgraph nodes alike. A connected slot takes the type and colour of its link (`VAE`, `CLIP`, …) and an empty `anything` slot is always kept at the bottom for the next one. The node properties `title_regex` and `input_regex` (right click → *Properties Panel*) narrow the targets by node title and input name; a node with a regex takes precedence over one without. A bypassed or muted Anything Everywhere does nothing.

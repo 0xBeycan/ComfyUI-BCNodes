@@ -1,0 +1,185 @@
+import type { IBaseWidget, LGraphNode, TWidgetValue } from "@comfyorg/comfyui-frontend-types";
+import { app } from "../../../scripts/app.js";
+import { after } from "./edited_fields.js";
+import { list, text } from "./narrow.js";
+import { storedOutput, viewUrl } from "./node_output.js";
+
+// Batch Gallery: the node's last output ({gallery: images, batch: [id]}, nodes/image_comparer.py) as a grid. A click
+// picks an image or drops it; the picks live in the `selected` widget ("3, 17 @<batch id>"), numbers from 1 in the
+// order picked. Picks made on another batch are dropped when a new one arrives, as the node itself does.
+
+const NODE_TYPE = "BC_BatchGallery";
+const STYLE = `
+.bcn-gallery { display: flex; flex-direction: column; gap: 4px; height: 100%; box-sizing: border-box; font: 12px sans-serif; color: #ddd; }
+.bcn-gallery-bar { display: flex; justify-content: space-between; align-items: center; min-height: 20px; }
+.bcn-gallery button { background: #333; color: #ddd; border: 1px solid #555; border-radius: 4px; cursor: pointer; }
+.bcn-gallery-grid { flex: 1; min-height: 0; overflow-y: auto; display: grid; gap: 4px; align-content: start; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); }
+.bcn-gallery-item { position: relative; cursor: pointer; border: 2px solid transparent; border-radius: 4px; }
+.bcn-gallery-item img { display: block; width: 100%; border-radius: 2px; }
+.bcn-gallery-item[aria-selected="true"] { border-color: #4a90e2; }
+.bcn-gallery-item .badge { position: absolute; top: 4px; left: 4px; padding: 1px 6px; border-radius: 8px; background: #4a90e2; color: #fff; font-weight: bold; }
+.bcn-gallery-item .badge:empty { display: none; }
+.bcn-gallery-item button { position: absolute; top: 4px; right: 4px; opacity: 0; }
+.bcn-gallery-item:hover button, .bcn-gallery-item button:focus { opacity: 1; }
+.bcn-gallery-viewer { width: 100vw; height: 100vh; max-width: none; max-height: none; margin: 0; padding: 0; border: 0; background: #111; color: #ddd; font: 14px sans-serif; text-align: center; }
+.bcn-gallery-viewer img { width: 100%; height: calc(100vh - 32px); object-fit: contain; }
+`;
+
+class Gallery {
+	readonly element = document.createElement("div");
+	private readonly count = document.createElement("span");
+	private readonly grid = document.createElement("div");
+	private readonly node: LGraphNode;
+	private images: unknown[] = [];
+	private batch = "";
+
+	constructor(node: LGraphNode) {
+		this.node = node;
+		this.element.className = "bcn-gallery";
+		this.grid.className = "bcn-gallery-grid";
+		const bar = document.createElement("div");
+		bar.className = "bcn-gallery-bar";
+		const clear = document.createElement("button");
+		clear.textContent = "Clear";
+		clear.onclick = () => this.write([]);
+		bar.append(this.count, clear);
+		this.element.append(bar, this.grid);
+		// the wheel scrolls the grid, not the graph's zoom, while the grid has something to scroll
+		this.grid.addEventListener("wheel", (e) => {
+			if (!e.ctrlKey && this.grid.scrollHeight > this.grid.clientHeight) e.stopPropagation();
+		});
+		this.paint();
+	}
+
+	private get widget(): IBaseWidget | undefined {
+		return this.node.widgets?.find((w) => w.name === "selected");
+	}
+
+	// The picked numbers, in order; none when they were picked on another batch.
+	private picks(): number[] {
+		const [numbers = "", batch] = text(this.widget?.value ?? "").split("@");
+		if (batch !== undefined && batch.trim() !== this.batch) return [];
+		return [...new Set((numbers.match(/\d+/g) ?? []).map(Number))].filter((n) => n >= 1 && n <= this.images.length);
+	}
+
+	private write(picks: number[]): void {
+		if (this.widget) this.widget.value = picks.length ? `${picks.join(", ")} @${this.batch}` : "";
+		this.paint();
+		app.graph?.setDirtyCanvas(true, true);
+	}
+
+	private toggle(n: number): void {
+		const picks = this.picks();
+		this.write(picks.includes(n) ? picks.filter((p) => p !== n) : [...picks, n]);
+	}
+
+	show(output: unknown): void {
+		this.images = list(output, "gallery");
+		this.batch = text(list(output, "batch")[0] ?? "");
+		this.grid.replaceChildren(...this.images.map((info, i) => this.item(info, i + 1)));
+		const saved = text(this.widget?.value ?? "");
+		if (this.images.length && saved.includes("@") && !this.picks().length) this.write([]);
+		else this.paint();
+	}
+
+	private item(info: unknown, n: number): HTMLElement {
+		const item = document.createElement("div");
+		item.className = "bcn-gallery-item";
+		item.title = `Image ${n}`;
+		item.onclick = () => this.toggle(n);
+		const img = document.createElement("img");
+		img.loading = "lazy";
+		img.draggable = false;
+		img.src = viewUrl(info, "webp;80");
+		const badge = document.createElement("span");
+		badge.className = "badge";
+		const open = document.createElement("button");
+		open.textContent = "⛶";
+		open.title = "Open large";
+		open.onclick = (e) => {
+			e.stopPropagation();
+			this.open(n);
+		};
+		item.append(img, badge, open);
+		return item;
+	}
+
+	paint(): void {
+		const picks = this.picks();
+		const total = this.images.length;
+		this.count.textContent = total ? `${picks.length} of ${total} picked` : "Run the workflow to see the images";
+		[...this.grid.children].forEach((item, i) => {
+			const place = picks.indexOf(i + 1) + 1;
+			item.setAttribute("aria-selected", String(place > 0));
+			const badge = item.querySelector(".badge");
+			if (badge) badge.textContent = place ? String(place) : "";
+		});
+	}
+
+	// One image over the whole window, at its full quality. A modal dialog: the page behind it gets no key or click.
+	private open(first: number): void {
+		let n = first;
+		const dialog = document.createElement("dialog");
+		dialog.className = "bcn-gallery-viewer";
+		const img = document.createElement("img");
+		const line = document.createElement("div");
+		const draw = () => {
+			img.src = viewUrl(this.images[n - 1]);
+			const place = this.picks().indexOf(n) + 1;
+			line.textContent = `${n} / ${this.images.length}${place ? ` · picked (${place})` : ""} · ← → · Space picks · Esc closes`;
+		};
+		dialog.addEventListener("keydown", (e) => {
+			e.stopPropagation();
+			if (e.key === "ArrowLeft") n = Math.max(1, n - 1);
+			else if (e.key === "ArrowRight") n = Math.min(this.images.length, n + 1);
+			else if (e.key === " ") this.toggle(n);
+			else return;
+			e.preventDefault();
+			draw();
+		});
+		dialog.onclose = () => dialog.remove();
+		dialog.append(img, line);
+		document.body.append(dialog);
+		draw();
+		dialog.showModal();
+	}
+}
+
+// The node hooks chained below, typed as function properties rather than methods: each original is called on the node,
+// which the lint (unbound-method) cannot see for a method.
+type Hooks = { [K in "onExecuted" | "onConfigure"]?: LGraphNode[K] };
+
+app.registerExtension({
+	name: "BCNodes.BatchGallery",
+
+	setup() {
+		const style = document.createElement("style");
+		style.textContent = STYLE;
+		document.head.append(style);
+	},
+
+	nodeCreated(node) {
+		if (node.comfyClass !== NODE_TYPE) return;
+		const gallery = new Gallery(node);
+		const widget = node.addDOMWidget("gallery", "BC_GALLERY", gallery.element, {
+			serialize: false, // not sent in the prompt
+			getMinHeight: () => 160,
+		});
+		widget.serialize = false; // not written to the workflow file
+		node.setSize([Math.max(node.size[0], 420), Math.max(node.size[1], 480)]);
+
+		const hooks: Hooks = node;
+		const { onExecuted, onConfigure } = hooks;
+		node.onExecuted = function (output) {
+			onExecuted?.call(this, output);
+			gallery.show(output);
+		};
+		// a loaded workflow or a tab switched to: the frontend puts the outputs back after the nodes
+		node.onConfigure = function (info) {
+			onConfigure?.call(this, info);
+			requestAnimationFrame(() => gallery.show(storedOutput(node)));
+		};
+		const selected = node.widgets?.find((w) => w.name === "selected");
+		if (selected) after(selected, "callback", (_value: TWidgetValue) => gallery.paint()); // typed by hand
+	},
+});

@@ -6,10 +6,10 @@ import type {
 	Point,
 	Size,
 } from "@comfyorg/comfyui-frontend-types";
-import { api } from "../../../scripts/api.js";
 import { app } from "../../../scripts/app.js";
 import { liteGraph } from "./litegraph.js";
 import { isRecord } from "./narrow.js";
+import { storedOutput, viewUrl } from "./node_output.js";
 
 // Image Comparer — drawn straight onto the node canvas, so it moves with the
 // node and never lags behind it.
@@ -78,28 +78,6 @@ type Src = { el: HTMLImageElement; w: number; h: number };
 type Side = { src: Src; rect: Box };
 type Pair = { a: Side | null; b: Side | null };
 type Hit = { x: number; y: number; w: number; h: number; action: () => void };
-
-function viewUrl(info: unknown): string {
-	// The node writes each as a string; one that is not is left out, as a missing one is.
-	const get = (key: string, otherwise: string): string => {
-		const value = isRecord(info) ? info[key] : undefined;
-		return typeof value === "string" ? value : otherwise;
-	};
-	const q = new URLSearchParams({
-		filename: get("filename", ""),
-		subfolder: get("subfolder", ""),
-		type: get("type", "temp"),
-	});
-	return api.apiURL(`/view?${q}`);
-}
-
-// The node's last output, keyed the way the frontend stores it: the node id
-// at the root, "<subgraph id>:<node id>" inside a subgraph.
-function storedOutput(node: LGraphNode): unknown {
-	const g = node.graph;
-	const key = !g || g === (g.rootGraph ?? g) ? String(node.id) : `${g.id}:${node.id}`;
-	return app.nodeOutputs?.[key];
-}
 
 // ---------------------------------------------------------------------------
 // Media entries: {name, url, el}

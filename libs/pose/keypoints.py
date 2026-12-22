@@ -20,6 +20,7 @@ R_ELBOW, L_ELBOW = 3, 6
 R_WRIST, L_WRIST = 4, 7
 R_KNEE, L_KNEE = 9, 12
 R_EYE, L_EYE = 14, 15
+R_EAR, L_EAR = 16, 17
 # The body layout carries one foot point per side, the midpoint of that side's two toe
 # keypoints; pose2d_utils.split_kp2ds_for_aa averages wholebody 17/18 into the left one and
 # 20/21 into the right one, and drops the heels, so these are the only feet there are.

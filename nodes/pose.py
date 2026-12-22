@@ -1,12 +1,12 @@
-"""BC_PoseConfig (Pose Config), BC_PoseDetection (Pose Detection)
+"""BC_PoseConfig (Pose Config), BC_PoseDetection (Pose Detection), BC_PoseJitter (Pose Jitter)
 
 Ported from ComfyUI-BCVideoNodes' Pose Config and Pose Detection, its pose_model widget included (ViTPose-H, or a
 Sapiens2 model): the same inputs, defaults, tooltips and outputs, the model files at its paths (models/pose/weights.py).
 The types (POSE_CONFIG, POSEDATA, BBOX) are BCVideoNodes', so either pack's pose nodes connect to the other's. The flow
-is pipelines/pose.py.
+is pipelines/pose.py. Pose Jitter is this pack's own (pipelines/pose_jitter.py).
 """
 
-from .common import LINK_INPUTS, drop_unwanted, heavy_wanted, wants
+from .common import LINK_INPUTS, drop_unwanted, heavy_wanted, require_input, wants
 
 # Pose Detection's optional width and height: the size the pose images are drawn at.
 MAX_SIZE = 16384
@@ -157,12 +157,54 @@ class PoseDetection:
         return drop_unwanted(type(self), outputs, wanted)
 
 
+class PoseJitter:
+    @classmethod
+    def INPUT_TYPES(cls):
+        return {
+            "required": {
+                "pose_data": ("POSEDATA", {"tooltip": "Pose Detection's pose_data of one image: the pose the sequence starts from."}),
+                "mhr_pose_data": ("MHR_POSE_DATA", {"tooltip": "Run SAM3D Body Prediction's output on the same image: how far each joint is from the camera."}),
+                "frame_count": ("INT", {"default": 81, "min": 1, "max": 10000, "step": 4, "tooltip": "How many poses to make, the input pose included. The step keeps to the 4n + 1 lengths video models take. The pace is in frames: more frames give more movement, not a slower one."}),
+                "strength": ("FLOAT", {"default": 1.0, "min": 0.0, "max": 3.0, "step": 0.05, "tooltip": "Scales every movement; 0 repeats the input pose."}),
+                "seed": ("INT", {"default": 0, "min": 0, "max": 0xffffffffffffffff, "tooltip": "Another seed gives another movement."}),
+            },
+            "hidden": dict(LINK_INPUTS),
+        }
+
+    RETURN_TYPES = ("IMAGE", "POSEDATA")
+    RETURN_NAMES = ("pose_images", "pose_data")
+    # nodes/common.py: not drawn when nothing links them
+    HEAVY_OUTPUTS = ("pose_images",)
+    FUNCTION = "jitter"
+    CATEGORY = "BCNodes/image"
+    SEARCH_ALIASES = ["BCNodes", "pose jitter", "pose", "pose variation", "skeleton", "sam3d body"]
+    DESCRIPTION = ("Turns one pose into a sequence that drifts slowly away from it: the head turns, the torso sways, the "
+                   "arms lift, lower and bend, the knees open and close. The joints turn in 3D, so bones keep their "
+                   "length; joint limits hold, the feet stay in place, and a hand resting on the body does not sink into "
+                   "it. Frame 0 is the input pose.")
+
+    def jitter(self, pose_data, mhr_pose_data, frame_count, strength, seed, prompt_graph=None, unique_id=None):
+        from ..pipelines import pose
+        from ..pipelines.pose_jitter import pose_jitter
+
+        require_input(pose_data, "Pose Jitter", "pose_data", "POSEDATA")
+        require_input(mhr_pose_data, "Pose Jitter", "mhr_pose_data", "MHR_POSE_DATA")
+        wanted = heavy_wanted(type(self), prompt_graph, unique_id)
+        poses = pose_jitter(pose_data, mhr_pose_data, frame_count, strength, seed)
+        drawn = poses if wants(wanted, "pose_images") else {**poses, "pose_metas": poses["pose_metas"][:1],
+                                                             "pose_metas_original": poses["pose_metas_original"][:1]}
+        images = pose.draw(drawn, draw_threshold=poses.get("draw_threshold", 0.5))
+        return drop_unwanted(type(self), (images, poses), wanted)
+
+
 NODE_CLASS_MAPPINGS = {
     "BC_PoseConfig": PoseConfig,
     "BC_PoseDetection": PoseDetection,
+    "BC_PoseJitter": PoseJitter,
 }
 
 NODE_DISPLAY_NAME_MAPPINGS = {
     "BC_PoseConfig": "Pose Config",
     "BC_PoseDetection": "Pose Detection",
+    "BC_PoseJitter": "Pose Jitter",
 }

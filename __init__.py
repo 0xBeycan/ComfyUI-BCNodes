@@ -24,6 +24,7 @@ Nodes:
     BC_DepthAnythingV2           Depth Anything V2 Small or Depth Anything 3 (core) depth map, near = white
     BC_PoseConfig                Pose Detection's tunables (box switches, draw rules), BCVideoNodes' fields and defaults
     BC_PoseDetection             YOLOv10x person box + ViTPose-H wholebody keypoints -> pose images (skeleton on black), pose data
+    BC_PoseJitter                one pose + its SAM 3D Body depth -> a slow, joint-limited sequence of poses, drawn
     BC_KandinskyImageUpscale     Kandinsky ImageSR 2.0: x1 / x2 / x4 one-step upscale, tiled, on core's Kandinsky 5 layers
     BC_AutoModelDownloader       fetch a workflow's models into models/
     BC_MathExpression            arithmetic over a, b, c without eval()
@@ -39,6 +40,7 @@ Nodes:
     BC_Claude                    Claude through the Messages API, own API key: prompt + images -> text, thinking
     BC_ClaudeConfig              the Claude node's other settings (model ID, stop sequences, fallback, ...)
     BC_ImageComparer             two images, divider comparison on the node
+    BC_BatchGallery              a batch as a gallery on the node: the picked images go on, nothing until one is
     BC_PowerLoraLoader           MODEL + LoRA rows -> MODEL (no CLIP)
     BC_UnmergedPowerLoraLoader   Power Lora Loader's rows in bypass mode (quantized models: LoRAs beside the weights)
     BC_LoraLoaderKeyFix          MODEL + one LoRA -> MODEL, keys core's loader drops renamed first

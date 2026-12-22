@@ -46,6 +46,7 @@ HEAVY = {
     "BC_KreaTwoStageSampler": ("stage1_image", "final_image"),
     "BC_KreaThreeStageSampler": ("stage1_image", "final_image"),
     "BC_PoseDetection": ("pose_images",),
+    "BC_PoseJitter": ("pose_images",),
     "BC_Krea2Sampler": ("image", "positive", "negative"),
 }
 

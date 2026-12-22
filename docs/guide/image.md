@@ -169,6 +169,32 @@ Optional; without it Pose Detection runs with the measured defaults, which are t
 - `limb_dedup` (off): a hand drawn on the other hand, or a whole arm (elbow, wrist and hand) drawn along the other arm, is left out.
 - `back_view_face` (off): a frame seen from behind (the model's left shoulder on the image left of its right shoulder) whose face is not seen (the mean confidence of the 17 jaw-line face keypoints under 0.835) has its nose and both eyes left out; the ears keep the head's place.
 
+## `BC_PoseJitter` — Pose Jitter
+
+One pose in, a sequence of `frame_count` poses out that drifts slowly away from it: the head turns, the torso sways, the arms lift, lower and bend, the knees open and close. The skeleton is turned at its joints in 3D and projected back, so a bone keeps its length and an arm that comes forward gets shorter in the image as it would in a photo. Frame 0 is the input pose exactly.
+
+- in: `pose_data` (`POSEDATA`, Pose Detection's, of one image), `mhr_pose_data` (`MHR_POSE_DATA`, core's Run SAM3D Body Prediction on the same image)
+- out: `pose_images` (`IMAGE`, drawn as Pose Detection draws them at its default stick widths, at the image's size), `pose_data` (`POSEDATA`, a pose per frame)
+
+| widget | default | range | what it does |
+|---|---|---|---|
+| `frame_count` | 81 | 1 to 10000, step 4 | the poses made, the input pose included; the step keeps to the 4n + 1 lengths video models take |
+| `strength` | 1.0 | 0 to 3, step 0.05 | scales every movement; 0 repeats the input pose |
+| `seed` | 0 | | another seed, another movement; the same seed gives the same one, and a longer `frame_count` continues it |
+
+Where a keypoint is comes from `pose_data`; how far from the camera it is comes from `mhr_pose_data`, whose own position is used only for a keypoint under `pose_data`'s `draw_threshold`. With several people in `mhr_pose_data` the one nearest to the pose is taken. The keypoints' confidences stay the input's on every frame.
+
+The movement. Every joint angle follows its own slow curve: it starts at 0 and eases from one random value to the next over 30 to 60 frames, never past either, so nothing turns back abruptly. The pace is in frames: a short sequence shows only the start of the movement.
+
+The rules, on every frame:
+
+- The feet stay where they are; the legs follow the hips and the knees open or close.
+- An elbow never bends backwards or past 150 degrees, and the head stays within 70 degrees of yaw and 40 of pitch from the torso (or where the input has it, when that is further).
+- A hand, an elbow or a knee never comes nearer to the torso, the head, a leg or the other arm than the body's thickness, or than it is in the input pose when that is nearer: a hand resting on a thigh can slide or lift, not sink in.
+- A hand that touches the body in the input pose moves with what it touches and only a little on its own; two hands that touch stay together.
+
+It runs on the CPU, no model of its own. `pose_images` is not drawn when nothing is connected to it ([Unused outputs](unused-outputs.md)).
+
 ## `BC_KandinskyImageUpscale` — Kandinsky Image Upscale
 
 `image` (`IMAGE`, RGB) → `image` (`IMAGE`, `(B, H × scale, W × scale, 3)`).
