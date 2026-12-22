@@ -6,8 +6,8 @@ import torch
 
 @pytest.fixture
 def pick(bcnodes, comfy_runtime):
-    def pick(images, selected):
-        out = bcnodes["image_comparer"].BatchGallery().pick(images, selected)
+    def pick(images, selected, preselected=""):
+        out = bcnodes["image_comparer"].BatchGallery().pick(images, selected, preselected)
         return out["ui"], out["result"][0]
     return pick
 
@@ -39,6 +39,13 @@ def test_picks_count_only_on_their_own_batch(pick, images):
     assert torch.equal(pick(images.half(), "2")[1], images[[1]].half())
     assert isinstance(pick(images + .01, f"2 @{batch}")[1], ExecutionBlocker)
     assert isinstance(pick(images[:2], f"5 @{batch}")[1], ExecutionBlocker)
+
+
+def test_the_preselected_go_on_until_others_are_picked(pick, images):
+    ui, out = pick(images, "", "2, 5")
+    assert torch.equal(out, images[[1, 4]]) and ui["preselected"] == ["2, 5"]
+    assert torch.equal(pick(images, "3", "2, 5")[1], images[[2]])
+    assert torch.equal(pick(images, "1 @0000", "2, 5")[1], images[[1, 4]])      # picked on another batch
 
 
 @pytest.mark.parametrize("selected, message", [("0", "image 0"), ("6", "1 to 5"), ("first", "selected is 'first'")])

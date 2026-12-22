@@ -1,9 +1,11 @@
-"""BC_PoseConfig (Pose Config), BC_PoseDetection (Pose Detection), BC_PoseJitter (Pose Jitter)
+"""BC_PoseConfig (Pose Config), BC_PoseDetection (Pose Detection), BC_PoseJitter (Pose Jitter), BC_PoseRetarget
+(Pose Retarget)
 
 Ported from ComfyUI-BCVideoNodes' Pose Config and Pose Detection, its pose_model widget included (ViTPose-H, or a
 Sapiens2 model): the same inputs, defaults, tooltips and outputs, the model files at its paths (models/pose/weights.py).
 The types (POSE_CONFIG, POSEDATA, BBOX) are BCVideoNodes', so either pack's pose nodes connect to the other's. The flow
-is pipelines/pose.py. Pose Jitter is this pack's own (pipelines/pose_jitter.py).
+is pipelines/pose.py. Pose Jitter and Pose Retarget are this pack's own
+(pipelines/pose_sequence.py).
 """
 
 from .common import LINK_INPUTS, drop_unwanted, heavy_wanted, require_input, wants
@@ -184,27 +186,79 @@ class PoseJitter:
                    "it. Frame 0 is the input pose.")
 
     def jitter(self, pose_data, mhr_pose_data, frame_count, strength, seed, prompt_graph=None, unique_id=None):
-        from ..pipelines import pose
-        from ..pipelines.pose_jitter import pose_jitter
+        from ..pipelines.pose_sequence import pose_jitter
 
         require_input(pose_data, "Pose Jitter", "pose_data", "POSEDATA")
         require_input(mhr_pose_data, "Pose Jitter", "mhr_pose_data", "MHR_POSE_DATA")
         wanted = heavy_wanted(type(self), prompt_graph, unique_id)
         poses = pose_jitter(pose_data, mhr_pose_data, frame_count, strength, seed)
-        drawn = poses if wants(wanted, "pose_images") else {**poses, "pose_metas": poses["pose_metas"][:1],
-                                                             "pose_metas_original": poses["pose_metas_original"][:1]}
-        images = pose.draw(drawn, draw_threshold=poses.get("draw_threshold", 0.5))
+        images = _drawn(poses, wants(wanted, "pose_images"))
         return drop_unwanted(type(self), (images, poses), wanted)
+
+
+class PoseRetarget:
+    @classmethod
+    def INPUT_TYPES(cls):
+        return {
+            "required": {
+                "pose_data": ("POSEDATA", {"tooltip": "Pose Detection's pose_data of one image: the person who takes the poses."}),
+                "mhr_pose_data": ("MHR_POSE_DATA", {"tooltip": "Run SAM3D Body Prediction's output on the same image."}),
+                "target_mhr_pose_data": ("MHR_POSE_DATA", {"tooltip": "Run SAM3D Body Prediction's output on the photos whose poses are taken, as one batch, in their order. With several people on a photo the largest one's pose is taken."}),
+                "frames_per_pose": ("INT", {"default": 20, "min": 8, "max": 400, "step": 4, "tooltip": "The frames from one pose to the next: the movement, then a rest on the pose. The sequence is 1 + photos x this long, a 4n + 1 length as video models take."}),
+            },
+            "hidden": dict(LINK_INPUTS),
+        }
+
+    RETURN_TYPES = ("IMAGE", "MASK", "STRING", "POSEDATA")
+    RETURN_NAMES = ("pose_images", "mask", "key_frames", "pose_data")
+    OUTPUT_TOOLTIPS = ("The poses, drawn as Pose Detection draws them.",
+                       "One mask: the area the person covers over the whole sequence.",
+                       "The frame that rests on each photo's pose, numbered from 1, as Batch Gallery's preselected takes them.",
+                       "The poses, one per frame.")
+    # nodes/common.py: not drawn when nothing links them
+    HEAVY_OUTPUTS = ("pose_images",)
+    FUNCTION = "retarget"
+    CATEGORY = "BCNodes/image"
+    SEARCH_ALIASES = ["BCNodes", "pose retarget", "pose copy", "copy pose", "pose transfer", "skeleton", "sam3d body"]
+    DESCRIPTION = ("Takes one person through the poses of other photos: every joint turns as on the photo, every bone keeps "
+                   "the person's own length, and the poses between are filled in. key_frames says which frames rest on "
+                   "the photos' poses. Frame 0 is the person's own pose.")
+
+    def retarget(self, pose_data, mhr_pose_data, target_mhr_pose_data, frames_per_pose, prompt_graph=None, unique_id=None):
+        import torch
+
+        from ..pipelines.pose_sequence import pose_retarget
+
+        require_input(pose_data, "Pose Retarget", "pose_data", "POSEDATA")
+        require_input(mhr_pose_data, "Pose Retarget", "mhr_pose_data", "MHR_POSE_DATA")
+        require_input(target_mhr_pose_data, "Pose Retarget", "target_mhr_pose_data", "MHR_POSE_DATA")
+        wanted = heavy_wanted(type(self), prompt_graph, unique_id)
+        poses, area, keys = pose_retarget(pose_data, mhr_pose_data, target_mhr_pose_data, frames_per_pose)
+        images = _drawn(poses, wants(wanted, "pose_images"))
+        numbers = ", ".join(str(k + 1) for k in keys)
+        return drop_unwanted(type(self), (images, torch.from_numpy(area)[None], numbers, poses), wanted)
+
+
+def _drawn(poses, every):
+    """The pose images of a sequence; of its first pose alone when nothing reads them."""
+    from ..pipelines import pose
+
+    drawn = poses.copy()
+    if not every:
+        drawn.update(pose_metas=poses["pose_metas"][:1], pose_metas_original=poses["pose_metas_original"][:1])
+    return pose.draw(drawn, draw_threshold=poses.get("draw_threshold", 0.5))
 
 
 NODE_CLASS_MAPPINGS = {
     "BC_PoseConfig": PoseConfig,
     "BC_PoseDetection": PoseDetection,
     "BC_PoseJitter": PoseJitter,
+    "BC_PoseRetarget": PoseRetarget,
 }
 
 NODE_DISPLAY_NAME_MAPPINGS = {
     "BC_PoseConfig": "Pose Config",
     "BC_PoseDetection": "Pose Detection",
     "BC_PoseJitter": "Pose Jitter",
+    "BC_PoseRetarget": "Pose Retarget",
 }

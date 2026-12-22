@@ -25,6 +25,7 @@ Nodes:
     BC_PoseConfig                Pose Detection's tunables (box switches, draw rules), BCVideoNodes' fields and defaults
     BC_PoseDetection             YOLOv10x person box + ViTPose-H wholebody keypoints -> pose images (skeleton on black), pose data
     BC_PoseJitter                one pose + its SAM 3D Body depth -> a slow, joint-limited sequence of poses, drawn
+    BC_PoseRetarget              one person through the poses of other photos, at their own bone lengths, the poses between filled in
     BC_KandinskyImageUpscale     Kandinsky ImageSR 2.0: x1 / x2 / x4 one-step upscale, tiled, on core's Kandinsky 5 layers
     BC_AutoModelDownloader       fetch a workflow's models into models/
     BC_MathExpression            arithmetic over a, b, c without eval()

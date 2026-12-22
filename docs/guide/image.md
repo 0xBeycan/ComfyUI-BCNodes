@@ -195,6 +195,28 @@ The rules, on every frame:
 
 It runs on the CPU, no model of its own. `pose_images` is not drawn when nothing is connected to it ([Unused outputs](unused-outputs.md)).
 
+## `BC_PoseRetarget` — Pose Retarget
+
+One person taken through the poses of other photos. Each joint turns as it does on the photo and each bone keeps the person's own length, so the proportions stay theirs; the poses between are filled in, as a video model needs them. Frame 0 is the person's own pose exactly.
+
+- in: `pose_data` (`POSEDATA`, Pose Detection's, of one image), `mhr_pose_data` (`MHR_POSE_DATA`, core's Run SAM3D Body Prediction on the same image), `target_mhr_pose_data` (`MHR_POSE_DATA`, the same node on the photos whose poses are taken, one batch)
+- out: `pose_images` (`IMAGE`, drawn as Pose Detection draws them), `mask` (`MASK`, one: the area the person covers over the whole sequence), `key_frames` (`STRING`, the frame that rests on each photo's pose, from 1, as Batch Gallery's `preselected` takes them), `pose_data` (`POSEDATA`, a pose per frame)
+
+| widget | default | range | what it does |
+|---|---|---|---|
+| `frames_per_pose` | 20 | 8 to 400, step 4 | the frames from one pose to the next; the sequence is 1 + photos x this long |
+
+The first 60% of a pose's frames move to it, eased; the rest stay on it, and `key_frames` names the middle of that rest.
+
+- The camera stays the image's. A body turned away from the camera on the photo is turned away here too, but a photo taken from above or below gives a tilted body.
+- The feet keep their place: their middle across the image and in depth, the lower one in height. When an ankle is not seen in the image, the hips keep theirs.
+- A head that shows its back has no face in `pose_images`.
+- `mask` is thick lines on the bones, wide enough for ordinary clothes. It does not know the person's outline in the image: add the person's own mask to it, and grow both for wide clothes or long hair.
+- A joint hidden on the photo (a hand behind the back) is drawn as if it were seen.
+- With several people on a photo the largest one's pose is taken; a photo with nobody on it stops the run.
+
+It runs on the CPU, no model of its own. `pose_images` is not drawn when nothing is connected to it ([Unused outputs](unused-outputs.md)).
+
 ## `BC_KandinskyImageUpscale` — Kandinsky Image Upscale
 
 `image` (`IMAGE`, RGB) → `image` (`IMAGE`, `(B, H × scale, W × scale, 3)`).

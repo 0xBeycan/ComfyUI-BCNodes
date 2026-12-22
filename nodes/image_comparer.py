@@ -86,6 +86,10 @@ class BatchGallery:
                     "were picked from after @; picks made on another batch are dropped. Typed without @ they are taken for "
                     "any batch.")}),
             },
+            "optional": {
+                "preselected": ("STRING", {"forceInput": True, "tooltip": (
+                    "The images picked while selected is empty, as numbers from 1 (Pose Retarget's key_frames).")}),
+            },
             "hidden": {"prompt": "PROMPT", "extra_pnginfo": "EXTRA_PNGINFO"},
         }
 
@@ -100,19 +104,19 @@ class BatchGallery:
                    "order they were picked. With none picked the nodes after it do not run. Picks made on another batch "
                    "are dropped.")
 
-    def pick(self, images, selected, prompt=None, extra_pnginfo=None):
+    def pick(self, images, selected, preselected="", prompt=None, extra_pnginfo=None):
         from comfy_execution.graph import ExecutionBlocker
 
         if len(require_input(images, "Batch Gallery", "images", "IMAGE")) == 0:
-            return {"ui": {"gallery": [], "batch": [""]}, "result": (ExecutionBlocker(None),)}
+            return {"ui": {"gallery": [], "batch": [""], "preselected": [""]}, "result": (ExecutionBlocker(None),)}
         batch = _batch_id(images)
-        picked = _picked(selected, batch, len(images))
+        picked = _picked(selected, batch, len(images)) or _picked(preselected or "", batch, len(images))
 
         from nodes import PreviewImage
 
         gallery = PreviewImage().save_images(images, "bcnodes.gallery.", prompt, extra_pnginfo)["ui"]["images"]
         # no message: nothing picked yet is the first run, not an error
-        return {"ui": {"gallery": gallery, "batch": [batch]},
+        return {"ui": {"gallery": gallery, "batch": [batch], "preselected": [preselected or ""]},
                 "result": (images[picked] if picked else ExecutionBlocker(None),)}
 
 

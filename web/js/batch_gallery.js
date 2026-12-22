@@ -38,6 +38,7 @@ class Gallery {
     node;
     images = [];
     batch = "";
+    preselected = "";
     constructor(node) {
         this.node = node;
         this.element.className = "bcn-gallery";
@@ -56,9 +57,13 @@ class Gallery {
     get widget() {
         return this.node.widgets?.find((w) => w.name === "selected");
     }
-    // The picked numbers, in order; none when they were picked on another batch.
+    // The picked numbers, in order; with none, or ones picked on another batch, the numbers the node was given.
     picks() {
-        const [numbers = "", batch] = text(this.widget?.value ?? "").split("@");
+        const own = this.numbers(text(this.widget?.value ?? ""));
+        return own.length ? own : this.numbers(this.preselected);
+    }
+    numbers(value) {
+        const [numbers = "", batch] = value.split("@");
         if (batch !== undefined && batch.trim() !== this.batch)
             return [];
         return [...new Set((numbers.match(/\d+/g) ?? []).map(Number))].filter((n) => n >= 1 && n <= this.images.length);
@@ -76,9 +81,10 @@ class Gallery {
     show(output) {
         this.images = list(output, "gallery");
         this.batch = text(list(output, "batch")[0] ?? "");
+        this.preselected = text(list(output, "preselected")[0] ?? "");
         this.grid.replaceChildren(...this.images.map((info, i) => this.item(info, i + 1)));
         const saved = text(this.widget?.value ?? "");
-        if (this.images.length && saved.includes("@") && !this.picks().length)
+        if (this.images.length && saved.includes("@") && !this.numbers(saved).length)
             this.write([]);
         else
             this.paint();

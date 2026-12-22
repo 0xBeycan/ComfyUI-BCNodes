@@ -156,7 +156,7 @@ def main():
     expected = {
         "BC_LogicBoolean", "BC_IsMaskEmpty", "BC_MaskFillHoles", "BC_MaskGrow", "BC_DrawMaskOnImage", "BC_BlockifyMask",
         "BC_RepeatMaskBatch", "BC_SAM3Detect", "BC_ImageScaleByAspectRatio", "BC_ImageResize", "BC_VAEDeGrid",
-        "BC_JoinImageLists", "BC_BiRefNetRemoveBackground", "BC_DepthAnythingV2", "BC_PoseConfig", "BC_PoseDetection", "BC_PoseJitter", "BC_KandinskyImageUpscale", "BC_AutoModelDownloader",
+        "BC_JoinImageLists", "BC_BiRefNetRemoveBackground", "BC_DepthAnythingV2", "BC_PoseConfig", "BC_PoseDetection", "BC_PoseJitter", "BC_PoseRetarget", "BC_KandinskyImageUpscale", "BC_AutoModelDownloader",
         "BC_MathExpression", "BC_PromptList", "BC_AspectPromptList", "BC_AnySwitch", "BC_SelectSwitch", "BC_Seed", "BC_ShowText",
         "BC_QwenLM", "BC_LMConfig", "BC_LMLoader", "BC_Claude", "BC_ClaudeConfig",
         "BC_ImageComparer", "BC_BatchGallery", "BC_PowerLoraLoader", "BC_UnmergedPowerLoraLoader", "BC_LoraLoaderKeyFix", "BC_UnmergedLoraLoader", "BC_ScheduledLoraLoader", "BC_ScheduledLoraStack", "BC_VAELoader", "BC_LatentUpscale", "BC_PatchSageAttention", "BC_DetailBoost", "BC_QwenImageShift", "BC_Krea2Shift", "BC_Krea2ProjectorScale", "BC_KreaDualResolutionSelector", "BC_KreaTwoStageSampler", "BC_KreaThreeStageSampler", "BC_TextEncodeKrea2OstrisEdit", "BC_Krea2OstrisEditModelPatch", "BC_Krea2EditModelPatch", "BC_Krea2EditGroundedEncode", "BC_Krea2ControlLoRALoader", "BC_Krea2ControlImageEncode", "BC_Krea2ControlApply", "BC_Krea2Control", "BC_Krea2Sampler", "BC_DualSamplingShift", "BC_DyPEPatcher", "BC_DyPEConfig", "BC_DualSampler", "BC_AnythingEverywhere", "BC_FastGroupsBypasser",

@@ -89,6 +89,15 @@ test("Batch Gallery", async ({ comfy, page }) => {
 		await page.getByTitle("Clear the picks").click();
 		expect(await selected(comfy, id)).toEqual({ selected: "" });
 	});
+
+	await test.step("the preselected images show as picked until others are", async () => {
+		await executed(comfy, id, { ...output("cc33", 5), preselected: ["2, 4"] });
+		await expect(page.getByText("2 of 5 picked")).toBeVisible();
+		await expect(items.nth(3).locator(".badge")).toHaveText("2");
+		expect(await selected(comfy, id)).toEqual({ selected: "" });
+		await items.nth(1).click();
+		expect(await selected(comfy, id)).toEqual({ selected: "4 @cc33" });
+	});
 	expect(errors).toEqual([]);
 	expect(comfy.errors).toEqual([]);
 });
