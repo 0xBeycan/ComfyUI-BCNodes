@@ -1,5 +1,5 @@
-// The control bar under an image shown over the whole window, and its icon buttons. Shared by Image Comparer's and
-// Batch Gallery's large views; not an extension.
+// The control bar under an image shown over the whole window (Image Comparer's and Batch Gallery's large views) and the
+// icon buttons, which Batch Gallery's node uses too; not an extension.
 
 const BAR_H = 44;
 
@@ -9,6 +9,8 @@ export const ICONS = {
 	loupe:
 		'<circle cx="6.5" cy="6.5" r="4.5" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M10 10L14 14" stroke="currentColor" stroke-width="1.8"/>',
 	close: '<path d="M3.5 3.5l9 9M12.5 3.5l-9 9" stroke="currentColor" stroke-width="1.8"/>',
+	fullscreen:
+		'<path d="M2 5.5V2H5.5M10.5 2H14V5.5M14 10.5V14H10.5M5.5 14H2V10.5" fill="none" stroke="currentColor" stroke-width="1.5"/>',
 	check: '<path d="M3 8.5L6.5 12L13 4.5" fill="none" stroke="currentColor" stroke-width="1.8"/>',
 };
 

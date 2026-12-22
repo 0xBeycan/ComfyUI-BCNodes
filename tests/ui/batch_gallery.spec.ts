@@ -25,7 +25,12 @@ test("Batch Gallery", async ({ comfy, page }) => {
 	);
 	const id = await comfy.addNode("BC_BatchGallery", [300, 150]);
 	const items = page.locator(".bcn-gallery-item");
-	await expect(page.getByText("Run the workflow to see the images")).toBeVisible();
+	const area = page.locator(".bcn-gallery-area");
+	const look = (e: Element) => [getComputedStyle(e).backgroundColor, getComputedStyle(e, "::before").content];
+	// the comparers' empty state: a dark area with the message in it
+	expect(await area.evaluate(look)).toEqual(["rgb(17, 17, 17)", '"run the workflow to see the images"']);
+	await expect(page.getByTitle("Clear the picks")).toBeHidden();
+	if (process.env.GALLERY_SHOT) await page.screenshot({ path: `${process.env.GALLERY_SHOT}-empty.png` });
 
 	await test.step("a click picks in order, a second click drops", async () => {
 		await executed(comfy, id, output("aa11", 5));
@@ -35,6 +40,7 @@ test("Batch Gallery", async ({ comfy, page }) => {
 		await expect(page.getByText("2 of 5 picked")).toBeVisible();
 		await expect(items.nth(1).locator(".badge")).toHaveText("2");
 		expect(await selected(comfy, id)).toEqual({ selected: "3, 2 @aa11" });
+		if (process.env.GALLERY_SHOT) await page.screenshot({ path: `${process.env.GALLERY_SHOT}-picked.png` });
 	});
 
 	await test.step("the large view steps, picks and closes by key", async () => {
@@ -80,7 +86,7 @@ test("Batch Gallery", async ({ comfy, page }) => {
 		await expect(page.getByText("0 of 4 picked")).toBeVisible();
 		expect(await selected(comfy, id)).toEqual({ selected: "" });
 		await items.nth(0).click();
-		await page.getByRole("button", { name: "Clear", exact: true }).click();
+		await page.getByTitle("Clear the picks").click();
 		expect(await selected(comfy, id)).toEqual({ selected: "" });
 	});
 	expect(errors).toEqual([]);

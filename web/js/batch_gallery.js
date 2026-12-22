@@ -7,25 +7,33 @@ import { element, iconButton, viewerBar } from "./viewer_bar.js";
 // picks an image or drops it; the picks live in the `selected` widget ("3, 17 @<batch id>"), numbers from 1 in the
 // order picked. Picks made on another batch are dropped when a new one arrives, as the node itself does.
 const NODE_TYPE = "BC_BatchGallery";
+const EMPTY = "run the workflow to see the images";
+// The colours, the fonts and the top row over a dark area are Image Comparer's (comparer.ts, draw and drawTopRow).
 const STYLE = `
-.bcn-gallery { display: flex; flex-direction: column; gap: 4px; height: 100%; box-sizing: border-box; font: 12px sans-serif; color: #ddd; }
-.bcn-gallery-bar { display: flex; justify-content: space-between; align-items: center; min-height: 20px; }
-.bcn-gallery button { background: #333; color: #ddd; border: 1px solid #555; border-radius: 4px; cursor: pointer; }
-.bcn-gallery-grid { flex: 1; min-height: 0; overflow-y: auto; display: grid; gap: 4px; align-content: start; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); }
-.bcn-gallery-item { position: relative; cursor: pointer; border: 2px solid transparent; border-radius: 4px; }
-.bcn-gallery-item img { display: block; width: 100%; border-radius: 2px; }
-.bcn-gallery-item[aria-selected="true"] { border-color: #4a90e2; }
-.bcn-gallery-item .badge { position: absolute; top: 4px; left: 4px; padding: 1px 6px; border-radius: 8px; background: #4a90e2; color: #fff; font-weight: bold; }
+.bcn-gallery { display: flex; flex-direction: column; height: 100%; box-sizing: border-box; font: 13px sans-serif; color: #777; }
+.bcn-gallery-top { position: relative; flex: none; display: flex; align-items: center; justify-content: center; height: 30px; }
+.bcn-gallery-top.has-picks { color: #ddd; }
+.bcn-gallery-top button { position: absolute; right: 0; }
+.bcn-gallery-area { flex: 1; min-height: 0; overflow-y: auto; background: #111; }
+.bcn-gallery-area:empty { display: flex; align-items: center; justify-content: center; font-size: 12px; color: #666; }
+.bcn-gallery-area:empty::before { content: "${EMPTY}"; }
+.bcn-gallery-area:not(:empty) { display: grid; gap: 4px; padding: 4px; align-content: start; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); }
+.bcn-gallery-item { position: relative; cursor: pointer; }
+.bcn-gallery-item img { display: block; width: 100%; }
+.bcn-gallery-item[aria-selected="true"] { outline: 2px solid #4a90e2; }
+.bcn-gallery-item .badge { position: absolute; top: 6px; left: 6px; padding: 1px 6px; border-radius: 4px; background: #4a90e2; color: #fff; font-size: 12px; }
 .bcn-gallery-item .badge:empty { display: none; }
 .bcn-gallery-item button { position: absolute; top: 4px; right: 4px; opacity: 0; }
-.bcn-gallery-item:hover button, .bcn-gallery-item button:focus { opacity: 1; }
+.bcn-gallery-item:hover button { opacity: 1; }
 .bcn-gallery-viewer { width: 100vw; height: 100vh; max-width: none; max-height: none; margin: 0; padding: 0; border: 0; outline: none; background: #0c0c0c; }
 .bcn-gallery-viewer[open] { display: flex; flex-direction: column; }
 .bcn-gallery-viewer img { flex: 1; min-height: 0; object-fit: contain; }
 `;
 class Gallery {
     element = document.createElement("div");
+    top = document.createElement("div");
     count = document.createElement("span");
+    clear;
     grid = document.createElement("div");
     node;
     images = [];
@@ -33,14 +41,11 @@ class Gallery {
     constructor(node) {
         this.node = node;
         this.element.className = "bcn-gallery";
-        this.grid.className = "bcn-gallery-grid";
-        const bar = document.createElement("div");
-        bar.className = "bcn-gallery-bar";
-        const clear = document.createElement("button");
-        clear.textContent = "Clear";
-        clear.onclick = () => this.write([]);
-        bar.append(this.count, clear);
-        this.element.append(bar, this.grid);
+        this.grid.className = "bcn-gallery-area";
+        this.top.className = "bcn-gallery-top";
+        this.top.append(this.count);
+        this.clear = iconButton(this.top, "Clear the picks", "close", () => this.write([]));
+        this.element.append(this.top, this.grid);
         // the wheel scrolls the grid, not the graph's zoom, while the grid has something to scroll
         this.grid.addEventListener("wheel", (e) => {
             if (!e.ctrlKey && this.grid.scrollHeight > this.grid.clientHeight)
@@ -89,20 +94,18 @@ class Gallery {
         img.src = viewUrl(info, "webp;80");
         const badge = document.createElement("span");
         badge.className = "badge";
-        const open = document.createElement("button");
-        open.textContent = "⛶";
-        open.title = "Open large";
-        open.onclick = (e) => {
-            e.stopPropagation();
-            this.open(n);
-        };
-        item.append(img, badge, open);
+        item.append(img, badge);
+        const open = iconButton(item, "Open large", "fullscreen", () => this.open(n));
+        open.style.background = "rgba(0,0,0,.6)"; // the comparer's tags over an image
+        open.addEventListener("click", (e) => e.stopPropagation());
         return item;
     }
     paint() {
         const picks = this.picks();
         const total = this.images.length;
-        this.count.textContent = total ? `${picks.length} of ${total} picked` : "Run the workflow to see the images";
+        this.count.textContent = total ? `${picks.length} of ${total} picked` : "";
+        this.top.classList.toggle("has-picks", picks.length > 0);
+        this.clear.style.display = picks.length ? "flex" : "none";
         [...this.grid.children].forEach((item, i) => {
             const place = picks.indexOf(i + 1) + 1;
             item.setAttribute("aria-selected", String(place > 0));
