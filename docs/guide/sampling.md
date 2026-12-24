@@ -30,3 +30,9 @@ Both passes 9 steps, cfg 1.0, `dpmpp_sde`, `beta`; `denoise_2` 0.45; `bislerp` �
 At `blend_factor` 0 the node gives what this chain of core nodes gives, bit for bit: KSampler (`model`, denoise 1.0) → Upscale Latent By → KSampler (DyPE Patcher on the second pass's model with `dype_start_sigma` set to the second pass's first sigma, seed + 1) → VAE Decode for each pass. At 1 the upscale is VAE Decode → Upscale Image (lanczos) → VAE Encode, between them Latent Blend of the two. `tests/unit/nodes/test_node_dype_runtime.py` checks all three on a tiny Z-Image and a tiny Qwen-Image.
 
 A VAE whose latent does not match the model's (another channel count, size or batch) stops the run with an error when the pixel way runs.
+
+## `BC_SamplerSelect` — Sampler Select
+
+`sampler_name` and `scheduler`, picked from lists → the same two names as `COMBO` outputs, for the `sampler_name` and `scheduler` inputs of a sampler node, directly or through [Select Switch](logic.md#bc_selectswitch--select-switch): one Sampler Select per preset. ComfyUI's KSamplerSelect gives a `SAMPLER`, and a text node a `STRING`; neither links to those inputs.
+
+The lists are ComfyUI's, plus the names only [ComfyUI-BCVideoNodes](https://github.com/0xBeycan/ComfyUI-BCVideoNodes)' long video samplers take: `wan_dpmpp`, `bc_beta`, `wan_animate_1`. The node passes the name on and computes nothing: ComfyUI's KSampler does not know these three and, without an error, runs the first name of its own list instead (`euler`, `simple`).
