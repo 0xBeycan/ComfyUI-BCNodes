@@ -1,6 +1,6 @@
 [project]
 name = "comfyui-bcnodes"
-version = "2.4.0"
+version = "2.5.0"
 description = "Utility nodes for ComfyUI, mostly for image work: prepare, generate, refine, check and save images, and keep workflows simple. Every node is built to be fast and light on RAM and VRAM."
 authors = [{ name = "0xBeycan" }]
 license = { text = "MIT" }
@@ -19,6 +19,12 @@ dependencies = ["postfx>=1.2.0", "caption-audit>=1.3", "opencv-python", "anthrop
 Homepage = "https://github.com/0xBeycan/ComfyUI-BCNodes"
 Repository = "https://github.com/0xBeycan/ComfyUI-BCNodes"
 "Bug Tracker" = "https://github.com/0xBeycan/ComfyUI-BCNodes/issues"
+
+# Advisories the dependency audit (uv audit) passes over, each with its reason, only while no fixed version exists.
+# GHSA-rr9w-vmjp-9cg9 (Pillow 13.0.0, its newest): a crash in ImageMath's integer division, which neither this pack nor
+# postfx, which brings Pillow, uses.
+[tool.uv.audit]
+ignore-until-fixed = ["GHSA-rr9w-vmjp-9cg9"]
 
 # Lint: ComfyUI's own rule selection (its pyproject.toml at the target version), so the pack reads like the code it
 # runs in, plus RUF100: a noqa that suppresses nothing fails the gate. The version is pinned: a ruff minor release can

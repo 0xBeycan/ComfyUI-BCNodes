@@ -1,5 +1,5 @@
 """Any Switch and Select Switch on the real server: wildcard links, the fall-through of an empty switch, the lazy option
-inputs of which only the selected branch runs."""
+inputs of which only the selected branch runs; Sampler Select's names through Select Switch."""
 
 from _prompt import N
 
@@ -78,3 +78,18 @@ def test_select_switch_selected_driven_by_a_string_output(comfy_server):
     result = comfy_server.run(prompt)
     assert result.error is None, (result.error, result.node_errors)
     assert result.outputs["5"]["value"] == [16]
+
+
+def test_sampler_select_gives_its_names_through_select_switch_and_to_a_combo_input(comfy_server):
+    result = comfy_server.run({
+        "1": N("BC_SamplerSelect", sampler_name="euler", scheduler="bc_beta"),
+        "2": N("BC_SamplerSelect", sampler_name="lcm", scheduler="simple"),
+        "3": N("BC_SelectSwitch", selected="balanced", balanced=["1", 1], sharp=["2", 1]),
+        "4": N("PreviewAny", source=["3", 0]),
+        "5": N("KSamplerSelect", sampler_name=["2", 0]),
+        "6": N("PreviewAny", source=["5", 0]),
+    })
+    # a COMBO output validates against core's sampler_name list
+    assert result.error is None, (result.error, result.node_errors)
+    # the selected preset's scheduler, a name core's own list does not hold
+    assert result.outputs["4"]["text"] == ["bc_beta"]

@@ -31,6 +31,7 @@ Nodes:
     BC_AspectPromptList          prompts under [WxH] headers -> prompt / width / height lists
     BC_AnySwitch                 first connected non-None input, any type
     BC_SelectSwitch              input of the selected named option, only that branch runs
+    BC_SamplerSelect             sampler and scheduler names from lists, as COMBO outputs (a preset for Select Switch)
     BC_Seed                      seed widget; -1 = new random seed every run
     BC_ShowText                  show incoming text on the node, pass it on
     BC_QwenLM                    Qwen chat model (+ one LoRA, images) -> text, thinking; ComfyUI core runs it
@@ -113,7 +114,7 @@ from .nodes import (
     any_switch, birefnet, caption_audit, claude, cond_pipe, depth_anything, detail_boost, detailer, downloader, dype, everywhere, frequency_merge,
     image_comparer, image_quality_gate, image_scale, kandinsky, latent_upscale, lists, lm, logic, lora_key_fix, mask, math_expression, postfx,
     power_lora_loader, preflight, prompt_list, qwen_image_shift, sage_attention, save_image, save_image_with_caption, scheduled_lora, seed, seedvr2,
-    select_switch, show_text, skin_texture, social_media_export, vae_loader, dual_sampler, dual_sampling_shift, krea2_shift, krea2_projector,
+    sampler_select, select_switch, show_text, skin_texture, social_media_export, vae_loader, dual_sampler, dual_sampling_shift, krea2_shift, krea2_projector,
     krea2_stages, krea2_edit, krea2_identity_edit, krea2_control, krea2_sampler, vae_degrid, pose,
 )
 from .nodes.common import register_link_stamp
@@ -121,7 +122,7 @@ from .nodes import process_monitor  # noqa: F401  (no nodes: the monitor's route
 
 NODE_CLASS_MAPPINGS = {}
 NODE_DISPLAY_NAME_MAPPINGS = {}
-for _module in (logic, mask, image_scale, vae_degrid, lists, birefnet, depth_anything, pose, kandinsky, downloader, math_expression, prompt_list, any_switch, select_switch, seed, show_text,
+for _module in (logic, mask, image_scale, vae_degrid, lists, birefnet, depth_anything, pose, kandinsky, downloader, math_expression, prompt_list, any_switch, select_switch, sampler_select, seed, show_text,
                 lm, claude, image_comparer, power_lora_loader, lora_key_fix, scheduled_lora, vae_loader, latent_upscale, sage_attention, detail_boost, qwen_image_shift,
                 krea2_shift, krea2_projector, dual_sampling_shift, dype, dual_sampler, krea2_stages, krea2_edit, krea2_identity_edit, krea2_control, krea2_sampler, everywhere,
                 cond_pipe, seedvr2, postfx, caption_audit, social_media_export, image_quality_gate, save_image, save_image_with_caption, skin_texture,
