@@ -20,6 +20,12 @@ Homepage = "https://github.com/0xBeycan/ComfyUI-BCNodes"
 Repository = "https://github.com/0xBeycan/ComfyUI-BCNodes"
 "Bug Tracker" = "https://github.com/0xBeycan/ComfyUI-BCNodes/issues"
 
+# Advisories the dependency audit (uv audit) passes over, each with its reason, only while no fixed version exists.
+# GHSA-rr9w-vmjp-9cg9 (Pillow 13.0.0, its newest): a crash in ImageMath's integer division, which neither this pack nor
+# postfx or caption-audit, which bring Pillow, use.
+[tool.uv.audit]
+ignore-until-fixed = ["GHSA-rr9w-vmjp-9cg9"]
+
 # Lint: ComfyUI's own rule selection (its pyproject.toml at the target version), so the pack reads like the code it
 # runs in, plus RUF100: a noqa that suppresses nothing fails the gate. The version is pinned: a ruff minor release can
 # change what a rule set reports.
