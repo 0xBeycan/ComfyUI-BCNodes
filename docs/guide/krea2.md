@@ -72,6 +72,18 @@ With `vae` linked (Krea 2's VAE) the sampler also gives two images, as Dual Samp
 
 Each image is decoded after the sampling and only when something is connected to it ([Unused outputs](unused-outputs.md)); with `stage1_image` unconnected the extra stage 1 call does not run either. An image output connected without `vae` stops the node with an error that says to connect it; without `vae` and with no image connected the sampler runs as before.
 
+### Stage 1 reuse
+
+ComfyUI re-runs the whole node when any widget changes, so the sampler keeps its last stage 1 run, stage 1's denoised estimate (the extra model call of `stage1_image` with `carry_leftover`) and the decode of `stage1_image`, and reuses each while the inputs that decide it are unchanged, with a log line (`Krea Two-Stage Sampler: stage 1 reused (inputs unchanged)`, and one for the estimate and the decode). Stage 2, stage 3 and `final_image` run on every run. The outputs are a fresh run's.
+
+| Step | Run again when one of these changes |
+|---|---|
+| stage 1 | `stage1_model`, `positive`, `negative`, `latent_image`, `seed`, `stage1_steps`, `stage1_cfg`, `stage1_sampler_name`, `stage1_scheduler`, `handoff_percent`, and whether `final_width` / `final_height` resize (a resize makes stage 1 denoise to 0) |
+| stage 1's denoised estimate | stage 1 |
+| `stage1_image`'s decode | stage 1's estimate, `vae` |
+
+The stage 2 widgets, `stage3_handoff_percent`, `final_width` / `final_height` while the latent is still resized, `upscale_method`, `stage2_model`, `stage2_positive_optional` and `stage2_negative_optional` reuse all three. An input counts as unchanged when it is the same upstream output (ComfyUI passes an unchanged output as the same object): a new output with the same content runs stage 1 again. Like ComfyUI's own output cache, the reuse relies on no node writing into an output it was given. Each sampler keeps only the last of each, in RAM until the next run replaces it: stage 1's latent and estimate (Krea 2's latent: 16 channels at 1/8 of the size, about 1 MB each at 1024 × 1024), `stage1_image` (three floats per pixel: 12 MB at 1024 × 1024), and the conditioning and latent inputs they were made from.
+
 ## `BC_KreaThreeStageSampler` — Krea Three-Stage Sampler
 
 The Two-Stage Sampler's inputs, with `stage3_handoff_percent` (default 83.33, 0 to 100, step 0.01) after `handoff_percent` → `latent` (`LATENT`), `stage1_image`, `final_image` (`IMAGE`). Stage 1 runs to `handoff_percent`, stage 2 (resized by `final_width` / `final_height`, as above) to the sigma of stage 1's schedule at `stage3_handoff_percent`, and stage 3, stage 1's model, settings and conditioning, finishes stage 1's schedule from there on stage 2's latent, adding no noise.
@@ -81,6 +93,7 @@ The Two-Stage Sampler's inputs, with `stage3_handoff_percent` (default 83.33, 0 
 - Equal percents skip stage 2: stage 1, the resize, then stage 1's model again (both 0: stage 1's model alone on the resized latent).
 - `handoff_percent` 0 skips stage 1: stage 2 starts its schedule on the resized latent with new noise.
 - The images as the Two-Stage Sampler's: `stage1_image` at the first handoff (stage 1 → stage 2, or stage 1 → stage 3 when stage 2 is skipped); empty when stage 1 does not run first (`handoff_percent` 0).
+- Stage 1 reuse as the Two-Stage Sampler's; `stage3_handoff_percent` reuses it too.
 
 ## `BC_TextEncodeKrea2OstrisEdit` — Text Encode Krea 2 Ostris Edit
 

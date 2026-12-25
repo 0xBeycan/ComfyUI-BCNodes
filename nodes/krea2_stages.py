@@ -9,7 +9,7 @@ The samplers' optional vae and their stage1_image / final_image outputs (after l
 outputs, decoded only when linked; an image output linked without a vae stops the node.
 """
 
-from .common import LINK_INPUTS, drop_unwanted, heavy_wanted, linked_heavy, wants
+from .common import LINK_INPUTS, LastResult, drop_unwanted, heavy_wanted, linked_heavy, wants
 
 MAX_RESOLUTION = 16384  # ComfyUI core's nodes.MAX_RESOLUTION
 
@@ -140,14 +140,14 @@ class KreaTwoStageSampler:
                stage1_cfg, stage1_sampler_name, stage1_scheduler, stage2_steps, stage2_cfg, stage2_sampler_name,
                stage2_scheduler, final_width, final_height, upscale_method="bislerp", stage2_positive_optional=None,
                stage2_negative_optional=None, vae=None, prompt_graph=None, unique_id=None):
-        from ..pipelines.krea2_stages import Stage, two_stage
+        from ..pipelines.krea2_stages import Reuse, Stage, two_stage
 
         wanted, images = _images(type(self), "Krea Two-Stage Sampler", vae, prompt_graph, unique_id)
         return drop_unwanted(type(self), two_stage(
             Stage(stage1_model, stage1_steps, stage1_cfg, stage1_sampler_name, stage1_scheduler),
             Stage(stage2_model, stage2_steps, stage2_cfg, stage2_sampler_name, stage2_scheduler), positive, negative,
             latent_image, seed, handoff_percent, final_width, final_height, upscale_method, stage2_positive_optional,
-            stage2_negative_optional, images), wanted)
+            stage2_negative_optional, images, reuse=Reuse(*_LAST_TWO)), wanted)
 
 
 class KreaThreeStageSampler:
@@ -182,14 +182,20 @@ class KreaThreeStageSampler:
                stage2_cfg, stage2_sampler_name, stage2_scheduler, final_width, final_height, upscale_method="bislerp",
                stage2_positive_optional=None, stage2_negative_optional=None, vae=None, prompt_graph=None,
                unique_id=None):
-        from ..pipelines.krea2_stages import Stage, three_stage
+        from ..pipelines.krea2_stages import Reuse, Stage, three_stage
 
         wanted, images = _images(type(self), "Krea Three-Stage Sampler", vae, prompt_graph, unique_id)
         return drop_unwanted(type(self), three_stage(
             Stage(stage1_model, stage1_steps, stage1_cfg, stage1_sampler_name, stage1_scheduler),
             Stage(stage2_model, stage2_steps, stage2_cfg, stage2_sampler_name, stage2_scheduler), positive, negative,
             latent_image, seed, handoff_percent, stage3_handoff_percent, final_width, final_height, upscale_method,
-            stage2_positive_optional, stage2_negative_optional, images), wanted)
+            stage2_positive_optional, stage2_negative_optional, images, reuse=Reuse(*_LAST_THREE)), wanted)
+
+
+# Each sampler's last stage 1 run, its denoised estimate and its image's decode: a later stage's widget, the final
+# size, upscale_method or stage 2's conditioning re-runs the node and they are reused (pipelines/krea2_stages.py, Reuse).
+_LAST_TWO = (LastResult(), LastResult(), LastResult())
+_LAST_THREE = (LastResult(), LastResult(), LastResult())
 
 
 NODE_CLASS_MAPPINGS = {

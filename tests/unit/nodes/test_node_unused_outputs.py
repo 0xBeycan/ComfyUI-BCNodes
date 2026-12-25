@@ -531,6 +531,8 @@ def test_krea_stage_samplers_decode_only_the_linked_images(bcnodes, common, monk
     assert runs == ["dpmpp_2m", "euler", "dpmpp_2m"]  # stage 1, its x0 run, stage 2
     runs.clear()
     vae = DecodeVAE()
+    # a new latent object: the same latent would reuse the full run's stage 1 and its x0 (the node's reuse)
+    args = (*args[:4], {"samples": torch.zeros(1, 16, 4, 6)}, *args[5:])
     out = cls().sample(*args, vae=vae, **hidden(common, cls, linked))
     for name, a, b in zip(cls.RETURN_NAMES[1:], out[1:], full[1:]):
         assert emptied(a, b) if name not in linked else same(a, b), name

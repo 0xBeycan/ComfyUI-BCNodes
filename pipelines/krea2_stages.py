@@ -28,6 +28,12 @@ at the handoff sigma (stage_x0: one euler run of stage 1's model, cfg and condit
 noise, a model call of its own, made only when the image is wanted); stage 1 alone (100%), its output. A stage 1 that
 does not run (0%) gives an empty image. The final image is the decode of the output latent. Each is decoded after the
 sampling, only when wanted (a 0-frame IMAGE of its size otherwise), and once when the two are the same latent.
+
+Reuse (Reuse, kept by each sampler node): stage 1's run, its denoised estimate and its image's decode are reused while
+what decides them is unchanged: stage 1's model, the conditioning, the latent, the seed, stage 1's cfg, sampler and
+scheduler and the sigmas it runs (its steps, handoff_percent, whether a resize makes it denoise to 0), and the VAE for
+the decode. A stage 2 or stage 3 setting, the final size (while the resize stays on or off), upscale_method or stage 2's
+conditioning samples no stage 1 again.
 """
 
 import logging
@@ -60,8 +66,9 @@ RANDOM_ASPECT_RATIOS = {
 }
 ASPECT_RATIOS = (*RANDOM_ASPECT_RATIOS, *FIXED_ASPECT_RATIOS)
 UPSCALE_METHODS = ("nearest-exact", "bilinear", "area", "bicubic", "bislerp", "sesquilsr_wan21")
-TWO = "[BCNodes] Krea Two-Stage Sampler:"
-THREE = "[BCNodes] Krea Three-Stage Sampler:"
+TWO_NAME, THREE_NAME = "Krea Two-Stage Sampler", "Krea Three-Stage Sampler"
+TWO = f"[BCNodes] {TWO_NAME}:"
+THREE = f"[BCNodes] {THREE_NAME}:"
 
 
 @dataclass
@@ -70,6 +77,15 @@ class Images:
     vae: object
     stage1: bool
     final: bool
+
+
+@dataclass
+class Reuse:
+    """A sampler's nodes/common.LastResult of stage 1's run, of its denoised estimate (stage_x0) and of its image's
+    decode; None: that step runs."""
+    stage1: object = None
+    x0: object = None
+    decode: object = None
 
 
 @dataclass
@@ -148,10 +164,31 @@ def stage_x0(stage, seed, positive, negative, latent, sigmas):
     return run(euler, seed, positive, negative, latent, to_zero, True)
 
 
-def _decode(images, latent, first, out):
+def _stage1(stage, seed, positive, negative, latent, sigmas, reuse, name):
+    """Stage 1's run on `sigmas` (run), kept in `reuse`: decided by its model, the conditioning, the latent, the seed,
+    its cfg, sampler and scheduler and the sigmas themselves (its steps, the handoff, whether it denoises to 0)."""
+    from ..libs.reuse import step
+
+    return step(reuse.stage1, (stage.model, positive, negative, latent),
+                (seed, stage.cfg, stage.sampler, stage.scheduler, tuple(sigmas.tolist())),
+                lambda: run(stage, seed, positive, negative, latent, sigmas, False), f"{name}: stage 1 reused (inputs unchanged)")
+
+
+def _stage1_x0(stage, seed, positive, negative, first, sigmas, reuse, name):
+    """stage_x0 of stage 1's output `first`, kept in `reuse` on what _stage1 keys on and `first` itself."""
+    from ..libs.reuse import step
+
+    return step(reuse.x0, (stage.model, positive, negative, first),
+                (seed, stage.cfg, stage.scheduler, tuple(sigmas.tolist())),
+                lambda: stage_x0(stage, seed, positive, negative, first, sigmas),
+                f"{name}: stage 1's denoised estimate reused (inputs unchanged)")
+
+
+def _decode(images, latent, first, out, reuse=None, name=""):
     """(stage 1's image, the final image): core's VAE Decode of `first` (stage 1's denoised latent, None when there is
     none) and of `out`, each when wanted, once when they are the same latent; a 0-frame IMAGE of its size otherwise
-    (stage 1's at `latent`'s size). Both None without `images`."""
+    (stage 1's at `latent`'s size). Both None without `images`. Stage 1's own decode is kept in reuse.decode."""
+    from ..libs.reuse import step
     from ..libs.sampling import decode, undecoded
 
     if images is None:
@@ -159,7 +196,9 @@ def _decode(images, latent, first, out):
     vae = images.vae
     final = decode(vae, out) if images.final else None
     if images.stage1 and first is not None:
-        stage1 = final if first is out and final is not None else decode(vae, first)
+        stage1 = final if first is out and final is not None else step(
+            None if reuse is None else reuse.decode, (vae, first), (), lambda: decode(vae, first),
+            f"{name}: stage 1's image decode reused (inputs unchanged)")
     else:
         stage1 = undecoded(vae, latent if first is None else first)
     return stage1, undecoded(vae, out) if final is None else final
@@ -284,21 +323,26 @@ def upscale(latent, model, final_width, final_height, method):
     return out, True
 
 
+def _name(prefix):
+    return TWO_NAME if prefix == TWO else THREE_NAME
+
+
 def _negative_2(stage_2, negative):
     return zero_out(negative) if math.isclose(stage_2.cfg, 1.0, rel_tol=0.0, abs_tol=1e-6) else negative
 
 
 def two_stage(stage_1, stage_2, positive, negative, latent, seed, handoff_percent, final_width, final_height, method,
-              positive_2=None, negative_2=None, images=None):
+              positive_2=None, negative_2=None, images=None, reuse=None):
     """Krea Two-Stage Sampler's flow -> (the final LATENT, stage 1's image, the final image); the images None without
-    `images`."""
+    `images`. `reuse`: the node's Reuse, its steps kept and reused while what decides them is unchanged."""
+    reuse = reuse or Reuse()
     out, first = _two_stage(stage_1, stage_2, positive, negative, latent, seed, handoff_percent, final_width,
-                            final_height, method, positive_2, negative_2, images is not None and images.stage1, TWO)
-    return (out, *_decode(images, latent, first, out))
+                            final_height, method, positive_2, negative_2, images is not None and images.stage1, TWO, reuse)
+    return (out, *_decode(images, latent, first, out, reuse, TWO_NAME))
 
 
 def _two_stage(stage_1, stage_2, positive, negative, latent, seed, handoff_percent, final_width, final_height, method,
-               positive_2, negative_2, x0, prefix):
+               positive_2, negative_2, x0, prefix, reuse):
     """-> (the final LATENT, stage 1's denoised LATENT when `x0` and stage 1 runs, else None). `prefix` starts its
     console lines: TWO, or THREE when Three-Stage runs it (stage3_handoff_percent 100)."""
     positive_2 = positive if positive_2 is None else positive_2
@@ -319,7 +363,7 @@ def _two_stage(stage_1, stage_2, positive, negative, latent, seed, handoff_perce
                             shape[-1] * down, shape[-2] * down, shape_2[-1] * down, shape_2[-2] * down)
         sigmas = schedule(stage_1, shape)
         logging.info("%s stage1_only=true, stage1_steps=%d", prefix, len(sigmas) - 1)
-        out = run(stage_1, seed, positive, negative, latent, sigmas, False)
+        out = _stage1(stage_1, seed, positive, negative, latent, sigmas, reuse, _name(prefix))
         return out, out if x0 else None
     sigmas_1, sigmas_2, end, start, boundary = sigma_pair(schedule(stage_1, latent["samples"].shape),
                                                           schedule(stage_2, shape_2), stage_1.steps, handoff_percent)
@@ -328,30 +372,32 @@ def _two_stage(stage_1, stage_2, positive, negative, latent, seed, handoff_perce
         sigmas_1[-1] = 0.0
     logging.info("%s stage1_end=%d, stage2_start=%d, boundary_sigma=%.8f, noise_mode=%s", prefix, end, start, boundary,
                  "fresh_high_res" if fresh else "carry_leftover")
-    first = run(stage_1, seed, positive, negative, latent, sigmas_1, False)
-    denoised = stage_x0(stage_1, seed, positive, negative, first, sigmas_1) if x0 else None
+    first = _stage1(stage_1, seed, positive, negative, latent, sigmas_1, reuse, _name(prefix))
+    denoised = _stage1_x0(stage_1, seed, positive, negative, first, sigmas_1, reuse, _name(prefix)) if x0 else None
     first, resized = upscale(first, stage_2.model, final_width, final_height, method)
     return run(stage_2, seed, positive_2, negative_2, first, sigmas_2, not resized), denoised
 
 
 def three_stage(stage_1, stage_2, positive, negative, latent, seed, handoff_percent, stage3_handoff_percent,
-                final_width, final_height, method, positive_2=None, negative_2=None, images=None):
+                final_width, final_height, method, positive_2=None, negative_2=None, images=None, reuse=None):
     """Krea Three-Stage Sampler's flow -> (the final LATENT, stage 1's image at the first handoff, the final image);
-    the images None without `images`. Stage 3 is stage 1's model and settings."""
+    the images None without `images`. Stage 3 is stage 1's model and settings. `reuse`: as two_stage's."""
+    reuse = reuse or Reuse()
     if stage3_handoff_percent < handoff_percent:
         raise ValueError("stage3_handoff_percent must be greater than or equal to handoff_percent.")
     x0 = images is not None and images.stage1
     if stage3_handoff_percent >= 100.0:
         out, first = _two_stage(stage_1, stage_2, positive, negative, latent, seed, handoff_percent, final_width,
-                                final_height, method, positive_2, negative_2, x0, THREE)
+                                final_height, method, positive_2, negative_2, x0, THREE, reuse)
     else:
         out, first = _three_stage(stage_1, stage_2, positive, negative, latent, seed, handoff_percent,
-                                  stage3_handoff_percent, final_width, final_height, method, positive_2, negative_2, x0)
-    return (out, *_decode(images, latent, first, out))
+                                  stage3_handoff_percent, final_width, final_height, method, positive_2, negative_2, x0,
+                                  reuse)
+    return (out, *_decode(images, latent, first, out, reuse, THREE_NAME))
 
 
 def _three_stage(stage_1, stage_2, positive, negative, latent, seed, handoff_percent, stage3_handoff_percent,
-                 final_width, final_height, method, positive_2, negative_2, x0):
+                 final_width, final_height, method, positive_2, negative_2, x0, reuse):
     """-> (the final LATENT, stage 1's denoised LATENT at the first handoff when `x0` and stage 1 runs, else None)."""
     shape = tuple(latent["samples"].shape)
     if math.isclose(stage3_handoff_percent, handoff_percent, rel_tol=0.0, abs_tol=1e-9):
@@ -371,8 +417,8 @@ def _three_stage(stage_1, stage_2, positive, negative, latent, seed, handoff_per
             sigmas_1[-1] = 0.0
         logging.info("%s stage2_skipped=true, stage1_end=%d, stage3_start=%d, boundary_sigma=%.8f, noise_mode=%s", THREE,
                      start, start, float(full[start]), "fresh_high_res" if fresh else "carry_leftover")
-        first = run(stage_1, seed, positive, negative, latent, sigmas_1, False)
-        denoised = stage_x0(stage_1, seed, positive, negative, first, sigmas_1) if x0 else None
+        first = _stage1(stage_1, seed, positive, negative, latent, sigmas_1, reuse, THREE_NAME)
+        denoised = _stage1_x0(stage_1, seed, positive, negative, first, sigmas_1, reuse, THREE_NAME) if x0 else None
         first, resized = upscale(first, stage_1.model, final_width, final_height, method)
         return run(stage_1, seed, positive, negative, first, sigmas_3, not resized), denoised
     shape_2 = resized_shape(latent, stage_2.model, final_width, final_height)
@@ -386,8 +432,8 @@ def _three_stage(stage_1, stage_2, positive, negative, latent, seed, handoff_per
     else:
         if shape_2 != shape:
             sigmas_1[-1] = 0.0
-        first = run(stage_1, seed, positive, negative, latent, sigmas_1, False)
-        denoised = stage_x0(stage_1, seed, positive, negative, first, sigmas_1) if x0 else None
+        first = _stage1(stage_1, seed, positive, negative, latent, sigmas_1, reuse, THREE_NAME)
+        denoised = _stage1_x0(stage_1, seed, positive, negative, first, sigmas_1, reuse, THREE_NAME) if x0 else None
         second_in, resized = upscale(first, stage_2.model, final_width, final_height, method)
         noise_2, stage_1_log = resized, f"stage1_end={end_1}, stage1_boundary_sigma={boundary_1:.8f}"
     positive_2 = positive if positive_2 is None else positive_2

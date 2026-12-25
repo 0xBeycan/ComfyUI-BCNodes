@@ -63,13 +63,14 @@ def test_three_stage_inputs(mod):
 def test_the_samplers_hand_on(mod, bcnodes, monkeypatch):
     flow = bcnodes["pipelines.krea2_stages"]
     seen = []
-    monkeypatch.setattr(flow, "two_stage", lambda *a: seen.append(("two", a)) or ("lat2", None, None))
-    monkeypatch.setattr(flow, "three_stage", lambda *a: seen.append(("three", a)) or ("lat3", None, None))
+    monkeypatch.setattr(flow, "two_stage", lambda *a, **kw: seen.append(("two", a, kw)) or ("lat2", None, None))
+    monkeypatch.setattr(flow, "three_stage", lambda *a, **kw: seen.append(("three", a, kw)) or ("lat3", None, None))
     args = ("m1", "m2", "pos", "neg", "lat", 3, 20.0)
     rest = (52, 4.0, "euler", "simple", 12, 1.0, "dpmpp_sde", "beta", 0, 1536, "area")
     assert mod.KreaTwoStageSampler().sample(*args, *rest) == ("lat2", None, None)
     assert mod.KreaThreeStageSampler().sample(*args, 80.0, *rest, stage2_positive_optional="p2") == ("lat3", None, None)
-    (_, two), (_, three) = seen
+    (_, two, two_kw), (_, three, three_kw) = seen
+    assert two_kw == {"reuse": flow.Reuse(*mod._LAST_TWO)} and three_kw == {"reuse": flow.Reuse(*mod._LAST_THREE)}
     assert two[0] == flow.Stage("m1", 52, 4.0, "euler", "simple") and two[1] == flow.Stage("m2", 12, 1.0, "dpmpp_sde", "beta")
     assert two[2:] == ("pos", "neg", "lat", 3, 20.0, 0, 1536, "area", None, None, None)
     assert three[2:] == ("pos", "neg", "lat", 3, 20.0, 80.0, 0, 1536, "area", "p2", None, None)
@@ -90,7 +91,7 @@ def prompt(stamp, linked_slots):
 def test_the_samplers_hand_on_the_images(mod, bcnodes, monkeypatch, stamp, slots, want):
     flow = bcnodes["pipelines.krea2_stages"]
     seen = []
-    monkeypatch.setattr(flow, "two_stage", lambda *a: seen.append(a[-1]) or ("lat", None, None))
+    monkeypatch.setattr(flow, "two_stage", lambda *a, **kw: seen.append(a[-1]) or ("lat", None, None))
     args = ("m1", "m2", "pos", "neg", "lat", 3, 20.0, 52, 4.0, "euler", "simple", 12, 1.0, "euler", "beta", 0, 0, "area")
     mod.KreaTwoStageSampler().sample(*args, vae="vae", prompt_graph=prompt(stamp, slots), unique_id="7")
     (images,) = seen
@@ -101,7 +102,7 @@ def test_the_samplers_hand_on_the_images(mod, bcnodes, monkeypatch, stamp, slots
                                                  (None, (1, 2), "final_image and stage1_image are")])
 def test_an_image_linked_without_vae_stops(mod, bcnodes, monkeypatch, stamp, slots, names):
     flow = bcnodes["pipelines.krea2_stages"]
-    monkeypatch.setattr(flow, "three_stage", lambda *a: pytest.fail("sampled"))
+    monkeypatch.setattr(flow, "three_stage", lambda *a, **kw: pytest.fail("sampled"))
     args = ("m1", "m2", "pos", "neg", "lat", 3, 20.0, 80.0, 52, 4.0, "euler", "simple", 12, 1.0, "euler", "beta", 0, 0,
             "area")
     with pytest.raises(ValueError, match=f"Krea Three-Stage Sampler: {names} linked but vae is not: connect the VAE"):
@@ -111,7 +112,7 @@ def test_an_image_linked_without_vae_stops(mod, bcnodes, monkeypatch, stamp, slo
 def test_no_vae_and_no_image_linked_samples_without_images(mod, bcnodes, monkeypatch):
     flow = bcnodes["pipelines.krea2_stages"]
     seen = []
-    monkeypatch.setattr(flow, "two_stage", lambda *a: seen.append(a[-1]) or ("lat", None, None))
+    monkeypatch.setattr(flow, "two_stage", lambda *a, **kw: seen.append(a[-1]) or ("lat", None, None))
     args = ("m1", "m2", "pos", "neg", "lat", 3, 20.0, 52, 4.0, "euler", "simple", 12, 1.0, "euler", "beta", 0, 0, "area")
     assert mod.KreaTwoStageSampler().sample(*args, prompt_graph=prompt(None, ()), unique_id="7") == ("lat", None, None)
     assert seen == [None]
