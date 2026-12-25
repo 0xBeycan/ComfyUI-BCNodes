@@ -83,3 +83,16 @@ Each run prints one console line: the frames, the faces found, the face and eye 
 The image and the mask are computed together (the eyes are found on the detailed face): an unconnected one is dropped when the node returns.
 
 Frames one at a time; a half-precision image (float16 / bfloat16) is read a frame at a time as float32 and both outputs come out in its dtype.
+
+### Reuse
+
+ComfyUI re-runs the whole node when any widget changes, so the node keeps the faces SAM 3 last found and each frame's last first face pass (the face detailed first: the character's, or with `model_no_lora` and no character the first other face) and reuses each while the inputs that decide it are unchanged, with a log line (`Face Detailer: face detection reused (inputs unchanged)`, `Face Detailer: first face pass reused (inputs unchanged)`). The eye search and the eye pass, and every face pass after the first (it samples the frame the eye pass before it left), run on every run. The outputs are a fresh run's.
+
+| Step | Run again when one of these changes |
+|---|---|
+| face detection | `image`, `sam3_model`, `threshold` |
+| first face pass | the face detection, `model`, `model_no_lora`, `mask`, `vae`, `positive`, `negative`, the sampling widgets, `face_size`, `face_crop_size`, `max_face_height`, `face` |
+
+`eye_size`, `eye_crop_size`, `eye_denoise` and `eyes` reuse both; the sampling widgets, `face_size`, `face_crop_size`, `max_face_height`, `face`, `model`, `model_no_lora` and `mask` reuse the detection. An input counts as unchanged when it is the same upstream output (ComfyUI passes an unchanged output as the same object): a new output with the same content runs the step again. Like ComfyUI's own output cache, the reuse relies on no node writing into an output it was given. Only the last of each is kept, in RAM until the next run replaces it: the faces are one byte per pixel per face; the first face pass is, for each frame it changed, the frame (three floats per pixel: 12 MB at 1024 × 1024) and its changed pixels (one value per pixel), with the conditioning and mask inputs it was made from.
+
+The plain Detailer has no step to reuse: every widget decides its one sampling, and the mask comes from outside.

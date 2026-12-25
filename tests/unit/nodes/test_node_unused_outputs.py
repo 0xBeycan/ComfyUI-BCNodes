@@ -460,7 +460,7 @@ def test_detailer_samples_only_when_the_image_is_linked(bcnodes, common, monkeyp
 def test_face_detailer_drops_the_unlinked_output_at_return(bcnodes, common, monkeypatch, linked):
     cls, flow = bcnodes["detailer"].FaceDetailer, bcnodes["pipelines.detailer.face"]
     runs = []
-    monkeypatch.setattr(flow, "run", lambda *args: runs.append(args) or (torch.rand(1, 8, 8, 3), torch.ones(1, 8, 8)))
+    monkeypatch.setattr(flow, "run", lambda *args, **kw: runs.append(args) or (torch.rand(1, 8, 8, 3), torch.ones(1, 8, 8)))
     widgets = dict(DETAILER_WIDGETS, face_size=256, face_crop_size=512, max_face_height=384, eye_size=128, eye_crop_size=256,
                    eye_denoise=0.35, sam3_model="unused", threshold=0.5, face=True, eyes=True)
     full = cls().detail(torch.rand(1, 8, 8, 3), **widgets)
