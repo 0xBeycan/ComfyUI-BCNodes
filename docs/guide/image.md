@@ -341,6 +341,14 @@ The mask comes from ComfyUI core's SAM 3 (its checkpoint loader and its SAM 3 de
 
 Order in a still pipeline: Skin Texture → upscale → PostFx grain last. Keep the clean image for I2V; texture and grain are for the published still.
 
+**Segmentation reuse.** ComfyUI re-runs the whole node when any widget changes, so the node keeps SAM 3's last work (the skin mask before `exclude_mask` and `feather`, and the face strength once `image` has been linked) and reuses it while the inputs that decide it are unchanged, with a log line (`Skin Texture: skin segmentation reused (inputs unchanged)`). The outputs are a fresh run's.
+
+| Step | Run again when one of these changes |
+|---|---|
+| SAM 3's skin mask and face strength (not run with `mask` connected) | `image`, `sam3_model`, `threshold` |
+
+`texture`, `detail`, `pore_scale`, `feather`, `seed` and `exclude_mask` reuse it. An image counts as unchanged when it is the same upstream output (ComfyUI passes an unchanged output as the same tensor): a new output with the same pixels segments again. Like ComfyUI's own output cache, the reuse relies on no node writing into a tensor it was given. Only the last is kept, in RAM until the next segmentation replaces it: one float per pixel per frame (4 MB at 1024 × 1024).
+
 ## `BC_FrequencyMerge` — Frequency Merge
 
 `base` (`IMAGE`), `detail` (`IMAGE`, the same size and image count), widgets `split_sigma` (px, default `3`, `0.5`–`64`), `detail_strength` (default `1`, `0`–`2`), optional `device` (`cpu` / `gpu`, default `cpu`) → `image` (`IMAGE`).

@@ -43,29 +43,54 @@ def face_gate(boxes, height):
     return float(min(1.0, face_h / FACE_FULL_FRACTION))
 
 
-def run(image, sam3_model, texture, detail, pore_scale, feather, seed, threshold, mask, exclude_mask, want_image=True):
+def _skin(image, sam3_model, threshold):
+    """SAM 3's skin mask of every frame, (B, H, W) float32 on the CPU: "skin" minus the excluded parts, clamped."""
+    model, clip = load(sam3_model)
+    skin_cond, drop_cond = text_condition(clip, SKIN_PROMPT), text_condition(clip, EXCLUDE_PROMPT)
+    b, h, w, _ = image.shape
+    out = torch.empty((b, h, w))
+    for i in range(b):
+        frame = float_frame(image[i:i + 1])
+        out[i] = (detect(model, skin_cond, frame, threshold)[0] - detect(model, drop_cond, frame, threshold)[0]).clamp(0, 1)[0]
+    return out
+
+
+def _gate(image, sam3_model, threshold):
+    """The batch's face gate: the smallest face_gate of its frames (one gate for the batch)."""
+    model, clip = load(sam3_model)
+    face_cond = text_condition(clip, FACE_PROMPT)
+    h = image.shape[1]
+    return min(face_gate(detect(model, face_cond, float_frame(image[i:i + 1]), threshold)[1][0], h) for i in range(image.shape[0]))
+
+
+def run(image, sam3_model, texture, detail, pore_scale, feather, seed, threshold, mask, exclude_mask, want_image=True,
+        last_skin=None):
     """(image textured inside the skin mask, the skin mask), one frame at a time into outputs of the
     image's dtype when that is half precision (each frame read through libs/image.float_frame), float32 otherwise.
     `want_image` False: neither the face gate nor the texture is worked out, the image is [0, H, W, 3]
-    (the mask does not read them)."""
+    (the mask does not read them). `last_skin`: the node's nodes/common.LastResult of SAM 3's work (the skin mask
+    before exclude_mask and feather, and the face gate once the image is wanted), decided by the image, sam3_model and
+    threshold and reused while they are unchanged; None: it runs."""
+    from ..libs.reuse import step
+
     b, h, w, _ = image.shape
     gate = 1.0
+    found = None
     if mask is None:
-        model, clip = load(sam3_model)
-        skin_cond, drop_cond = text_condition(clip, SKIN_PROMPT), text_condition(clip, EXCLUDE_PROMPT)
+        found = step(last_skin, (image,), (sam3_model, threshold),
+                     lambda: {"skin": _skin(image, sam3_model, threshold), "gate": None},
+                     "Skin Texture: skin segmentation reused (inputs unchanged)")
         if want_image:  # the face only gates the texture: one gate for the batch, before any frame is textured
-            face_cond = text_condition(clip, FACE_PROMPT)
-            gate = min(face_gate(detect(model, face_cond, float_frame(image[i:i + 1]), threshold)[1][0], h) for i in range(b))
+            if found["gate"] is None:  # the kept detection's own: worked out once, the first time it is wanted
+                found["gate"] = _gate(image, sam3_model, threshold)
+            gate = found["gate"]
 
     skin_out = torch.empty((b, h, w), dtype=output_dtype(image))
     out = torch.empty((b if want_image else 0, h, w, 3), dtype=output_dtype(image))
     noise = pore_noise(b, h, w, seed) if want_image and texture > 0 else None
     for i in range(b):
-        frame = float_frame(image[i:i + 1]) if mask is None or want_image else None
-        if mask is None:
-            skin = (detect(model, skin_cond, frame, threshold)[0] - detect(model, drop_cond, frame, threshold)[0]).clamp(0, 1)
-        else:
-            skin = fit_mask_frame(mask, i, h, w, b)[None]
+        frame = float_frame(image[i:i + 1]) if want_image else None
+        skin = found["skin"][i:i + 1] if found is not None else fit_mask_frame(mask, i, h, w, b)[None]
         if exclude_mask is not None:
             skin = (skin - fit_mask_frame(exclude_mask, i, h, w, b)[None].to(skin.device)).clamp(0, 1)
         skin = skin.to(image.device)
