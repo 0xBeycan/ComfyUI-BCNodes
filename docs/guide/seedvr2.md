@@ -44,26 +44,69 @@ The four tile widgets are advanced inputs, as on *VAE Encode (Tiled)*: the front
 
 ComfyUI's *VAE Encode (Tiled)* moves the whole clip to the GPU first (after a full float32 `x × 2 − 1` copy in RAM), then encodes it slice by slice, so VRAM grows with the frame count on top of the encoder's fixed working set (over 28 GB for a whole 1080p frame, measured on a 32 GB card): 897 frames at 1080p do not fit a 32 GB card in one tile. This node runs the same slice loop with the same causal memory cache and the same `x × 2 − 1`, but builds each 4-frame input slice on the GPU only when its turn comes; the posterior mode, the crop to the latent size and the `× scaling_factor` follow the native path. VRAM is the encoder's working set whatever the length, and the float32 copy in RAM is gone. Spatial tiling is the native one: the same tile grid, cosine blend on the latent grid and count normalisation as `tiled_vae`, tile by tile with one causal cache at a time, the blend accumulated in float32 in RAM in the latent the node returns; a `tile_size` that covers the frame means one tile and no blend. The slice length, whether the encoder's spatial-only head takes a slice at once or a frame at a time, and where the causal caches live are ComfyUI's own plan for the tile (its `_plan_pass`, on its figures and the free VRAM, as its *VAE Encode* plans), so the latent is ComfyUI's (the unit tests run the node on ComfyUI's real VAE). `tests/parity_seedvr2_video.py --vae … --tile …` checks it against `VAE.encode_tiled` on the GPU (expected: identical latent) and prints both peak VRAMs.
 
+## Chunks, overlap and quality
+
+The SeedVR2 sampler takes a video in temporal chunks: *SeedVR2 Temporal Split* (or core's *Split SeedVR2 Latent*) cuts the latent into chunks of `frames_per_chunk` pixel frames (4n+1; a latent frame is 4 pixel frames), the sampler restores each chunk on its own, and *SeedVR2 Temporal Merge* (or core's *Merge SeedVR2 Latents*) joins them. Neighbouring chunks share `temporal_overlap` latent frames, where the merge crossfades from one chunk to the next, so the seam does not jump.
+
+The chunk length decides the quality. A chunk shorter than 33 pixel frames gives an output whose fine texture crawls from frame to frame (shimmer); 33 frames with an overlap of one latent frame (4 pixel frames) was clean, and 81 frames looked best, in a side-by-side comparison of the same clip (seen, not measured). The maintainer of the community SeedVR2 node recommends batches as long as the card allows, too. The longest chunk is bounded by VRAM (the DiT's working set grows with the chunk, *SeedVR2 Chunk Size*); the clip's length is bounded by RAM (the compact chain holds the clip's frames, latents and output, the RAM check of *SeedVR2 Preprocess (Compact)*). The whole clip in one chunk is ideal: no seam at all.
+
+Core's Split leaves the last chunk with whatever frames remain: 201 frames in chunks of 33 with an overlap of 1 end in a chunk of 9 frames, which shimmers. *SeedVR2 Temporal Split* keeps every chunk full length instead.
+
+What to expect (computed with the formulas of this page, 7B; only the 30 s at 1.5x below is measured):
+
+| Setup | Chunk (*SeedVR2 Chunk Size*) | Clip length (RAM check) |
+| --- | --- | --- |
+| RTX 5090 32 GB, 720p → 1.5x (1080p) | 61 frames (computed; 61 measured to run on an 81-frame clip, 41 on a 901-frame one) | 30 s at 30 fps ran with 92 GB RAM (measured); with 60 GiB usable the check stops above ~65 s and warns from ~53 s (computed) |
+| RTX 5090 32 GB, 720p → 2x (1440p) | 33 frames (computed; 33 and 37 measured to run on a 97-frame clip) | with 60 GiB usable, stops above ~45 s, warns from ~37 s (computed) |
+| 4K output (2160x3840 DiT) | RTX 5090: 13 frames at most, below the minimum, so the lock stops; RTX PRO 6000 96 GB: 57 frames (computed, not run) | — |
+| a 2-minute clip at 1.5x | — | ~99 GiB estimated: split the clip into parts or use a machine with more RAM (computed) |
+
+As a rule of thumb, an RTX 5090 with 60 GB of RAM takes about 30 s of 720p video at 1.5x or 2x; 4K output needs an RTX PRO 6000.
+
 ## `BC_SeedVR2ChunkSize` — SeedVR2 Chunk Size
 
-`latent` (`LATENT`, the encoded clip: *SeedVR2 Preprocess (Compact)* or *SeedVR2 VAE Encode* `latent`), widget `safety_margin` (default `0.64`) → `frames_per_chunk` (`INT`).
+`latent` (`LATENT`, the encoded clip: *SeedVR2 Preprocess (Compact)* or *SeedVR2 VAE Encode* `latent`), widgets `safety_margin` (default `0.1`, an advanced input), `min_frames_per_chunk` (default `33`, step 4) and `quality_lock` (default on) → `frames_per_chunk` (`INT`). The last two are optional inputs, so a workflow or API prompt saved without them validates and runs with their defaults.
 
-The longest chunk ComfyUI's SeedVR2 sampler can take on this card. Set *Split SeedVR2 Latent*'s `chunking_mode` to `manual` and wire `frames_per_chunk` into its `frames_per_chunk` socket (it appears with `manual`). Split's own `auto` budgets the memory free when it runs with a law fitted on the 3B, and ran out of memory on both cards measured (at 1080p, 281 frames on an RTX PRO 6000).
+The longest chunk ComfyUI's SeedVR2 sampler can take on this card, never below the minimum (Chunks, overlap and quality, above). Wire `frames_per_chunk` into *SeedVR2 Temporal Split*'s `frames_per_chunk`, or into *Split SeedVR2 Latent*'s with its `chunking_mode` on `manual` (the socket appears with `manual`). Split's own `auto` budgets the memory free when it runs with a law fitted on the 3B, and ran out of memory on both cards measured (at 1080p, 281 frames on an RTX PRO 6000).
 
-The pick is the largest 4n+1 chunk, at most the clip's frames, with
+`min_frames_per_chunk` is rounded up to the next 4n+1 (35 → 37, 30 → 33), with a log line. With `safe` the pick at `safety_margin` and `raw` the pick at margin 0 (the law's line itself, below):
+
+| Case | `frames_per_chunk` |
+| --- | --- |
+| the clip fits one chunk at `safe` or at `raw` | the whole clip, one chunk: no seam, the minimum does not apply (a warning when it fits only at `raw`) |
+| `safe` ≥ minimum | `safe` |
+| `safe` < minimum ≤ `raw` | `raw`, the longest chunk that fits without the margin, with a warning: the chunk is at the edge of the card's memory and may run out of it |
+| `raw` < minimum, `quality_lock` on | stops with an error: below the minimum the output shimmers; lower `upscale_factor` or `max_resolution`, use a card with more memory (e.g. an RTX PRO 6000 for 4K), or shorten the clip to `raw` frames so it runs as one chunk; or turn `quality_lock` off |
+| `raw` < minimum, `quality_lock` off | `safe` (1 when the card holds no latent frame), with a warning that the output may shimmer |
+
+The pick at a margin is the largest 4n+1 chunk, at most the clip's frames, with
 
     8.36 GiB + 0.6075 GiB × megapixels × latent frames × (1 + safety_margin)  ≤  the card's total memory
 
-where the megapixels are the DiT's frame (8 × 8 per latent cell, so 2.09 for 1088x1920) and a chunk of `n` latent frames is `4(n − 1) + 1` pixel frames. The line is the 5090's KSampler allocated peaks at 21 to 57 frames per chunk (7B int8, 1080p, dynamic VRAM, cudaMallocAsync). The card is ComfyUI's total for its device (on CUDA the driver's total, what an out-of-memory message calls the device limit), not the memory free when the node runs, so the pick is the same on every run of a card. With the Process Monitor off (on, it inflated every figure of those runs) the line holds: its part per frame is the allocator's reserve to within 3% (13.5 GiB at most at 41 frames over the 23 chunks of a 901-frame clip, 18.44 at 57, 19.72 at 61), its fixed part the DiT's resident weights and the CUDA context. `safety_margin` 0.64 picks the longest chunks measured on a long clip, 41 at 1080p on a 32 GB card and 161 on a 96 GB one. On the 5090, 0.2 would pick 57 and 0.1 61, both measured to run on an 81-frame clip; the same margins give 221 and 245 on the 96 GB card, not measured yet. The sampler is about a tenth of the upscale's time (95 s of 1017 for 901 frames at 41) and its cost grows with the frames, not the chunks, so a longer chunk saves little. Raise the margin if a chunk runs out of memory; lower it to try longer chunks.
+where the megapixels are the DiT's frame (8 × 8 per latent cell, so 2.09 for 1088x1920) and a chunk of `n` latent frames is `4(n − 1) + 1` pixel frames. The line is the 5090's KSampler allocated peaks at 21 to 57 frames per chunk (7B int8, 1080p, dynamic VRAM, cudaMallocAsync). The card is ComfyUI's total for its device (on CUDA the driver's total, what an out-of-memory message calls the device limit), not the memory free when the node runs, so the pick is the same on every run of a card. With the Process Monitor off (on, it inflated every figure of those runs) the line holds: its part per frame is the allocator's reserve to within 3% (13.5 GiB at most at 41 frames over the 23 chunks of a 901-frame clip, 18.44 at 57, 19.72 at 61), its fixed part the DiT's resident weights and the CUDA context. `safety_margin` 0.1 picks, on the 5090, 61 frames at 1080p (measured to run on an 81-frame clip; 57 ran too, and 41 over a 901-frame clip) and 33 at 1440p (measured, below); on the 96 GB card it picks 245 at 1080p, not measured yet (161 ran on a 901-frame clip, 281 failed with the Process Monitor on, which inflates the memory). The earlier default, 0.64, came from those monitor-inflated runs. The sampler is about a tenth of the upscale's time (95 s of 1017 for 901 frames at 41) and its cost grows with the frames, not the chunks, so a longer chunk saves little. Raise the margin if a chunk runs out of memory; lower it to try longer chunks.
 
 | card (device total) | 720p → 1080p (DiT 1088x1920) | 1080p → 4K (DiT 2160x3840) |
 | --- | --- | --- |
-| 24 GB (23.65 GiB) | 25 frames | 1 frame |
-| 32 GB (31.36 GiB, 5090) | 41 | 5 |
-| 48 GB (47.50 GiB) | 69 | 13 |
-| 96 GB (94.97 GiB, RTX PRO 6000) | 161 | 37 |
+| 24 GB (23.65 GiB) | 37 frames | 5 frames |
+| 32 GB (31.36 GiB, 5090) | 61 (measured, 81-frame clip) | 13 |
+| 48 GB (47.50 GiB) | 109 | 25 |
+| 96 GB (94.97 GiB, RTX PRO 6000) | 245 | 57 |
 
-41 and 161 are the longest chunks measured to run on those cards' long clips. The law is the 7B's; the 3B is narrower, so it gets the same, shorter-than-needed chunks. The node logs the card, the megapixels, the margin and the pick. A card that holds no latent frame gets 1 frame and a warning.
+The table is `safe` at the default margin, before the minimum; only the 5090's 1080p entry is measured, the rest computed. At 1440p (720p → 2x, DiT 1440x2560) the 5090 gets 33.
+
+Measured on an RTX 5090 (32 GB), ComfyUI 0.48.2, 7B int8 DiT, a 720p source of 97 frames, `temporal_overlap` 1 latent frame: 720p → 2x ran at 33 and at 37 frames per chunk, 720p → 1.5x at 41. 37 is `raw` at 1440p (the longest chunk without the margin), so it ran at the edge on a short clip; on a long clip it is not measured. The law is the 7B's; the 3B is narrower, so it gets the same, shorter-than-needed chunks. The node logs the card, the megapixels, the margin and the pick.
+
+## `BC_SeedVR2TemporalSplit` — SeedVR2 Temporal Split
+
+`latent` (`LATENT`, the encoded clip), widgets `frames_per_chunk` (`INT`, 4n+1, default `33`; wire *SeedVR2 Chunk Size* here) and `temporal_overlap` (latent frames, default `1`) → `latents` (`LATENT`, a list: the chunks in order), `plan` (`SEEDVR2_CHUNK_PLAN`: each chunk's start, the chunk length, the overlap, the clip's latent frames).
+
+A drop-in for core's *Split SeedVR2 Latent*: wire `latents` to *Apply SeedVR2 Conditioning* `latent` and to the sampler's latent, as core's list, and `plan` to *SeedVR2 Temporal Merge*. The chunks start at 0 and step by `chunk − overlap`, as core's, but the last chunk is aligned to the end of the clip (it starts at `total − chunk`), so every chunk is full length and the last shares more frames with the one before it. When the clip ends where a step ends, the chunks are core's exactly. A clip no longer than `frames_per_chunk` is one chunk. `temporal_overlap` is clamped to the chunk's latent frames − 1; a `frames_per_chunk` that is not 4n+1 stops with an error. The node logs the chunk count and how many frames the last chunk shares.
+
+## `BC_SeedVR2TemporalMerge` — SeedVR2 Temporal Merge
+
+`latents` (`LATENT`, the sampled chunks in order), `plan` (`SEEDVR2_CHUNK_PLAN`, from *SeedVR2 Temporal Split*) → `latent` (`LATENT`, the whole clip).
+
+Where two chunks share exactly `temporal_overlap` frames it crossfades as core's *Merge SeedVR2 Latents* does (its weights: a Hann fade over the middle third of the overlap, the earlier chunk alone on the first third, the later on the last; with an overlap of 1 the shared frame is the earlier chunk's), so with evenly spaced chunks the result is core's bit for bit (`tests/unit/pipelines/test_pipe_seedvr2_temporal.py` checks it against core's node). Where the end-aligned last chunk shares more frames, the earlier chunk's frames are kept for all but the last `temporal_overlap` shared frames, and the crossfade runs over those only: the window where two samplings blend stays as short as everywhere else in the clip. A chunk count or length other than the plan's stops with an error.
 
 ## `BC_SeedVR2VAEDecode` — SeedVR2 VAE Decode
 

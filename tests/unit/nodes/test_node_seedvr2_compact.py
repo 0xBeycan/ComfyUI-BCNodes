@@ -5,7 +5,8 @@ in the SeedVR2 category's Compact subcategory. Their tile_size adds 0 (auto, the
 VAE Encode/Decode's, which is otherwise the same, so a saved value runs as before. The four nodes they
 replace keep their own surface (tests/unit/nodes/test_node_empty_inputs.py, the unused-outputs table of
 tests/unit/nodes/test_node_unused_outputs.py). Preprocess (Compact)'s optional ram_check reaches its flow, on when a
-prompt lacks it (the check itself: tests/unit/pipelines/test_pipe_seedvr2_ram.py)."""
+prompt lacks it (the check itself: tests/unit/pipelines/test_pipe_seedvr2_ram.py); the new temporal pair sits next to
+Chunk Size."""
 
 import torch
 
@@ -57,7 +58,7 @@ def test_postprocess_takes_decode_and_postprocess_widgets(bcnodes):
 def test_registered_next_to_the_nodes_they_replace(bcnodes):
     mod = bcnodes["seedvr2"]
     assert list(mod.NODE_CLASS_MAPPINGS) == ["BC_SeedVR2FramingDownscale", "BC_SeedVR2Resize", "BC_SeedVR2VAEEncode", "BC_SeedVR2ChunkSize",
-                                             "BC_SeedVR2VAEDecode", "BC_SeedVR2PostProcess", "BC_SeedVR2PreprocessCompact",
+                                             "BC_SeedVR2TemporalSplit", "BC_SeedVR2TemporalMerge", "BC_SeedVR2VAEDecode", "BC_SeedVR2PostProcess", "BC_SeedVR2PreprocessCompact",
                                              "BC_SeedVR2PostProcessCompact"]
     assert mod.NODE_DISPLAY_NAME_MAPPINGS["BC_SeedVR2PreprocessCompact"] == "SeedVR2 Preprocess (Compact)"
     assert mod.NODE_DISPLAY_NAME_MAPPINGS["BC_SeedVR2PostProcessCompact"] == "SeedVR2 PostProcess (Compact)"

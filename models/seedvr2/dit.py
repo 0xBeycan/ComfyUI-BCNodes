@@ -27,11 +27,16 @@ over the 23 chunks of a 901-frame clip, allocated 10.4-11.6 GiB, the allocator's
 the driver 22.7 throughout; 57 frames (81-frame clip), 15.84 / 18.44 / 23.63; 61 frames, 16.89 / 19.72 /
 23.50. The line's part per frame is that reserve to within 3% (1.269 against 1.23 GiB per latent frame)
 and its fixed part the resident weights (7.9 GB staged) and the context; the driver stays below the line
-because dynamic VRAM evicts weights when the activations need the room. The law stands. The margin
-stands too: on the 5090, 0.2 would pick 57 and 0.1 61 (measured, on the short clip), but the same
-margin moves the 96 GB card to 221 and 245, which nothing measured with the monitor off supports yet.
+because dynamic VRAM evicts weights when the activations need the room. The law stands.
+
+SAFETY_MARGIN is 0.1, from those runs with the monitor off and a later one: on the 5090 (ComfyUI 0.48.2, 7B
+int8, 720p source, a 97-frame clip, overlap 1 latent frame) 720p -> 2x (DiT 1440x2560, 3.69 Mpx) ran at 33 and
+37 frames per chunk and 720p -> 1.5x at 41. 0.1 picks 61 at 1.5x (measured to run on the 81-frame clip) and 33
+at 2x (measured on the 97-frame clip); on the 96 GB card it picks 245 at 2.09 Mpx, which nothing measured with
+the monitor off supports yet (161 ran on the long clip, 281 failed with the monitor on). The 0.64 above was the
+monitor-inflated figure.
 """
 
 FIXED_GIB = 8.36
 GIB_PER_MPX_LATENT_FRAME = 0.6075
-SAFETY_MARGIN = 0.64
+SAFETY_MARGIN = 0.1

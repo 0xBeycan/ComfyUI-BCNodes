@@ -492,6 +492,11 @@ def run_checks(m, tmp, monkeypatch, check):
           lambda: torch.equal(ppc.process(latent, FakeVAE(), clip, plan, "none", 4096, 256)[0], sd.decode(latent, FakeVAE(), 4096, 256)[0][:3, :64, :98]) or _fail())
     check("SeedVR2PostProcessCompact frames other than the plan's -> ValueError",
           lambda: _raises(ValueError, lambda: ppc.process(latent, FakeVAE(), clip[:2], plan, "lab", 4096, 256)))
+    split, merge = m["seedvr2"].SeedVR2TemporalSplit(), m["seedvr2"].SeedVR2TemporalMerge()
+    check("SeedVR2TemporalSplit None -> ValueError", lambda: _raises(ValueError, lambda: split.split(None, 33, 1)))
+    check("SeedVR2TemporalMerge no chunks -> ValueError", lambda: _raises(ValueError, lambda: merge.merge([], [])))
+    check("SeedVR2TemporalMerge None plan -> ValueError",
+          lambda: _raises(ValueError, lambda: merge.merge([{"samples": torch.zeros(1, 16, 2, 2, 2)}], [None])))
     check("SeedVR2PostProcessCompact None image -> ValueError", lambda: _raises(ValueError, lambda: ppc.process(latent, FakeVAE(), None, plan, "lab", 4096, 256)))
     check("SeedVR2PostProcessCompact bad method -> ValueError", lambda: _raises(ValueError, lambda: ppc.process(latent, FakeVAE(), clip, plan, "hsv", 4096, 256)))
 
