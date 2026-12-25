@@ -56,12 +56,21 @@ What to expect (computed with the formulas of this page, 7B; only the 30 s at 1.
 
 | Setup | Chunk (*SeedVR2 Chunk Size*) | Clip length (RAM check) |
 | --- | --- | --- |
-| RTX 5090 32 GB, 720p → 1.5x (1080p) | 61 frames (computed; 61 measured to run on an 81-frame clip, 41 on a 901-frame one) | 30 s at 30 fps ran with 92 GB RAM (measured); with 60 GiB usable the check stops above ~65 s and warns from ~53 s (computed) |
-| RTX 5090 32 GB, 720p → 2x (1440p) | 33 frames (computed; 33 and 37 measured to run on a 97-frame clip) | with 60 GiB usable, stops above ~45 s, warns from ~37 s (computed) |
+| RTX 5090 32 GB, 720p → 1.5x (1080p) | 61 frames (computed; 61 measured to run on an 81-frame clip, 41 on a 901-frame one) | 30 s at 30 fps needs ~34 GiB: a 48 GB machine (measured slope, extrapolated; 30 s ran with 92 GB RAM, measured); with 60 GiB usable the check stops above ~65 s and warns from ~53 s (computed) |
+| RTX 5090 32 GB, 720p → 2x (1440p) | 33 frames (computed; 33 and 37 measured to run on a 97-frame clip) | 30 s at 30 fps needs ~59 GiB: a 64 GB machine (measured slope, extrapolated; not run); the check estimates 61.5 GiB for it, so it warns on 64 GiB usable and stops below 61.5 (turn `ram_check` off there); with 60 GiB usable it stops above ~28 s (computed) |
 | 4K output (2160x3840 DiT) | RTX 5090: 13 frames at most, below the minimum, so the lock stops; RTX PRO 6000 96 GB: 57 frames (computed, not run) | — |
 | a 2-minute clip at 1.5x | — | ~99 GiB estimated: split the clip into parts or use a machine with more RAM (computed) |
 
-As a rule of thumb, an RTX 5090 with 60 GB of RAM takes about 30 s of 720p video at 1.5x or 2x; 4K output needs an RTX PRO 6000.
+As a rule of thumb, 30 s of 720p video on an RTX 5090 needs a 48 GB machine at 1.5x and a 64 GB one at 2x; 4K output needs an RTX PRO 6000.
+
+RAM measured on an RTX 5090, ComfyUI 0.48.2, 7B int8 DiT, 720p source, the compact chain (RAM = the cgroup's memory.current less page cache, the peak of each run), 97 and 193 frames:
+
+| Upscale | Chunk | Peak at 97 / 193 frames | Per frame | At 0 frames | VAE Decode's plan (from its log) |
+| --- | --- | --- | --- | --- | --- |
+| 1.5x | 41 | 15.5 / 17.7 GiB | 23.6 MiB | 13.3 GiB | tail at once, caches compiled on the GPU |
+| 2x | 33 | 33.6 / 36.6 GiB | 32.0 MiB | 30.6 GiB | tail a frame at a time, caches in host memory |
+
+The 17.3 GiB between the two lines at 0 frames is the decode's causal caches, which at 2x (1440x2560) do not fit the card beside the decode and go to host RAM. 900 frames (30 s at 30 fps) on those lines: 13.3 + 900 × 23.6 MiB ≈ 34 GiB at 1.5x, 30.6 + 900 × 32.0 MiB ≈ 59 GiB at 2x (computed from the measured lines).
 
 ## `BC_SeedVR2ChunkSize` — SeedVR2 Chunk Size
 
@@ -143,7 +152,7 @@ Menu `BCNodes/seedvr2/compact`. The same chain as *SeedVR2 Resize* → *SeedVR2 
 
 Resize's `image` (the padded float16 clip) exists only inside the node, while it is encoded; the colour reference is not made here.
 
-**RAM check.** `ram_check` (optional `BOOLEAN`, default on; a saved workflow without it runs with the check on). Before any resize or encode the node estimates the RAM the compact chain will hold for this clip and compares it with what the process can use: the container's memory limit when one binds, else the machine's RAM (the Process Monitor's RAM source). The estimate is a fixed 13 GiB (ComfyUI, the DiT staged in RAM and the VAE, from the measured 7B int8 run below) plus the larger of two peaks, from the real tensor sizes: inside this node the original frames, the padded float16 clip and the latent; at the end the original frames, *PostProcess (Compact)*'s float16 output and four latents (the encoded one, the Split's chunks, the sampled chunks, the merged one), which ComfyUI keeps until the prompt ends. At 720p → 1.5x that is 25.6 MB per frame with float32 frames as *Load Video* gives them, at 2x 36.9 MB (computed). Above the limit the node stops with the estimate, the limit and what to do (split the clip into parts or use a machine with more RAM); with `ram_check` off it warns and runs. Above 85 % of the limit it warns; below, one info line. Every line says it is an estimate: other nodes and other models in the workflow are not counted.
+**RAM check.** `ram_check` (optional `BOOLEAN`, default on; a saved workflow without it runs with the check on). Before any resize or encode the node estimates the RAM the compact chain will hold for this clip and compares it with what the process can use: the container's memory limit when one binds, else the machine's RAM (the Process Monitor's RAM source). The estimate has three parts. A fixed 13.3 GiB (ComfyUI, the DiT staged in RAM and the VAE: the measured 1.5x line at 0 frames, above). The decode's causal caches when they will sit in host RAM: the node asks the decode's own tiling and planner which plan it will run for this output size on this card (with the memory a VAE pass gets once the other models are unloaded), and when the caches would leave the GPU it adds 17.3 GiB per 1440x2560 decode tile, scaled by the tile's pixels (measured, the gap between the two lines above; ComfyUI's own figure, 6,200 bytes per pixel, also counts parked frames and asks 21.3 GiB there). And the larger of two clip-sized peaks, from the real tensor sizes: inside this node the original frames, the padded float16 clip and the latent; at the end the original frames, *PostProcess (Compact)*'s float16 output and four latents (the encoded one, the Split's chunks, the sampled chunks, the merged one), which ComfyUI keeps until the prompt ends. At 720p → 1.5x that is 25.6 MB (24.4 MiB) per frame with float32 frames as *Load Video* gives them, at 2x 36.9 MB (35.2 MiB) (computed; measured 23.6 and 32.0 MiB), so the estimate stays at or a little above the measured lines. The decode's tile is forecast from this node's `tile_size` and `overlap`, which stand in for *PostProcess (Compact)*'s (the defaults are the same). Above the limit the node stops with the estimate, the limit and what to do (split the clip into parts or use a machine with more RAM); with `ram_check` off it warns and runs. Above 85 % of the limit it warns; below, one info line. Every line says it is an estimate: other nodes and other models in the workflow are not counted.
 
 ### `BC_SeedVR2PostProcessCompact` — SeedVR2 PostProcess (Compact)
 

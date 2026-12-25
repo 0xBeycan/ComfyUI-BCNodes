@@ -27,9 +27,24 @@ import logging
 import torch
 
 from ...models.seedvr2.tiling import decode_axis, tile_plan, tile_weight
-from ...models.seedvr2.vae import LATENT_CHANNELS, make_room_for_vae, outliving, plan_decode, run_pass, tile_for, vae_model, working_set
+from ...models.seedvr2.vae import (LATENT_CHANNELS, host_caches, make_room_for_vae, outliving, plan_decode, run_pass, tile_for,
+                                   vae_model, vram_budget, working_set)
 from . import FRAMES_PER_CHUNK
 from .progress import Progress
+
+
+def host_cache_pixels(vae, t_latent, h, w, tile_size, overlap):
+    """A forecast, before the clip is encoded: the frame pixels of the largest tile whose decode would hold its causal
+    caches in host RAM, 0 when the caches stay on the device. The decode's own tiling (tile_for) and plan
+    (plan_decode) for a `h` x `w` latent of `t_latent` frames, on the memory a VAE pass gets once the other models are
+    unloaded (vram_budget)."""
+    model = vae_model(vae)
+    fixed, per_pixel = working_set("decode", vae.vae_dtype)
+    (lat_h, _), (lat_w, _) = tile_for(tile_size, h * 8, w * 8, overlap, decode_axis, 8, fixed, per_pixel, vae.device,
+                                      "SeedVR2 VAE Decode (forecast)")
+    tile_h, tile_w = min(h, lat_h), min(w, lat_w)
+    plan = plan_decode(model, vae, t_latent, tile_h, tile_w, free=vram_budget(vae.device))
+    return tile_h * tile_w * 64 if host_caches(plan) else 0
 
 
 def decode(samples, vae, tile_size, overlap, keep=None):

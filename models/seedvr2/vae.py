@@ -70,10 +70,14 @@ def plan_encode(model, vae, frames, tile_h, tile_w):
     return plan
 
 
-def plan_decode(model, vae, latents, tile_h, tile_w):
+def plan_decode(model, vae, latents, tile_h, tile_w, free=None):
     """Core's slicing_decode plan for `latents` latent frames in tiles of tile_h x tile_w latent cells, with one
     change: where core would run the tail a frame at a time, a slice of one latent with the tail at once and the
-    caches compiled when its measured need (FAST_TAIL_*) fits the free memory, on the fp16 path core compiles."""
+    caches compiled when its measured need (FAST_TAIL_*) fits the free memory, on the fp16 path core compiles.
+
+    With `free` given it is a forecast (the RAM check of SeedVR2 Preprocess (Compact)): the plan for that free
+    memory, no log line, and core's host-memory budget not asked (frame pixels 0 to _plan_pass, so no pinned memory
+    is reclaimed for it); host_caches(plan) then says whether the caches would leave the device."""
     import comfy.model_management as mm
     import comfy.model_prefetch
     from comfy.ldm.seedvr import constants as K
@@ -81,9 +85,11 @@ def plan_decode(model, vae, latents, tile_h, tile_w):
 
     device, dtype = vae.device, vae.vae_dtype
     area = tile_h * tile_w * model.spatial_downsample_factor ** 2
-    free = vae.patcher.get_free_memory(device)
+    forecast = free is not None
+    if not forecast:
+        free = vae.patcher.get_free_memory(device)
     factor = _eager_factor(dtype, K.SEEDVR2_EAGER_DECODE_FACTOR)
-    slice_latents, cache = _plan_pass(device, free, area, latents - 1,
+    slice_latents, cache = _plan_pass(device, free, 0 if forecast else area, latents - 1,
                                       (area * K.SEEDVR2_DECODE_BYTES_PER_FRAME_PIXEL + K.SEEDVR2_DECODE_FIXED_BYTES) * factor,
                                       area * K.SEEDVR2_DECODE_SLICE_BYTES_PER_FRAME_PIXEL * factor,
                                       area * K.SEEDVR2_DECODE_TAIL_BYTES_PER_FRAME_PIXEL + K.SEEDVR2_DECODE_TAIL_FIXED_BYTES, dtype)
@@ -93,8 +99,16 @@ def plan_decode(model, vae, latents, tile_h, tile_w):
     if (slice_latents == 0 and dtype == torch.float16 and mm.vram_state not in (mm.VRAMState.LOW_VRAM, mm.VRAMState.NO_VRAM)
             and comfy.model_prefetch.malloc_graph_enabled(device) and fast <= free - mm.extra_reserved_memory()):
         plan = Plan(max(model.slicing_latent_min_size, 1), None, False, True)
-    logging.info("SeedVR2 VAE Decode: %s (%.1f GiB free)", plan.describe("latent(s)", "tail"), free / 2 ** 30)
+    if not forecast:
+        logging.info("SeedVR2 VAE Decode: %s (%.1f GiB free)", plan.describe("latent(s)", "tail"), free / 2 ** 30)
     return plan
+
+
+def host_caches(plan):
+    """Whether a pass on `plan` may hold its causal caches in host RAM: they are neither compiled on the device nor
+    unneeded (the whole clip in one slice), so core puts them in host memory when its RAM budget allows, as a forecast
+    assumes it does; on the CPU every cache is in RAM anyway."""
+    return not plan.compiled and (plan.offload or plan.chunk is not None)
 
 
 def run_pass(model, kind, plan, device, slices, sliced, sink):

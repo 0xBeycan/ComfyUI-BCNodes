@@ -8,7 +8,9 @@ unit tests run (--cpu). A change to core's _encode / _decode, its CausalMemoryCa
   - both plan with core's _plan_pass called as core's slicing_encode / slicing_decode call it for the same frames;
   - on core's real _plan_pass, for a 1088x1920 tile of an fp16 VAE on a CUDA card with core's compiler on (stood in
     by core's own predicates, monkeypatched), the decode runs core's plan, except the one-latent slice with the tail
-    at once where core would run the tail a frame at a time and that slice's measured need fits the free memory.
+    at once where core would run the tail a frame at a time and that slice's measured need fits the free memory;
+  - the forecast of that plan (plan_decode with the free memory given, the RAM check of SeedVR2 Preprocess (Compact)) is
+    the same plan, asks core's host-memory budget for nothing and logs nothing; host_caches says where the caches go.
 """
 
 import pytest
@@ -131,3 +133,37 @@ def test_decode_plan(bcnodes, tiny_vae, monkeypatch, free_gib, compiler, dtype, 
     with pytest.raises(_Stop):
         flow.decode({"samples": torch.zeros(1, 16, 6, 136, 240)}, tiny_vae, 4096, 256)
     assert planned == [plan]
+
+
+@pytest.mark.parametrize("free_gib, compiler, dtype, plan, in_ram", [
+    (29.4, True, torch.float16, (1, None, False, True), False),
+    (94.0, True, torch.float16, (4, None, False, True), False),
+    (22.5, True, torch.float16, (1, None, True, False), True),
+    (20.0, True, torch.float16, (1, 1, True, False), True),
+    (29.4, False, torch.float16, (1, None, True, False), True),
+    (29.4, True, torch.float32, (1, 1, True, False), True),
+])
+def test_decode_plan_forecast(bcnodes, tiny_vae, monkeypatch, caplog, free_gib, compiler, dtype, plan, in_ram):
+    import logging
+
+    import comfy.model_management as mm
+    import comfy.model_prefetch
+
+    asked = []
+
+    def pin_budget(size, evict_active=False, loaded=False):
+        asked.append(size)
+        return True
+
+    monkeypatch.setattr(mm, "get_free_memory", lambda dev=None, torch_free_too=False: 0)  # a forecast never reads it
+    monkeypatch.setattr(mm, "extra_reserved_memory", lambda: GIB // 2)
+    monkeypatch.setattr(mm, "is_device_cuda", lambda device: True)
+    monkeypatch.setattr(mm, "vram_state", mm.VRAMState.NORMAL_VRAM)
+    monkeypatch.setattr(mm, "ensure_pin_budget", pin_budget)
+    monkeypatch.setattr(comfy.model_prefetch, "malloc_graph_enabled", lambda device: compiler)
+    monkeypatch.setattr(tiny_vae, "vae_dtype", dtype)
+    vae = bcnodes["models.seedvr2.vae"]
+    with caplog.at_level(logging.INFO):
+        got = vae.plan_decode(vae.vae_model(tiny_vae), tiny_vae, 6, 136, 240, free=int(free_gib * GIB))
+    assert tuple(got) == plan and vae.host_caches(got) is in_ram
+    assert all(size == 0 for size in asked) and "SeedVR2 VAE Decode" not in caplog.text
