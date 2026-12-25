@@ -31,7 +31,7 @@ from ...models.seedvr2.frames import frames_to_4n1
 from ...models.seedvr2.vae import LATENT_CHANNELS, vae_model
 from . import FRAMES_PER_CHUNK, require_image_batch
 from . import decode as decode_flow, encode as encode_flow, resize as resize_flow
-from .postprocess import color_transfer, corrected
+from .postprocess import blended, check_blend, color_transfer, corrected
 
 PREPROCESS = "BC_SeedVR2PreprocessCompact"
 POSTPROCESS = "BC_SeedVR2PostProcessCompact"
@@ -135,12 +135,15 @@ def preprocess(image, vae, upscale_factor, downscale_factor, max_resolution, emu
     return (latent, plan)
 
 
-def postprocess(samples, vae, image, plan, tile_size, overlap, color_correction_method):
-    """-> (images,): SeedVR2 VAE Decode then SeedVR2 PostProcess, in one float16 buffer."""
+def postprocess(samples, vae, image, plan, tile_size, overlap, color_correction_method, blend=0.0):
+    """-> (images,): SeedVR2 VAE Decode then SeedVR2 PostProcess, in one float16 buffer; with `blend` above 0 each
+    frame is then mixed with its reference frame in place (postprocess.blended), so the reference is built for `none`
+    too."""
     import comfy.model_management as mm
     from comfy.utils import ProgressBar
 
     transfer = color_transfer(color_correction_method, POSTPROCESS)
+    check_blend(blend, POSTPROCESS)
     require_image_batch(image, f"{POSTPROCESS}: connect the original frames (B, H, W, C), the batch SeedVR2 Preprocess (Compact) got")
     planned = (plan["frames"], plan["height"], plan["width"])
     if tuple(image.shape[:3]) != planned:
@@ -151,7 +154,7 @@ def postprocess(samples, vae, image, plan, tile_size, overlap, color_correction_
         raise ValueError(f"{POSTPROCESS}: samples holds {z.shape[0]} videos; connect the latent of one video "
                          "(the sampler's output for SeedVR2 Preprocess (Compact)'s latent)")
     keep = (plan["frames"], plan["out_height"], plan["out_width"])
-    if transfer is None:
+    if transfer is None and not blend:
         return decode_flow.decode(samples, vae, tile_size, overlap, keep=keep)
     from concurrent.futures import ThreadPoolExecutor
 
@@ -174,7 +177,10 @@ def postprocess(samples, vae, image, plan, tile_size, overlap, color_correction_
             if start + FRAMES_PER_CHUNK < out.shape[0]:
                 pending = worker.submit(references, start + FRAMES_PER_CHUNK)
             for i in range(start, min(start + FRAMES_PER_CHUNK, out.shape[0])):
-                # contiguous, as a frame of Resize's `reference` output is
-                out[i] = corrected(out[i], chunk[i - start].contiguous(), transfer, device).to(device="cpu", dtype=torch.float16)
+                ref = chunk[i - start].contiguous()  # contiguous, as a frame of Resize's `reference` output is
+                frame = out[i] if transfer is None else corrected(out[i], ref, transfer, device)
+                if blend:
+                    frame = blended(frame, ref, blend, device)
+                out[i] = frame.to(device="cpu", dtype=torch.float16)
                 progress.update(1)
     return (out,)

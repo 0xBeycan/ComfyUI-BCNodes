@@ -11,7 +11,11 @@
   - VAE Decode's `keep` stores exactly the frames, rows and columns of the full decode it keeps;
   - Preprocess (Compact) returns the latent and a few numbers, and nothing else stays allocated
     once it returns; while it runs it holds the padded clip once (no reference next to it);
-  - PostProcess (Compact) holds no clip-sized buffer besides its output.
+  - PostProcess (Compact) holds no clip-sized buffer besides its output, with `blend` too;
+  - `blend` mixes each colour-corrected frame with the reference (the source upscale) as core's ImageBlend (normal)
+    with the SeedVR2 frame as image1: 0 (the flows' default, what a prompt without the widget gets) is today's output
+    bit for bit, 1 is the reference itself, and the compact pair equals today's chain with the same blend, `none`
+    included (its reference is then built for the blend alone).
 
 The VAE is the stand-in of test_pipe_seedvr2_memory.py; core's colour transfers are replaced by simple
 reference-dependent stand-ins, so a wrong reference shows in the output.
@@ -57,19 +61,19 @@ def sampler(latent):
     return {"samples": z * 0.8 + torch.linspace(-0.2, 0.2, z.shape[-1])}
 
 
-def old_chain(m, image, up, down, max_res, tile, methods=METHODS):
-    """Today's chain through its four flows: {method: frames}."""
+def old_chain(m, image, up, down, max_res, tile, methods=METHODS, **blend):
+    """Today's chain through its four flows: {method: frames}; `blend=` reaches PostProcess when given."""
     pixels, reference = m["pipelines.seedvr2.resize"].resize(image, up, down, max_res, False)
     latent = m["pipelines.seedvr2.encode"].encode(pixels, VAE(), tile, 16)[0]
     images = m["pipelines.seedvr2.decode"].decode(sampler(latent), VAE(), tile, 16)[0]
-    return {method: m["pipelines.seedvr2.postprocess"].process(images, reference, method)[0] for method in methods}
+    return {method: m["pipelines.seedvr2.postprocess"].process(images, reference, method, **blend)[0] for method in methods}
 
 
-def compact_chain(m, image, up, down, max_res, tile, methods=METHODS):
-    """The compact pair: {method: frames}."""
+def compact_chain(m, image, up, down, max_res, tile, methods=METHODS, **blend):
+    """The compact pair: {method: frames}; `blend=` reaches PostProcess (Compact) when given."""
     flow = m["pipelines.seedvr2.compact"]
     latent, plan = flow.preprocess(image, VAE(), up, down, max_res, False, tile, 16)
-    return {method: flow.postprocess(sampler(latent), VAE(), image, plan, tile, 16, method)[0] for method in methods}
+    return {method: flow.postprocess(sampler(latent), VAE(), image, plan, tile, 16, method, **blend)[0] for method in methods}
 
 
 def _clip(n, h, w):
@@ -149,6 +153,52 @@ def test_postprocess_checks_its_inputs_against_the_plan(m):
         flow.preprocess(image, object(), 1.5, 0.5, 0, False, 512, 16)
 
 
+# -- blend ----------------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("chain", [old_chain, compact_chain])
+def test_blend_0_is_todays_output_bit_for_bit(m, chain):
+    image = _clip(7, 30, 52)
+    default, zero = chain(m, image, 1.5, 0.5, 0, 32), chain(m, image, 1.5, 0.5, 0, 32, blend=0.0)
+    assert all(zero[method].dtype == torch.float16 and torch.equal(zero[method], default[method]) for method in METHODS)
+
+
+@pytest.mark.parametrize("n, h, w, up, down, max_res, tile", CASES)
+def test_the_compact_blend_equals_todays_chain_with_the_same_blend(m, n, h, w, up, down, max_res, tile):
+    image = _clip(n, h, w)
+    old = old_chain(m, image, up, down, max_res, tile, blend=0.35)
+    new = compact_chain(m, image, up, down, max_res, tile, blend=0.35)
+    plain = compact_chain(m, image, up, down, max_res, tile)
+    for method in METHODS:
+        assert new[method].dtype == torch.float16 and new[method].shape == plain[method].shape, method
+        assert torch.equal(new[method], old[method]), method
+        assert not torch.equal(new[method], plain[method]), method  # the blend changed every method's output, none too
+
+
+@pytest.mark.parametrize("chain", [old_chain, compact_chain])
+def test_blend_is_imageblend_normal_with_the_seedvr2_frame_as_image1(m, chain):
+    image = _clip(6, 30, 52)
+    reference = m["pipelines.seedvr2.resize"].resize(image, 1.5, 0.5, 0, False)[1]  # the source upscale, float16
+    seedvr2 = chain(m, image, 1.5, 0.5, 0, 32)
+    for method in METHODS:
+        # core's ImageBlend, blend_mode normal: image1 * (1 - f) + image2 * f, clamped to [0, 1]
+        for f in (0.35, 0.8):
+            expected = (seedvr2[method].float() * (1 - f) + reference.float() * f).clamp(0, 1).half()
+            got = chain(m, image, 1.5, 0.5, 0, 32, methods=[method], blend=f)[method]
+            assert (got.float() - expected.float()).abs().max() <= 2 ** -10, (method, f)  # one float16 step near 1
+        assert torch.equal(chain(m, image, 1.5, 0.5, 0, 32, methods=[method], blend=1.0)[method], reference), method
+
+
+def test_blend_outside_0_to_1_stops_with_the_node(m):
+    flow = m["pipelines.seedvr2.compact"]
+    image = _clip(5, 30, 52)
+    latent, plan = flow.preprocess(image, VAE(), 1.5, 0.5, 0, False, 512, 16)
+    with pytest.raises(ValueError, match="BC_SeedVR2PostProcessCompact: blend must be between 0 and 1"):
+        flow.postprocess(latent, VAE(), image, plan, 512, 16, "lab", 1.5)
+    pixels, reference = m["pipelines.seedvr2.resize"].resize(image, 1.5, 0.5, 0, False)
+    with pytest.raises(ValueError, match="BC_SeedVR2PostProcess: blend must be between 0 and 1"):
+        m["pipelines.seedvr2.postprocess"].process(reference, reference, "none", -0.1)
+
+
 # -- memory ---------------------------------------------------------------------------------------
 
 def held_after(fn):
@@ -191,8 +241,9 @@ def test_preprocess_returns_the_latent_and_frees_the_padded_clip(m, tile):
     assert padded_frame * 0.75 < growth < padded_frame * 1.25, growth
 
 
-@pytest.mark.parametrize("tile, method", [(512, "lab"), (32, "adain"), (32, "none")])
-def test_postprocess_holds_only_its_output(m, tile, method):
+@pytest.mark.parametrize("tile, method, blend", [(512, "lab", 0.0), (32, "adain", 0.0), (32, "none", 0.0), (512, "lab", 0.35),
+                                                 (32, "none", 0.35)])
+def test_postprocess_holds_only_its_output(m, tile, method, blend):
     flow = m["pipelines.seedvr2.compact"]
 
     def make(n):
@@ -201,7 +252,7 @@ def test_postprocess_holds_only_its_output(m, tile, method):
         return sampler(latent), image, plan
 
     def run(given):
-        out = flow.postprocess(given[0], VAE(), given[1], given[2], tile, 16, method)[0]
+        out = flow.postprocess(given[0], VAE(), given[1], given[2], tile, 16, method, blend)[0]
         return (out,), out.shape[0]
 
     assert transient_growth(make, run, (17, 33)) < 44 * 78 * 3 * 2 / 4  # a quarter of one output frame

@@ -145,6 +145,16 @@ class SeedVR2VAEDecode:
         return decode_flow.decode(samples, vae, tile_size, overlap)
 
 
+# Optional, so a prompt saved without it runs as before: the function default (0, no blend) applies when it is absent;
+# 0.35 is the widget's default on a new node, the share the image workflows blend the source upscale at.
+BLEND_INPUT = {
+    "blend": ("FLOAT", {"default": 0.35, "min": 0.0, "max": 1.0, "step": 0.01,
+                        "tooltip": "Share of the source upscale (the colour reference) mixed into each frame after colour "
+                                   "correction, as ImageBlend (normal) with the SeedVR2 frame as image1: frame x (1 - blend) "
+                                   "+ reference x blend. Softens SeedVR2's over-sharp scenes. 0 = SeedVR2's frames only."}),
+}
+
+
 class SeedVR2PostProcess:
     """Post-Process SeedVR2 Output, one frame at a time into one float16 output."""
 
@@ -158,6 +168,7 @@ class SeedVR2PostProcess:
                 "original_resized_images": ("IMAGE", {"tooltip": "The reference frames (SeedVR2 Resize `reference`)."}),
                 "color_correction_method": (METHODS, {"default": "lab"}),
             },
+            "optional": dict(BLEND_INPUT),
         }
 
     RETURN_TYPES = ("IMAGE",)
@@ -167,10 +178,10 @@ class SeedVR2PostProcess:
     CATEGORY = "BCNodes/seedvr2"
     SEARCH_ALIASES = ["BCNodes", "seedvr2", "seedvr", "color correction", "postprocess", "lab", "video"]
 
-    def process(self, images, original_resized_images, color_correction_method):
+    def process(self, images, original_resized_images, color_correction_method, blend=0.0):
         from ..pipelines.seedvr2 import postprocess as postprocess_flow
 
-        return postprocess_flow.process(images, original_resized_images, color_correction_method)
+        return postprocess_flow.process(images, original_resized_images, color_correction_method, blend)
 
 
 COMPACT_CATEGORY = "BCNodes/seedvr2/compact"
@@ -231,6 +242,7 @@ class SeedVR2PostProcessCompact:
                 "color_correction_method": (METHODS, {"default": "lab"}),
                 **COMPACT_TILE_INPUTS,
             },
+            "optional": dict(BLEND_INPUT),
         }
 
     RETURN_TYPES = ("IMAGE",)
@@ -240,10 +252,10 @@ class SeedVR2PostProcessCompact:
     CATEGORY = COMPACT_CATEGORY
     SEARCH_ALIASES = ["BCNodes", "seedvr2", "seedvr", "compact", "vae decode", "color correction", "postprocess", "low ram"]
 
-    def process(self, samples, vae, image, plan, color_correction_method, tile_size, overlap):
+    def process(self, samples, vae, image, plan, color_correction_method, tile_size, overlap, blend=0.0):
         from ..pipelines.seedvr2 import compact as compact_flow
 
-        return compact_flow.postprocess(samples, vae, image, plan, tile_size, overlap, color_correction_method)
+        return compact_flow.postprocess(samples, vae, image, plan, tile_size, overlap, color_correction_method, blend)
 
 
 UNCALIBRATED = "Uncalibrated default (an estimate, not yet measured against SeedVR2 output)."

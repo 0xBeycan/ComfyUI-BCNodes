@@ -6,7 +6,8 @@ VAE Encode/Decode's, which is otherwise the same, so a saved value runs as befor
 replace keep their own surface (tests/unit/nodes/test_node_empty_inputs.py, the unused-outputs table of
 tests/unit/nodes/test_node_unused_outputs.py). Preprocess (Compact)'s optional ram_check reaches its flow, on when a
 prompt lacks it (the check itself: tests/unit/pipelines/test_pipe_seedvr2_ram.py); the new temporal pair sits next to
-Chunk Size."""
+Chunk Size. Both PostProcess nodes take an optional `blend` (0.35 on a new node, 0..1 by 0.01) that reaches their flow,
+0 when a prompt lacks it, so a saved prompt keeps its output (the blend itself: test_pipe_seedvr2_compact.py)."""
 
 import torch
 
@@ -44,7 +45,7 @@ def test_postprocess_takes_decode_and_postprocess_widgets(bcnodes):
     cls = mod.SeedVR2PostProcessCompact
     inputs = cls.INPUT_TYPES()
     required, decode, post = inputs["required"], mod.SeedVR2VAEDecode.INPUT_TYPES()["required"], mod.SeedVR2PostProcess.INPUT_TYPES()["required"]
-    assert set(inputs) == {"required"}
+    assert set(inputs) == {"required", "optional"}
     assert list(required) == ["samples", "vae", "image", "plan", "color_correction_method", "tile_size", "overlap"]
     assert required["samples"][0] == "LATENT" and required["vae"] == decode["vae"]
     assert required["image"][0] == "IMAGE" and required["plan"][0] == "SEEDVR2_PLAN"
@@ -79,3 +80,26 @@ def test_the_node_checks_by_default(bcnodes, monkeypatch):
     assert seen["ram_check"] is True
     node.preprocess(torch.rand(5, 20, 32, 3), object(), 2.0, 1.0, 0, False, 512, 16, ram_check=False)
     assert seen["ram_check"] is False
+
+
+def test_both_postprocess_nodes_take_an_optional_blend(bcnodes):
+    mod = bcnodes["seedvr2"]
+    for cls in (mod.SeedVR2PostProcess, mod.SeedVR2PostProcessCompact):
+        optional = cls.INPUT_TYPES()["optional"]
+        assert list(optional) == ["blend"] and optional["blend"][0] == "FLOAT", cls.__name__
+        spec = optional["blend"][1]
+        assert (spec["default"], spec["min"], spec["max"], spec["step"]) == (0.35, 0.0, 1.0, 0.01), cls.__name__
+        assert spec["tooltip"]
+
+
+def test_a_prompt_without_blend_blends_nothing(bcnodes, monkeypatch):
+    seen = {}
+    flows = bcnodes["pipelines.seedvr2.compact"], bcnodes["pipelines.seedvr2.postprocess"]
+    monkeypatch.setattr(flows[0], "postprocess", lambda *args: seen.setdefault("compact", []).append(args[-1]) or ((),))
+    monkeypatch.setattr(flows[1], "process", lambda *args: seen.setdefault("plain", []).append(args[-1]) or ((),))
+    compact, plain = bcnodes["seedvr2"].SeedVR2PostProcessCompact(), bcnodes["seedvr2"].SeedVR2PostProcess()
+    compact.process({}, object(), None, {}, "lab", 0, 256)  # a prompt saved before the widget existed
+    compact.process({}, object(), None, {}, "lab", 0, 256, blend=0.35)
+    plain.process(None, None, "lab")
+    plain.process(None, None, "lab", blend=0.5)
+    assert seen == {"compact": [0.0, 0.35], "plain": [0.0, 0.5]}

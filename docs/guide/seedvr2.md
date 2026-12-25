@@ -133,9 +133,11 @@ Both log their progress next to the progress bar: one line at the start (`81 fra
 
 ## `BC_SeedVR2PostProcess` — SeedVR2 PostProcess
 
-`images` (`IMAGE`), `original_resized_images` (`IMAGE`, the reference), widget `color_correction_method` (`lab` / `wavelet` / `adain` / `none`) → `images` (`IMAGE`, float16).
+`images` (`IMAGE`), `original_resized_images` (`IMAGE`, the reference), widgets `color_correction_method` (`lab` / `wavelet` / `adain` / `none`) and `blend` (optional, below) → `images` (`IMAGE`, float16).
 
 *Post-Process SeedVR2 Output* builds five full-size float32 copies of the clip on the way through (the raw range conversion, the flattening reshape, the result buffer and the add / div / clamp chain), which is what runs a 30-second 1080p clip out of RAM. This node does the same operations in the same order — frame count and size cropped to the reference, `x × 2 − 1`, the colour transfer from `comfy/ldm/seedvr/color_fix.py` on the VAE device, `(x + 1) / 2` clamp, alpha taken from the reference, even crop — one frame at a time into a single preallocated float16 output. The colour maths itself stays float32 per frame, exactly as in the native node. `tests/parity_seedvr2_video.py` checks every method against the native node: equal after rounding to float16 (max difference 2.4e-4, a sixteenth of an 8-bit step).
+
+`blend` is the same as on *SeedVR2 PostProcess (Compact)* (below), with `original_resized_images` as the source upscale it mixes in.
 
 ## Compact: `BC_SeedVR2PreprocessCompact`, `BC_SeedVR2PostProcessCompact`
 
@@ -156,9 +158,11 @@ Resize's `image` (the padded float16 clip) exists only inside the node, while it
 
 ### `BC_SeedVR2PostProcessCompact` — SeedVR2 PostProcess (Compact)
 
-`samples` (`LATENT`, the sampler's), `vae` (`VAE`), `image` (`IMAGE`, the same original frames), `plan` (`SEEDVR2_PLAN`), widgets `color_correction_method` (`lab` / `wavelet` / `adain` / `none`), `tile_size` (`0`, auto, by default), `overlap` (both advanced inputs, as on *SeedVR2 VAE Encode*) → `images` (`IMAGE`, float16).
+`samples` (`LATENT`, the sampler's), `vae` (`VAE`), `image` (`IMAGE`, the same original frames), `plan` (`SEEDVR2_PLAN`), widgets `color_correction_method` (`lab` / `wavelet` / `adain` / `none`), `tile_size` (`0`, auto, by default), `overlap` (both advanced inputs, as on *SeedVR2 VAE Encode*), `blend` (optional `FLOAT`, `0`–`1`, step `0.01`) → `images` (`IMAGE`, float16).
 
-The decode writes only the frames, rows and columns the output keeps into the output buffer (the 4n+1 frames and the pad to 16 are decoded, never stored), and each frame is colour-corrected in place there. Its reference is rebuilt from `image` four frames at a time with Resize's own code, so it is Resize's `reference`; `none` builds none. A float16 `image` is requantized to `k / 255` first, as in Resize. The node stops with an error when `image` is not the batch the plan was made from.
+The decode writes only the frames, rows and columns the output keeps into the output buffer (the 4n+1 frames and the pad to 16 are decoded, never stored), and each frame is colour-corrected in place there. Its reference is rebuilt from `image` four frames at a time with Resize's own code, so it is Resize's `reference`; `none` with `blend` `0` builds none. A float16 `image` is requantized to `k / 255` first, as in Resize. The node stops with an error when `image` is not the batch the plan was made from.
+
+**Blend.** SeedVR2's output is over-sharp in some scenes. `blend` mixes each frame, after the colour correction, with the same frame of the source upscale (the colour reference: `image` resized with Resize's own code, the frames, rows and columns the output keeps): `output = seedvr2 × (1 − blend) + source upscale × blend`, clamped to `0`–`1`. That is core's *ImageBlend* (`blend_mode` normal) with the SeedVR2 frame as `image1` and the upscale as `image2`, the blend the image upscale workflows run at `0.35`, so a new node starts at `0.35`. A prompt saved before the widget existed (an API prompt without `blend`) runs with `0`, today's output bit for bit; `0` skips the blend. A workflow saved before it and opened in the editor gets the new widget at its default, `0.35`, like any widget added to a node: set it to `0` there to keep the old output. The blend runs in float32 per frame and writes into the same float16 output, so the RAM does not grow (the RAM check needs no change for it); with `none` and a `blend` above `0` the reference is built for the blend alone. Outside `0`–`1` (a linked value) the node stops with an error.
 
 ### Auto tile
 
