@@ -17,6 +17,14 @@ The four factors and the two bounds take `0.01`–`1`; `medium_min_face` must be
 
 The factors follow what was seen on SeedVR2 image upscales: a close-up at `0.5` looks best (`1` looks plastic), a medium shot at `0.75`, and a far shot at `0.5` changes the face. The two bounds are uncalibrated estimates. SAM 3's face box measured `0.37` of the image height on the chest-up shot of those observations, `0.24` on the thigh-up one and `0.14` on the knee-up one, and each bound sits between two neighbours (their geometric mean, rounded). On an image 1024 px tall the bounds keep the face at 138 px or more after the downscale (`0.18 × 1024 × 0.75`; `0.3 × 1024 × 0.5` = 154), between the 70 px face that changed and the 184 px one that held. The fraction does not see the resolution: the same fraction is twice the pixels at twice the height, so a high-resolution far shot may stand a lower factor than a low-resolution one.
 
+**Measurement reuse.** ComfyUI re-runs the whole node when any widget changes, so the node keeps its last face measurement and reuses it while the inputs that decide it are unchanged, with a log line (`SeedVR2 Framing Downscale: face measurement reused (inputs unchanged)`). The outputs are a fresh run's.
+
+| Step | Run again when one of these changes |
+|---|---|
+| face measurement (SAM 3 on every frame) | `image`, `sam3_model`, `detection_threshold` |
+
+The two bounds and the four factors reuse it. An image counts as unchanged when it is the same upstream output (ComfyUI passes an unchanged output as the same tensor): a new output with the same pixels measures again. Only the last measurement is kept: one number.
+
 ## `BC_SeedVR2Resize` — SeedVR2 Resize
 
 `image` (`IMAGE`, the original frames), widgets `upscale_factor` (default `2`), `downscale_factor` (default `0.5`, `1` = none), `max_resolution` (cap on the longest edge, `0` = none, default `4096`), `emulate_bf16` (default on).

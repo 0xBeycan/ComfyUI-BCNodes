@@ -21,7 +21,7 @@ Each node imports its flow inside the method that runs it, and a widget list or 
 INPUT_TYPES.
 """
 
-from .common import LINK_INPUTS, drop_unwanted, heavy_wanted, wants
+from .common import LINK_INPUTS, LastResult, drop_unwanted, heavy_wanted, wants
 
 RESIZE_INPUTS = {
     "upscale_factor": ("FLOAT", {"default": 2.0, "min": 0.01, "max": 16.0, "step": 0.01,
@@ -290,7 +290,12 @@ class SeedVR2FramingDownscale:
         from ..pipelines.seedvr2 import framing as framing_flow
 
         return framing_flow.downscale_factor(image, sam3_model, detection_threshold, close_up_min_face, close_up_factor,
-                                             medium_min_face, medium_factor, far_factor, no_face_factor)
+                                             medium_min_face, medium_factor, far_factor, no_face_factor,
+                                             last_measure=_LAST_MEASURE)
+
+
+# The last face measurement: a band threshold or a factor re-runs the node and reuses it (pipelines/seedvr2/framing.py).
+_LAST_MEASURE = LastResult()
 
 
 class SeedVR2ChunkSize:
