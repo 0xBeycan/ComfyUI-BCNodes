@@ -126,3 +126,17 @@ def test_the_packs_hook_is_in_the_servers_full_clear_hooks_and_the_report_has_it
     detail = next((s["detail"] for s in report.get("steps", []) if s["name"] == "pack_models"), None)
     assert [h.__qualname__ for h in hooks] == ["release_pack_models"] and detail is not None \
         and [r["hook"].split()[-1] for r in detail] == ["release_pack_models"] and detail[0]["error"] is None, (hooks, detail)
+
+
+def test_the_performance_contract_is_on_the_server(pack_monitor, comfy_runtime, monkeypatch, caplog):
+    """bc_performance_metadata (nodes/process_monitor.py PERFORMANCE_METADATA): a no-argument callable on the
+    PromptServer, None while no prompt runs, None (logged) when the monitor's reading raises."""
+    module, _ = pack_monitor
+    read = getattr(comfy_runtime.server, module.PERFORMANCE_METADATA)
+    assert module.PERFORMANCE_METADATA == "bc_performance_metadata" and read() is None
+
+    def broken():
+        raise RuntimeError("no counters")
+
+    monkeypatch.setattr(module.MONITOR, "performance", broken)
+    assert read() is None and "performance could not be read" in caplog.text

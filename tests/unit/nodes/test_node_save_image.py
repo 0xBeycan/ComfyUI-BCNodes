@@ -4,7 +4,9 @@ folders in tmp_path:
 - counter_digits 0 writes one fixed name: a batch of more than one image stops before anything is written,
   one image still writes (and replaces) the fixed name;
 - ComfyUI's --disable-metadata leaves the prompt and workflow out, whatever save_metadata says, with a
-  console line; without it save_metadata decides.
+  console line; without it save_metadata decides;
+- the running prompt's performance (bc_performance_metadata on ComfyUI's server) beside the prompt, while it gives one
+  and save_metadata is on.
 
 The name grammar, the counter and the job data are in tests/unit/pipelines/test_pipe_save_image.py and
 tests/unit/nodes/test_node_empty_inputs.py.
@@ -71,3 +73,33 @@ def test_disable_metadata_wins(bcnodes, output, monkeypatch, caplog):
     with caplog.at_level(logging.INFO):
         save(bcnodes, torch.rand(1, 8, 8, 3), save_metadata=False)
     assert "--disable-metadata" not in caplog.text  # nothing to override
+
+
+PERFORMANCE = {"elapsed_s": 12.5, "ram_peak_bytes": 3 << 30, "ram_limit_bytes": 16 << 30, "vram_device_peak_bytes": None,
+               "vram_allocated_peak_bytes": 1 << 30, "source": "BCNodes Process Monitor"}
+
+
+@pytest.mark.parametrize("ext", [".png", ".webp", ".jpg"])
+def test_the_running_prompts_performance_is_written_beside_the_prompt(bcnodes, output, comfy_runtime, monkeypatch, ext):
+    """bc_performance_metadata on ComfyUI's server (the Process Monitor's contract) gives the dict: a PNG text chunk, the
+    EXIF DocumentName for the other formats; None (the monitor off) or save_metadata off: nothing."""
+    import json
+
+    shown = [PERFORMANCE]
+    monkeypatch.setattr(comfy_runtime.server, "bc_performance_metadata", lambda: shown[0], raising=False)
+
+    def written(name):
+        if ext == ".png":
+            return text_chunks(output / name).get("bc_performance")
+        with Image.open(output / name) as im:
+            return im.getexif().get(0x010D)
+
+    save(bcnodes, torch.rand(1, 8, 8, 3), output_ext=ext)
+    want = json.dumps(PERFORMANCE)
+    assert written(f"shot-euler-0001{ext}") == (want if ext == ".png" else "bc_performance: " + want)
+    shown[0] = None
+    save(bcnodes, torch.rand(1, 8, 8, 3), output_ext=ext)
+    assert written(f"shot-euler-0002{ext}") is None
+    shown[0] = PERFORMANCE
+    save(bcnodes, torch.rand(1, 8, 8, 3), output_ext=ext, save_metadata=False)
+    assert written(f"shot-euler-0003{ext}") is None

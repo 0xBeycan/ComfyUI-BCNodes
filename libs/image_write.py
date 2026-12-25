@@ -1,7 +1,8 @@
 """Image file writing for Save Image: the format list (the AVIF and JXL Pillow plugins join it
 when installed), the prompt / workflow metadata (PNG text chunks for PNG; EXIF `Make` /
 `ImageDescription` for WebP, AVIF, JXL, JPEG and TIFF; Pillow's JPEG 2000, GIF and BMP writers
-take neither) and write_image, which turns the
+take neither), the running prompt's performance beside them (bc_performance),
+and write_image, which turns the
 quality into each format's encoder options. PIL is imported only inside png_info; a plugin
 module is imported only when a file of its type is written.
 """
@@ -30,7 +31,10 @@ def output_extensions():
     return exts
 
 
-def png_info(prompt, extra_pnginfo):
+PERFORMANCE_KEY = "bc_performance"  # the running prompt's performance (the Process Monitor's), a JSON string
+
+
+def png_info(prompt, extra_pnginfo, performance=None):
     from PIL.PngImagePlugin import PngInfo
 
     info = PngInfo()
@@ -39,20 +43,28 @@ def png_info(prompt, extra_pnginfo):
     if extra_pnginfo is not None:
         for key, value in extra_pnginfo.items():
             info.add_text(key, json.dumps(value))
+    if performance is not None:
+        info.add_text(PERFORMANCE_KEY, json.dumps(performance))
     return info
 
 
-def exif_bytes(img, prompt, extra_pnginfo):
+def exif_bytes(img, prompt, extra_pnginfo, performance=None):
     """Prompt in `Make` (0x010f), workflow in `ImageDescription` (0x010e):
     two IFD0 tags close together, which is what ComfyUI's pnginfo reader
-    parses back on load for WebP."""
+    parses back on load for WebP. The performance, when given, in the tag
+    below them, `DocumentName` (0x010d), as `bc_performance: <JSON>`, the
+    form ComfyUI's own savers give every further key."""
     exif = img.getexif()
     exif[0x010F] = "Prompt: " + json.dumps(prompt if prompt is not None else {})
     exif[0x010E] = "Workflow: " + json.dumps((extra_pnginfo or {}).get("workflow", {}))
+    if performance is not None:
+        exif[0x010D] = f"{PERFORMANCE_KEY}: " + json.dumps(performance)
     return exif.tobytes()
 
 
-def write_image(path, img, prompt, save_metadata, extra_pnginfo, quality):
+def write_image(path, img, prompt, save_metadata, extra_pnginfo, quality, performance=None):
+    """`performance`: the running prompt's performance (a JSON-serialisable dict, or None), written with the prompt
+    when save_metadata is on."""
     ext = Path(path).suffix
     if ext in PLUGINS:
         importlib.import_module(PLUGINS[ext])  # registers the Pillow codec
@@ -61,7 +73,7 @@ def write_image(path, img, prompt, save_metadata, extra_pnginfo, quality):
     kwargs = {}
     if ext in (".avif", ".webp", ".jxl"):
         if save_metadata:
-            kwargs["exif"] = exif_bytes(img, prompt, extra_pnginfo)
+            kwargs["exif"] = exif_bytes(img, prompt, extra_pnginfo, performance)
         if quality == 100 and ext != ".avif":
             kwargs["lossless"] = True
         else:  # the AVIF writers (pillow_avif's, Pillow's own) have no lossless option: 100 is quality 100
@@ -74,24 +86,24 @@ def write_image(path, img, prompt, save_metadata, extra_pnginfo, quality):
         # wavelet at Pillow's default rate (one full-quality layer), the same file for every value; 100 the
         # reversible wavelet, lossless
         if save_metadata:
-            kwargs["exif"] = exif_bytes(img, prompt, extra_pnginfo)
+            kwargs["exif"] = exif_bytes(img, prompt, extra_pnginfo, performance)
         if quality < 100:
             kwargs["irreversible"] = True
         else:
             kwargs["quality"] = quality
     elif ext in (".jpg", ".jpeg"):
         if save_metadata:
-            kwargs["exif"] = exif_bytes(img, prompt, extra_pnginfo)
+            kwargs["exif"] = exif_bytes(img, prompt, extra_pnginfo, performance)
         kwargs["subsampling"] = 0
         kwargs["quality"] = quality
         kwargs["optimize"] = OPTIMIZE
     elif ext == ".tiff":
         if save_metadata:
-            kwargs["exif"] = exif_bytes(img, prompt, extra_pnginfo)
+            kwargs["exif"] = exif_bytes(img, prompt, extra_pnginfo, performance)
         kwargs["optimize"] = OPTIMIZE
     elif ext in (".png", ".gif"):
         if save_metadata:
-            kwargs["pnginfo"] = png_info(prompt, extra_pnginfo)
+            kwargs["pnginfo"] = png_info(prompt, extra_pnginfo, performance)
         # quality in steps of 20: 1-19 -> compress_level 0, 20-39 -> 1, 40-59 -> 2, 60-79 -> 3, 80-100 -> 4
         kwargs["compress_level"] = min(quality // 20, PNG_MAX_COMPRESS_LEVEL)
     img.save(path, **kwargs)

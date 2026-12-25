@@ -116,6 +116,7 @@ def pack_monitor(bcnodes, comfy_runtime, comfy_folders, monkeypatch):
     monkeypatch.setattr(server, "routes", routes)
     monkeypatch.setattr(server, "app", web.Application())
     monkeypatch.setattr(server, "bc_full_clear_hooks", None, raising=False)  # the pack creates the list
+    monkeypatch.setattr(server, "bc_performance_metadata", None, raising=False)  # the pack sets it
     with _process_monitor_anew(monkeypatch) as module:
         yield module, {(route.method, route.path): route.handler for route in routes if isinstance(route, web.RouteDef)}
 

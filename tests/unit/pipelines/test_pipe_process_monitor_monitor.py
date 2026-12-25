@@ -1430,3 +1430,40 @@ def test_a_run_ended_at_the_next_runs_first_node_is_not_the_next_runs_time(mon, 
     bb = bcnodes["pipelines.process_monitor.blackbox"]
     hook_s = {recs[0]["prompt_id"]: recs[-1]["monitor"]["hook_s"] for recs in map(bb.read_records, bb.run_files(m.runs_dir))}
     assert hook_s["p1"] >= 0.2 and hook_s["p2"] < 0.2
+
+
+@pytest.mark.parametrize("black_box", [True, False])
+def test_performance_is_the_running_prompts_peaks_so_far(mon, tmp_path, monkeypatch, black_box):
+    """performance() (Save Image's bc_performance, the bc_performance_metadata contract): None with the monitor off or
+    no prompt running; during a run the RAM peak of every reading (each tick, logged or not, and its own), the RAM
+    limit, torch's allocated peak and the elapsed time."""
+    m = make_monitor(mon, tmp_path)
+    m.update_settings({"black_box": black_box})
+    m.gpu = gpu = FakeGpu()
+    assert m.performance() is None  # off
+    monkeypatch.setattr(mon.Monitor, "enabled", property(lambda self: True))
+    assert m.performance() is None  # no prompt
+    m.probe.prompt = "p1"
+    m._tick(live=False)  # starts the run
+    m.ram.value = 600
+    m._tick(live=False)
+    m.ram.value = 200
+    gpu.alloc(700)
+    gpu.alloc(50)
+    out = m.performance()
+    assert out == {"elapsed_s": out["elapsed_s"], "ram_peak_bytes": 600, "ram_limit_bytes": 1000,
+                   "vram_device_peak_bytes": None, "vram_allocated_peak_bytes": 700, "source": "BCNodes Process Monitor"}
+    assert 0 <= out["elapsed_s"] < 60
+
+
+def test_performance_without_a_torch_peak_takes_the_readings_maximum(mon, tmp_path, monkeypatch):
+    """A device that keeps no peak (MPS): the allocated peak is the largest reading; the device's use where it is read."""
+    m = make_monitor(mon, tmp_path)
+    monkeypatch.setattr(mon.Monitor, "enabled", property(lambda self: True))
+    readings = iter([{"vram": 300, "vram_device": 900}, {"vram": 100, "vram_device": 400}])
+    m.gpu = types.SimpleNamespace(read=lambda: next(readings), peak=lambda: {}, reset_peak=lambda: None)
+    m.probe.prompt = "p1"
+    out = m.performance()  # the execution thread starts the run the sampler has not seen yet
+    assert (out["vram_allocated_peak_bytes"], out["vram_device_peak_bytes"]) == (300, 900)
+    out = m.performance()
+    assert (out["vram_allocated_peak_bytes"], out["vram_device_peak_bytes"]) == (300, 900)
