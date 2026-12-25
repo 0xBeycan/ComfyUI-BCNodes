@@ -24,7 +24,7 @@ at style_strength (no window, no control), `positive` the positive with the styl
 of its own, run only when `positive` or (below cfg 2) `negative` is linked.
 """
 
-from .common import LINK_INPUTS, drop_unwanted, heavy_wanted, wants
+from .common import LINK_INPUTS, LastResult, drop_unwanted, heavy_wanted, wants
 
 NODE = "Krea 2 Sampler"
 PREFIX = f"[BCNodes] {NODE}:"
@@ -140,12 +140,13 @@ class Krea2Sampler:
         import logging
 
         from ..libs.bypass_lora import Row, add_bypass
+        from ..libs.reuse import step as reuse_step
         from ..libs.sampling import decode, ksampler, undecoded, zero_out
         from ..libs.step_window import CondSwitch, Window
         from ..models.krea2.shift import TURBO_MU, put_on, run_mu
         from ..models.krea2.weights import FILES, lora_path
         from ..pipelines.krea2_edit import encode
-        from ..pipelines.lora import add_bypass_lora, add_lora, lora_patches, put_patches
+        from ..pipelines.lora import lora_patches, put_patches
 
         if control != "none":
             what = "a photo to take the depth from" if control == "depth" else "a photo of the person"
@@ -168,7 +169,7 @@ class Krea2Sampler:
         sampling, output_model = model.clone(), model.clone()
         for patched in (sampling, output_model):
             put_on(patched, "auto", TURBO_MU)
-        notes, pose_map = [], None
+        notes, pose_map, depth_map = [], None, None
         if style:
             path = lora_path("style", NODE)
             patches, _ = lora_patches(sampling, path, NODE, FILES["style"])
@@ -181,37 +182,18 @@ class Krea2Sampler:
             notes.append(f"style at {style_strength:g} (LoRA {path})")
         # a window that is not the whole run: the feature beside the weights, on in its steps only
         partial = None if control_window.whole else control_window
-        if control == "pose":
-            import torch
-
-            from ..libs.resize import resize_image
-            from ..models.krea2.edit import put_on as put_kv_cache
-            from ..models.pose.loader import load_pose_models
-            from ..pipelines.pose import pose_detection
-
-            path = lora_path("pose", NODE)
-            # the kv_cache for the pose map (the last reference) only: the style image (trained without it) stays in
-            # core's own pass
-            put_kv_cache(sampling, True, keep=-1, window=partial)
-            if partial is None:
-                add_lora(sampling, path, control_strength, NODE, FILES["pose"], with_metadata=False)
+        control_path = None
+        if control != "none":
+            control_path = lora_path(control, NODE)
+            control_map = reuse_step(_LAST_MAP, (control_image,), (control, height, width),
+                               lambda: _control_map(control, control_image, height, width),
+                               f"{NODE}: {control} map reused (inputs unchanged)")
+            if control == "pose":
+                pose_map = control_map
+                notes.append(f"pose at {control_strength:g} (LoRA {control_path}, kv_cache)")
             else:
-                add_bypass_lora(sampling, path, control_strength, NODE, FILES["pose"],
-                                with_metadata=False, schedule=partial.strength(control_strength))
-            detector, vitpose = load_pose_models()
-            # the photo fitted to the latent's pixel size (cover, centre crop, as the depth map), the map drawn at it
-            photo = resize_image(control_image, None, width, height, "bicubic", "crop", "0, 0, 0", "center", 1,
-                                 torch.device("cpu"), want_mask=False)[0]
-            pose_map = pose_detection(photo, detector, vitpose)[0]
-            notes.append(f"pose at {control_strength:g} (LoRA {path}, kv_cache)")
-        if control == "depth":
-            from ..pipelines.depth_anything import estimate
-            from ..pipelines.krea2_control import apply_depth
-
-            path = lora_path("depth", NODE)
-            depth_map = estimate(control_image, "v2-small", DEPTH_RESOLUTION, (height, width))
-            apply_depth(sampling, path, FILES["depth"], control_strength, vae, depth_map, latent, NODE, partial)
-            notes.append(f"depth at {control_strength:g} (LoRA {path})")
+                depth_map = control_map
+                notes.append(f"depth at {control_strength:g} (LoRA {control_path})")
 
         def refs_at(step):
             """(style image, pose map) in the conditioning of `step`."""
@@ -223,26 +205,33 @@ class Krea2Sampler:
             return encode(clip, positive, vae if images else None, images,
                           keep_size=((False,) if tag[0] else ()) + ((True,) if tag[1] else ()))
 
-        # the prompt encoded once for each set of references the steps use, in step order
-        variants = {tag: encoded(tag) for tag in dict.fromkeys(refs_at(step) for step in range(steps))}
-        if len(variants) == 1:
-            (cond,) = variants.values()
-        else:  # several: each cond tagged, the call's own picked by CondSwitch
-            from comfy.patcher_extension import WrappersMP
-
-            cond = [[c, {**meta, REFS_KEY: tag}] for tag, variant in variants.items() for c, meta in variant]
-            sampling.add_wrapper_with_key(WrappersMP.CALC_COND_BATCH, REFS_KEY,
-                                          CondSwitch(REFS_KEY, lambda sigma, run: refs_at(_step(sigma, run))))
+        # the sets of references the steps use, in step order
+        tags = tuple(dict.fromkeys(refs_at(step) for step in range(steps)))
         zeroed = cfg < NEGATIVE_CFG
         if zeroed and negative.strip():
             logging.info("%s cfg %g is below %g: the negative is the positive zeroed out, the negative prompt is not "
                          "used", PREFIX, cfg, NEGATIVE_CFG)
-        uncond = zero_out(cond) if zeroed else encode(clip, negative, None, ())
+
+        def encode_all():
+            """(the encode of each tag, the sampling conditioning, its negative): the prompt encoded once for each set
+            of references the steps use; several: each cond tagged, the call's own picked by CondSwitch."""
+            variants = {tag: encoded(tag) for tag in tags}
+            if len(variants) == 1:
+                (cond,) = variants.values()
+            else:
+                cond = [[c, {**meta, REFS_KEY: tag}] for tag, variant in variants.items() for c, meta in variant]
+            return variants, cond, zero_out(cond) if zeroed else encode(clip, negative, None, ())
+
+        style_input = style_image if style else None
+        variants, cond, uncond = reuse_step(_LAST_ENCODE, (clip, vae, style_input, pose_map),
+                                      (positive, tags, zeroed, None if zeroed else negative), encode_all,
+                                      f"{NODE}: prompt encode reused (inputs unchanged)")
         # the style-only conditioning (the detailer outputs'): the sampling one of those steps, else its own encode
         plain = (style, False)
         plain_cond = variants.get(plain)
         if plain_cond is None and (wants(wanted, "positive") or (zeroed and wants(wanted, "negative"))):
-            plain_cond = encoded(plain)
+            plain_cond = reuse_step(_LAST_PLAIN, (clip, vae, style_input), (positive, style), lambda: encoded(plain),
+                              f"{NODE}: style-only encode reused (inputs unchanged)")
         plain_uncond = (zero_out(plain_cond) if plain_cond is not None else None) if zeroed else uncond
         mu, side = run_mu("auto", TURBO_MU, cfg, latent_height, latent_width)
         order = " | ".join(", ".join(f"Picture {i} {name}" for i, name in enumerate(
@@ -254,9 +243,41 @@ class Krea2Sampler:
                      PREFIX, preset, steps, cfg, side, mu, ", ".join(notes) or "no control, no style", span, order,
                      "on" if degrid else "off")
 
-        sampled = ksampler(sampling, seed, steps, cfg, sampler_name, scheduler, cond, uncond, latent)
+        def sample_now():
+            """The control on the sampling clone, then core's KSampler."""
+            if control == "pose":
+                from ..models.krea2.edit import put_on as put_kv_cache
+                from ..pipelines.lora import add_bypass_lora, add_lora
+
+                # the kv_cache for the pose map (the last reference) only: the style image (trained without it) stays
+                # in core's own pass
+                put_kv_cache(sampling, True, keep=-1, window=partial)
+                if partial is None:
+                    add_lora(sampling, control_path, control_strength, NODE, FILES["pose"], with_metadata=False)
+                else:
+                    add_bypass_lora(sampling, control_path, control_strength, NODE, FILES["pose"],
+                                    with_metadata=False, schedule=partial.strength(control_strength))
+            if control == "depth":
+                from ..pipelines.krea2_control import apply_depth
+
+                apply_depth(sampling, control_path, FILES["depth"], control_strength, vae, depth_map, latent, NODE, partial)
+            if len(variants) > 1:
+                from comfy.patcher_extension import WrappersMP
+
+                sampling.add_wrapper_with_key(WrappersMP.CALC_COND_BATCH, REFS_KEY,
+                                              CondSwitch(REFS_KEY, lambda sigma, run: refs_at(_step(sigma, run))))
+            return ksampler(sampling, seed, steps, cfg, sampler_name, scheduler, cond, uncond, latent)
+
+        # the sampling clone is built from these: the model, the control (its map, encoded by the VAE for depth),
+        # the style and the step windows the conditioning switches on
+        sample_key = (seed, steps, cfg, sampler_name, scheduler, control, control_strength,
+                      None if control == "none" else control_end, style,
+                      (style_strength, style_start, style_end) if style else None)
+        sampled = reuse_step(_LAST_SAMPLED, (model, latent, cond, uncond, vae, depth_map), sample_key, sample_now,
+                       f"{NODE}: sampling reused (inputs unchanged)")
         if wants(wanted, "image"):
-            image = decode(vae, sampled)
+            image = reuse_step(_LAST_DECODE, (vae, sampled), (), lambda: decode(vae, sampled),
+                         f"{NODE}: decode reused (inputs unchanged)")
             if degrid:
                 from ..libs.degrid import degrid as remove_grid
                 from ..libs.degrid import report_text
@@ -269,6 +290,37 @@ class Krea2Sampler:
         out_positive = plain_cond if wants(wanted, "positive") else []
         out_negative = plain_uncond if wants(wanted, "negative") else []
         return drop_unwanted(type(self), (image, sampled, output_model, out_positive, out_negative), wanted)
+
+
+def _control_map(control, control_image, height, width):
+    """The control's map of `control_image` at height x width px: pose, Pose Detection's map (ViTPose-H, its defaults)
+    of the photo fitted to that size (cover, centre crop, as the depth map); depth, Depth Anything V2 Small's (near =
+    white) at that size."""
+    if control == "depth":
+        from ..pipelines.depth_anything import estimate
+
+        return estimate(control_image, "v2-small", DEPTH_RESOLUTION, (height, width))
+    import torch
+
+    from ..libs.resize import resize_image
+    from ..models.pose.loader import load_pose_models
+    from ..pipelines.pose import pose_detection
+
+    detector, vitpose = load_pose_models()
+    photo = resize_image(control_image, None, width, height, "bicubic", "crop", "0, 0, 0", "center", 1,
+                         torch.device("cpu"), want_mask=False)[0]
+    return pose_detection(photo, detector, vitpose)[0]
+
+
+# The last step results (nodes/common.LastResult): the control map (control_image, control, the latent's size), the
+# prompt encodes (the CLIP, the VAE, the reference images, the prompt texts, the sets of references the steps use), the
+# style-only encode, the sampled latent (the model, the latent, the conditioning, the control, the style, the sampler
+# widgets) and its decode (the VAE). degrid and preset decide none: they re-run the node and reuse all of them.
+_LAST_MAP = LastResult()
+_LAST_ENCODE = LastResult()
+_LAST_PLAIN = LastResult()
+_LAST_SAMPLED = LastResult()
+_LAST_DECODE = LastResult()
 
 
 def _step(sigma, run_sigmas):
