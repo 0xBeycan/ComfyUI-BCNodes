@@ -7,7 +7,8 @@ solid background colour instead of alpha. All of it is plain torch on one
 (1, 1, H, W) matte at a time: each frame's matte, options and composite are
 made and written into the preallocated outputs before the next frame's, in the
 image's dtype when that is half precision (each frame read through
-libs/image.float_frame), float32 otherwise.
+libs/image.float_frame), float32 otherwise. The node keeps the raw mattes
+(remove_background's last_matte), so a matte option reuses them.
 """
 
 import torch
@@ -72,12 +73,28 @@ def finish(rgb, mattes, sensitivity=1.0, mask_blur=0, mask_offset=0, invert_outp
     return image, mask_out, mask_image
 
 
+def _mattes(model, rgb):
+    """Every frame's raw matte, (B, H, W) float32 on the CPU, written as each is made."""
+    b, h, w = rgb.shape[:3]
+    out = torch.empty((b, h, w))
+    for i, raw in enumerate(matte(model, rgb)):
+        out[i] = raw
+    return out
+
+
 def remove_background(image, model, sensitivity, mask_blur, mask_offset, invert_output,
-                      refine_foreground, background, background_color, want_image=True, want_mask_image=True):
+                      refine_foreground, background, background_color, want_image=True, want_mask_image=True,
+                      last_matte=None):
     """IMAGE (B, H, W, C) and a checkpoint name -> (image, mask, mask_image) as finish builds
     them. An unknown name raises KeyError(name) inside the load, before the held model is
-    dropped."""
+    dropped. `last_matte`: the node's nodes/common.LastResult of the raw mattes (decided by the image and the
+    model), reused while they are unchanged, so a matte option runs no BiRefNet; None: the mattes are made a frame
+    at a time as finish reads them, none kept."""
+    from ..libs.reuse import step
+
     rgb = image[..., :3]
-    mask = matte(model, rgb)
+    mask = matte(model, rgb) if last_matte is None else step(
+        last_matte, (image,), (model,), lambda: _mattes(model, rgb),
+        "BiRefNet Remove Background: matte reused (inputs unchanged)")
     return finish(rgb.cpu(), mask, sensitivity, mask_blur, mask_offset, invert_output,
                   refine_foreground, background, background_color, want_image, want_mask_image)

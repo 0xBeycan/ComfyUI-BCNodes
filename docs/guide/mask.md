@@ -63,3 +63,11 @@ The BiRefNet architecture lives in [`models/birefnet/arch/`](../../models/birefn
 Weights are fetched from [`beycanai/BiRefNet`](https://huggingface.co/beycanai/BiRefNet) (unchanged copies of the authors' checkpoints) on the node's first run — never at import — into `ComfyUI/models/background_removal/<name>.safetensors` (ComfyUI's own folder for its core BiRefNet nodes, so the weights are shared), through the pack's own downloader (resumable). The model stays loaded between runs and is swapped when a different one is selected; it is under ComfyUI's model management, so ComfyUI's free, or another model needing the room, moves it off the GPU, and the next run loads it back. fp16 on CUDA, fp32 elsewhere.
 
 Licenses: the BiRefNet and Swin Transformer code is MIT (see [`models/birefnet/arch/LICENSE`](../../models/birefnet/arch/LICENSE)); the checkpoints are published under MIT by their authors.
+
+**Matte reuse.** ComfyUI re-runs the whole node when any widget changes, so the node keeps its last raw mattes (BiRefNet on every frame, before the options) and reuses them while the inputs that decide them are unchanged, with a log line (`BiRefNet Remove Background: matte reused (inputs unchanged)`). The options and the composite run on every run. The outputs are a fresh run's.
+
+| Step | Run again when one of these changes |
+|---|---|
+| raw mattes | `image`, `model` |
+
+`sensitivity`, `mask_blur`, `mask_offset`, `invert_output`, `refine_foreground`, `background` and `background_color` reuse them. An image counts as unchanged when it is the same upstream output (ComfyUI passes an unchanged output as the same tensor): a new output with the same pixels mattes again. Like ComfyUI's own output cache, the reuse relies on no node writing into a tensor it was given. Only the last mattes are kept, in RAM until the next matting replaces them: one float per pixel per frame (8 MB at 1920 × 1080).
