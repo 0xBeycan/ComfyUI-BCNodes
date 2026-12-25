@@ -220,6 +220,15 @@ For the usual cases [Krea 2 Control](#bc_krea2control--krea-2-control) does the 
 
 A file present there is used; a missing one is downloaded there on the node's first run in that mode, from `https://huggingface.co/beycanai/image-models/resolve/main/loras/krea_2/<name>`, which mirrors the source unchanged, through the pack's downloader (the same progress lines as the other downloaded models). The console names the file used. Before use, each file is checked from its header: the depth file must have the expanded input projection `first.weight` (features × 128); the pose file must be a plain LoRA (ai-toolkit's `lora_A` / `lora_B` keys only, no projection of its own). A file of the wrong kind stops the node with an error naming it: delete it and the node downloads the official file again.
 
+**Encode reuse.** ComfyUI re-runs the whole node when any widget changes, so the node keeps its last prompt encode and its last depth map encode and reuses each while the inputs that decide it are unchanged, with a log line (`Krea 2 Control: prompt encode reused (inputs unchanged)`, `... depth map encode reused ...`). The LoRA goes on a new clone on every run. The outputs are a fresh run's.
+
+| Step | Run again when one of these changes |
+|---|---|
+| prompt encode | `clip`, `prompt`; in `pose` also `vae`, `control_image` and the latent's size (the pose map is a reference image), and a switch to or from `pose` (`depth` and `none` share the plain encode) |
+| depth map encode (`depth`) | `vae`, `control_image`, the latent's size |
+
+`strength` reuses both; `prompt` reuses the depth map's. An input counts as unchanged when it is the same upstream output (ComfyUI passes an unchanged output as the same object): a new output with the same content encodes again. Only the last of each is kept, in RAM until the next encode replaces it: the conditioning and the control latent (16 channels at 1/8 of the size, about 1 MB at 1024 × 1024).
+
 ### `BC_Krea2ControlLoRALoader` — Krea 2 Control LoRA Loader
 
 `model` (`MODEL`) + `lora_name` (a file under `models/loras`) + `strength` (`FLOAT`, default 1.0, -100 to 100) → `MODEL`: the control LoRA on a clone of a Krea 2 model.

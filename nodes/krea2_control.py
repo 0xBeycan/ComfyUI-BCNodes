@@ -17,7 +17,7 @@ no image: core's plain Krea 2 encode). The mode is chosen here and each branch c
 nodes/preflight.py, an exception to the one-pipeline-call rule (CLAUDE.md).
 """
 
-from .common import require_input
+from .common import LastResult, require_input
 
 CONTROL_TYPES = ("depth", "pose", "none")
 NODE = "Krea 2 Control"
@@ -186,10 +186,16 @@ class Krea2Control:
                    "encodes anything.")
 
     def apply(self, model, clip, vae, latent, prompt, control_type, strength, control_image=None):
+        from ..libs.reuse import step
         from ..pipelines.krea2_edit import encode as encode_prompt
 
+        def plain_encode():
+            """The plain Krea 2 encode of the prompt (depth and none), kept on the CLIP and the prompt."""
+            return step(_LAST_ENCODE, (clip, None, None), (prompt, None), lambda: encode_prompt(clip, prompt, None, ()),
+                        f"{NODE}: prompt encode reused (inputs unchanged)")
+
         if control_type == "none":
-            return (model, encode_prompt(clip, prompt, None, ()))
+            return (model, plain_encode())
         if control_image is None:
             what = "a depth map (near = white)" if control_type == "depth" else "a pose map (skeleton on black)"
             raise ValueError(f"{NODE}: control_type {control_type} needs control_image: connect {what}, or set "
@@ -203,10 +209,13 @@ class Krea2Control:
         path, name = lora_path(control_type), FILES[control_type]
         patched = model.clone()
         if control_type == "depth":
-            from ..pipelines.krea2_control import apply_depth
+            from ..pipelines.krea2_control import apply_depth, depth_latent
 
-            apply_depth(patched, path, name, strength, vae, control_image, latent, NODE)
-            return (patched, encode_prompt(clip, prompt, None, ()))
+            control_latent = step(_LAST_CONTROL, (vae, control_image), tuple(latent["samples"].shape),
+                                  lambda: depth_latent(vae, control_image, latent),
+                                  f"{NODE}: depth map encode reused (inputs unchanged)")
+            apply_depth(patched, path, name, strength, vae, control_image, latent, NODE, control_latent=control_latent)
+            return (patched, plain_encode())
         import torch
 
         from ..libs.resize import resize_image
@@ -217,9 +226,18 @@ class Krea2Control:
         add_lora(patched, path, strength, NODE, name, with_metadata=False)
         scale = vae.spacial_compression_encode()
         height, width = latent["samples"].shape[-2] * scale, latent["samples"].shape[-1] * scale
-        pose_map = resize_image(control_image, None, width, height, "bicubic", "crop", "0, 0, 0", "center", 1,
-                                torch.device("cpu"), want_mask=False)[0]
-        return (patched, encode_prompt(clip, prompt, vae, (pose_map,), keep_size=(True,)))
+        cond = step(_LAST_ENCODE, (clip, vae, control_image), (prompt, height, width), lambda: encode_prompt(
+            clip, prompt, vae, (resize_image(control_image, None, width, height, "bicubic", "crop", "0, 0, 0", "center", 1,
+                                             torch.device("cpu"), want_mask=False)[0],), keep_size=(True,)),
+                    f"{NODE}: prompt encode reused (inputs unchanged)")
+        return (patched, cond)
+
+
+# Krea 2 Control's last encodes: the prompt's (the CLIP and the prompt; in pose also the VAE, control_image and the
+# latent's size, the pose map's) and the depth map's (the VAE, control_image, the latent's size). strength, which only
+# the LoRA reads, re-runs the node and reuses them; the prompt reuses the depth map's.
+_LAST_ENCODE = LastResult()
+_LAST_CONTROL = LastResult()
 
 
 NODE_CLASS_MAPPINGS = {

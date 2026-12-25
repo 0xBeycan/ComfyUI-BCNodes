@@ -147,6 +147,10 @@ def auto(mod, bcnodes, monkeypatch):
                         lambda *a: calls["control"].append(a) or {"samples": torch.ones(1, 16, 3, 4)})
     monkeypatch.setattr(bcnodes["pipelines.lora"], "add_lora",
                         lambda *a, **kw: calls["add_lora"].append((a, kw)))
+    # each test's encodes its own: its "clip" string is every other test's object (the reuse runtime test reads the
+    # node's kept encodes)
+    for kept in ("_LAST_ENCODE", "_LAST_CONTROL"):
+        monkeypatch.setattr(mod, kept, bcnodes["nodes.common"].LastResult())
     mod.calls = calls
     return mod
 
