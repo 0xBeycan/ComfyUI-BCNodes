@@ -56,12 +56,12 @@ What to expect (computed with the formulas of this page, 7B; only the 30 s at 1.
 
 | Setup | Chunk (*SeedVR2 Chunk Size*) | Clip length (RAM check) |
 | --- | --- | --- |
-| RTX 5090 32 GB, 720p → 1.5x (1080p) | 61 frames (computed; 61 measured to run on an 81-frame clip, 41 on a 901-frame one) | 30 s at 30 fps needs ~34 GiB: a 48 GB machine (measured slope, extrapolated; 30 s ran with 92 GB RAM, measured); with 60 GiB usable the check stops above ~67 s and warns from ~54 s (computed) |
-| RTX 5090 32 GB, 720p → 2x (1440p) | 33 frames (computed; 33 and 37 measured to run on a 97-frame clip) | 30 s at 30 fps needs ~59 GiB: a 64 GB machine (measured slope, extrapolated; not run); the check estimates 60.7 GiB for it, so it warns on 64 GiB usable and stops below 60.7 (turn `ram_check` off there); with 60 GiB usable it stops above ~29 s (computed) |
-| 4K output (2160x3840 DiT) | RTX 5090: 13 frames at most, below the minimum, so the lock stops; RTX PRO 6000 96 GB: 57 frames (computed, not run) | — |
+| RTX 5090 32 GB, 720p → 1.5x (1080p) | 209 frames (computed; 161 measured to run) | 30 s at 30 fps needs ~34 GiB: a 48 GB machine (measured slope, extrapolated; 30 s ran with 92 GB RAM, measured); with 60 GiB usable the check stops above ~67 s and warns from ~54 s (computed) |
+| RTX 5090 32 GB, 720p → 2x (1440p) | 117 frames (computed; 121 measured to run, 161 ran out of memory) | 30 s at 30 fps needs ~59 GiB: a 64 GB machine (measured slope, extrapolated; not run); the check estimates 60.7 GiB for it, so it warns on 64 GiB usable and stops below 60.7 (turn `ram_check` off there); with 60 GiB usable it stops above ~29 s (computed) |
+| 4K output (2160x3840 DiT) | RTX 5090: 49 frames (computed; 49 measured to run, 65 ran out of memory); RTX PRO 6000 96 GB: 165 frames (computed, not run) | — |
 | a 2-minute clip at 1.5x | — | ~97 GiB estimated: split the clip into parts or use a machine with more RAM (computed) |
 
-As a rule of thumb, 30 s of 720p video on an RTX 5090 needs a 48 GB machine at 1.5x and a 64 GB one at 2x; 4K output needs an RTX PRO 6000.
+As a rule of thumb, 30 s of 720p video on an RTX 5090 needs a 48 GB machine at 1.5x and a 64 GB one at 2x.
 
 RAM measured on an RTX 5090, ComfyUI 0.48.2, 7B int8 DiT, 720p source, the compact chain (RAM = the cgroup's memory.current less page cache, the peak of each run), 97 and 193 frames:
 
@@ -74,7 +74,7 @@ The 17.3 GiB between the two lines at 0 frames is the decode's causal caches, wh
 
 ## `BC_SeedVR2ChunkSize` — SeedVR2 Chunk Size
 
-`latent` (`LATENT`, the encoded clip: *SeedVR2 Preprocess (Compact)* or *SeedVR2 VAE Encode* `latent`), widgets `safety_margin` (default `0.1`, an advanced input), `min_frames_per_chunk` (default `33`, step 4) and `quality_lock` (default on) → `frames_per_chunk` (`INT`). The last two are optional inputs, so a workflow or API prompt saved without them validates and runs with their defaults.
+`latent` (`LATENT`, the encoded clip: *SeedVR2 Preprocess (Compact)* or *SeedVR2 VAE Encode* `latent`), widgets `safety_margin` (default `0.25`, an advanced input), `min_frames_per_chunk` (default `33`, step 4) and `quality_lock` (default on) → `frames_per_chunk` (`INT`). The last two are optional inputs, so a workflow or API prompt saved without them validates and runs with their defaults.
 
 The longest chunk ComfyUI's SeedVR2 sampler can take on this card, never below the minimum (Chunks, overlap and quality, above). Wire `frames_per_chunk` into *SeedVR2 Temporal Split*'s `frames_per_chunk`, or into *Split SeedVR2 Latent*'s with its `chunking_mode` on `manual` (the socket appears with `manual`). Split's own `auto` budgets the memory free when it runs with a law fitted on the 3B, and ran out of memory on both cards measured (at 1080p, 281 frames on an RTX PRO 6000).
 
@@ -85,25 +85,25 @@ The longest chunk ComfyUI's SeedVR2 sampler can take on this card, never below t
 | the clip fits one chunk at `safe` or at `raw` | the whole clip, one chunk: no seam, the minimum does not apply (a warning when it fits only at `raw`) |
 | `safe` ≥ minimum | `safe` |
 | `safe` < minimum ≤ `raw` | `raw`, the longest chunk that fits without the margin, with a warning: the chunk is at the edge of the card's memory and may run out of it |
-| `raw` < minimum, `quality_lock` on | stops with an error: below the minimum the output shimmers; lower `upscale_factor` or `max_resolution`, use a card with more memory (e.g. an RTX PRO 6000 for 4K), or shorten the clip to `raw` frames so it runs as one chunk; or turn `quality_lock` off |
+| `raw` < minimum, `quality_lock` on | stops with an error: below the minimum the output shimmers; lower `upscale_factor` or `max_resolution`, use a card with more memory (e.g. an RTX PRO 6000), or shorten the clip to `raw` frames so it runs as one chunk; or turn `quality_lock` off |
 | `raw` < minimum, `quality_lock` off | `safe` (1 when the card holds no latent frame), with a warning that the output may shimmer |
 
 The pick at a margin is the largest 4n+1 chunk, at most the clip's frames, with
 
-    8.36 GiB + 0.6075 GiB × megapixels × latent frames × (1 + safety_margin)  ≤  the card's total memory
+    1.3 GiB + 0.2134 GiB × megapixels × latent frames × (1 + safety_margin)  ≤  the card's total memory
 
-where the megapixels are the DiT's frame (8 × 8 per latent cell, so 2.09 for 1088x1920) and a chunk of `n` latent frames is `4(n − 1) + 1` pixel frames. The line is the 5090's KSampler allocated peaks at 21 to 57 frames per chunk (7B int8, 1080p, dynamic VRAM, cudaMallocAsync). The card is ComfyUI's total for its device (on CUDA the driver's total, what an out-of-memory message calls the device limit), not the memory free when the node runs, so the pick is the same on every run of a card. With the Process Monitor off (on, it inflated every figure of those runs) the line holds: its part per frame is the allocator's reserve to within 3% (13.5 GiB at most at 41 frames over the 23 chunks of a 901-frame clip, 18.44 at 57, 19.72 at 61), its fixed part the DiT's resident weights and the CUDA context. `safety_margin` 0.1 picks, on the 5090, 61 frames at 1080p (measured to run on an 81-frame clip; 57 ran too, and 41 over a 901-frame clip) and 33 at 1440p (measured, below); on the 96 GB card it picks 245 at 1080p, not measured yet (161 ran on a 901-frame clip, 281 failed with the Process Monitor on, which inflates the memory). The earlier default, 0.64, came from those monitor-inflated runs. The sampler is about a tenth of the upscale's time (95 s of 1017 for 901 frames at 41) and its cost grows with the frames, not the chunks, so a longer chunk saves little. Raise the margin if a chunk runs out of memory; lower it to try longer chunks.
+where the megapixels are the DiT's frame (8 × 8 per latent cell, so 2.09 for 1088x1920) and a chunk of `n` latent frames is `4(n − 1) + 1` pixel frames. The card is ComfyUI's total for its device (on CUDA the driver's total, what an out-of-memory message calls the device limit), not the memory free when the node runs, so the pick is the same on every run of a card. The line is the KSampler's allocated peak on an RTX 5090, ComfyUI 0.48.2 (dynamic VRAM on, its default: the DiT's weights stay out of torch's allocator and are evicted when the activations need the room), 7B int8, one chunk per run at 1.5x, 2x and 3x from a 720p source: the six chunks that ran lie on it within 0.17 GiB at every size, and its fixed part is what the card cannot give the sampler at the two out-of-memory points (the CUDA context and what stays resident, and the last 0.3 GiB the allocator could not use). `safety_margin` 0.25 keeps the part per frame 20% under the line, so every 5090 pick is at or below a chunk measured to run (the history and the figures are in `models/seedvr2/dit.py`):
 
-| card (device total) | 720p → 1080p (DiT 1088x1920) | 1080p → 4K (DiT 2160x3840) |
-| --- | --- | --- |
-| 24 GB (23.65 GiB) | 37 frames | 5 frames |
-| 32 GB (31.36 GiB, 5090) | 61 (measured, 81-frame clip) | 13 |
-| 48 GB (47.50 GiB) | 109 | 25 |
-| 96 GB (94.97 GiB, RTX PRO 6000) | 245 | 57 |
+| card (device total) | 1.5x (DiT 1088x1920) | 2x (DiT 1440x2560) | 3x (DiT 2160x3840) |
+| --- | --- | --- | --- |
+| 24 GB (23.65 GiB) | 157 frames | 85 | 37 |
+| 32 GB (31.36 GiB, 5090) | 209 (161 ran) | 117 (121 ran, 161 out of memory) | 49 (49 ran, 65 out of memory) |
+| 48 GB (47.50 GiB) | 325 | 181 | 77 |
+| 96 GB (94.97 GiB, RTX PRO 6000) | 669 | 377 | 165 |
 
-The table is `safe` at the default margin, before the minimum; only the 5090's 1080p entry is measured, the rest computed. At 1440p (720p → 2x, DiT 1440x2560) the 5090 gets 33.
+The table is `safe` at the default margin, before the minimum and the clip's length; the 5090's figures in brackets are measured, the rest computed. The runs were one chunk each: a long clip's many chunks, and every card but the 5090, are not measured on ComfyUI 0.48.2. The law before this one (8.36 GiB + 0.6075, from October 2026 on the ComfyUI of then, with the Process Monitor's since-fixed leak inflating it) asked more than twice what the sampler needs and picked 33 frames at 2x on the 5090. A longer chunk costs little sampler time on the 5090 (2x: 14.2 s at 81 frames, 16.0 s at 121). Raise the margin if a chunk runs out of memory; lower it to try longer chunks.
 
-Measured on an RTX 5090 (32 GB), ComfyUI 0.48.2, 7B int8 DiT, a 720p source of 97 frames, `temporal_overlap` 1 latent frame: 720p → 2x ran at 33 and at 37 frames per chunk, 720p → 1.5x at 41. 37 is `raw` at 1440p (the longest chunk without the margin), so it ran at the edge on a short clip; on a long clip it is not measured. The law is the 7B's; the 3B is narrower, so it gets the same, shorter-than-needed chunks. The node logs the card, the megapixels, the margin and the pick.
+The law is the 7B's; the 3B is narrower, so it gets the same, shorter-than-needed chunks. The node logs the card, the megapixels, the margin and the pick.
 
 ## `BC_SeedVR2TemporalSplit` — SeedVR2 Temporal Split
 

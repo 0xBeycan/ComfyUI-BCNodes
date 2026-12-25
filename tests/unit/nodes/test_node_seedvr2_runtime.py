@@ -30,17 +30,16 @@ def test_framing_downscale_factor_into_seedvr2_resize_and_face_fraction_into_pre
     assert valid[0], valid[1]
 
 
-def test_chunk_size_gives_41_frames_on_a_31_36_gib_card_into_split_seedvr2_latents_manual_frames(comfy_runtime,
-                                                                                                  monkeypatch):
+def test_chunk_size_gives_41_frames_on_a_7_7_gib_card_into_split_seedvr2_latents_manual_frames(comfy_runtime, monkeypatch):
     # Its INT goes into core's Split SeedVR2 Latent, manual mode, through the DynamicCombo sub-input
-    # chunking_mode.frames_per_chunk. The card is a 5090's 31.36 GiB: a 1088x1920 clip gets 41 frames per chunk
-    # (11 latent frames), so Split clamps a temporal_overlap of 100 to 10 latent frames.
+    # chunking_mode.frames_per_chunk. On a 7.7 GiB card a 1088x1920 clip gets 41 frames per chunk ((7.7 - 1.3) /
+    # 0.55723 = 11.49 -> 11 latent frames), so Split clamps a temporal_overlap of 100 to 10 latent frames.
     import comfy.model_management as mm
 
-    monkeypatch.setattr(mm, "get_total_memory", lambda dev=None, torch_total_too=False: int(31.36 * 2 ** 30))
+    monkeypatch.setattr(mm, "get_total_memory", lambda dev=None, torch_total_too=False: int(7.7 * 2 ** 30))
     executor, valid = comfy_runtime.run({
         "1": N("EmptyHunyuanLatentVideo", width=1920, height=1088, length=81, batch_size=1),
-        "2": N("BC_SeedVR2ChunkSize", latent=["1", 0], safety_margin=0.64),
+        "2": N("BC_SeedVR2ChunkSize", latent=["1", 0], safety_margin=0.25),
         "3": N("SeedVR2TemporalChunk", latent=["1", 0], temporal_overlap=100, chunking_mode="manual",
                **{"chunking_mode.frames_per_chunk": ["2", 0]}),
         "4": N("PreviewAny", source=["2", 0]),
@@ -94,15 +93,15 @@ def kept_conditions(comfy_runtime, monkeypatch):
 
 
 def test_temporal_split_chunks_feed_core_conditioning_and_merge_back(comfy_runtime, monkeypatch, kept_conditions):
-    # 205 frames of 1088x1920 (52 latent frames) on a 31.36 GiB card: Chunk Size gives 41 frames (11 latent frames),
+    # 205 frames of 1088x1920 (52 latent frames) on a 7.7 GiB card: Chunk Size gives 41 frames (11 latent frames),
     # so the Split makes chunks at 0, 10, 20, 30, 40 and the last at 41 (52 - 11), all 11 long; core's Split would leave
     # a last chunk of 2 latent frames.
     import comfy.model_management as mm
 
-    monkeypatch.setattr(mm, "get_total_memory", lambda dev=None, torch_total_too=False: int(31.36 * 2 ** 30))
+    monkeypatch.setattr(mm, "get_total_memory", lambda dev=None, torch_total_too=False: int(7.7 * 2 ** 30))
     executor, valid = comfy_runtime.run({
         "1": N("EmptyHunyuanLatentVideo", width=1920, height=1088, length=205, batch_size=1),
-        "2": N("BC_SeedVR2ChunkSize", latent=["1", 0], safety_margin=0.64),
+        "2": N("BC_SeedVR2ChunkSize", latent=["1", 0], safety_margin=0.25),
         "3": N("BC_SeedVR2TemporalSplit", latent=["1", 0], frames_per_chunk=["2", 0], temporal_overlap=1),
         "4": N("BCTest_SeedVR2Model"),
         "5": N("SeedVR2Conditioning", model=["4", 0], vae_conditioning=["3", 0]),

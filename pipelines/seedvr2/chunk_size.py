@@ -76,7 +76,7 @@ def frames_per_chunk(latent, safety_margin, min_frames_per_chunk=MIN_FRAMES_PER_
         shorten = f", or shorten the clip to {raw} frames so it runs as one chunk" if raw else ""
         raise ValueError(f"{NODE}: {card}: this card holds at most {raw} frames per chunk, and below {minimum} frames per "
                          f"chunk the output shimmers. Lower upscale_factor or max_resolution, use a card with more memory "
-                         f"(e.g. an RTX PRO 6000 for 4K){shorten}; or turn quality_lock off to run with shorter chunks")
+                         f"(e.g. an RTX PRO 6000){shorten}; or turn quality_lock off to run with shorter chunks")
     else:
         frames = max(safe, 1)
         logging.warning("%s: %s: %d frames per chunk, below the minimum %d (quality_lock off): the output may shimmer "
