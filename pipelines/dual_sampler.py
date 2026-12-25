@@ -21,6 +21,9 @@ at disable the second pass runs model_2 as it is.
 - Second pass: core's KSampler with model_2 (DyPE's clone), the seed itself or the next one, at second.denoise.
 - Images: core's VAE Decode of each pass's latent (libs/sampling.decode), only for the outputs wanted. A pixel way's decode of the first
   latent is the first image too, never decoded twice. With no pixel way both decodes run after the second pass.
+- Reuse: the node keeps the first pass's latent and its decode (nodes/common.LastResult); a run whose model, positive,
+  negative, latent, seed and first-pass settings are unchanged (only the second pass, the upscale, DyPE or model_2
+  changed) samples no first pass, and with the VAE unchanged decodes it no more.
 """
 
 from dataclasses import dataclass
@@ -109,8 +112,13 @@ def upscale(vae, samples, height, width, s, image=None):
     return pixel.to(latent_way) * s.blend_factor + latent_way * (1 - s.blend_factor)
 
 
-def run(model_1, model_2, positive, negative, latent, vae, s, want_first=True, want_second=True):
-    """-> (first image, second image, the second pass's LATENT dict). An image not wanted is a 0-frame tensor."""
+def run(model_1, model_2, positive, negative, latent, vae, s, want_first=True, want_second=True, last_first=None,
+        last_decode=None):
+    """-> (first image, second image, the second pass's LATENT dict). An image not wanted is a 0-frame tensor.
+    `last_first`, `last_decode`: the node's nodes/common.LastResult of the first pass (decided by model_1, positive,
+    negative, the latent, the seed and the first pass's settings) and of its decode (the VAE and that pass's latent),
+    reused while those are unchanged; None: each runs."""
+    from ..libs.reuse import step
     from ..libs.sampling import decode, ksampler, undecoded
     from ..models.common import dype
 
@@ -121,10 +129,17 @@ def run(model_1, model_2, positive, negative, latent, vae, s, want_first=True, w
             mode = "enable" if s.scale_by > s.dype_auto_scale else "disable"
         second_model = dype.patch(model_2, mode, None, s.dype_config)  # start sigma: the second pass's first
 
-    first = ksampler(model_1, s.seed, s.first.steps, s.first.cfg, s.first.sampler_name, s.first.scheduler, positive,
-                     negative, latent, 1.0)
+    first = step(last_first, (model_1, positive, negative, latent), (s.seed, s.first),
+                 lambda: ksampler(model_1, s.seed, s.first.steps, s.first.cfg, s.first.sampler_name, s.first.scheduler,
+                                  positive, negative, latent, 1.0),
+                 "Dual Sampler: first pass reused (inputs unchanged)")
+
+    def first_decode():
+        return step(last_decode, (vae, first), (), lambda: decode(vae, first),
+                    "Dual Sampler: first pass decode reused (inputs unchanged)")
+
     height, width = upscaled_size(*first["samples"].shape[-2:], s.scale_by, vae.spacial_compression_encode())
-    first_image = decode(vae, first) if s.blend_factor > 0 else None
+    first_image = first_decode() if s.blend_factor > 0 else None
     upscaled = first.copy()  # as core's Upscale Latent By: the other fields as they are
     upscaled["samples"] = upscale(vae, first["samples"], height, width, s, first_image)
 
@@ -133,6 +148,6 @@ def run(model_1, model_2, positive, negative, latent, vae, s, want_first=True, w
                       positive, negative, upscaled, s.second.denoise)
 
     if first_image is None:
-        first_image = decode(vae, first) if want_first else undecoded(vae, first)
+        first_image = first_decode() if want_first else undecoded(vae, first)
     second_image = decode(vae, second) if want_second else undecoded(vae, second)
     return first_image, second_image, second

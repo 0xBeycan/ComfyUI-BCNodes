@@ -72,6 +72,18 @@ With `vae` linked (Krea 2's VAE) the sampler also gives two images, as Dual Samp
 
 Each image is decoded after the sampling and only when something is connected to it ([Unused outputs](unused-outputs.md)); with `stage1_image` unconnected the extra stage 1 call does not run either. An image output connected without `vae` stops the node with an error that says to connect it; without `vae` and with no image connected the sampler runs as before.
 
+### Stage 1 reuse
+
+ComfyUI re-runs the whole node when any widget changes, so the sampler keeps its last stage 1 run, stage 1's denoised estimate (the extra model call of `stage1_image` with `carry_leftover`) and the decode of `stage1_image`, and reuses each while the inputs that decide it are unchanged, with a log line (`Krea Two-Stage Sampler: stage 1 reused (inputs unchanged)`, and one for the estimate and the decode). Stage 2, stage 3 and `final_image` run on every run. The outputs are a fresh run's.
+
+| Step | Run again when one of these changes |
+|---|---|
+| stage 1 | `stage1_model`, `positive`, `negative`, `latent_image`, `seed`, `stage1_steps`, `stage1_cfg`, `stage1_sampler_name`, `stage1_scheduler`, `handoff_percent`, and whether `final_width` / `final_height` resize (a resize makes stage 1 denoise to 0) |
+| stage 1's denoised estimate | stage 1 |
+| `stage1_image`'s decode | stage 1's estimate, `vae` |
+
+The stage 2 widgets, `stage3_handoff_percent`, `final_width` / `final_height` while the latent is still resized, `upscale_method`, `stage2_model`, `stage2_positive_optional` and `stage2_negative_optional` reuse all three. An input counts as unchanged when it is the same upstream output (ComfyUI passes an unchanged output as the same object): a new output with the same content runs stage 1 again. Like ComfyUI's own output cache, the reuse relies on no node writing into an output it was given. Each sampler keeps only the last of each, in RAM until the next run replaces it: stage 1's latent and estimate (Krea 2's latent: 16 channels at 1/8 of the size, about 1 MB each at 1024 × 1024), `stage1_image` (three floats per pixel: 12 MB at 1024 × 1024), and the conditioning and latent inputs they were made from.
+
 ## `BC_KreaThreeStageSampler` — Krea Three-Stage Sampler
 
 The Two-Stage Sampler's inputs, with `stage3_handoff_percent` (default 83.33, 0 to 100, step 0.01) after `handoff_percent` → `latent` (`LATENT`), `stage1_image`, `final_image` (`IMAGE`). Stage 1 runs to `handoff_percent`, stage 2 (resized by `final_width` / `final_height`, as above) to the sigma of stage 1's schedule at `stage3_handoff_percent`, and stage 3, stage 1's model, settings and conditioning, finishes stage 1's schedule from there on stage 2's latent, adding no noise.
@@ -81,6 +93,7 @@ The Two-Stage Sampler's inputs, with `stage3_handoff_percent` (default 83.33, 0 
 - Equal percents skip stage 2: stage 1, the resize, then stage 1's model again (both 0: stage 1's model alone on the resized latent).
 - `handoff_percent` 0 skips stage 1: stage 2 starts its schedule on the resized latent with new noise.
 - The images as the Two-Stage Sampler's: `stage1_image` at the first handoff (stage 1 → stage 2, or stage 1 → stage 3 when stage 2 is skipped); empty when stage 1 does not run first (`handoff_percent` 0).
+- Stage 1 reuse as the Two-Stage Sampler's; `stage3_handoff_percent` reuses it too.
 
 ## `BC_TextEncodeKrea2OstrisEdit` — Text Encode Krea 2 Ostris Edit
 
@@ -207,6 +220,15 @@ For the usual cases [Krea 2 Control](#bc_krea2control--krea-2-control) does the 
 
 A file present there is used; a missing one is downloaded there on the node's first run in that mode, from `https://huggingface.co/beycanai/image-models/resolve/main/loras/krea_2/<name>`, which mirrors the source unchanged, through the pack's downloader (the same progress lines as the other downloaded models). The console names the file used. Before use, each file is checked from its header: the depth file must have the expanded input projection `first.weight` (features × 128); the pose file must be a plain LoRA (ai-toolkit's `lora_A` / `lora_B` keys only, no projection of its own). A file of the wrong kind stops the node with an error naming it: delete it and the node downloads the official file again.
 
+**Encode reuse.** ComfyUI re-runs the whole node when any widget changes, so the node keeps its last prompt encode and its last depth map encode and reuses each while the inputs that decide it are unchanged, with a log line (`Krea 2 Control: prompt encode reused (inputs unchanged)`, `... depth map encode reused ...`). The LoRA goes on a new clone on every run. The outputs are a fresh run's.
+
+| Step | Run again when one of these changes |
+|---|---|
+| prompt encode | `clip`, `prompt`; in `pose` also `vae`, `control_image` and the latent's size (the pose map is a reference image), and a switch to or from `pose` (`depth` and `none` share the plain encode) |
+| depth map encode (`depth`) | `vae`, `control_image`, the latent's size |
+
+`strength` reuses both; `prompt` reuses the depth map's. An input counts as unchanged when it is the same upstream output (ComfyUI passes an unchanged output as the same object): a new output with the same content encodes again. Only the last of each is kept, in RAM until the next encode replaces it: the conditioning and the control latent (16 channels at 1/8 of the size, about 1 MB at 1024 × 1024).
+
 ### `BC_Krea2ControlLoRALoader` — Krea 2 Control LoRA Loader
 
 `model` (`MODEL`) + `lora_name` (a file under `models/loras`) + `strength` (`FLOAT`, default 1.0, -100 to 100) → `MODEL`: the control LoRA on a clone of a Krea 2 model.
@@ -290,6 +312,18 @@ Why: both control LoRAs were trained at about 1 megapixel. Run to the last step 
 **Recommended:** depth with `control_end` 0.5 and `control_strength` 1.0, at any size up to 1664 × 2496 (1 megapixel is not needed); at 0.8 it held as well as at 1.0 (3 seeds).
 
 **Pose is not fully tested and not reliable above 1 megapixel.** The blobs and the second person are gone, but at 1664 × 2496 the pose is still misread at times (an arm over the head where the map has it down), and the person comes out smaller in the frame than at 1 megapixel, where the same seed followed the map. Whether the pose LoRA can hold a pose at 4 megapixels is open.
+
+**Step reuse.** ComfyUI re-runs the whole node when any widget changes, so the node keeps the last result of each step and reuses it while the inputs that decide it are unchanged, with a log line (`Krea 2 Sampler: <step> reused (inputs unchanged)`: `depth map` or `pose map`, `prompt encode`, `style-only encode`, `sampling`, `decode`). The order on the model and the outputs are a fresh run's.
+
+| Step | Run again when one of these changes |
+|---|---|
+| depth / pose map | `control_image`, `control`, the latent's size |
+| prompt encode | `clip`, `vae`, `positive`, the references the steps use (`style_image` with `style` on, the pose map, which steps get them: `steps`, `control_end`, `style_start`, `style_end`), `cfg` across 2, `negative` at cfg 2 or more |
+| style-only encode (the `positive` output, when the sampling has none) | `clip`, `vae`, `positive`, `style`, `style_image` |
+| sampling | `model`, `latent`, the prompt encode, `vae` and the depth map (depth), `seed`, `steps`, `cfg`, `sampler_name`, `scheduler`, `control`, `control_strength`, `control_end`, `style`, `style_strength`, `style_start`, `style_end` |
+| decode | the sampling, `vae` |
+
+`degrid` and `preset` reuse all five; a sampling widget reuses the map and, while the references stay the same, the encodes. An input counts as unchanged when it is the same upstream output (ComfyUI passes an unchanged output as the same object): a new output with the same content runs the step again. Like ComfyUI's own output cache, the reuse relies on no node writing into an output it was given. Only the last of each is kept, in RAM until the next run replaces it: the map (three floats per pixel at the latent's pixel size: 12 MB at 1024 × 1024), the conditioning, the latent (about 1 MB at 1024 × 1024), the decoded image (12 MB at 1024 × 1024), and the conditioning, latent and image inputs they were made from.
 
 **Pose and style together** (untested since this change): the style image is Picture 1 and the pose map Picture 2. The `kv_cache` the pose LoRA needs is put on the pose map only (Krea 2 Ostris Edit Model Patch's `kv_cache` with its first reference left out): the style image stays in core's own pass, as the style LoRA was trained (Comfy-Org's style reference workflow has no `kv_cache`), with RoPE index 1, and the pose map is cached with index 2. Before, the `kv_cache` took both, and in one test at 1664 × 2496 the style came through weaker than with depth and style.
 

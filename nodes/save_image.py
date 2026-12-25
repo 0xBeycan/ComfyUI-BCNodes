@@ -8,7 +8,8 @@ from prompt widget values (`sampler_name`, `13.cfg`, `ckpt_path`, `%F`,
 and Seed nodes), kept inside the output directory, a per-folder counter, an optional job JSON and the
 prompt + workflow embedded per format (PNG text chunks; EXIF `Make` /
 `ImageDescription` for WebP, AVIF, JXL, JPEG, TIFF; none for JPEG 2000,
-GIF, BMP). With
+GIF, BMP), and beside them the running prompt's performance while the
+Process Monitor is on (`bc_performance`). With
 `image_preview` on the images are listed in the queue / history gallery but
 never drawn under the node (web/js/save_image.js), so the node keeps
 whatever size it was given.
@@ -18,6 +19,7 @@ JXL Pillow plugins are imported only when a file of that type is written.
 """
 
 import logging
+import sys
 from datetime import datetime
 
 from .common import require_input
@@ -46,7 +48,7 @@ class SaveImage:
                 "save_job_data": (JOB_DATA_OPTIONS, {"default": "disabled", "tooltip": "Append an entry per job to jobs.json in the subfolder: prompt texts, basic data, sampler settings, loaded models"}),
                 "job_data_per_image": ("BOOLEAN", {"default": False, "tooltip": "One <image>.json per image instead of jobs.json"}),
                 "job_custom_text": ("STRING", {"default": "", "multiline": False, "tooltip": "Free text saved with the job data"}),
-                "save_metadata": ("BOOLEAN", {"default": True, "tooltip": "Embed prompt and workflow in the image (PNG text chunks; EXIF for WebP / AVIF / JXL / JPEG / TIFF, at most 64 KB in JPEG; none for JPEG 2000 / GIF / BMP). ComfyUI's --disable-metadata turns it off"}),
+                "save_metadata": ("BOOLEAN", {"default": True, "tooltip": "Embed prompt and workflow in the image, and the run's performance so far while the Process Monitor is on (PNG text chunks; EXIF for WebP / AVIF / JXL / JPEG / TIFF, at most 64 KB in JPEG; none for JPEG 2000 / GIF / BMP). ComfyUI's --disable-metadata turns it off"}),
                 "counter_digits": ("INT", {"default": 4, "min": 0, "max": 8, "step": 1, "display": "slider", "tooltip": (
                     "Digits of the image counter: 3 gives image_001.png. Continues from the highest counter in the subfolder and never "
                     "writes over a file; 0 disables it: one fixed name, replaced on every run, one image per batch")}),
@@ -118,8 +120,17 @@ class SaveImage:
         results = save_batch(frames, output_dir, resolution, timestamp, filename_prefix, filename_keys, foldername_prefix,
                              foldername_keys, delimiter, save_job_data, job_data_per_image, job_custom_text, save_metadata,
                              counter_digits, counter_position, output_ext, quality, named_keys, positive_text_opt,
-                             negative_text_opt, prompt, extra_pnginfo)
+                             negative_text_opt, prompt, extra_pnginfo, performance() if save_metadata else None)
         return {"ui": {"images": results if image_preview else []}}
+
+
+def performance():
+    """The running prompt's performance from the Process Monitor (bc_performance_metadata on ComfyUI's server, the
+    contract in nodes/process_monitor.py), or None: the monitor off, no prompt running, no server. The server is read
+    from sys.modules, never imported (aiohttp would load with the node)."""
+    server = getattr(getattr(sys.modules.get("server"), "PromptServer", None), "instance", None)
+    read = getattr(server, "bc_performance_metadata", None)
+    return read() if callable(read) else None
 
 
 NODE_CLASS_MAPPINGS = {"BC_SaveImage": SaveImage}

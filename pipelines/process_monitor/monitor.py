@@ -16,6 +16,9 @@ reads stacks as strings (thread_stack), never takes the census or lists ComfyUI'
 makes no CUDA call but the counter reads it is entered for (CudaMemory.enter_thread); the run's end
 record, which reads torch's peak, is written on this thread or the execution thread.
 
+Every reading of a run, logged or not, folds into its peaks (RAM, the device's VRAM, torch's allocated VRAM), which
+performance() hands Save Image and ComfyUI-BCVideoNodes for the prompt running, with its elapsed time.
+
 Run boundaries come from the prompt queue (`probe.running()`), which every ComfyUI version has; the
 hook starts a run as soon as its first node runs. The monitor counts its own time: the hook's time
 on the execution thread, the sampler's CPU time and the snapshot; a run's end work (its measurement,
@@ -259,6 +262,18 @@ def _measurement_path(directory, workflow):
     return path
 
 
+PERFORMANCE_SOURCE = "BCNodes Process Monitor"
+
+
+def _fold_peaks(run, sample):
+    """A reading's RAM, device VRAM and torch-allocated VRAM folded into the run's maxima."""
+    with run.peak_lock:
+        run.ram_peak = max(run.ram_peak, sample.get("ram") or 0)
+        for name, field in (("vram_device", "vram_device_peak"), ("vram", "vram_sampled_peak")):
+            if sample.get(name) is not None:
+                setattr(run, field, max(getattr(run, field) or 0, sample[name]))
+
+
 class Run:
     def __init__(self, prompt_id, extra_data, armed, log, hook_s):
         self.prompt_id = prompt_id
@@ -277,6 +292,10 @@ class Run:
         self.node_seq = 0
         self.peak_lock = threading.Lock()
         self.vram_peak = 0  # torch's peak over the run, folded in before every per-node reset
+        # the run's maxima of the readings (every tick, and each performance() call), under peak_lock
+        self.ram_peak = 0
+        self.vram_device_peak = None  # the device's use (NVML, cudaMemGetInfo); None where the device gives none
+        self.vram_sampled_peak = None  # torch's allocated memory as read; stands in for its peak where it keeps none
         self.snapshot_done = False
         self.census_due = None  # the threshold's stack record, until the execution thread adds the census
         self.models_known = False  # ComfyUI's loaded models at the start are in the log
@@ -445,9 +464,12 @@ class Monitor:
                 self._start_run(*running)
             run = self.run
         if run is None or not (run.log or run.armed):
-            if live:
+            if live or run is not None:  # a run's readings every tick: its peaks (performance)
                 self.last = self._read()
-                self.probe.push(self._live(self.last))
+                if run is not None:
+                    _fold_peaks(run, self.last)
+                if live:
+                    self.probe.push(self._live(self.last))
             return ended
         sample = self._sample(run)
         if run.log is not None:
@@ -486,6 +508,7 @@ class Monitor:
             with run.peak_lock:
                 if run.node_seq == seq:
                     run.node_peak = max(run.node_peak, sample["ram"])
+        _fold_peaks(run, sample)
         self.last = sample
         return sample
 
@@ -597,6 +620,24 @@ class Monitor:
                               "total_s": round(hook_s + run.sampler_s + run.snapshot_s, 4)}
             run.log.finish(end)
         return clock() - t0
+
+    def performance(self):
+        """The running prompt's performance so far (PERFORMANCE's fields), or None when the monitor is off or no prompt
+        runs. On the execution thread only (a node's function, as Save Image's): it reads the counters now and folds
+        torch's peak, a CUDA call; a run the sampler has not seen start yet is started here, as the hook starts one."""
+        if not self.enabled:
+            return None
+        running = self.probe.running()
+        if running is None:
+            return None
+        run = self._ensure_run(*running)
+        _fold_peaks(run, self._read())
+        torch_peak = run.vram_peak if self._fold_vram_peak(run) else None
+        with run.peak_lock:
+            return {"elapsed_s": round(time.time() - run.t0, 3), "ram_peak_bytes": int(run.ram_peak),
+                    "ram_limit_bytes": self._ram_source().limit, "vram_device_peak_bytes": run.vram_device_peak,
+                    "vram_allocated_peak_bytes": torch_peak if torch_peak is not None else run.vram_sampled_peak,
+                    "source": PERFORMANCE_SOURCE}
 
     def _fold_vram_peak(self, run):
         """Folds torch's peak since its last reset into the run's; False when the device keeps none (MPS)."""

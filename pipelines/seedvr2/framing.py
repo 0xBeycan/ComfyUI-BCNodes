@@ -47,15 +47,20 @@ def tallest_face(image, sam3_model, threshold):
 
 
 def downscale_factor(image, sam3_model, threshold, close_up_min_face, close_up_factor, medium_min_face, medium_factor, far_factor,
-                     no_face_factor):
+                     no_face_factor, last_measure=None):
     """-> (the downscale factor, the face fraction it was chosen by): `close_up_factor` when the
     tallest face is at least `close_up_min_face` of the frame height, `medium_factor` when at least
-    `medium_min_face`, `far_factor` below that, `no_face_factor` (fraction 0.0) when no face is found."""
+    `medium_min_face`, `far_factor` below that, `no_face_factor` (fraction 0.0) when no face is found.
+    `last_measure`: the node's nodes/common.LastResult of the face measurement (decided by the image, sam3_model and
+    threshold), reused while they are unchanged, so a band or factor widget runs no SAM 3; None: it runs."""
+    from ...libs.reuse import step
+
     require_image_batch(image, "SeedVR2 Framing Downscale: connect an image batch (B, H, W, C)")
     if medium_min_face >= close_up_min_face:
         raise ValueError(f"SeedVR2 Framing Downscale: medium_min_face ({medium_min_face}) must be below close_up_min_face "
                          f"({close_up_min_face}); lower medium_min_face or raise close_up_min_face")
-    fraction = tallest_face(image, sam3_model, threshold)
+    fraction = step(last_measure, (image,), (sam3_model, threshold), lambda: tallest_face(image, sam3_model, threshold),
+                    "SeedVR2 Framing Downscale: face measurement reused (inputs unchanged)")
     if fraction == 0.0:
         logging.warning("SeedVR2 Framing Downscale: no face found in %d frame(s), downscale_factor %s (no_face_factor)",
                         image.shape[0], no_face_factor)

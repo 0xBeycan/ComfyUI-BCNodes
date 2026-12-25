@@ -18,6 +18,9 @@ alone when only one is found.
 - A pass at denoise 0 is off, as its toggle off: it would redraw nothing, so its regions keep their pixels and
   are not marked (the eye pass off: no eye search).
 - Face and eyes both off: the image passes through as it is and SAM 3 is not loaded.
+- Reuse (run's last_faces, last_first_pass): the faces found and each frame's first face pass are kept by the node and
+  reused while what decides them is unchanged, so a sampling setting does not run SAM 3 again and an eye setting
+  samples no first face again.
 - One console line per run: the faces found, the passes run, what was left as it is and why, the frames
   without a face or whose mask overlaps none; a warning when no pass ran or the mask overlaps no face (the
   character's face is then not detailed with `model`).
@@ -85,18 +88,60 @@ def _detail(frame, region, model, sampler, s, changed):
     return located is not None
 
 
-def run(image, model, model_no_lora, face_s, eye_s, sam3_model, threshold, select, max_height, face_pass, eyes_pass):
+def _face_step(frame, face, connected, sampler, s, changed, face_pass, max_height, height):
+    """The face pass of one face of `height` px on `frame` (marked in `changed`) -> (passes, left): the Counters of
+    the run's console line it adds to."""
+    passes, left = Counter(), Counter()
+    if face_pass and height > max_height:
+        left[f"face passes over max_face_height {max_height} px"] += 1
+    elif face_pass:
+        ran = _detail(frame, face, connected, sampler, s, changed)
+        passes["face"] += ran
+        left[f"face passes at face_size {s.size} px or more"] += not ran
+    return passes, left
+
+
+def run(image, model, model_no_lora, face_s, eye_s, sam3_model, threshold, select, max_height, face_pass, eyes_pass,
+        last_faces=None, last_first_pass=None):
     """BC_FaceDetailer: (image with the faces detailed, the pixels changed), frame by frame into outputs of
     the image's dtype when that is half precision, float32 otherwise. `select`: the optional MASK that
     picks the character; `face_s`, `eye_s`: the core.Settings of the face pass and of the eye pass;
-    `max_height`: px, a taller face skips the face pass. A pass at denoise 0 is off."""
+    `max_height`: px, a taller face skips the face pass. A pass at denoise 0 is off.
+
+    `last_faces`, `last_first_pass`: the node's nodes/common.LastResult of the faces SAM 3 finds (decided by the
+    image, sam3_model and threshold) and of each frame's first face pass, the face detailed first (decided by those,
+    the models, the mask, the face pass's settings and max_height), reused while those are unchanged: an eye
+    setting changes neither. Only the first face's: every later face pass samples the frame the eye pass before it
+    left. None: each runs."""
+    from ...libs.reuse import step
+
     b, h, w, c = image.shape
     face_pass, eyes_pass = face_pass and face_s.denoise > 0, eyes_pass and eye_s.denoise > 0
     if not (face_pass or eyes_pass):  # nothing to detail: SAM 3 is not loaded, no model is cloned
         return image.to(output_dtype(image)), torch.zeros((b, h, w), dtype=output_dtype(image))
-    sam, clip = load(sam3_model)
-    face_cond = text_condition(clip, FACE_PROMPT)
-    eyes_cond = text_condition(clip, EYES_PROMPT) if eyes_pass else None
+    loaded = []
+
+    def sam3():
+        """(SAM 3, its CLIP), loaded on first use: not at all when the faces are reused and the eye pass is off."""
+        if not loaded:
+            loaded.append(load(sam3_model))
+        return loaded[0]
+
+    def detect_faces():
+        sam, clip = sam3()
+        face_cond = text_condition(clip, FACE_PROMPT)
+        return [find_faces(sam, face_cond, working_frame(image[i]), threshold) for i in range(b)]
+
+    every_face = step(last_faces, (image,), (sam3_model, threshold), detect_faces,
+                      "Face Detailer: face detection reused (inputs unchanged)")
+    eyes_cond = text_condition(sam3()[1], EYES_PROMPT) if eyes_pass else None
+    first_inputs = (image, model, model_no_lora, select, face_s.vae, face_s.positive, face_s.negative)
+    first_key = (sam3_model, threshold, face_pass, max_height, face_s.seed, face_s.steps, face_s.cfg, face_s.sampler_name,
+                 face_s.scheduler, face_s.denoise, face_s.size, face_s.crop_size)
+    kept = None if last_first_pass is None else last_first_pass.reused(first_inputs, first_key)
+    if kept is not None:
+        logging.info("[BCNodes] Face Detailer: first face pass reused (inputs unchanged)")
+    record = []  # per frame: (frame, changed) after its first face pass (None when it changed nothing), its Counters
     main = (model, differential(model))
     other = None if model_no_lora is None else (model_no_lora, differential(model_no_lora))
     out = torch.empty((b, h, w, c), dtype=output_dtype(image))
@@ -104,7 +149,7 @@ def run(image, model, model_no_lora, face_s, eye_s, sam3_model, threshold, selec
     found, passes, left, no_face, missed = 0, Counter(), Counter(), [], []  # for the run's console line
     for i in range(b):
         frame = working_frame(image[i])
-        faces = find_faces(sam, face_cond, frame, threshold)
+        faces = every_face[i]
         chosen = character(faces, None if select is None else fit_mask_frame(select, i, h, w, b) > 0.5)
         found += len(faces)
         no_face += [] if faces else [str(i + 1)]
@@ -114,23 +159,35 @@ def run(image, model, model_no_lora, face_s, eye_s, sam3_model, threshold, selec
             order += [(face, other) for n, face in enumerate(faces) if n != chosen]
         else:
             left["other faces (model_no_lora not connected)"] += len(faces) - len(order)
-        for face, (connected, sampler) in order:
+        first = (None, Counter(), Counter())
+        for n, (face, (connected, sampler)) in enumerate(order):
             _, top, _, bottom = bounds(face)
             if bottom - top < MIN_FACE_HEIGHT:
                 left[f"faces under {MIN_FACE_HEIGHT} px"] += 1
                 continue
-            if face_pass and bottom - top > max_height:
-                left[f"face passes over max_face_height {max_height} px"] += 1
-            elif face_pass:
-                ran = _detail(frame, face, connected, sampler, face_s, changed[i])
-                passes["face"] += ran
-                left[f"face passes at face_size {face_s.size} px or more"] += not ran
+            if n == 0 and kept is not None:
+                first = kept[i]
+                if first[0] is not None:
+                    frame.copy_(first[0][0])
+                    changed[i].copy_(first[0][1])
+            else:
+                tally = _face_step(frame, face, connected, sampler, face_s, changed[i], face_pass, max_height, bottom - top)
+                if n == 0:
+                    first = ((frame.clone(), changed[i].clone()) if tally[0]["face"] else None, *tally)
+                passes.update(tally[0])
+                left.update(tally[1])
+            if n == 0 and kept is not None:
+                passes.update(first[1])
+                left.update(first[2])
             if eyes_pass:
-                eyes = find_part(sam, eyes_cond, frame, face, threshold)
+                eyes = find_part(sam3()[0], eyes_cond, frame, face, threshold)
                 ran = eyes is not None and _detail(frame, eyes, connected, sampler, eye_s, changed[i])
                 passes["eye"] += ran
                 left["eye passes with no eyes found" if eyes is None else f"eye passes at eye_size {eye_s.size} px or more"] += not ran
+        record.append(first)
         out[i] = frame
+    if kept is None and last_first_pass is not None:
+        last_first_pass.keep(first_inputs, first_key, record)
     line = (f"[BCNodes] Face Detailer: frames: {b}, faces found: {found}, face passes: {passes['face']}, eye passes: "
             f"{passes['eye']}")
     line += "; left as they are: " + ", ".join(f"{why}: {n}" for why, n in left.items() if n) if any(left.values()) else ""

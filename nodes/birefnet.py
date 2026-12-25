@@ -5,7 +5,7 @@
 
 import torch
 
-from .common import LINK_INPUTS, drop_unwanted, heavy_wanted, require_input, wants
+from .common import LINK_INPUTS, LastResult, drop_unwanted, heavy_wanted, require_input, wants
 
 
 class BiRefNetRemoveBackground:
@@ -59,7 +59,12 @@ class BiRefNetRemoveBackground:
         wanted = heavy_wanted(type(self), prompt_graph, unique_id)
         return drop_unwanted(type(self), matting.remove_background(
             image, model, sensitivity, mask_blur, mask_offset, invert_output, refine_foreground, background, background_color,
-            want_image=wants(wanted, "IMAGE"), want_mask_image=wants(wanted, "MASK_IMAGE")), wanted)
+            want_image=wants(wanted, "IMAGE"), want_mask_image=wants(wanted, "MASK_IMAGE"), last_matte=_LAST_MATTE), wanted)
+
+
+# The last raw mattes: sensitivity, mask_blur, mask_offset, invert_output, refine_foreground, background and
+# background_color re-run the node and reuse them (pipelines/matting.py, remove_background).
+_LAST_MATTE = LastResult()
 
 
 NODE_CLASS_MAPPINGS = {

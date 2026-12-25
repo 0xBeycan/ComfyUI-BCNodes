@@ -7,6 +7,11 @@ comfy/ldm/seedvr/color_fix.py on the VAE device, `(x + 1) / 2` clamp, alpha
 from the reference, even crop — one frame at a time into a single preallocated
 float16 output. The colour maths itself stays float32 per frame, exactly as in
 the native node, which also processes lab frame by frame.
+
+`blend` (0 by default: the output above, untouched) then mixes each frame
+with its reference frame, the upscale of the source, as core's ImageBlend
+(normal) does: frame * (1 - blend) + reference * blend, in float32 per frame,
+written into the same float16 output, so no clip-sized tensor is added.
 """
 
 import torch
@@ -37,10 +42,27 @@ def corrected(decoded, ref, transfer, device):
     return transfer(decoded_raw, reference_raw)[0].permute(1, 2, 0).add(1.0).div(2.0).clamp(0.0, 1.0)
 
 
-def process(images, original_resized_images, color_correction_method):
+def blended(frame, ref, blend, device):
+    """`frame` (h, w, 3) mixed with its reference frame `ref` (resized to h x w when its size differs, as in `corrected`)
+    as core's ImageBlend (normal) mixes image1 with image2 when the SeedVR2 frame is image1: frame * (1 - blend) +
+    ref * blend, clamped, float32 on `device`. Never writes into `frame` or `ref`."""
+    if ref.shape[0] != frame.shape[0] or ref.shape[1] != frame.shape[1]:
+        ref = resize_reference(ref, frame.shape[0], frame.shape[1])
+    mixed = frame.to(device=device, dtype=torch.float32) * (1.0 - blend)
+    return mixed.add_(ref.to(device=device, dtype=torch.float32) * blend).clamp_(0.0, 1.0)
+
+
+def check_blend(blend, node):
+    """ValueError naming `node` unless 0 <= blend <= 1."""
+    if not 0.0 <= blend <= 1.0:
+        raise ValueError(f"{node}: blend must be between 0 and 1, got {blend}")
+
+
+def process(images, original_resized_images, color_correction_method, blend=0.0):
     import comfy.model_management as mm
 
     transfer = color_transfer(color_correction_method, "BC_SeedVR2PostProcess")
+    check_blend(blend, "BC_SeedVR2PostProcess")
     for name, x in (("images", images), ("original_resized_images", original_resized_images)):
         require_image_batch(x, f"BC_SeedVR2PostProcess: {name} must be an image batch (B, H, W, C)")
 
@@ -60,6 +82,8 @@ def process(images, original_resized_images, color_correction_method):
     for i in range(t):
         decoded = images[i, :target_h, :target_w, :3]
         frame = decoded if transfer is None else corrected(decoded, reference[i], transfer, device)
+        if blend:
+            frame = blended(frame, reference[i], blend, device)
         out[i, :, :, :3] = frame[:out_h, :out_w].to(device="cpu", dtype=torch.float16)
         if alpha is not None:
             out[i, :, :, 3] = alpha[i, :out_h, :out_w, 0].to(torch.float16)

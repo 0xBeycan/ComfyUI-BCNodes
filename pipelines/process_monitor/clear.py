@@ -46,6 +46,7 @@ import gc
 import logging
 import threading
 import time
+from contextlib import contextmanager
 from typing import TypedDict
 
 import torch
@@ -258,9 +259,7 @@ class FullClear:
         message = self.probe.busy()
         if message:
             raise Busy(message)
-        if not self._lock.acquire(blocking=False):
-            raise Busy("a full clear is already running; wait for its report.")
-        try:
+        with self.excluded():
             ram, gpu = self.sources()
             with self.probe.hold():
                 message = self.probe.busy()
@@ -292,5 +291,13 @@ class FullClear:
                 t0 = time.perf_counter()
                 measured(name, text, t0, *fn(self))
             return Report(baseline=self.baseline, before=before, after=last, steps=steps, remaining=remaining)
+
+    @contextmanager
+    def excluded(self):
+        """No full clear runs while it is held (the restart holds it); Busy, without waiting, while one runs."""
+        if not self._lock.acquire(blocking=False):
+            raise Busy("a full clear is already running; wait for its report.")
+        try:
+            yield
         finally:
             self._lock.release()

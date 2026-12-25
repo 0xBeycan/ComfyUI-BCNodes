@@ -9,19 +9,22 @@
     BC_SeedVR2PostProcessCompact (SeedVR2 PostProcess (Compact))  VAE Decode + PostProcess into one buffer
 
     BC_SeedVR2FramingDownscale (SeedVR2 Framing Downscale)  Resize's downscale_factor from the face size (SAM 3)
-    BC_SeedVR2ChunkSize        (SeedVR2 Chunk Size)         the frames per chunk the card holds, for Split SeedVR2 Latent
+    BC_SeedVR2ChunkSize        (SeedVR2 Chunk Size)         the frames per chunk the card holds, for the temporal Split
+    BC_SeedVR2TemporalSplit    (SeedVR2 Temporal Split)     Split SeedVR2 Latent with the last chunk aligned to the end
+    BC_SeedVR2TemporalMerge    (SeedVR2 Temporal Merge)     Merge SeedVR2 Latents for those chunks
 
 Resize is the whole input stage of the SeedVR2 upscale graph in one node. The compact
 pair is the same chain with no clip between the input stage and the end (the output
 cache keeps only the result); it gives the same frames.
 
-The flows are in pipelines/seedvr2/ (resize, encode, decode, postprocess, compact, framing, chunk_size),
+The flows are in pipelines/seedvr2/ (resize, encode, decode, postprocess, compact, framing, chunk_size,
+temporal),
 the SeedVR2 VAE adapter, its tiling, the frame-shape rules and the DiT's VRAM law in models/seedvr2/.
 Each node imports its flow inside the method that runs it, and a widget list or default inside
 INPUT_TYPES.
 """
 
-from .common import LINK_INPUTS, drop_unwanted, heavy_wanted, wants
+from .common import LINK_INPUTS, LastResult, drop_unwanted, heavy_wanted, wants
 
 RESIZE_INPUTS = {
     "upscale_factor": ("FLOAT", {"default": 2.0, "min": 0.01, "max": 16.0, "step": 0.01,
@@ -142,6 +145,16 @@ class SeedVR2VAEDecode:
         return decode_flow.decode(samples, vae, tile_size, overlap)
 
 
+# Optional, so a prompt saved without it runs as before: the function default (0, no blend) applies when it is absent;
+# 0.35 is the widget's default on a new node, the share the image workflows blend the source upscale at.
+BLEND_INPUT = {
+    "blend": ("FLOAT", {"default": 0.35, "min": 0.0, "max": 1.0, "step": 0.01,
+                        "tooltip": "Share of the source upscale (the colour reference) mixed into each frame after colour "
+                                   "correction, as ImageBlend (normal) with the SeedVR2 frame as image1: frame x (1 - blend) "
+                                   "+ reference x blend. Softens SeedVR2's over-sharp scenes. 0 = SeedVR2's frames only."}),
+}
+
+
 class SeedVR2PostProcess:
     """Post-Process SeedVR2 Output, one frame at a time into one float16 output."""
 
@@ -155,6 +168,7 @@ class SeedVR2PostProcess:
                 "original_resized_images": ("IMAGE", {"tooltip": "The reference frames (SeedVR2 Resize `reference`)."}),
                 "color_correction_method": (METHODS, {"default": "lab"}),
             },
+            "optional": dict(BLEND_INPUT),
         }
 
     RETURN_TYPES = ("IMAGE",)
@@ -164,10 +178,10 @@ class SeedVR2PostProcess:
     CATEGORY = "BCNodes/seedvr2"
     SEARCH_ALIASES = ["BCNodes", "seedvr2", "seedvr", "color correction", "postprocess", "lab", "video"]
 
-    def process(self, images, original_resized_images, color_correction_method):
+    def process(self, images, original_resized_images, color_correction_method, blend=0.0):
         from ..pipelines.seedvr2 import postprocess as postprocess_flow
 
-        return postprocess_flow.process(images, original_resized_images, color_correction_method)
+        return postprocess_flow.process(images, original_resized_images, color_correction_method, blend)
 
 
 COMPACT_CATEGORY = "BCNodes/seedvr2/compact"
@@ -185,6 +199,12 @@ class SeedVR2PreprocessCompact:
                 **RESIZE_INPUTS,
                 **COMPACT_TILE_INPUTS,
             },
+            "optional": {
+                "ram_check": ("BOOLEAN", {"default": True,
+                                          "tooltip": "Before any work, estimate the RAM the compact chain will hold for this clip "
+                                                     "(a fixed ~13 GiB plus the clip's frames, latents and output) and stop when "
+                                                     "it is above the RAM this machine or container can use. Off: only a warning."}),
+            },
         }
 
     RETURN_TYPES = ("LATENT", "SEEDVR2_PLAN")
@@ -197,10 +217,12 @@ class SeedVR2PreprocessCompact:
     CATEGORY = COMPACT_CATEGORY
     SEARCH_ALIASES = ["BCNodes", "seedvr2", "seedvr", "compact", "resize", "vae encode", "upscale", "low ram"]
 
-    def preprocess(self, image, vae, upscale_factor, downscale_factor, max_resolution, emulate_bf16, tile_size, overlap):
+    def preprocess(self, image, vae, upscale_factor, downscale_factor, max_resolution, emulate_bf16, tile_size, overlap,
+                   ram_check=True):
         from ..pipelines.seedvr2 import compact as compact_flow
 
-        return compact_flow.preprocess(image, vae, upscale_factor, downscale_factor, max_resolution, emulate_bf16, tile_size, overlap)
+        return compact_flow.preprocess(image, vae, upscale_factor, downscale_factor, max_resolution, emulate_bf16, tile_size,
+                                       overlap, ram_check)
 
 
 class SeedVR2PostProcessCompact:
@@ -220,6 +242,7 @@ class SeedVR2PostProcessCompact:
                 "color_correction_method": (METHODS, {"default": "lab"}),
                 **COMPACT_TILE_INPUTS,
             },
+            "optional": dict(BLEND_INPUT),
         }
 
     RETURN_TYPES = ("IMAGE",)
@@ -229,10 +252,10 @@ class SeedVR2PostProcessCompact:
     CATEGORY = COMPACT_CATEGORY
     SEARCH_ALIASES = ["BCNodes", "seedvr2", "seedvr", "compact", "vae decode", "color correction", "postprocess", "low ram"]
 
-    def process(self, samples, vae, image, plan, color_correction_method, tile_size, overlap):
+    def process(self, samples, vae, image, plan, color_correction_method, tile_size, overlap, blend=0.0):
         from ..pipelines.seedvr2 import compact as compact_flow
 
-        return compact_flow.postprocess(samples, vae, image, plan, tile_size, overlap, color_correction_method)
+        return compact_flow.postprocess(samples, vae, image, plan, tile_size, overlap, color_correction_method, blend)
 
 
 UNCALIBRATED = "Uncalibrated default (an estimate, not yet measured against SeedVR2 output)."
@@ -290,44 +313,132 @@ class SeedVR2FramingDownscale:
         from ..pipelines.seedvr2 import framing as framing_flow
 
         return framing_flow.downscale_factor(image, sam3_model, detection_threshold, close_up_min_face, close_up_factor,
-                                             medium_min_face, medium_factor, far_factor, no_face_factor)
+                                             medium_min_face, medium_factor, far_factor, no_face_factor,
+                                             last_measure=_LAST_MEASURE)
+
+
+# The last face measurement: a band threshold or a factor re-runs the node and reuses it (pipelines/seedvr2/framing.py).
+_LAST_MEASURE = LastResult()
 
 
 class SeedVR2ChunkSize:
-    """The largest 4n+1 frames per chunk whose DiT working set fits the card, for Split SeedVR2 Latent."""
+    """The largest 4n+1 frames per chunk whose DiT working set fits the card, held at a minimum, for the temporal Split."""
 
     @classmethod
     def INPUT_TYPES(cls):
         from ..models.seedvr2.dit import SAFETY_MARGIN
+        from ..pipelines.seedvr2.chunk_size import MIN_FRAMES_PER_CHUNK
 
         return {
             "required": {
                 "latent": ("LATENT", {"tooltip": "The encoded clip (SeedVR2 Preprocess (Compact) or SeedVR2 VAE Encode `latent`): "
                                                  "its length and frame size."}),
-                "safety_margin": ("FLOAT", {"default": SAFETY_MARGIN, "min": 0.0, "max": 4.0, "step": 0.01,
+                "safety_margin": ("FLOAT", {"default": SAFETY_MARGIN, "min": 0.0, "max": 4.0, "step": 0.01, "advanced": True,
                                             "tooltip": "Each frame's share of the DiT's working set is budgeted at (1 + this) x the "
-                                                       "measured line. 0.64 picks the longest chunks measured on a long clip: 41 "
-                                                       "frames at 1080p on a 32 GB card, 161 on a 96 GB card. Raise it if a "
-                                                       "chunk runs out of memory, lower it to try longer chunks."}),
+                                                       "measured line. 0.1 picks 61 frames at 1080p and 33 at 1440p on a 32 GB "
+                                                       "card, both measured to run. Raise it if a chunk runs out of memory, "
+                                                       "lower it to try longer chunks."}),
+            },
+            "optional": {
+                "min_frames_per_chunk": ("INT", {"default": MIN_FRAMES_PER_CHUNK, "min": 1, "max": 16384, "step": 4,
+                                                 "tooltip": "Shortest chunk allowed: below 33 frames the output shimmers (fine "
+                                                            "texture crawling from frame to frame). Rounded up to 4n+1. When the "
+                                                            "card holds it only without the safety margin, the longest chunk "
+                                                            "without the margin is used, with a warning. A clip that fits one "
+                                                            "chunk is one chunk."}),
+                "quality_lock": ("BOOLEAN", {"default": True,
+                                             "tooltip": "On: stop with an error when the card cannot hold min_frames_per_chunk "
+                                                        "even without the safety margin. Off: run with the longest chunk that "
+                                                        "fits, with a warning that it may shimmer."}),
             },
         }
 
     RETURN_TYPES = ("INT",)
     RETURN_NAMES = ("frames_per_chunk",)
-    OUTPUT_TOOLTIPS = ("Pixel frames per chunk (4n+1), at most the clip's. Wire to Split SeedVR2 Latent's frames_per_chunk "
-                       "with its chunking_mode on manual.",)
+    OUTPUT_TOOLTIPS = ("Pixel frames per chunk (4n+1), at most the clip's. Wire to SeedVR2 Temporal Split's frames_per_chunk, "
+                       "or to Split SeedVR2 Latent's with its chunking_mode on manual.",)
     FUNCTION = "size"
     CATEGORY = "BCNodes/seedvr2"
     SEARCH_ALIASES = ["BCNodes", "seedvr2", "seedvr", "chunk", "frames per chunk", "temporal", "vram", "split"]
     DESCRIPTION = ("The longest chunk the SeedVR2 sampler can take on this card: the DiT's working set (a fixed part plus a "
                    "part per frame and megapixel, measured on the 7B) against the card's total memory, not the memory free "
-                   "right now. Set Split SeedVR2 Latent's chunking_mode to manual and wire this to its frames_per_chunk; its "
-                   "own auto ran out of memory on both cards measured.")
+                   "right now; never below min_frames_per_chunk (shorter chunks shimmer) unless quality_lock is off. Wire "
+                   "it to SeedVR2 Temporal Split's frames_per_chunk (or Split SeedVR2 Latent's, chunking_mode manual; its "
+                   "own auto ran out of memory on both cards measured).")
 
-    def size(self, latent, safety_margin):
+    def size(self, latent, safety_margin, min_frames_per_chunk=33, quality_lock=True):
         from ..pipelines.seedvr2 import chunk_size as chunk_size_flow
 
-        return chunk_size_flow.frames_per_chunk(latent, safety_margin)
+        return chunk_size_flow.frames_per_chunk(latent, safety_margin, min_frames_per_chunk, quality_lock)
+
+
+class SeedVR2TemporalSplit:
+    """Core's Split SeedVR2 Latent with every chunk full length: the last one ends with the clip."""
+
+    @classmethod
+    def INPUT_TYPES(cls):
+        return {
+            "required": {
+                "latent": ("LATENT", {"tooltip": "The encoded clip (SeedVR2 Preprocess (Compact) or SeedVR2 VAE Encode `latent`)."}),
+                "frames_per_chunk": ("INT", {"default": 33, "min": 1, "max": 16384, "step": 4,
+                                             "tooltip": "Pixel frames per chunk (4n+1: 1, 5, 9, ... 33, ...). Wire SeedVR2 Chunk "
+                                                        "Size here. A clip this long or shorter is one chunk."}),
+                "temporal_overlap": ("INT", {"default": 1, "min": 0, "max": 16384,
+                                             "tooltip": "Latent frames (4 pixel frames each) two neighbouring chunks crossfade "
+                                                        "over at the merge; at most the chunk's latent frames - 1."}),
+            },
+        }
+
+    RETURN_TYPES = ("LATENT", "SEEDVR2_CHUNK_PLAN")
+    RETURN_NAMES = ("latents", "plan")
+    OUTPUT_IS_LIST = (True, False)
+    OUTPUT_TOOLTIPS = (
+        "The chunks in order, each full length. Wire to Apply SeedVR2 Conditioning `latent` and to the sampler's latent, "
+        "as Split SeedVR2 Latent's.",
+        "Where each chunk starts and how they overlap (a few numbers). Wire to SeedVR2 Temporal Merge `plan`.",
+    )
+    FUNCTION = "split"
+    CATEGORY = "BCNodes/seedvr2"
+    SEARCH_ALIASES = ["BCNodes", "seedvr2", "seedvr", "split", "chunk", "temporal", "video upscale"]
+    DESCRIPTION = ("Splits a SeedVR2 video latent into overlapping temporal chunks to sample one at a time, as Split SeedVR2 "
+                   "Latent does, but every chunk is full length: the last one ends with the clip and shares more frames with "
+                   "the one before, instead of being the short remainder (a short chunk shimmers). Pair it with SeedVR2 "
+                   "Temporal Merge.")
+
+    def split(self, latent, frames_per_chunk, temporal_overlap):
+        from ..pipelines.seedvr2 import temporal as temporal_flow
+
+        return temporal_flow.split(latent, frames_per_chunk, temporal_overlap)
+
+
+class SeedVR2TemporalMerge:
+    """Core's Merge SeedVR2 Latents for SeedVR2 Temporal Split's chunks."""
+
+    @classmethod
+    def INPUT_TYPES(cls):
+        return {
+            "required": {
+                "latents": ("LATENT", {"tooltip": "The sampled chunks, in order (the sampler's output for SeedVR2 Temporal Split's latents)."}),
+                "plan": ("SEEDVR2_CHUNK_PLAN", {"tooltip": "SeedVR2 Temporal Split `plan`."}),
+            },
+        }
+
+    INPUT_IS_LIST = True
+    RETURN_TYPES = ("LATENT",)
+    RETURN_NAMES = ("latent",)
+    OUTPUT_TOOLTIPS = ("The whole clip's latent. Wire to SeedVR2 PostProcess (Compact) or SeedVR2 VAE Decode `samples`.",)
+    FUNCTION = "merge"
+    CATEGORY = "BCNodes/seedvr2"
+    SEARCH_ALIASES = ["BCNodes", "seedvr2", "seedvr", "merge", "chunk", "temporal", "crossfade"]
+    DESCRIPTION = ("Joins SeedVR2 Temporal Split's sampled chunks into one latent. Where two chunks share temporal_overlap "
+                   "frames it crossfades as Merge SeedVR2 Latents does (the same result for evenly spaced chunks); where the "
+                   "last chunk shares more, the earlier chunk's frames are kept and only the last temporal_overlap shared "
+                   "frames are crossfaded.")
+
+    def merge(self, latents, plan):
+        from ..pipelines.seedvr2 import temporal as temporal_flow
+
+        return temporal_flow.merge(latents, plan[0] if plan else None)
 
 
 NODE_CLASS_MAPPINGS = {
@@ -335,6 +446,8 @@ NODE_CLASS_MAPPINGS = {
     "BC_SeedVR2Resize": SeedVR2Resize,
     "BC_SeedVR2VAEEncode": SeedVR2VAEEncode,
     "BC_SeedVR2ChunkSize": SeedVR2ChunkSize,
+    "BC_SeedVR2TemporalSplit": SeedVR2TemporalSplit,
+    "BC_SeedVR2TemporalMerge": SeedVR2TemporalMerge,
     "BC_SeedVR2VAEDecode": SeedVR2VAEDecode,
     "BC_SeedVR2PostProcess": SeedVR2PostProcess,
     "BC_SeedVR2PreprocessCompact": SeedVR2PreprocessCompact,
@@ -346,6 +459,8 @@ NODE_DISPLAY_NAME_MAPPINGS = {
     "BC_SeedVR2Resize": "SeedVR2 Resize",
     "BC_SeedVR2VAEEncode": "SeedVR2 VAE Encode",
     "BC_SeedVR2ChunkSize": "SeedVR2 Chunk Size",
+    "BC_SeedVR2TemporalSplit": "SeedVR2 Temporal Split",
+    "BC_SeedVR2TemporalMerge": "SeedVR2 Temporal Merge",
     "BC_SeedVR2VAEDecode": "SeedVR2 VAE Decode",
     "BC_SeedVR2PostProcess": "SeedVR2 PostProcess",
     "BC_SeedVR2PreprocessCompact": "SeedVR2 Preprocess (Compact)",

@@ -147,6 +147,14 @@ Models, downloaded on first use into `ComfyUI/models/detection/` (a file already
 
 All are native torch modules built from the config in the file's metadata (no `onnx`), loaded once per process under ComfyUI's model management; the full clear drops them. The pose drawing and ViTPose-H's heatmap decoding are Wan2.2's (`libs/pose/wan/`, Apache-2.0); Sapiens2's crop and heatmap decoding are its official UDP pipeline's (facebookresearch/sapiens2). Needs `opencv-python`.
 
+**Detection reuse.** ComfyUI re-runs the whole node when any widget changes, so the node keeps its last detection (the person boxes and the keypoints of every frame) and reuses it while the inputs that decide it are unchanged, with a log line (`Pose Detection: pose reused (inputs unchanged)`). The drawing runs on every run. The outputs are a fresh run's.
+
+| Step | Run again when one of these changes |
+|---|---|
+| detection (YOLOv10x, the pose model) | `images`, `bboxes`, `pose_model` (and its model loaded again, after a full clear), Pose Config's `detection_threshold`, `box_window` and `edge_snap` |
+
+`body_stick_width`, `hand_stick_width`, `draw_head`, `draw_threshold`, `width` / `height` and Pose Config's `min_keypoint_conf`, `forearm_limit`, `limb_dedup` and `back_view_face` reuse it (`pose_data` carries the run's own `draw_threshold` and Pose Config). An image counts as unchanged when it is the same upstream output (ComfyUI passes an unchanged output as the same tensor): a new output with the same pixels runs the models again. Only the last detection is kept, in RAM until the next one replaces it: 133 keypoints and a box per frame (a few KB a frame).
+
 ## `BC_PoseConfig` — Pose Config
 
 Optional; without it Pose Detection runs with the measured defaults, which are the values the node shows (BCVideoNodes' defaults). Its widgets are generated from `PoseConfig` in `pipelines/pose.py`:
@@ -300,7 +308,7 @@ A widget converted to an input and fed by a link takes the value the link brings
 | PNG | Compression level in steps of 20: quality 1–19 level `0`, 20–39 `1`, 40–59 `2`, 60–79 `3`, 80–100 `4` (ComfyUI's own Save Image level; the default 90 and 100 both). PNG is lossless at every level: a lower level writes faster and a larger file, and above `4` zlib takes many times longer for well under 1% smaller files (a 3328×4992 image: level 4 1.5 s, level 6 3.9 s). |
 | TIFF, GIF, BMP | Not used. |
 
-With `save_metadata` on (and ComfyUI not started with `--disable-metadata`, which turns it off with a console line), the prompt and workflow go into PNG text chunks or, for WebP, AVIF, JXL, JPEG and TIFF, into the EXIF `Make` and `ImageDescription` tags; JPEG 2000, GIF and BMP get neither. JPEG's EXIF holds at most 64 KB: a larger prompt and workflow stop the save with an error (turn `save_metadata` off or save as PNG / WebP). ComfyUI loads PNG and WebP back into the editor.
+With `save_metadata` on (and ComfyUI not started with `--disable-metadata`, which turns it off with a console line), the prompt and workflow go into PNG text chunks or, for WebP, AVIF, JXL, JPEG and TIFF, into the EXIF `Make` and `ImageDescription` tags; JPEG 2000, GIF and BMP get neither. JPEG's EXIF holds at most 64 KB: a larger prompt and workflow stop the save with an error (turn `save_metadata` off or save as PNG / WebP). ComfyUI loads PNG and WebP back into the editor. While the [Process Monitor](process-monitor.md) is on, the running prompt's performance so far (elapsed time, RAM peak and limit, VRAM peaks; [its fields](process-monitor.md)) goes beside them as a JSON string under `bc_performance`: a PNG text chunk, or the EXIF `DocumentName` tag as `bc_performance: <JSON>`, a few hundred bytes counted in JPEG's 64 KB. With the monitor off nothing is written.
 
 `save_job_data` appends an entry per run to `jobs.json` in the folder (or one `<image>.json` per image with `job_data_per_image`): `basic` = prefix + resolution, `models` = checkpoint / LoRAs / VAE / upscale model, `sampler` = seed / steps / cfg / sampler / scheduler / denoise, `prompt` = the two `*_text_opt` inputs or, when neither is wired, the texts found in the prompt: the `positive` / `negative` widgets of an `Efficient Loader` or `Eff. Loader SDXL` node, and the `text` widget behind the `positive` / `negative` links of a `KSampler`, `KSamplerAdvanced` or `UltimateSDUpscale` node (with several such nodes, the last in the prompt wins). The LoRAs are every LoRA name widget in the prompt (`lora_name`, `lora_1` …; a Power Lora Loader row only when it applies: on, at a strength other than 0; `None` left out). A widget fed by a link, a LoRA name's and a prompt text's too, takes the value the link brings, as in the names; one that exists only at run time is left out of the job data, with a console line. A `jobs.json` (or `<image>.json`) that is not valid JSON is kept as `jobs.json.bad-<date-time>`, named in a console line, and a new one is started; one that holds JSON other than an object (`null` too) stops the save before any image is written, naming the file. The file is replaced in one step, so an interrupted write leaves the old one.
 
@@ -340,6 +348,14 @@ Rendered skin comes out as a smooth gradient, and grain laid on top of it reads 
 The mask comes from ComfyUI core's SAM 3 (its checkpoint loader and its SAM 3 detection). The default `sam3.1_multiplex_fp16.safetensors` is downloaded into `models/checkpoints` when missing, from [`beycanai/utility-models`](https://huggingface.co/beycanai/utility-models) (`checkpoints/`, an unchanged copy of `Comfy-Org/sam3.1`'s file); any other checkpoint must already be there. SAM 3 is prompted with `skin` minus `eyes, eyebrows, lips, teeth`; a `face` detection sets the strength — full when the tallest face box spans 30% of the frame height or more, fading linearly as it gets smaller (two small faces far apart count as small faces), full with no face, because pore-scale detail has nowhere to live on a small face; a batch takes its frames' lowest strength. Connect `mask` to skip both detections (body masks from your own SAM 3 prompts, for instance; the strength is then full); `exclude_mask` is subtracted either way; `feather` softens the edge. Highlights get 30% of the effect and black none. The mask that was used, after `exclude_mask` and `feather`, comes out as `skin_mask`.
 
 Order in a still pipeline: Skin Texture → upscale → PostFx grain last. Keep the clean image for I2V; texture and grain are for the published still.
+
+**Segmentation reuse.** ComfyUI re-runs the whole node when any widget changes, so the node keeps SAM 3's last work (the skin mask before `exclude_mask` and `feather`, and the face strength once `image` has been linked) and reuses it while the inputs that decide it are unchanged, with a log line (`Skin Texture: skin segmentation reused (inputs unchanged)`). The outputs are a fresh run's.
+
+| Step | Run again when one of these changes |
+|---|---|
+| SAM 3's skin mask and face strength (not run with `mask` connected) | `image`, `sam3_model`, `threshold` |
+
+`texture`, `detail`, `pore_scale`, `feather`, `seed` and `exclude_mask` reuse it. An image counts as unchanged when it is the same upstream output (ComfyUI passes an unchanged output as the same tensor): a new output with the same pixels segments again. Like ComfyUI's own output cache, the reuse relies on no node writing into a tensor it was given. Only the last is kept, in RAM until the next segmentation replaces it: one float per pixel per frame (4 MB at 1024 × 1024).
 
 ## `BC_FrequencyMerge` — Frequency Merge
 

@@ -74,12 +74,13 @@ def test_detailer_widgets_reach_the_flow_by_name(bcnodes, mod, monkeypatch):
 def test_face_detailer_widgets_reach_the_flow_by_name(bcnodes, mod, monkeypatch):
     core, flow = bcnodes["pipelines.detailer.core"], bcnodes["pipelines.detailer.face"]
     seen = []
-    monkeypatch.setattr(flow, "run", lambda *args: seen.append(args) or (args[0], torch.zeros(1, 8, 8)))
+    monkeypatch.setattr(flow, "run", lambda *args, **kw: seen.append((args, kw)) or (args[0], torch.zeros(1, 8, 8)))
     image, select = torch.rand(1, 8, 8, 3), torch.ones(1, 8, 8)
     mod.FaceDetailer().detail(image, "m", "v", ["p"], ["n"], **WIDGETS, face_size=1280, face_crop_size=1920, max_face_height=300,
                               eye_size=384, eye_crop_size=768, eye_denoise=0.3, sam3_model="s.safetensors", threshold=0.3, face=False,
                               eyes=True, model_no_lora="o", mask=select)
-    (args,) = seen
+    ((args, kw),) = seen
+    assert kw == {"last_faces": mod._LAST_FACES, "last_first_pass": mod._LAST_FIRST_PASS}
     assert args[0] is image and args[1:3] == ("m", "o") and args[5:7] == ("s.safetensors", 0.3) and args[7] is select
     assert args[8:] == (300, False, True)
     assert args[3] == core.Settings("v", ["p"], ["n"], 11, 7, 3.5, "euler", "simple", 0.6, 1280, 1920)

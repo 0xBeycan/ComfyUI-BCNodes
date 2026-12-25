@@ -5,7 +5,7 @@
 
 import torch
 
-from .common import LINK_INPUTS, drop_unwanted, heavy_wanted, require_input, wants
+from .common import LINK_INPUTS, LastResult, drop_unwanted, heavy_wanted, require_input, wants
 
 
 class SkinTexture:
@@ -60,7 +60,13 @@ class SkinTexture:
             return (torch.zeros((0, 64, 64, 3)), torch.zeros((0, 64, 64)))
         wanted = heavy_wanted(type(self), prompt_graph, unique_id)
         return drop_unwanted(type(self), skin_texture.run(image, sam3_model, texture, detail, pore_scale, feather, seed, threshold,
-                                                          mask, exclude_mask, want_image=wants(wanted, "image")), wanted)
+                                                          mask, exclude_mask, want_image=wants(wanted, "image"),
+                                                          last_skin=_LAST_SKIN), wanted)
+
+
+# The last SAM 3 skin mask and face gate: texture, detail, pore_scale, feather, seed and exclude_mask re-run the node
+# and reuse them (pipelines/skin_texture.py, run).
+_LAST_SKIN = LastResult()
 
 
 NODE_CLASS_MAPPINGS = {

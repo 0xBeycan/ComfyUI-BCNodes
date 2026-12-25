@@ -460,7 +460,7 @@ def test_detailer_samples_only_when_the_image_is_linked(bcnodes, common, monkeyp
 def test_face_detailer_drops_the_unlinked_output_at_return(bcnodes, common, monkeypatch, linked):
     cls, flow = bcnodes["detailer"].FaceDetailer, bcnodes["pipelines.detailer.face"]
     runs = []
-    monkeypatch.setattr(flow, "run", lambda *args: runs.append(args) or (torch.rand(1, 8, 8, 3), torch.ones(1, 8, 8)))
+    monkeypatch.setattr(flow, "run", lambda *args, **kw: runs.append(args) or (torch.rand(1, 8, 8, 3), torch.ones(1, 8, 8)))
     widgets = dict(DETAILER_WIDGETS, face_size=256, face_crop_size=512, max_face_height=384, eye_size=128, eye_crop_size=256,
                    eye_denoise=0.35, sam3_model="unused", threshold=0.5, face=True, eyes=True)
     full = cls().detail(torch.rand(1, 8, 8, 3), **widgets)
@@ -531,6 +531,8 @@ def test_krea_stage_samplers_decode_only_the_linked_images(bcnodes, common, monk
     assert runs == ["dpmpp_2m", "euler", "dpmpp_2m"]  # stage 1, its x0 run, stage 2
     runs.clear()
     vae = DecodeVAE()
+    # a new latent object: the same latent would reuse the full run's stage 1 and its x0 (the node's reuse)
+    args = (*args[:4], {"samples": torch.zeros(1, 16, 4, 6)}, *args[5:])
     out = cls().sample(*args, vae=vae, **hidden(common, cls, linked))
     for name, a, b in zip(cls.RETURN_NAMES[1:], out[1:], full[1:]):
         assert emptied(a, b) if name not in linked else same(a, b), name

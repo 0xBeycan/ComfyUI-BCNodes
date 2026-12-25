@@ -323,11 +323,11 @@ def job_entries(path, timestamp):
 def save_batch(frames, output_dir, resolution, timestamp, filename_prefix, filename_keys, foldername_prefix,
                foldername_keys, delimiter, save_job_data, job_data_per_image, job_custom_text, save_metadata,
                counter_digits, counter_position, output_ext, quality, named_keys, positive_text_opt, negative_text_opt,
-               prompt, extra_pnginfo):
+               prompt, extra_pnginfo, performance=None):
     """Writes `frames` (PIL images) under output_dir/<folder name>/, the counter continued from
     the files already there (a name that exists is passed over; counter_digits 0 writes the one
     fixed name), plus the job JSON when asked; returns the gallery entries ({filename, subfolder,
-    type}) in frame order."""
+    type}) in frame order. `performance`: written with the prompt (libs/image_write)."""
     folder_name = custom_name([k.strip() for k in foldername_keys.split(",")], foldername_prefix, delimiter, prompt,
                               resolution, timestamp, named_keys)
     file_name = custom_name([k.strip() for k in filename_keys.split(",")], filename_prefix, delimiter, prompt,
@@ -364,7 +364,7 @@ def save_batch(frames, output_dir, resolution, timestamp, filename_prefix, filen
             raise ValueError(f"Save Image: the image {os.path.abspath(image_path)} is outside ComfyUI's output directory "
                              f"({output_dir}); a node writes only inside it. Change filename_prefix, or remove the "
                              "link of that name.")
-        write_image(image_path, img, prompt, save_metadata, extra_pnginfo, quality)
+        write_image(image_path, img, prompt, save_metadata, extra_pnginfo, quality, performance)
         if save_job_data != "disabled" and job_data_per_image:
             save_job(save_job_data, prompt, filename_prefix, positive_text_opt, negative_text_opt, job_custom_text,
                      resolution, folder, f"{image_name.removesuffix(output_ext)}.json", timestamp)

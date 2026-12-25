@@ -95,6 +95,17 @@ The pack stays as stable as it can and goes where ComfyUI goes, so it does not a
 ## Node interface
 
 - A node's inputs carry tooltips and the node a `DESCRIPTION`.
+- A compact node (several steps in one node: Dual Sampler, Face Detailer, Skin Texture, the Krea stage samplers,
+  Krea 2 Sampler, Krea 2 Control, SeedVR2 Framing Downscale, BiRefNet Remove Background, Pose Detection) manages its
+  own cost: ComfyUI re-runs the whole node when any widget changes, so it keeps each expensive step's last result on
+  the inputs that decide it (`nodes/common.LastResult`: the input tensors' identity, never their version counter,
+  the MODEL, VAE, CLIP and CONDITIONING objects by identity, and the widgets that step reads) and reuses it while
+  they are unchanged, with a log line `<Node>: <step> reused (inputs unchanged)`. Its guide section has a reuse
+  table (each step, what runs it again, the RAM the kept result holds). Its tests check, through ComfyUI's executor
+  (the `comfy_runtime` fixture: inference mode and ComfyUI's caches, as
+  `tests/unit/nodes/test_node_dual_sampler_runtime.py`), that a change to a later step's widget does not re-run the
+  expensive step and that the outputs are a fresh run's; a direct call of the node's function skips both and is not
+  such a test.
 - An HTTP route's path starts with `/bcnodes/`, an event's name with `bcnodes.`.
 
 ## Logging & observability

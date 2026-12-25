@@ -19,6 +19,13 @@ PromptServer.instance (a contract shared with ComfyUI-BCVideoNodes, locked): whi
 first creates it; each entry is a zero-argument callable that drops that pack's cached models and
 returns {model name: bytes it held}, {} when nothing was loaded; idempotent, and the next node call
 loads the model again. This pack registers release_pack_models there.
+
+POST /bcnodes/monitor/restart restarts ComfyUI in place (pipelines/process_monitor/restart.py): 409 while a prompt
+runs or waits or a full clear runs, else 200, then the process is replaced.
+
+The running prompt's performance is published as `bc_performance_metadata` on PromptServer.instance (a contract
+shared with ComfyUI-BCVideoNodes, locked; PERFORMANCE_METADATA below): Save Image and the video pack's savers embed
+it.
 """
 
 import asyncio
@@ -33,6 +40,13 @@ from ..pipelines.process_monitor.monitor import Monitor, thread_stacks
 from .common import _pack_of
 
 FULL_CLEAR_HOOKS = "bc_full_clear_hooks"  # the attribute on PromptServer.instance (locked)
+# The attribute on PromptServer.instance (locked: ComfyUI-BCVideoNodes reads it). A no-argument callable, set by this
+# pack whenever it runs under ComfyUI's server, returning for the prompt now running the JSON-serialisable dict
+# {"elapsed_s": float (seconds since the prompt started), "ram_peak_bytes": int, "ram_limit_bytes": int | None,
+#  "vram_device_peak_bytes": int | None, "vram_allocated_peak_bytes": int | None, "source": "BCNodes Process Monitor"},
+# or None when the Process Monitor is off or no prompt runs. Called from a node's function (the execution thread);
+# it never raises. A field is only ever added, never renamed or retyped.
+PERFORMANCE_METADATA = "bc_performance_metadata"
 
 EVENT = "bcnodes.monitor"
 TIMES_EVENT = "bcnodes.monitor.times"
@@ -78,12 +92,12 @@ class ServerProbe:
         if self.server.sockets:
             self.server.send_sync(TIMES_EVENT, payload)
 
-    def busy(self):
-        """Why a full clear must wait (a prompt runs or waits in the queue), or None."""
+    def busy(self, action="clear"):
+        """Why a full clear or a restart (`action`) must wait (a prompt runs or waits in the queue), or None."""
         running, queued = self.server.prompt_queue.get_current_queue_volatile()
         if running or queued:
             return (f"{len(running)} prompt(s) running and {len(queued)} queued: wait until the queue is empty, "
-                    "then clear again.")
+                    f"then {action} again.")
         return None
 
     def _worker_stack(self):
@@ -229,6 +243,19 @@ class ComfyEnv:
             return (h, w) if im.getexif().get(0x0112) in (5, 6, 7, 8) else (w, h)  # EXIF rotated by 90 degrees
 
 
+def performance_metadata(monitor):
+    """PERFORMANCE_METADATA's callable for `monitor`: Monitor.performance, None (logged) where it raises, so a save
+    never stops on it."""
+    def performance():
+        try:
+            return monitor.performance()
+        except Exception:
+            logging.exception("[BCNodes] Process Monitor: the running prompt's performance could not be read")
+            return None
+
+    return performance
+
+
 def _register():
     try:
         from server import PromptServer
@@ -239,12 +266,14 @@ def _register():
         return None
     from aiohttp import web
 
+    setattr(server, PERFORMANCE_METADATA, lambda: None)  # the monitor stays off when it cannot be made
     try:
         monitor = Monitor(user_file("process_monitor"), ServerProbe(server))
     except (OSError, ValueError) as e:
         logging.error("[BCNodes] Process Monitor: cannot read %s (%s); the monitor stays off. Delete the file to reset it.",
                       user_file(os.path.join("process_monitor", "settings.json")), e)
         return None
+    setattr(server, PERFORMANCE_METADATA, performance_metadata(monitor))
     from ..pipelines.process_monitor.drop_stale import DropStaleSetting
 
     drop_stale = DropStaleSetting()
@@ -339,6 +368,25 @@ def _register():
             return fail(e, 409)
         except RuntimeError as e:
             return fail(e, 500)
+
+    @routes.post("/bcnodes/monitor/restart")
+    async def _restart(request):
+        from ..pipelines.process_monitor import restart
+
+        decided, answered = restart.start(monitor.probe, clear)
+        try:
+            await asyncio.wrap_future(decided)
+        except Busy as e:
+            return fail(e, 409)
+        except Exception as e:  # the check itself failed: nothing done
+            return fail(e, 500)
+        response = web.json_response({"restarting": True})
+        try:
+            await response.prepare(request)
+            await response.write_eof()
+        finally:
+            answered.set()  # the process is replaced now
+        return response
 
     def baseline():
         try:

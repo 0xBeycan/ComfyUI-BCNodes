@@ -1,4 +1,5 @@
 import os
+from pathlib import Path
 
 import pytest
 
@@ -7,11 +8,21 @@ import _harness
 # test_import_time.py is a script (it exits at import): not collected.
 collect_ignore = ["test_import_time.py"]
 
+def _main_checkout(path):
+    """The main checkout `path` belongs to: the nearest folder up from it whose .git is a folder. A git worktree
+    (.git a file) under <main>/.claude/worktrees/ shares its main checkout's testmon data, so a change there runs only
+    the tests it can affect."""
+    for folder in (path, *(str(p) for p in Path(path).parents)):
+        if os.path.isdir(os.path.join(folder, ".git")):
+            return folder
+    return path
+
+
 # The tests' outputs, pytest-testmon's data file among them, go to $TEST_RESULTS_DIR/<the checkout's folder> when it is
 # set (ComfyUI-Docker's dev service sets it to its cache volume, so nothing lands in the checkout), else to
 # tests/results/ (git-ignored); tests/playwright.config.ts follows the same rule. testmon reads the path in its
 # pytest_configure, after this conftest (an initial one: tests/ holds every test path).
-RESULTS = (os.path.join(os.environ["TEST_RESULTS_DIR"], os.path.basename(_harness.PKG_DIR))
+RESULTS = (os.path.join(os.environ["TEST_RESULTS_DIR"], os.path.basename(_main_checkout(_harness.PKG_DIR)))
            if os.environ.get("TEST_RESULTS_DIR") else os.path.join(_harness.PKG_DIR, "tests", "results"))
 os.makedirs(RESULTS, exist_ok=True)
 os.environ.setdefault("TESTMON_DATAFILE", os.path.join(RESULTS, "testmondata"))

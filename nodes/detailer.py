@@ -6,7 +6,7 @@
 
 import torch
 
-from .common import LINK_INPUTS, drop_unlinked_heavy, drop_unwanted, heavy_wanted, require_input, wants
+from .common import LINK_INPUTS, LastResult, drop_unlinked_heavy, drop_unwanted, heavy_wanted, require_input, wants
 
 
 def sampling_inputs():
@@ -195,8 +195,15 @@ class FaceDetailer:
                                       face_crop_size)
         eye_settings = replace(face_settings, denoise=eye_denoise, size=eye_size, crop_size=eye_crop_size)
         return drop_unlinked_heavy(type(self), face_flow.run(image, model, model_no_lora, face_settings, eye_settings, sam3_model,
-                                                             threshold, mask, max_face_height, face, eyes),
+                                                             threshold, mask, max_face_height, face, eyes,
+                                                             last_faces=_LAST_FACES, last_first_pass=_LAST_FIRST_PASS),
                                    prompt_graph, unique_id)
+
+
+# The last faces SAM 3 found and the last first face pass of each frame: a sampling widget reuses the faces, an eye
+# widget (eye_size, eye_crop_size, eye_denoise, eyes) both (pipelines/detailer/face.py, run).
+_LAST_FACES = LastResult()
+_LAST_FIRST_PASS = LastResult()
 
 
 NODE_CLASS_MAPPINGS = {

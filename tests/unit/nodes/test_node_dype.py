@@ -110,7 +110,9 @@ def test_dual_sampler_hands_the_settings_on(bcnodes, monkeypatch, model_2, secon
         1.5, 0.25, "bicubic", "fixed", "enable", **model_2)
     assert out == ("first", "second", "latent")
     (args, kw), = seen
-    assert args[:6] == ("m1", second, "pos", "neg", "lat", "vae") and kw == {"want_first": True, "want_second": True}
+    node = bcnodes["dual_sampler"]
+    assert args[:6] == ("m1", second, "pos", "neg", "lat", "vae") and kw == {
+        "want_first": True, "want_second": True, "last_first": node._LAST_FIRST, "last_decode": node._LAST_FIRST_DECODE}
     assert args[6] == flow.Settings(3, flow.Pass(9, 1.0, "dpmpp_sde", "beta", 1.0), flow.Pass(7, 2.0, "euler", "simple", 0.4),
                                     "bislerp", 1.5, 0.25, "bicubic", "fixed", "enable", 1.25, None)
 

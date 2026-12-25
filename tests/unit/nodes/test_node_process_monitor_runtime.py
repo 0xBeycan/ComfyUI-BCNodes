@@ -7,6 +7,9 @@ own and its user folder a temporary one (no saved setting):
     prompt worker (500); with a thread standing in for main.py's prompt worker (waiting in the real PromptQueue.get, on
     its free flags ComfyUI's own unload and executor reset), ComfyUI's own free runs on it and the pack's full-clear hook
     has its row in the report.
+  - POST /bcnodes/monitor/restart on the real prompt queue: refused (409) while a prompt runs, while one waits and
+    while a full clear runs; free, it answers 200 and replaces the process with os.execv(sys.executable,
+    sys.orig_argv) (os.execv replaced by a recorder: the test process is never replaced).
 What a client sees of the clear and the monitor's routes on the real server: tests/execution/test_process_monitor.py.
 The module's import here is the pack_monitor fixture (tests/unit/nodes/conftest.py)."""
 
@@ -14,6 +17,8 @@ import copy
 import json
 import os
 import threading
+import time
+import types
 
 import pytest
 
@@ -80,9 +85,10 @@ def test_the_clear_without_comfyuis_prompt_worker_is_an_error_that_says_so(comfy
     assert status == 500 and "prompt worker thread was not found" in body.get("error", ""), (status, body)
 
 
-def prompt_worker(queue, ex, stop, seen):
+def prompt_worker(queue, ex, stop, seen, free_waits=None):
     """main.py's prompt worker as far as the full clear meets it: a thread of this name waiting in the real
-    PromptQueue.get, and on its free flags ComfyUI's own unload and executor reset."""
+    PromptQueue.get, and on its free flags ComfyUI's own unload and executor reset (after `free_waits` is set, when
+    given: a clear under way meanwhile)."""
     import comfy.model_management
 
     while not stop.is_set():
@@ -90,6 +96,8 @@ def prompt_worker(queue, ex, stop, seen):
         flags = queue.get_flags()
         if flags:
             seen.append(sorted(flags))
+            if free_waits is not None:
+                free_waits.wait(10)
         if flags.get("unload_models", flags.get("free_memory", False)):
             comfy.model_management.unload_all_models()
         if flags.get("free_memory", False):
@@ -126,3 +134,107 @@ def test_the_packs_hook_is_in_the_servers_full_clear_hooks_and_the_report_has_it
     detail = next((s["detail"] for s in report.get("steps", []) if s["name"] == "pack_models"), None)
     assert [h.__qualname__ for h in hooks] == ["release_pack_models"] and detail is not None \
         and [r["hook"].split()[-1] for r in detail] == ["release_pack_models"] and detail[0]["error"] is None, (hooks, detail)
+
+
+def test_the_performance_contract_is_on_the_server(pack_monitor, comfy_runtime, monkeypatch, caplog):
+    """bc_performance_metadata (nodes/process_monitor.py PERFORMANCE_METADATA): a no-argument callable on the
+    PromptServer, None while no prompt runs, None (logged) when the monitor's reading raises."""
+    module, _ = pack_monitor
+    read = getattr(comfy_runtime.server, module.PERFORMANCE_METADATA)
+    assert module.PERFORMANCE_METADATA == "bc_performance_metadata" and read() is None
+
+    def broken():
+        raise RuntimeError("no counters")
+
+    monkeypatch.setattr(module.MONITOR, "performance", broken)
+    assert read() is None and "performance could not be read" in caplog.text
+
+
+def post_restart(runtime, handlers):
+    """POST /bcnodes/monitor/restart through its handler -> (the status, the JSON answer)."""
+    from aiohttp.test_utils import make_mocked_request
+
+    response = runtime.loop.run_until_complete(handlers[("POST", "/bcnodes/monitor/restart")](
+        make_mocked_request("POST", "/bcnodes/monitor/restart")))
+    return response.status, json.loads(response.text)
+
+
+@pytest.fixture
+def execs(monkeypatch):
+    """os.execv replaced by a recorder: the (path, args) of each call, in order, and `called`, set at the first;
+    sys.orig_argv a command line of the test's own; no comfy-cli session."""
+    import sys
+
+    calls, called = [], threading.Event()
+
+    def execv(path, args):
+        calls.append((path, list(args)))
+        called.set()
+
+    monkeypatch.setattr(os, "execv", execv)
+    monkeypatch.setattr(sys, "orig_argv", ["python3", "-s", "main.py", "--listen", "0.0.0.0", "--port", "8188"])
+    monkeypatch.delenv("__COMFY_CLI_SESSION__", raising=False)
+    return types.SimpleNamespace(calls=calls, called=called)
+
+
+def test_the_restart_is_refused_while_a_prompt_runs(comfy_runtime, pack_monitor, monkeypatch, execs):
+    _, handlers = pack_monitor
+    monkeypatch.setitem(comfy_runtime.server.prompt_queue.currently_running, 99, (0, "running-prompt", {}, {}, []))
+    status, body = post_restart(comfy_runtime, handlers)
+    assert status == 409 and "then restart again" in body.get("error", "") and not execs.called.wait(0.5), (status, body)
+
+
+def test_the_restart_is_refused_while_a_prompt_waits(comfy_runtime, pack_monitor, monkeypatch, execs):
+    _, handlers = pack_monitor
+    monkeypatch.setattr(comfy_runtime.server.prompt_queue, "queue", [(0, "waiting-prompt", {}, {}, [])])
+    status, body = post_restart(comfy_runtime, handlers)
+    assert status == 409 and "1 queued" in body.get("error", "") and not execs.called.wait(0.5), (status, body)
+
+
+def test_the_restart_is_refused_while_a_full_clear_runs(comfy_runtime, pack_monitor, execs):
+    """The clear waits for ComfyUI's free on the prompt worker, which is held back until the restart was asked."""
+    _, handlers = pack_monitor
+    queue = comfy_runtime.server.prompt_queue
+    stop, seen, free_waits = threading.Event(), [], threading.Event()
+    worker = threading.Thread(target=prompt_worker, args=(queue, types.SimpleNamespace(reset=lambda: None), stop, seen, free_waits), daemon=True)
+    worker.start()
+    clear = {}
+    clearing = threading.Thread(target=lambda: clear.update(answer=post_clear_in_its_loop(handlers)), daemon=True)
+    try:
+        clearing.start()
+        deadline = time.monotonic() + 60  # the clear has asked for ComfyUI's free (slow on a loaded machine)
+        while not seen and clearing.is_alive() and time.monotonic() < deadline:
+            time.sleep(0.02)
+        status, body = post_restart(comfy_runtime, handlers)
+    finally:
+        free_waits.set()
+        clearing.join(10)
+        stop.set()
+        worker.join(5)
+    assert seen and status == 409 and "full clear is already running" in body.get("error", "") \
+        and not execs.called.wait(0.5) and clear.get("answer", (None,))[0] == 200, (seen, status, body, clear)
+
+
+def post_clear_in_its_loop(handlers):
+    """POST /bcnodes/monitor/clear on an event loop of this thread's own -> (the status, the JSON answer)."""
+    import asyncio
+
+    from aiohttp.test_utils import make_mocked_request
+
+    loop = asyncio.new_event_loop()
+    try:
+        response = loop.run_until_complete(handlers[("POST", "/bcnodes/monitor/clear")](
+            make_mocked_request("POST", "/bcnodes/monitor/clear")))
+    finally:
+        loop.close()
+    return response.status, json.loads(response.text)
+
+
+def test_the_restart_when_free_answers_then_execs_the_command_line_it_was_started_with(comfy_runtime, pack_monitor,
+                                                                                       execs):
+    import sys
+
+    _, handlers = pack_monitor
+    status, body = post_restart(comfy_runtime, handlers)
+    assert status == 200 and body == {"restarting": True} and execs.called.wait(5), (status, body)
+    assert execs.calls == [(sys.executable, ["python3", "-s", "main.py", "--listen", "0.0.0.0", "--port", "8188"])]

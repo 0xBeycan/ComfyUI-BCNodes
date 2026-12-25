@@ -31,6 +31,17 @@ At `blend_factor` 0 the node gives what this chain of core nodes gives, bit for 
 
 A VAE whose latent does not match the model's (another channel count, size or batch) stops the run with an error when the pixel way runs.
 
+### First pass reuse
+
+ComfyUI re-runs the whole node when any widget changes, so the node keeps its last first pass and the decode of it and reuses each while the inputs that decide it are unchanged, with a log line (`Dual Sampler: first pass reused (inputs unchanged)`, and `... first pass decode reused ...`). The upscale, the second pass and the second decode run on every run. The outputs are a fresh run's.
+
+| Step | Run again when one of these changes |
+|---|---|
+| first pass | `model`, `positive`, `negative`, `latent_image`, `seed`, `steps_1`, `cfg_1`, `sampler_1`, `scheduler_1` |
+| its decode (the pixel way, `blend_factor` over 0, or `first_image` linked) | the first pass, `vae` |
+
+`steps_2`, `cfg_2`, `sampler_2`, `scheduler_2`, `denoise_2`, `upscale_method`, `scale_by`, `blend_factor`, `pixel_upscale_method`, `second_seed`, `dype`, `dype_auto_scale`, `dype_config` and `model_2` reuse both. An input counts as unchanged when it is the same upstream output (ComfyUI passes an unchanged output as the same object): a new output with the same content runs the step again. Like ComfyUI's own output cache, the reuse relies on no node writing into an output it was given. Only the last of each is kept, in RAM until the next run replaces it: the first latent (16 channels at 1/8 of the size: about 1 MB at 1024 × 1024) and the first image (3 floats per pixel: 12 MB at 1024 × 1024), and the conditioning and latent inputs they were made from.
+
 ## `BC_SamplerSelect` — Sampler Select
 
 `sampler_name` and `scheduler`, picked from lists → the same two names as `COMBO` outputs, for the `sampler_name` and `scheduler` inputs of a sampler node, directly or through [Select Switch](logic.md#bc_selectswitch--select-switch): one Sampler Select per preset. ComfyUI's KSamplerSelect gives a `SAMPLER`, and a text node a `STRING`; neither links to those inputs.
