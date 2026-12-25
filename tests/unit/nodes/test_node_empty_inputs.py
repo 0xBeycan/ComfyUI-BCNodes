@@ -477,7 +477,7 @@ def run_checks(m, tmp, monkeypatch, check):
     pc, ppc = m["seedvr2"].SeedVR2PreprocessCompact(), m["seedvr2"].SeedVR2PostProcessCompact()
     clip = torch.rand(3, 20, 31, 3)
     # 20x31, no downscale, x3.2 -> resolution 64 -> 64x99: padded 64x112 and 5 frames for the encode, the output 64x98 and 3 frames
-    latent, plan = pc.preprocess(clip, FakeVAE(), 3.2, 1.0, 0, False, 4096, 256)
+    latent, plan = pc.preprocess(clip, FakeVAE(), 3.2, 1.0, 0, False, 4096, 256, ram_check=False)  # the RAM check: test_pipe_seedvr2_ram
     check("SeedVR2PreprocessCompact = VAE Encode of Resize's image, plus the plan",
           lambda: torch.equal(latent["samples"], se.encode(sr.resize(clip, 3.2, 1.0, 0, False)[0], FakeVAE(), 4096, 256)[0]["samples"])
           and plan == {"frames": 3, "height": 20, "width": 31, "downscale_factor": 1.0, "resolution": 64, "max_resolution": 0,

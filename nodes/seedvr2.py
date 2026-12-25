@@ -185,6 +185,12 @@ class SeedVR2PreprocessCompact:
                 **RESIZE_INPUTS,
                 **COMPACT_TILE_INPUTS,
             },
+            "optional": {
+                "ram_check": ("BOOLEAN", {"default": True,
+                                          "tooltip": "Before any work, estimate the RAM the compact chain will hold for this clip "
+                                                     "(a fixed ~13 GiB plus the clip's frames, latents and output) and stop when "
+                                                     "it is above the RAM this machine or container can use. Off: only a warning."}),
+            },
         }
 
     RETURN_TYPES = ("LATENT", "SEEDVR2_PLAN")
@@ -197,10 +203,12 @@ class SeedVR2PreprocessCompact:
     CATEGORY = COMPACT_CATEGORY
     SEARCH_ALIASES = ["BCNodes", "seedvr2", "seedvr", "compact", "resize", "vae encode", "upscale", "low ram"]
 
-    def preprocess(self, image, vae, upscale_factor, downscale_factor, max_resolution, emulate_bf16, tile_size, overlap):
+    def preprocess(self, image, vae, upscale_factor, downscale_factor, max_resolution, emulate_bf16, tile_size, overlap,
+                   ram_check=True):
         from ..pipelines.seedvr2 import compact as compact_flow
 
-        return compact_flow.preprocess(image, vae, upscale_factor, downscale_factor, max_resolution, emulate_bf16, tile_size, overlap)
+        return compact_flow.preprocess(image, vae, upscale_factor, downscale_factor, max_resolution, emulate_bf16, tile_size,
+                                       overlap, ram_check)
 
 
 class SeedVR2PostProcessCompact:

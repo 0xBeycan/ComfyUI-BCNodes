@@ -31,9 +31,20 @@ TRANSFERS = {
 }
 
 
+class RoomyRam:
+    """A RAM source with 1 TiB usable: Preprocess (Compact)'s RAM check passes (its own tests: test_pipe_seedvr2_ram.py)."""
+
+    limit = 2 ** 40
+
+    def describe(self):
+        return "1 TiB stand-in"
+
+
 @pytest.fixture
 def m(stubbed, monkeypatch):
     import comfy.ldm.seedvr.color_fix as color_fix
+
+    monkeypatch.setattr(stubbed["libs.memory_sources"], "ram_source", RoomyRam)
 
     for name, fn in TRANSFERS.items():
         monkeypatch.setattr(color_fix, name, fn)
