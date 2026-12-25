@@ -6,7 +6,7 @@ The types (POSE_CONFIG, POSEDATA, BBOX) are BCVideoNodes', so either pack's pose
 is pipelines/pose.py.
 """
 
-from .common import LINK_INPUTS, drop_unwanted, heavy_wanted, wants
+from .common import LINK_INPUTS, LastResult, drop_unwanted, heavy_wanted, wants
 
 # Pose Detection's optional width and height: the size the pose images are drawn at.
 MAX_SIZE = 16384
@@ -149,12 +149,17 @@ class PoseDetection:
         detector, vitpose = loader.load_pose_models(detector=bboxes is None)
         widgets = dict(bboxes=bboxes, config=pose_config, body_stick_width=body_stick_width,
                        hand_stick_width=hand_stick_width, draw_head=draw_head, draw_threshold=draw_threshold,
-                       draw_images=wants(wanted, "pose_images"), size=size)
+                       draw_images=wants(wanted, "pose_images"), size=size, last_pose=_LAST_POSE)
         if pose_model == VITPOSE:
             outputs = pose.pose_detection(images, detector, vitpose, **widgets)
         else:
             outputs = pose.sapiens2_pose(images, detector, loader.load_pose_estimator(pose_model), vitpose, **widgets)
         return drop_unwanted(type(self), outputs, wanted)
+
+
+# The last detection (person boxes and keypoints): body_stick_width, hand_stick_width, draw_head, draw_threshold, the
+# draw size and Pose Config's drawing fields re-run the node and reuse it (pipelines/pose.py, _detection).
+_LAST_POSE = LastResult()
 
 
 NODE_CLASS_MAPPINGS = {

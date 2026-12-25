@@ -426,8 +426,26 @@ def key_frame_body_points(pose_data: PoseData, threshold=0.5):
     return json.dumps([{"x": int(x), "y": int(y)} for x, y in points if point_in_frame(x, y, W, H)])
 
 
+# PoseConfig fields only the drawing reads (or pose_data carries for others): not part of what decides the detection
+DRAW_ONLY = ("min_keypoint_conf", "forearm_limit", "limb_dedup", "back_view_face")
+
+
+def _detection(last, models, images, bboxes, config, compute):
+    """compute() -> (pose_data, boxes), or the detection `last` (the node's nodes/common.LastResult) kept for the same
+    images, bboxes, models (the detector and pose models, by identity) and config fields the detection reads; pose_data
+    a copy with the current config's pose_config, so the drawing's draw_threshold never writes into a kept one."""
+    from ..libs.reuse import step
+
+    if last is None:
+        return compute()
+    key = tuple((name, value) for name, value in asdict(config).items() if name not in DRAW_ONLY)
+    pose_data, boxes = step(last, (images, bboxes, *models), key, compute,
+                            "Pose Detection: pose reused (inputs unchanged)")
+    return {**pose_data, "pose_config": asdict(config)}, boxes
+
+
 def pose_detection(images, detector, pose_model, bboxes=None, config=None, body_stick_width=-1,
-                   hand_stick_width=-1, draw_head=True, draw_threshold=0.5, draw_images=True, size=None
+                   hand_stick_width=-1, draw_head=True, draw_threshold=0.5, draw_images=True, size=None, last_pose=None
                    ) -> tuple[torch.Tensor, PoseData, list[tuple[float, float, float, float]], str]:
     """The Pose Detection node: `images` [B, H, W, 3] in, and out
     (pose_images [B, H, W, 3] of the images' dtype, pose_data, bboxes, key_frame_body_points) - see `detect`,
@@ -435,9 +453,12 @@ def pose_detection(images, detector, pose_model, bboxes=None, config=None, body_
     count the model's keypoints and limbs at it, including those the draw rules of `config`,
     draw_head off or a 0 stick width leave out of the pose images. `draw_images` False: the
     pose images are not drawn, pose_images is [0, H, W, 3]. `size` (width, height): the pose
-    images drawn at that size (`draw`); everything else stays at the frame size."""
+    images drawn at that size (`draw`); everything else stays at the frame size. `last_pose`: the node's
+    nodes/common.LastResult of the detection (_detection), reused while what decides it is unchanged, so a drawing
+    widget runs no model; None: it runs."""
     config = config or PoseConfig()
-    pose_data, boxes = detect(detector, pose_model, images, bboxes=bboxes, config=config)
+    pose_data, boxes = _detection(last_pose, (detector, pose_model), images, bboxes, config,
+                                  lambda: detect(detector, pose_model, images, bboxes=bboxes, config=config))
     return pose_outputs(pose_data, boxes, config, body_stick_width, hand_stick_width, draw_head, draw_threshold,
                         draw_images, size, images.dtype)
 
@@ -500,13 +521,14 @@ def hybrid_keypoints(sapiens2, vitpose, images_np, boxes, progress=None):
 
 
 def sapiens2_pose(images, detector, sapiens2, vitpose, bboxes=None, config=None, body_stick_width=-1,
-                  hand_stick_width=-1, draw_head=True, draw_threshold=0.5, draw_images=True, size=None
+                  hand_stick_width=-1, draw_head=True, draw_threshold=0.5, draw_images=True, size=None, last_pose=None
                   ) -> tuple[torch.Tensor, PoseData, list[tuple[float, float, float, float]], str]:
     """Pose Detection with a Sapiens2 pose_model: what pose_detection returns, (pose_images, pose_data, bboxes,
     key_frame_body_points), with the hybrid keypoints; `draw_images` and `size` as there. `detector` is not called
-    when `bboxes` is given and may then be None."""
+    when `bboxes` is given and may then be None. `last_pose`: as pose_detection's."""
     config = config or PoseConfig()
-    pose_data, boxes = detect_with(detector, [sapiens2, vitpose], lambda frames, boxes, progress: hybrid_keypoints(
-        sapiens2, vitpose, frames, boxes, progress), images, bboxes=bboxes, config=config)
+    pose_data, boxes = _detection(last_pose, (detector, sapiens2, vitpose), images, bboxes, config, lambda: detect_with(
+        detector, [sapiens2, vitpose], lambda frames, boxes, progress: hybrid_keypoints(
+            sapiens2, vitpose, frames, boxes, progress), images, bboxes=bboxes, config=config))
     return pose_outputs(pose_data, boxes, config, body_stick_width, hand_stick_width, draw_head, draw_threshold,
                         draw_images, size, images.dtype)

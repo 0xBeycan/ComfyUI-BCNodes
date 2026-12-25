@@ -147,6 +147,14 @@ Models, downloaded on first use into `ComfyUI/models/detection/` (a file already
 
 All are native torch modules built from the config in the file's metadata (no `onnx`), loaded once per process under ComfyUI's model management; the full clear drops them. The pose drawing and ViTPose-H's heatmap decoding are Wan2.2's (`libs/pose/wan/`, Apache-2.0); Sapiens2's crop and heatmap decoding are its official UDP pipeline's (facebookresearch/sapiens2). Needs `opencv-python`.
 
+**Detection reuse.** ComfyUI re-runs the whole node when any widget changes, so the node keeps its last detection (the person boxes and the keypoints of every frame) and reuses it while the inputs that decide it are unchanged, with a log line (`Pose Detection: pose reused (inputs unchanged)`). The drawing runs on every run. The outputs are a fresh run's.
+
+| Step | Run again when one of these changes |
+|---|---|
+| detection (YOLOv10x, the pose model) | `images`, `bboxes`, `pose_model` (and its model loaded again, after a full clear), Pose Config's `detection_threshold`, `box_window` and `edge_snap` |
+
+`body_stick_width`, `hand_stick_width`, `draw_head`, `draw_threshold`, `width` / `height` and Pose Config's `min_keypoint_conf`, `forearm_limit`, `limb_dedup` and `back_view_face` reuse it (`pose_data` carries the run's own `draw_threshold` and Pose Config). An image counts as unchanged when it is the same upstream output (ComfyUI passes an unchanged output as the same tensor): a new output with the same pixels runs the models again. Only the last detection is kept, in RAM until the next one replaces it: 133 keypoints and a box per frame (a few KB a frame).
+
 ## `BC_PoseConfig` — Pose Config
 
 Optional; without it Pose Detection runs with the measured defaults, which are the values the node shows (BCVideoNodes' defaults). Its widgets are generated from `PoseConfig` in `pipelines/pose.py`:
