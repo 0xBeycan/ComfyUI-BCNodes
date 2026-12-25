@@ -8,7 +8,7 @@ Image Shift's dynamic one). Outputs both decoded images and the second pass's la
 Turbo's. The flow is pipelines/dual_sampler.py; DyPE is models/common/dype.py, as DyPE Patcher's.
 """
 
-from .common import LINK_INPUTS, drop_unwanted, heavy_wanted, wants
+from .common import LINK_INPUTS, LastResult, drop_unwanted, heavy_wanted, wants
 
 DEFAULT_SAMPLER = "dpmpp_sde"
 DEFAULT_SCHEDULER = "beta"
@@ -112,7 +112,14 @@ class DualSampler:
         wanted = heavy_wanted(type(self), prompt_graph, unique_id)
         return drop_unwanted(type(self), run(model, model if model_2 is None else model_2, positive, negative,
                                              latent_image, vae, settings, want_first=wants(wanted, "first_image"),
-                                             want_second=wants(wanted, "second_image")), wanted)
+                                             want_second=wants(wanted, "second_image"), last_first=_LAST_FIRST,
+                                             last_decode=_LAST_FIRST_DECODE), wanted)
+
+
+# The last first pass and its decode: a widget only the second pass, the upscale or DyPE reads, or model_2, re-runs the
+# node and they are reused (pipelines/dual_sampler.py, Reuse).
+_LAST_FIRST = LastResult()
+_LAST_FIRST_DECODE = LastResult()
 
 
 NODE_CLASS_MAPPINGS = {

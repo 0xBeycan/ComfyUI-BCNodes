@@ -87,6 +87,68 @@ def compute_device(choice):
     return torch.device("cpu")
 
 
+def tensor_key(tensor):
+    """An image input's identity, its pixels never read: ComfyUI hands an unchanged upstream output to the node as
+    the same tensor object, and relies, as its own output cache does, on no node writing into a tensor it was given.
+    No version counter: ComfyUI runs nodes under torch.inference_mode, whose tensors keep none."""
+    return id(tensor), tensor.data_ptr(), tuple(tensor.shape), tensor.dtype, tensor.device
+
+
+def _identity(value):
+    """An input's identity for LastResult: a tensor's tensor_key, any other object's id."""
+    import torch
+
+    return tensor_key(value) if isinstance(value, torch.Tensor) else id(value)
+
+
+def _held(value):
+    """A reference to `value` for LastResult: weak where the object takes one (a tensor, a MODEL, a VAE, a CLIP), so
+    a dropped input is never kept alive and its id never matches a new object; strong where it does not (a
+    CONDITIONING or a LATENT dict, None), which keeps it, and so its id, alive while the result is kept."""
+    import weakref
+
+    try:
+        return weakref.ref(value)
+    except TypeError:
+        return lambda: value
+
+
+class LastResult:
+    """The last result of one expensive step of a compact node (several steps in one node) and what decided it: the
+    input objects (`inputs`, compared by identity: a tensor's tensor_key, a MODEL, VAE, CLIP or CONDITIONING object
+    itself; held as _held says) and the scalar inputs (`key`, compared with ==). ComfyUI re-runs the whole node when
+    any widget changes; a widget of a later step then reuses this step's result. One entry: the next result replaces
+    it, and it stays in RAM until then. Held at module level of the node's file, so the node's next run finds it; a
+    pipeline gets it as an argument."""
+
+    def __init__(self):
+        self._held = ()
+        self._key = None
+        self._result = None
+
+    def reused(self, inputs, key):
+        """The kept result when `inputs` (a tuple of objects) and `key` decided it; else None."""
+        if self._result is None or len(self._held) != len(inputs):
+            return None
+        if any(held() is not value for held, value in zip(self._held, inputs)):
+            return None
+        return self._result if self._key == (tuple(map(_identity, inputs)), key) else None
+
+    def keep(self, inputs, key, result):
+        self._held = tuple(map(_held, inputs))
+        self._key = (tuple(map(_identity, inputs)), key)
+        self._result = result
+
+    def get(self, inputs, key, compute):
+        """(the kept result when `inputs` and `key` decided it, True), else (compute(), False), kept."""
+        result = self.reused(inputs, key)
+        if result is not None:
+            return result, True
+        result = compute()
+        self.keep(inputs, key, result)
+        return result, False
+
+
 def lm_folders(folder):
     """(model folders, text_encoders folders) of an LM family whose folder_paths key, and folder under
     models/, is `folder` (its LMFamily.folder), in folder_paths order: the folders an LM run (pipelines/lm)
