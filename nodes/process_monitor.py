@@ -20,6 +20,9 @@ first creates it; each entry is a zero-argument callable that drops that pack's 
 returns {model name: bytes it held}, {} when nothing was loaded; idempotent, and the next node call
 loads the model again. This pack registers release_pack_models there.
 
+POST /bcnodes/monitor/restart restarts ComfyUI in place (pipelines/process_monitor/restart.py): 409 while a prompt
+runs or waits or a full clear runs, else 200, then the process is replaced.
+
 The running prompt's performance is published as `bc_performance_metadata` on PromptServer.instance (a contract
 shared with ComfyUI-BCVideoNodes, locked; PERFORMANCE_METADATA below): Save Image and the video pack's savers embed
 it.
@@ -89,12 +92,12 @@ class ServerProbe:
         if self.server.sockets:
             self.server.send_sync(TIMES_EVENT, payload)
 
-    def busy(self):
-        """Why a full clear must wait (a prompt runs or waits in the queue), or None."""
+    def busy(self, action="clear"):
+        """Why a full clear or a restart (`action`) must wait (a prompt runs or waits in the queue), or None."""
         running, queued = self.server.prompt_queue.get_current_queue_volatile()
         if running or queued:
             return (f"{len(running)} prompt(s) running and {len(queued)} queued: wait until the queue is empty, "
-                    "then clear again.")
+                    f"then {action} again.")
         return None
 
     def _worker_stack(self):
@@ -365,6 +368,25 @@ def _register():
             return fail(e, 409)
         except RuntimeError as e:
             return fail(e, 500)
+
+    @routes.post("/bcnodes/monitor/restart")
+    async def _restart(request):
+        from ..pipelines.process_monitor import restart
+
+        decided, answered = restart.start(monitor.probe, clear)
+        try:
+            await asyncio.wrap_future(decided)
+        except Busy as e:
+            return fail(e, 409)
+        except Exception as e:  # the check itself failed: nothing done
+            return fail(e, 500)
+        response = web.json_response({"restarting": True})
+        try:
+            await response.prepare(request)
+            await response.write_eof()
+        finally:
+            answered.set()  # the process is replaced now
+        return response
 
     def baseline():
         try:

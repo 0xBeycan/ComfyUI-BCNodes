@@ -12,9 +12,10 @@ import { clearNodeTimes, nodeTimesGraphLoaded, startNodeTimes } from "./node_tim
 // below the card's default, or a card default below NVIDIA's figure, and its tooltip and the GPU's give what the card
 // reports (name, clocks, cores, bandwidth, power limits) and NVIDIA's AI TOPS for the model. Next to them the Full clear button (RAM and VRAM back to the
 // reading taken when ComfyUI started, no restart; its outcome in a ComfyUI toast, the details in
-// the button's tooltip), and a button that opens the modal. Both buttons are always there: the full
-// clear, Emulate and the crash report work with the monitor off; the full clear is disabled while a prompt
-// runs or waits in the queue (ComfyUI's status event). The modal button turns red when the last
+// the button's tooltip), Restart (ComfyUI restarted in place after the frontend's confirm dialog; the page reconnects
+// when the server is back; in ComfyUI Desktop the app's own restart call), and a button that opens the modal. The
+// buttons are always there: the full clear, the restart, Emulate and the crash report work with the monitor off; the
+// full clear and the restart are disabled while a prompt runs or waits in the queue (ComfyUI's status event). The modal button turns red when the last
 // run was killed, or when the GPU runs below its power (powerFlags). Modal tabs: Live, Emulate, Last run (a row click selects and centres the node),
 // Crash, Settings. While it is on, each node's time in the last run is drawn in its title bar (node_times.js); turned
 // off, the times disappear.
@@ -43,6 +44,14 @@ const CLEAR_TITLE =
 	"Refused while a prompt runs or waits. The next run loads its models again, so it starts slower.";
 const CLEAR_BUSY_TITLE =
 	"Full clear: a prompt is running or queued; the full clear is available when the queue is empty.";
+const RESTART_TITLE =
+	"Restart ComfyUI: the server process started again with the same command line, after a confirmation; " +
+	"the page reconnects when it is back. Refused while a prompt runs or waits, or while a full clear runs.";
+const RESTART_BUSY_TITLE =
+	"Restart ComfyUI: a prompt is running or queued, or a full clear runs; the restart is available when they end.";
+const RESTART_DESKTOP2_TITLE =
+	"Restart ComfyUI: not available in this ComfyUI Desktop. Desktop runs the ComfyUI server and offers no restart " +
+	"call to the page, and a restart from inside could leave it thinking its server died: restart from Desktop itself.";
 
 type Meter = { root: HTMLDivElement; fill: HTMLDivElement; text: HTMLSpanElement };
 type Bar = {
@@ -50,6 +59,7 @@ type Bar = {
 	meters: HTMLDivElement;
 	button: HTMLButtonElement;
 	clear: HTMLButtonElement;
+	restart: HTMLButtonElement;
 	ram: Meter;
 	vram: Meter;
 	cpu: Meter;
@@ -59,7 +69,7 @@ type Bar = {
 type Modal = { overlay: HTMLDivElement; tabs: HTMLDivElement; body: HTMLDivElement };
 
 // queueBusy: ComfyUI's queue_remaining (running and pending prompts) > 0; clearing: a clear is under way;
-// clearLast: the last clear's details for the tooltip
+// clearLast: the last clear's details for the tooltip; restarting: a restart asked for, until the page reconnects
 const state: {
 	status: unknown;
 	sample: unknown;
@@ -69,6 +79,7 @@ const state: {
 	queueBusy: boolean;
 	clearing: boolean;
 	clearLast: string | null;
+	restarting: boolean;
 } = {
 	status: null,
 	sample: null,
@@ -78,6 +89,7 @@ const state: {
 	queueBusy: false,
 	clearing: false,
 	clearLast: null,
+	restarting: false,
 };
 
 const call = (route: string, body?: unknown) => callJson(`/bcnodes/monitor/${route}`, body);
@@ -215,10 +227,12 @@ function buildBar(): void {
 	const meters = el("div", { class: "bcpm-bar" }, ram.root, vram.root, cpu.root, gpu.root, power.root);
 	const clear = el("button", { class: "bcpm-btn", title: CLEAR_TITLE }, "Full clear");
 	clear.onclick = fullClear;
+	const restart = el("button", { class: "bcpm-btn", title: RESTART_TITLE }, "Restart");
+	restart.onclick = restartComfyUI;
 	const button = el("button", { class: "bcpm-btn", title: "Process Monitor" }, "PM");
 	button.onclick = openModal;
-	const root = el("div", { class: "bcpm-bar" }, meters, clear, button);
-	state.bar = { root, meters, button, clear, ram, vram, cpu, gpu, power };
+	const root = el("div", { class: "bcpm-bar" }, meters, clear, restart, button);
+	state.bar = { root, meters, button, clear, restart, ram, vram, cpu, gpu, power };
 	renderClear();
 	// The frontend rebuilds the top menu, action bar included, whenever its layout changes (the
 	// right side panel opened or closed, focus mode, the app builder), so an element put into the
@@ -391,6 +405,7 @@ function renderClear(): void {
 			: state.clearLast
 				? `${CLEAR_TITLE}\n\nLast: ${state.clearLast}`
 				: CLEAR_TITLE;
+	renderRestart();
 }
 
 // "RAM 12.4 GiB → 3.10 GiB", with " (baseline …)" when asked and known; null when the readings lack the counter
@@ -403,12 +418,13 @@ function clearChange(r: unknown, label: string, key: string, withBaseline = fals
 	return `${label} ${gb(before)} → ${gb(after)}${base}`;
 }
 
-// The outcome as a ComfyUI toast; a frontend without the toast API gets a console line instead
-function clearToast(severity: "success" | "warn" | "error", detail: string, summary = "Full clear"): void {
+// An outcome as a ComfyUI toast; a frontend without the toast API gets a console line instead
+function notify(severity: "success" | "info" | "warn" | "error", detail: string, summary = "Full clear"): void {
 	const toast = app.extensionManager?.toast;
-	if (toast?.add) toast.add({ severity, summary, detail, life: severity === "success" ? 5000 : 15000 });
-	else if (severity === "success") console.info(`[BCNodes] Full clear: ${detail}`);
-	else console.warn(`[BCNodes] Full clear: ${detail}`);
+	if (toast?.add)
+		toast.add({ severity, summary, detail, life: severity === "warn" || severity === "error" ? 15000 : 5000 });
+	else if (severity === "success" || severity === "info") console.info(`[BCNodes] ${summary}: ${detail}`);
+	else console.warn(`[BCNodes] ${summary}: ${detail}`);
 }
 
 async function fullClear(): Promise<void> {
@@ -446,21 +462,81 @@ async function fullClear(): Promise<void> {
 		]
 			.filter(Boolean)
 			.join("\n");
-		clearToast(
+		notify(
 			failed.length ? "warn" : "success",
 			`Cleared: ${short}${failed.length ? ` · ${failed.length} hook(s) failed` : ""}`,
 		);
 	} catch (e) {
 		const message = errorText(e);
 		// 409: refused (a prompt runs or waits, another clear runs), a warning with the server's reason
-		if (prop(e, "status") === 409) clearToast("warn", message, "Full clear refused");
-		else clearToast("error", `Not cleared: ${message}`);
+		if (prop(e, "status") === 409) notify("warn", message, "Full clear refused");
+		else notify("error", `Not cleared: ${message}`);
 		state.clearLast = message;
 	} finally {
 		state.clearing = false;
 		renderClear();
 	}
 	void refreshStatus();
+}
+
+// How this page restarts ComfyUI. ComfyUI Desktop owns its server process, and a restart from inside it could leave
+// the app thinking its server died: the classic Desktop app (window.electronAPI) restarts it itself, restartCore (the
+// Python server alone) or restartApp on a Desktop without it; Desktop 2 (window.__comfyDesktop2) offers the page no
+// restart call, so there is none. Anywhere else the server restarts itself (POST /bcnodes/monitor/restart).
+type RestartWay = { kind: "server" } | { kind: "desktop"; restart: () => Promise<void> } | { kind: "none" };
+
+function restartWay(): RestartWay {
+	const { restartCore, restartApp } = window.electronAPI ?? {};
+	if (restartCore) return { kind: "desktop", restart: () => restartCore() };
+	if (restartApp) return { kind: "desktop", restart: () => restartApp() };
+	return "__comfyDesktop2" in window ? { kind: "none" } : { kind: "server" };
+}
+
+// The Restart button: disabled while a restart is under way, a prompt runs or waits, a clear runs, or where there is
+// no way to restart (Desktop 2); the tooltip says why
+function renderRestart(): void {
+	const b = state.bar?.restart;
+	if (!b) return;
+	const none = restartWay().kind === "none";
+	b.disabled = none || state.restarting || state.clearing || state.queueBusy;
+	b.textContent = state.restarting ? "Restarting…" : "Restart";
+	b.title = none
+		? RESTART_DESKTOP2_TITLE
+		: !state.restarting && (state.clearing || state.queueBusy)
+			? RESTART_BUSY_TITLE
+			: RESTART_TITLE;
+}
+
+async function restartComfyUI(): Promise<void> {
+	const way = restartWay();
+	if (way.kind === "none") return;
+	const dialog = app.extensionManager?.dialog;
+	if (!dialog?.confirm) {
+		console.warn("[BCNodes] Restart ComfyUI: this ComfyUI frontend has no confirm dialog; update the frontend.");
+		return;
+	}
+	const confirmed = await dialog.confirm({
+		title: "Restart ComfyUI",
+		message:
+			"Restart the ComfyUI server now? Every loaded model and cached output is dropped; the page reconnects when " +
+			"the server is back, and the workflows open in it stay.",
+		type: "default",
+		key: "bcnodes-restart",
+	});
+	if (!confirmed) return;
+	state.restarting = true;
+	renderRestart();
+	try {
+		if (way.kind === "desktop") await way.restart();
+		else await call("restart", {});
+		notify("info", "Restarting: the page reconnects when ComfyUI is back.", "Restart ComfyUI");
+	} catch (e) {
+		state.restarting = false;
+		renderRestart();
+		// 409: refused (a prompt runs or waits, a full clear runs), a warning with the server's reason
+		if (prop(e, "status") === 409) notify("warn", errorText(e), "Restart refused");
+		else notify("error", `Not restarted: ${errorText(e)}`, "Restart ComfyUI");
+	}
 }
 
 // ---------------------------------------------------------------------------
@@ -1111,6 +1187,13 @@ app.registerExtension({
 		// A finished run clears the crash flag; the monitor notices the end within 100 ms. A reconnect
 		// can be a server that was restarted after a killed run: its crash turns the button red.
 		const later = () => setTimeout(refreshStatus, 500);
+		// ComfyUI's frontend reconnects its socket by itself; a restart this page asked for ends there
+		api.addEventListener("reconnected", () => {
+			if (!state.restarting) return;
+			state.restarting = false;
+			renderRestart();
+			notify("success", "ComfyUI is back.", "Restart ComfyUI");
+		});
 		for (const ev of ["execution_success", "execution_error", "execution_interrupted", "reconnected"] as const)
 			api.addEventListener(ev, later);
 		void refreshStatus();

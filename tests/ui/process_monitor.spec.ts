@@ -1,7 +1,9 @@
 // Process Monitor (docs/guide/process-monitor.md): the top bar shows RAM, VRAM, the CPU load (and on a GPU with NVML its
 // load and power) while the monitor is on, each meter hidden by its Show setting; the
-// Full clear button and PM, which opens the modal (Live, Emulate, Last run, Crash, Settings). The setting turns the
-// monitor on and off live; Full clear reports in a toast; Emulate estimates the workflow on the canvas and a row click
+// Full clear and Restart buttons and PM, which opens the modal (Live, Emulate, Last run, Crash, Settings). The setting
+// turns the monitor on and off live; Full clear reports in a toast; Restart asks in the frontend's confirm dialog,
+// restarts this test's own server in place and the page reconnects (in Desktop the app's restart call; disabled in
+// Desktop 2); Emulate estimates the workflow on the canvas and a row click
 // selects its node; Measure next run arms one run; Settings saves to the server. Node times: a run shows each node's
 // time at the right end of its title bar, `cached` for a node the cache served and a failed node's time in red, a
 // subgraph node the sum of its nodes' and each node inside the subgraph its own; the next run drops them, turning the
@@ -152,6 +154,73 @@ test("Process Monitor: the top bar, the modal's tabs and the setting", async ({ 
 	});
 
 	await page.request.post("/api/bcnodes/monitor/settings", { data: original.settings });
+});
+
+// The full clear's baseline: the reading the server took right after it started, its time a new one after a restart.
+async function startedAt(comfy: Comfy): Promise<unknown> {
+	const baseline = (await monitorStatus(comfy)).baseline;
+	return isRecord(baseline) ? baseline.t : undefined;
+}
+
+// The page loaded again with `init` run before the frontend (a Desktop's bridge on window), the pack's bar back.
+async function reloadWith(comfy: Comfy, init: () => void) {
+	const { page } = comfy;
+	await page.addInitScript(init);
+	await page.reload();
+	await page.waitForFunction(() => Boolean(window.app?.extensions?.some((e) => e.name === "BCNodes.ProcessMonitor")));
+	await expect(page.locator(".bcpm-bar").first().getByRole("button", { name: "PM" })).toBeVisible();
+}
+
+test("Process Monitor: Restart asks first, restarts the server in place and the page reconnects", async ({ comfy }) => {
+	const { page } = comfy;
+	const calls = recordCalls(page, "/bcnodes/monitor/");
+	const restart = page.locator(".bcpm-bar").first().getByRole("button", { name: "Restart" });
+	const dialog = page.getByRole("dialog").filter({ hasText: "Restart the ComfyUI server now?" });
+	const toasts = page.getByTestId("toast");
+	const before = await startedAt(comfy);
+	expect(before, "the server's startup reading").toEqual(expect.any(Number));
+
+	await test.step("Cancel in the frontend's confirm dialog asks nothing of the server", async () => {
+		await expect(restart).toBeEnabled();
+		await restart.click();
+		await dialog.getByRole("button", { name: "Cancel" }).click();
+		await expect(dialog).toHaveCount(0);
+		expect(calls.filter((c) => c.path === "/bcnodes/monitor/restart")).toEqual([]);
+	});
+
+	await test.step("Confirm restarts the server; the page reconnects and the toast says ComfyUI is back", async () => {
+		await restart.click();
+		await dialog.getByRole("button", { name: "Confirm" }).click();
+		await expect(toasts.getByText("Restarting: the page reconnects when ComfyUI is back.")).toBeVisible();
+		await expect(toasts.getByText("ComfyUI is back.", { exact: true })).toBeVisible({ timeout: 90_000 });
+		expect(calls.filter((c) => c.path === "/bcnodes/monitor/restart")).toHaveLength(1);
+		await expect.poll(() => startedAt(comfy)).toBeGreaterThan(Number(before));
+		await expect(restart).toBeEnabled();
+	});
+});
+
+test("Process Monitor: in ComfyUI Desktop Restart uses the app's own restart call", async ({ comfy }) => {
+	const { page } = comfy;
+	const calls = recordCalls(page, "/bcnodes/monitor/");
+	await reloadWith(comfy, () => {
+		const restarts: string[] = [];
+		Reflect.set(window, "bcRestarts", restarts);
+		window.electronAPI = { restartCore: async () => void restarts.push("restartCore") };
+	});
+	const restart = page.locator(".bcpm-bar").first().getByRole("button", { name: "Restart" });
+	await restart.click();
+	await page.getByRole("dialog").getByRole("button", { name: "Confirm" }).click();
+	await expect.poll(() => page.evaluate((): unknown => Reflect.get(window, "bcRestarts"))).toEqual(["restartCore"]);
+	expect(calls.filter((c) => c.path === "/bcnodes/monitor/restart")).toEqual([]);
+});
+
+test("Process Monitor: in Desktop 2, which has no restart call, Restart is disabled and says why", async ({
+	comfy,
+}) => {
+	await reloadWith(comfy, () => Reflect.set(window, "__comfyDesktop2", {}));
+	const restart = comfy.page.locator(".bcpm-bar").first().getByRole("button", { name: "Restart" });
+	await expect(restart).toBeDisabled();
+	await expect(restart).toHaveAttribute("title", /not available in this ComfyUI Desktop/);
 });
 
 // A node time's chip as the title bar shows it (node_times.js): a time ("<0.01 s", "0.42 s", "12.3 s", "2 m 05 s",

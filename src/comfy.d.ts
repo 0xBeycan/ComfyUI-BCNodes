@@ -201,6 +201,17 @@ declare module "@comfyorg/object-info-parser" {
 	}
 }
 
+// src/utils/envUtil.ts: ComfyUI Desktop (the Electron app) sets window.electronAPI; the frontend types it there (its
+// ElectronWindow) from @comfyorg/comfyui-electron-types 0.6.2, which the package does not export. The members the
+// Process Monitor's restart uses, optional: a Desktop build may predate one.
+interface Window {
+	electronAPI?: {
+		/** Restart the python server without restarting desktop. */
+		readonly restartCore?: () => Promise<void>;
+		readonly restartApp?: (customMessage?: string, delay?: number) => Promise<void>;
+	};
+}
+
 // packages/account-core/src/core/billing/telemetry/vocabulary.ts
 declare module "@comfyorg/account-core/billing" {
 	export type BillingTierKey = "free" | "standard" | "creator" | "pro" | "founder";
