@@ -4,7 +4,8 @@
     RAM, and the larger clip-sized peak from the real tensor sizes (worked out by hand below for a tiny clip);
   - on an RTX 5090 (its 31.36 GiB set by replacing get_total_memory, CUDA and ComfyUI's memory compiler reported on)
     720p -> 1.5x keeps the caches on the GPU and 720p -> 2x puts them in RAM, as the measured runs logged, and both
-    estimates lie at or above the measured lines (13.3 GiB + 23.6 MiB per frame, 30.6 GiB + 32.0 MiB per frame);
+    estimates lie at or above the measured lines (13.3 GiB + 23.6 MiB per frame, 30.6 GiB + 32.0 MiB per frame), 1.5x
+    within 0.5 MiB a frame of its line and 2x within 2.5 (three clip latents at the end, compact.LATENT_COPIES);
   - above the RAM the process can use (memory_sources.ram_source's limit, replaced here by a stand-in) it stops with
     the estimate, the limit and what to do, before the encode; with ram_check off it only warns and runs;
   - above 85 % of the limit it warns and runs; below, one info line; every line says it is an estimate.
@@ -15,8 +16,8 @@ frame is 40x64: padded to 48x64 for the encode, cropped to even (40x64) for the 
   padded    5 x 48 x 64 x 3 x 2 (float16)                    = 92,160
   latent    2 latent frames x 16 x 6 x 8 x 4 (float32)       = 6,144
   output    5 x 40 x 64 x 3 x 2 (float16)                    = 76,800
-  inside Preprocess: original + padded + latent              = 136,704
-  at the end: original + output + 4 latents                  = 139,776  (the larger)
+  inside Preprocess: original + padded + latent              = 136,704  (the larger)
+  at the end: original + output + 3 latents                  = 133,632
 On the CPU the decode's caches are in RAM: one 48x64 tile, 17.3 GiB x 3,072 / (1440 x 2560) (the measured figure).
 """
 
@@ -30,7 +31,7 @@ from test_pipe_seedvr2_memory import stubbed_fixture  # noqa: F401  (registers t
 
 GIB = 2 ** 30
 MIB = 2 ** 20
-CLIP_BYTES = 139_776
+CLIP_BYTES = 136_704
 CACHES = int(17.3 * GIB / (1440 * 2560) * (48 * 64))
 ESTIMATE = int(13.3 * GIB) + CACHES + CLIP_BYTES
 
@@ -82,11 +83,11 @@ def test_a_float16_clip_counts_its_own_bytes(stubbed):
 
 @pytest.mark.parametrize("up, clip_bytes", [
     # 901 frames (4n+1, no padding, 226 latent frames) of 1280x720 float32 (11,059,200 each); at 1.5x a 1920x1080
-    # float16 output frame (12,441,600) and 4 latents of the 1920x1088 clip (16 x 136 x 240 x 4 = 2,088,960 a latent
-    # frame): 901 x 23,500,800 + 4 x 226 x 2,088,960, about 25.6 MB a frame
-    (1.5, 901 * 23_500_800 + 4 * 226 * 2_088_960),
-    # at 2x 2560x1440 (22,118,400) and 16 x 180 x 320 x 4 = 3,686,400 a latent frame: about 36.9 MB a frame
-    (2.0, 901 * 33_177_600 + 4 * 226 * 3_686_400),
+    # float16 output frame (12,441,600) and 3 latents of the 1920x1088 clip (16 x 136 x 240 x 4 = 2,088,960 a latent
+    # frame): 901 x 23,500,800 + 3 x 226 x 2,088,960, about 25.1 MB (23.9 MiB) a frame
+    (1.5, 901 * 23_500_800 + 3 * 226 * 2_088_960),
+    # at 2x 2560x1440 (22,118,400) and 16 x 180 x 320 x 4 = 3,686,400 a latent frame: about 36.0 MB (34.3 MiB) a frame
+    (2.0, 901 * 33_177_600 + 3 * 226 * 3_686_400),
 ])
 def test_the_per_frame_part_for_720p(stubbed, up, clip_bytes):
     image = torch.zeros(()).expand(901, 720, 1280, 3)  # a zero-stride view: only the shape and dtype are read
@@ -113,9 +114,9 @@ def test_720p_on_a_5090_at_or_above_the_measured_lines(rtx_5090, frames):
     assert at_15.host_caches == 0 and at_2.host_caches == int(17.3 * GIB)
     assert at_15.total >= 13.3 * GIB + 23.6 * MIB * frames
     assert at_2.total >= 30.6 * GIB + 32.0 * MIB * frames
-    # and not far above: within the per-frame part's excess (25.6 against 24.7 MB, 36.9 against 33.6 MB a frame)
-    assert at_15.total - (13.3 * GIB + 23.6 * MIB * frames) < 1.0 * MIB * frames
-    assert at_2.total - (30.6 * GIB + 32.0 * MIB * frames) < 3.5 * MIB * frames
+    # and not far above: within the per-frame part's excess (about 23.9 against 23.6 MiB, 34.3 against 32.0 MiB a frame)
+    assert at_15.total - (13.3 * GIB + 23.6 * MIB * frames) < 0.5 * MIB * frames
+    assert at_2.total - (30.6 * GIB + 32.0 * MIB * frames) < 2.5 * MIB * frames
 
 
 def test_above_the_limit_stops_before_the_encode(stubbed, ram):

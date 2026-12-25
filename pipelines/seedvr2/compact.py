@@ -39,7 +39,11 @@ GIB = 2 ** 30
 # ComfyUI, the DiT staged in RAM and the VAE: the measured 1.5x line's value at 0 frames (docs/guide/seedvr2.md, RAM
 # check: RTX 5090, ComfyUI 0.48.2, 7B int8, 720p -> 1.5x, the decode's caches compiled on the GPU)
 RAM_FIXED_GIB = 13.3
-LATENT_COPIES = 4  # the encoded latent, the Split's chunks, the sampled chunks, the merged latent
+# Clip latents counted at the end, beside the original frames and the output. ComfyUI's cache can hold more (the encoded
+# latent, the Split's chunks, their conditioning, the sampled chunks, the merged latent: over five copies), but the
+# measured lines hold far less (docs/guide/seedvr2.md, RAM check): 3 is the fewest whole copies that keeps the 1.5x
+# estimate at or above its line (23.9 MiB a frame against 23.6); 4 put 2x 3.2 MiB a frame above its line, 3 puts it 2.3.
+LATENT_COPIES = 3
 RAM_WARN = 0.85  # an estimate above this share of the usable RAM warns
 # The decode's causal caches in host RAM, per pixel of the decode tile: measured, 17.3 GiB at 1440x2560 (the 2x
 # line's value at 0 frames, 30.6 GiB, less the 1.5x line's 13.3, on the same card; the 2x decode logged "tail a frame
@@ -76,8 +80,8 @@ def ram_estimate(image, vae, upscale_factor, downscale_factor, max_resolution, t
     tiling and planner, decode.host_cache_pixels, for the output size on this card; tile_size and overlap are this
     node's, standing in for PostProcess (Compact)'s, which share their defaults), and the larger of the two clip-sized
     peaks, from the real tensor sizes: inside Preprocess the original frames, the padded clip (float16) and the latent;
-    at the end the original frames, PostProcess's float16 output and the latents (LATENT_COPIES), which ComfyUI's
-    output cache keeps until the prompt ends. The sizes come from Resize's own steps run on no frame."""
+    at the end the original frames, PostProcess's float16 output and LATENT_COPIES clip latents, which ComfyUI's output
+    cache keeps until the prompt ends. The sizes come from Resize's own steps run on no frame."""
     image = image[..., :3]
     frames = image.shape[0]
     resolution = resize_flow.target_resolution(image, upscale_factor)
