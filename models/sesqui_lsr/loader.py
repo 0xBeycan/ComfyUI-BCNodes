@@ -46,12 +46,12 @@ def package():
 
 def load(memory_required):
     """The ModelPatcher of SesquiLSR's Wan 2.1 upscaler, loaded on ComfyUI's compute device with `memory_required`
-    bytes of working memory beside it, ComfyUI's other models freed for them when short (models/common/memory.py):
+    bytes of working memory beside it, ComfyUI's other models freed for them when short (models/shared/memory.py):
     built once (a file at another place drops the held one first), then loaded
     through ComfyUI's model management at every call."""
     import comfy.model_management as mm
 
-    from ..common import memory
+    from ..shared import memory
     from ..shared import center
 
     sesqui = package()

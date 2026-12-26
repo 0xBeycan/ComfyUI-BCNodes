@@ -2,7 +2,7 @@
 
 ## Status
 
-Proposed
+Accepted
 
 ## Context
 
@@ -15,7 +15,8 @@ which then loaded again.
 
 ## Decision
 
-`models/common/memory.py` (the same code as ComfyUI-BCVideoNodes' `models/common/memory.py`) makes the room:
+`models/shared/memory.py`, the same byte for byte in ComfyUI-BCVideoNodes (`tools/check_shared_models.py` holds
+them equal, so a change reaches both packs at once), makes the room:
 `load_with_room` loads as core does with the same `memory_required`, then `make_room` frees the other models with
 core's `free_memory` as it runs for non-dynamic models (`for_dynamic` False), the loaded models kept, when model
 management's free figure is below core's own target for X plus the weights not on the device yet; off CUDA it does
@@ -31,8 +32,6 @@ Rejected:
 - The SeedVR2 VAE on `make_room` (free to the working set only): its tile plans (`vram_budget`) count on the whole
   card, and its free figure is the driver's because `get_free_memory` read the pool's live weights as free under
   cudaMallocAsync (`models/seedvr2/vae.py`, `_free_vram`); freeing every other model keeps the room it measured.
-- `models/common/memory.py` in `models/shared/`: that folder holds the models both packs load, and moving the
-  helper there is a change to both packs in one job.
 
 ## Consequences
 
