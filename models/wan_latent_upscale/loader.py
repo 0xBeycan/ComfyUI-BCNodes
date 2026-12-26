@@ -23,12 +23,12 @@ def unload():
 def load(path, memory_required):
     """(module, device) with the weights file at path, the module on ComfyUI's compute device with
     `memory_required` bytes of working memory beside it, ComfyUI's other models freed for them when short
-    (models/common/memory.py): built once per file (another file drops the held one first),
+    (models/shared/memory.py): built once per file (another file drops the held one first),
     then loaded through ComfyUI's model management at every call; ValueError naming the file when its weights do not
     fit."""
     import comfy.model_management as mm
 
-    from ..common import memory
+    from ..shared import memory
     from ..shared import center
 
     def build(file):

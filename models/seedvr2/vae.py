@@ -9,7 +9,7 @@ from typing import NamedTuple
 
 import torch
 
-from ..common import memory
+from ..shared import memory
 from .tiling import spans
 
 LATENT_CHANNELS = 16
