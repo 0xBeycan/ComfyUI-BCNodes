@@ -116,6 +116,15 @@ def test_upscale_4d_and_the_cache(bcnodes, sesqui, tmp_path):
     assert bcnodes["models.sesqui_lsr.loader"].unload() == {}
 
 
+def test_the_working_memory_asked_for_is_made_room_for(bcnodes, sesqui, monkeypatch):
+    """The room asked of core at each load is made (models/common/memory.py): under dynamic VRAM memory_required
+    alone unloads no other idle model."""
+    rooms = []
+    monkeypatch.setattr(bcnodes["models.common.memory"], "make_room", lambda patchers, need: rooms.append((patchers, need)))
+    bcnodes["models.sesqui_lsr.inference"].upscale(torch.zeros(1, 16, 2, 3), 4, 6)
+    assert rooms == [([patcher], memory) for patcher, memory, _ in sesqui["loads"]] and len(rooms) == 1
+
+
 def test_upscale_5d_frame_by_frame(bcnodes, sesqui):
     x = torch.randn(1, 16, 3, 2, 2)
     out = bcnodes["models.sesqui_lsr.inference"].upscale(x, 4, 4)
