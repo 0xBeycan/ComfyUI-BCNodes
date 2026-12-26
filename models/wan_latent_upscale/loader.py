@@ -22,11 +22,13 @@ def unload():
 
 def load(path, memory_required):
     """(module, device) with the weights file at path, the module on ComfyUI's compute device with
-    `memory_required` bytes of working memory asked for: built once per file (another file drops the held one first),
+    `memory_required` bytes of working memory beside it, ComfyUI's other models freed for them when short
+    (models/common/memory.py): built once per file (another file drops the held one first),
     then loaded through ComfyUI's model management at every call; ValueError naming the file when its weights do not
     fit."""
     import comfy.model_management as mm
 
+    from ..common import memory
     from ..shared import center
 
     def build(file):
@@ -48,5 +50,5 @@ def load(path, memory_required):
         return comfy.model_patcher.CoreModelPatcher(model, load_device=mm.get_torch_device(), offload_device=mm.unet_offload_device())
 
     patcher = center.load(KIND, path, build)
-    mm.load_models_gpu([patcher], memory_required=memory_required, force_full_load=True)
+    memory.load_with_room([patcher], memory_required, force_full_load=True)
     return patcher.model, patcher.load_device

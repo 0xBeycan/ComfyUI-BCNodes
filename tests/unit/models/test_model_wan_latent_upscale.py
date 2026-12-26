@@ -138,3 +138,18 @@ def test_the_whole_clips_working_memory_is_asked_for(upscaler, bcnodes, monkeypa
     maps = inference.WORKING_MAPS
     assert maps == 1408 and loads == [{"force_full_load": True, "memory_required": maps * 4 * 2 * 3 * 8 * 8},
                                       {"force_full_load": True, "memory_required": maps * 4 * 6 * 4}]
+
+
+def test_the_working_memory_asked_for_is_made_room_for(bcnodes, tmp_path, monkeypatch, center_held):
+    """The room asked of core at the load is made (models/common/memory.py): under dynamic VRAM memory_required alone
+    unloads no other idle model."""
+    import comfy.model_management as mm
+
+    arch, loader = bcnodes["models.wan_latent_upscale.arch"], bcnodes["models.wan_latent_upscale.loader"]
+    rooms = []
+    monkeypatch.setattr(mm, "load_models_gpu", lambda models, **kw: None)
+    monkeypatch.setattr(bcnodes["models.common.memory"], "make_room", lambda patchers, need: rooms.append((patchers, need)))
+    path = tmp_path / "a.safetensors"
+    save_weights(arch, path, 1)
+    loader.load(str(path), 5 * 2 ** 20)
+    assert rooms == [([center_held()[(loader.KIND, os.path.realpath(path))]], 5 * 2 ** 20)]

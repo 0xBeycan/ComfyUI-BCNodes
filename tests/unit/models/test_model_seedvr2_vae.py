@@ -1,6 +1,6 @@
-"""make_room_for_vae (models/seedvr2/vae.py), core's free VRAM set by the test and its loads recorded: with less free VRAM
-than asked for it unloads every model first, with enough it keeps them; either way it loads the VAE with
-that amount as memory_required.
+"""make_room_for_vae (models/seedvr2/vae.py), core's free VRAM set by the test and its frees and loads recorded: with
+less free VRAM than asked for it frees every other model first, the VAE kept, with enough it keeps them; either way it
+loads the VAE with that amount as memory_required.
 
 tile_for: a typed tile_size is the same tile on both axes, its overlap cut as VAE Encode / Decode (Tiled) cut
 it. 0 (auto) picks the tile sides (multiples of 32) computing the fewest pixels (every tile in full, the
@@ -23,23 +23,34 @@ import torch
 GIB = 2 ** 30
 
 
-class _VAE:
-    device = torch.device("cpu")
-    patcher = object()
-    disable_offload = False
+def _vae():
+    """A VAE on the CPU whose patcher is core's ModelPatcher, loaded beside another model ComfyUI holds."""
+    import comfy.model_patcher
+
+    def patcher():
+        return comfy.model_patcher.ModelPatcher(torch.nn.Linear(4, 1), torch.device("cpu"), torch.device("cpu"))
+
+    return types.SimpleNamespace(device=torch.device("cpu"), patcher=patcher(), disable_offload=False), patcher()
 
 
-@pytest.mark.parametrize("free_gib, unloads", [(20.7, True), (31.0, False)])
-def test_make_room_unloads_only_when_short(bcnodes, monkeypatch, free_gib, unloads):
+@pytest.mark.parametrize("free_gib, short", [(20.7, True), (31.0, False)])
+def test_make_room_frees_the_other_models_only_when_short(bcnodes, monkeypatch, free_gib, short):
+    """Short of the working set, every other model on the VAE's device is freed, the VAE itself kept loaded (it
+    would only load again); with enough free VRAM nothing is freed. Either way the VAE loads with that amount as
+    memory_required."""
     import comfy.model_management as mm
 
-    calls = types.SimpleNamespace(unloaded=0, loaded=[])
+    vae, other = _vae()
+    calls = types.SimpleNamespace(freed=[], loaded=[])
+    monkeypatch.setattr(mm, "current_loaded_models", [mm.LoadedModel(vae.patcher), mm.LoadedModel(other)])
     monkeypatch.setattr(mm, "get_free_memory", lambda device=None, torch_free_too=False: int(free_gib * GIB))
-    monkeypatch.setattr(mm, "unload_all_models", lambda: setattr(calls, "unloaded", calls.unloaded + 1))
+    monkeypatch.setattr(mm, "unload_all_models", lambda: pytest.fail("the VAE itself was unloaded"))
+    monkeypatch.setattr(mm, "free_memory", lambda memory_required, device, keep_loaded=(), **kw: calls.freed.append(
+        (memory_required, device, [loaded.model for loaded in keep_loaded], kw)) or [])
     monkeypatch.setattr(mm, "load_models_gpu", lambda models, **kw: calls.loaded.append(kw))
     needed = int(29.8 * GIB)
-    bcnodes["models.seedvr2.vae"].make_room_for_vae(_VAE(), needed)
-    assert calls.unloaded == (1 if unloads else 0)
+    bcnodes["models.seedvr2.vae"].make_room_for_vae(vae, needed)
+    assert calls.freed == ([(1e30, vae.device, [vae.patcher], {})] if short else [])  # 1e30: every other model
     assert calls.loaded == [{"memory_required": needed, "force_full_load": False}]
 
 

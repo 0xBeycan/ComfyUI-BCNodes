@@ -64,11 +64,7 @@ both packs name is defined outside it.
    ComfyUI's cache (`mm.soft_empty_cache`); a loader with nothing to do after that drop passes
    `single=True` instead. `unload()` drops the kind with `center.drop` and returns {name: bytes of its
    weights}, {} when empty, and is added to `release_pack_models` in
-   `pipelines/process_monitor/clear.py`. **New code** (a model loader, a `ModelPatcher` of the pack's own, a node that picks and
-   loads a model): the model is held in core's `ModelPatcher` with an `ON_DETACH` callback (`comfy/patcher_extension.py` `CallbacksMP.ON_DETACH`, run
-   by `ModelPatcher.detach` when ComfyUI unloads the model) that drops the pack's own reference, so ComfyUI's
-   RAM / VRAM management and `/free` unload it like a core model, never in the pack's
-   own release hook; the existing loaders move later ([roadmap](../product/roadmap.md), Later).
+   `pipelines/process_monitor/clear.py`.
 4. An LM family: a package with its own `models.yaml`, registered under `LM_FAMILY` (as
    `models/qwen_lm/`), served by one LM node (`FAMILY_NODES` in `nodes/lm.py`) and offered by LM
    Loader; a wrapper node takes a required `BC_LM` input and reaches the family only through

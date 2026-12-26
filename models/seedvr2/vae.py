@@ -9,6 +9,7 @@ from typing import NamedTuple
 
 import torch
 
+from ..common import memory
 from .tiling import spans
 
 LATENT_CHANNELS = 16
@@ -262,15 +263,17 @@ def make_room_for_vae(vae, needed):
     another (the VAE): free_memory(for_dynamic=True) skips them
     (comfy/model_management.py). At 1080p the decoder's working set plus a
     resident DiT does not fit a 32 GB card, so when the free VRAM is short
-    everything is unloaded first; the DiT is staged in RAM and comes back on
-    demand, the VAE is reloaded right here."""
+    every other model on the VAE's device is freed first (free_others to
+    1e30, unload_all_models' own target: the tile plans, vram_budget, count on
+    the whole card, and the free figure is the driver's, _free_vram); the DiT
+    is staged in RAM and comes back on demand, the VAE stays loaded."""
     import comfy.model_management as mm
 
     free = _free_vram(vae.device)
     if free < needed:
-        mm.unload_all_models()
+        memory.free_others(vae.device, [vae.patcher], 1e30)
         after = _free_vram(vae.device)
-        logging.info("SeedVR2 VAE: %.1f GiB free, working set needs %.1f GiB -> unloaded all models, %.1f GiB free now",
+        logging.info("SeedVR2 VAE: %.1f GiB free, working set needs %.1f GiB -> unloaded the other models, %.1f GiB free now",
                      free / 2 ** 30, needed / 2 ** 30, after / 2 ** 30)
     else:
         logging.info("SeedVR2 VAE: %.1f GiB free, working set needs %.1f GiB -> models stay", free / 2 ** 30, needed / 2 ** 30)
