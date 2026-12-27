@@ -1,5 +1,5 @@
-"""BC_KreaDualResolutionSelector, BC_KreaTwoStageSampler, BC_KreaThreeStageSampler (Krea Dual Resolution Selector,
-Krea Two-Stage Sampler, Krea Three-Stage Sampler)
+"""BC_KreaDualResolutionSelector, BC_KreaTwoStageSampler, BC_KreaThreeStageSampler (Krea 2 Dual Resolution Selector,
+Krea 2 Two-Stage Sampler, Krea 2 Three-Stage Sampler)
 
 Derived from Auryg/Krea-2-Two-Stage-Sampler, Copyright (c) 2026 Auryg, MIT License (the license text is in
 THIRD_PARTY_NOTICES). The input names and defaults are the original's. The flows are pipelines/krea2_stages.py; Krea 2's
@@ -142,7 +142,7 @@ class KreaTwoStageSampler:
                stage2_negative_optional=None, vae=None, prompt_graph=None, unique_id=None):
         from ..pipelines.krea2_stages import Reuse, Stage, two_stage
 
-        wanted, images = _images(type(self), "Krea Two-Stage Sampler", vae, prompt_graph, unique_id)
+        wanted, images = _images(type(self), "Krea 2 Two-Stage Sampler", vae, prompt_graph, unique_id)
         return drop_unwanted(type(self), two_stage(
             Stage(stage1_model, stage1_steps, stage1_cfg, stage1_sampler_name, stage1_scheduler),
             Stage(stage2_model, stage2_steps, stage2_cfg, stage2_sampler_name, stage2_scheduler), positive, negative,
@@ -184,7 +184,7 @@ class KreaThreeStageSampler:
                unique_id=None):
         from ..pipelines.krea2_stages import Reuse, Stage, three_stage
 
-        wanted, images = _images(type(self), "Krea Three-Stage Sampler", vae, prompt_graph, unique_id)
+        wanted, images = _images(type(self), "Krea 2 Three-Stage Sampler", vae, prompt_graph, unique_id)
         return drop_unwanted(type(self), three_stage(
             Stage(stage1_model, stage1_steps, stage1_cfg, stage1_sampler_name, stage1_scheduler),
             Stage(stage2_model, stage2_steps, stage2_cfg, stage2_sampler_name, stage2_scheduler), positive, negative,
@@ -205,7 +205,7 @@ NODE_CLASS_MAPPINGS = {
 }
 
 NODE_DISPLAY_NAME_MAPPINGS = {
-    "BC_KreaDualResolutionSelector": "Krea Dual Resolution Selector",
-    "BC_KreaTwoStageSampler": "Krea Two-Stage Sampler",
-    "BC_KreaThreeStageSampler": "Krea Three-Stage Sampler",
+    "BC_KreaDualResolutionSelector": "Krea 2 Dual Resolution Selector",
+    "BC_KreaTwoStageSampler": "Krea 2 Two-Stage Sampler",
+    "BC_KreaThreeStageSampler": "Krea 2 Three-Stage Sampler",
 }
