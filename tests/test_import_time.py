@@ -41,7 +41,7 @@ LAYERS = ("nodes", "pipelines", "models", "libs")
 # Node modules the walk must find (the registered nodes live in them).
 NODE_MODULES = ["logic", "mask", "image_scale", "lists", "birefnet", "depth_anything", "kandinsky", "downloader", "math_expression", "prompt_list", "any_switch", "select_switch", "seed", "show_text",
                 "lm", "claude", "image_comparer", "power_lora_loader", "lora_key_fix", "sage_attention", "detail_boost", "everywhere", "cond_pipe", "seedvr2",
-                "postfx", "caption_audit", "social_media_export", "image_quality_gate", "save_image", "save_image_with_caption", "skin_texture",
+                "postfx", "camera", "caption_audit", "social_media_export", "image_quality_gate", "save_image", "save_image_with_caption", "skin_texture",
                 "frequency_merge", "preflight", "qwen_image_shift", "detailer", "vae_loader", "latent_upscale", "dype", "dual_sampler",
                 "dual_sampling_shift", "krea2_shift", "krea2_projector", "krea2_stages", "krea2_edit", "krea2_control", "krea2_sampler", "vae_degrid",
                 "krea2_identity_edit", "pose", "scheduled_lora"]
@@ -164,7 +164,7 @@ def main():
         "BC_SeedVR2Resize", "BC_SeedVR2VAEEncode", "BC_SeedVR2VAEDecode", "BC_SeedVR2PostProcess",
         "BC_SeedVR2PreprocessCompact", "BC_SeedVR2PostProcessCompact", "BC_SeedVR2FramingDownscale", "BC_SeedVR2ChunkSize",
         "BC_SeedVR2TemporalSplit", "BC_SeedVR2TemporalMerge",
-        "BC_PostFxApply", "BC_PostFxTheme", "BC_PostFxCustomLook", "BC_PostFxLut", "BC_PostFxSignatureSheet",
+        "BC_PostFxApply", "BC_PostFxTheme", "BC_PostFxCustomLook", "BC_PostFxLut", "BC_PostFxSignatureSheet", "BC_CameraLook",
         "BC_CaptionAudit", "BC_SocialMediaExport", "BC_ImageQualityGate", "BC_SaveImage", "BC_SaveImageWithCaption", "BC_SkinTexture",
         "BC_FrequencyMerge", "BC_Detailer", "BC_FaceDetailer",
         "BC_PreFlightObserve", "BC_PreFlightReport", "BC_PreFlightOutcome", "BC_PreFlightCalibrate",
