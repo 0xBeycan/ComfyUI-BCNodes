@@ -28,11 +28,12 @@ def load():
 
     def build(path):
         import comfy.model_patcher
+        from safetensors.torch import load_file
 
         from .arch import DepthAnythingV2
 
         model = DepthAnythingV2()
-        model.load_state_dict(torch.load(path, map_location="cpu", weights_only=True), strict=True)
+        model.load_state_dict(load_file(path), strict=True)
         model.eval()
         model.to(dtype=torch.float32)
         return comfy.model_patcher.CoreModelPatcher(model, load_device=mm.get_torch_device(),

@@ -12,14 +12,16 @@ predictor and the loader, without the real weights (no downloads).
     rounded short side and the prediction comes back at the size asked for, unnormalised, as
     the authors' bilinear resize (align_corners=True);
   - the depth family lists v2-small first, then the four v3 models;
-  - loader: the weights come from models/geometry_estimation through torch.load(weights_only=True),
-    a strict load, one load for two calls; the module in one ModelPatcher the model center holds,
-    which ComfyUI's load_models_gpu loads at every call; without the file the authors' HF URL is fetched.
+  - loader: the weights come from models/geometry_estimation's .safetensors through safetensors'
+    load_file, a strict load, one load for two calls; the module in one ModelPatcher the model center
+    holds, which ComfyUI's load_models_gpu loads at every call; without the file the
+    beycanai/Depth-Anything URL is fetched.
 """
 
 import os
 
 import pytest
+import safetensors.torch
 import torch
 
 PKG = "models.depth_anything_v2"
@@ -55,7 +57,7 @@ def test_arch_forward_random_init(arch):
 def test_arch_state_dict_layout(arch):
     with torch.random.fork_rng(devices=[]):
         sd = arch.DepthAnythingV2().state_dict()
-    assert len(sd) == 239  # the key count of depth_anything_v2_vits.pth
+    assert len(sd) == 239  # the key count of depth_anything_v2_vits.safetensors
     assert tuple(sd["pretrained.pos_embed"].shape) == (1, 1370, 384)
     assert tuple(sd["pretrained.patch_embed.proj.weight"].shape) == (384, 3, 14, 14)
     assert tuple(sd["pretrained.blocks.11.ls2.gamma"].shape) == (384,)
@@ -151,14 +153,15 @@ class _Tiny(torch.nn.Module):
 
 def test_loader_reads_geometry_estimation_folder(weights_dir, arch, loader, monkeypatch, center_held):
     weights_dir.mkdir(parents=True)
-    (weights_dir / "depth_anything_v2_vits.pth").write_bytes(b"")
+    safetensors.torch.save_file({"w": torch.ones(1)}, str(weights_dir / "depth_anything_v2_vits.safetensors"))
     calls = []
+    real_load = safetensors.torch.load_file
 
-    def fake_load(path, map_location=None, weights_only=None):
-        calls.append((os.path.basename(path), os.path.basename(os.path.dirname(path)), map_location, weights_only))
-        return {"w": torch.ones(1)}
+    def spy_load(path, *args, **kwargs):
+        calls.append((os.path.basename(path), os.path.basename(os.path.dirname(path))))
+        return real_load(path, *args, **kwargs)
 
-    monkeypatch.setattr(torch, "load", fake_load, raising=True)
+    monkeypatch.setattr(safetensors.torch, "load_file", spy_load, raising=True)
     monkeypatch.setattr(arch, "DepthAnythingV2", _Tiny, raising=True)
     loads = []
     monkeypatch.setattr(__import__("sys").modules["comfy.model_management"], "load_models_gpu",
@@ -166,7 +169,7 @@ def test_loader_reads_geometry_estimation_folder(weights_dir, arch, loader, monk
     model, device = loader.load()
     again, _ = loader.load()
     assert again is model
-    assert calls == [("depth_anything_v2_vits.pth", "geometry_estimation", "cpu", True)]
+    assert calls == [("depth_anything_v2_vits.safetensors", "geometry_estimation")]
     assert float(model.w.detach()) == 1.0 and not model.training
     assert device == torch.device("cpu")
     # kept in one ModelPatcher the model center holds, loaded through ComfyUI's model management at every call
@@ -178,8 +181,8 @@ def test_weights_download_url(weights_dir, arch, loader, bcnodes, monkeypatch):
     fetched = []
     monkeypatch.setattr(bcnodes["models.common.download"], "fetch_with_progress",
                         lambda url, path, label: fetched.append((url, path, label)) or path, raising=True)
-    monkeypatch.setattr(torch, "load", lambda *a, **k: {"w": torch.ones(1)}, raising=True)
+    monkeypatch.setattr(safetensors.torch, "load_file", lambda *a, **k: {"w": torch.ones(1)}, raising=True)
     monkeypatch.setattr(arch, "DepthAnythingV2", _Tiny, raising=True)
     loader.load()
-    assert fetched == [("https://huggingface.co/beycanai/Depth-Anything/resolve/main/depth_anything_v2_vits.pth",
-                        str(weights_dir / "depth_anything_v2_vits.pth"), "depth_anything_v2_vits.pth")]
+    assert fetched == [("https://huggingface.co/beycanai/Depth-Anything/resolve/main/depth_anything_v2_vits.safetensors",
+                        str(weights_dir / "depth_anything_v2_vits.safetensors"), "depth_anything_v2_vits.safetensors")]

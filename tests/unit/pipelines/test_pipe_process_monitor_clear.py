@@ -215,7 +215,7 @@ def test_release_pack_models_drops_every_model_and_counts_its_bytes(cl, bcnodes,
 
     held = {  # (kind, file) -> the object the model center holds
         (birefnet.KIND, "/models/background_removal/BiRefNet-general.safetensors"): patcher(modules[0]),
-        (dav2.KIND, "/models/geometry_estimation/depth_anything_v2_vits.pth"): patcher(modules[1]),
+        (dav2.KIND, "/models/geometry_estimation/depth_anything_v2_vits.safetensors"): patcher(modules[1]),
         (da3.KIND, "/models/geometry_estimation/depth_anything_3_small.safetensors"): patcher(modules[2]),
         ("sam3", "/models/checkpoints/sam3.safetensors"): (patcher(modules[3]),
                                                            types.SimpleNamespace(cond_stage_model=modules[4])),  # CLIP
