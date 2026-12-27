@@ -88,8 +88,8 @@ def cycles(bcnodes, tmp_path_factory, center_held):
 
         depth = {name: bcnodes[f"models.depth_anything_v2.{name}"] for name in ("loader", "inference", "arch")}
         depth_state = Depth().state_dict()
-        torch.save(depth_state, str(root / "depth.pth"))
-        mp.setattr(depth["loader"], "weights_path", lambda: str(root / "depth.pth"))
+        save_file(depth_state, str(root / "depth.safetensors"))
+        mp.setattr(depth["loader"], "weights_path", lambda: str(root / "depth.safetensors"))
         mp.setattr(depth["arch"], "DepthAnythingV2", Depth)
 
         def depth_before():

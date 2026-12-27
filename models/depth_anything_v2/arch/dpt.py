@@ -7,7 +7,7 @@
 # token readout, blocks [2, 5, 8, 11]). infer_image / image2tensor (cv2 + torchvision
 # preprocessing) are dropped; ../inference.py does the same preprocessing in torch. The unused
 # ConvBlock and the class-token readout branch are dropped. Parameter names are unchanged, so
-# depth_anything_v2_vits.pth loads strict.
+# depth_anything_v2_vits.safetensors loads strict.
 
 import torch.nn as nn
 import torch.nn.functional as F
