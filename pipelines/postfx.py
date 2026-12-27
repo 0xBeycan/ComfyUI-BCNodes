@@ -1,6 +1,7 @@
 """The postfx adapter behind the PostFx nodes: the `postfx` package guard, the catalogs that
 fill their dropdowns, the pack's luts/ folder, the look builders, the apply flow, the contact
-sheet and the IMAGE / MASK <-> postfx numpy bridge. `postfx` (and cv2, which it brings) is
+sheet and the IMAGE / MASK <-> postfx numpy bridge. A look whose grain is postfx's sensor kind
+runs the batch as a clip (postfx.SensorNoiseClip), so its grain drifts in time. `postfx` (and cv2, which it brings) is
 imported inside the functions that use it.
 
 postfx loads any existing file a theme or condition name points to, lists any folder a sheet
@@ -38,7 +39,7 @@ def postfx_package():
     try:
         import postfx
     except ImportError as exc:
-        raise ImportError("the PostFx nodes need the `postfx` package: uv pip install 'postfx>=1.2.0'") from exc
+        raise ImportError("the PostFx nodes need the `postfx` package: uv pip install 'postfx>=1.3.0'") from exc
     return postfx
 
 
@@ -189,10 +190,14 @@ def apply_look(image, theme, condition, strength, seed, batch_seed, look, mask):
     masks = mask_frames(mask, count, (h, w)) if mask is not None else None
 
     dst = None
+    clip = postfx.SensorNoiseClip() if _sensor_grain(look_cfg) else None
     for i in range(count):
         src = np_frame(image, i)
         frame_seed = seed + (i if batch_seed == "increment" else 0)
-        out = postfx.process(src, look_cfg, cond_cfg, float(strength), int(frame_seed))
+        if clip is None:
+            out = postfx.process(src, look_cfg, cond_cfg, float(strength), int(frame_seed))
+        else:
+            out = postfx.process(src, look_cfg, cond_cfg, float(strength), int(frame_seed), clip=clip)
         if masks is not None:
             m = next(masks)[..., None]
             out = src * (1.0 - m) + out * m
@@ -200,6 +205,14 @@ def apply_look(image, theme, condition, strength, seed, batch_seed, look, mask):
             dst = torch.empty((count,) + out.shape, dtype=output_dtype(image))
         clipped_into(dst, i, out)
     return (dst,)
+
+
+def _sensor_grain(look):
+    """Whether the look's grain is postfx's sensor kind: a batch then runs as a clip (postfx.SensorNoiseClip), so
+    with batch_seed increment its grain drifts from frame to frame (AR(1), correlation grain.rho) and with fixed it
+    stays frozen."""
+    grain = look.get("grain") if isinstance(look, dict) else None
+    return isinstance(grain, dict) and grain.get("kind") == "sensor"
 
 
 def custom_look(temp, tint, exposure, contrast, vibrance, saturation,
@@ -217,7 +230,7 @@ def custom_look(temp, tint, exposure, contrast, vibrance, saturation,
     if vibrance != 0.0 or saturation != 1.0:
         ov["vibrance"] = {"vibrance": float(vibrance), "saturation": float(saturation)}
     if grain > 0.0:
-        ov["grain"] = {"luma": float(grain), "size": float(grain_size)}
+        ov["grain"] = {"kind": "film", "luma": float(grain), "size": float(grain_size)}
     if vignette > 0.0:
         ov["vignette"] = {"strength": float(vignette)}
     if halation > 0.0:

@@ -75,7 +75,7 @@ requires-dist = [
     { name = "caption-audit", specifier = ">=1.3" },
     { name = "nvidia-ml-py" },
     { name = "opencv-python" },
-    { name = "postfx", specifier = ">=1.2.0" },
+    { name = "postfx", specifier = ">=1.3.0" },
 ]
 
 [[package]]
@@ -570,7 +570,7 @@ wheels = [
 
 [[package]]
 name = "postfx"
-version = "1.2.0"
+version = "1.3.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
@@ -579,9 +579,9 @@ dependencies = [
     { name = "pillow" },
     { name = "pyyaml" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/fa/be/8eaa1542471790dde3edae041f4b4cbbac3760af58ac7aa716fe77e4caeb/postfx-1.2.0.tar.gz", hash = "sha256:360fac55aaa8807e32a540c2e2bbe16d63972a782aeb1fce4a2a37f154230895", size = 275994, upload-time = "2026-12-07T10:42:03.743Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/a4/d0/d20998d9ef19a98cc537d69efa4bd8832f26048ca943db3a1240848a4d75/postfx-1.3.0.tar.gz", hash = "sha256:9fe3a8defba9c033bc0e1cef622cdb156b729dd3a00b80d44364644cff915a42", size = 282881, upload-time = "2026-12-27T05:15:40.973Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/ae/65/bffd9f5cc587984ae6fe718a430faefe6faf7d54b32ef8817548c309df62/postfx-1.2.0-py3-none-any.whl", hash = "sha256:09ca96d1ae5910f532efbd84a5451a26584df3fc2509fb18779f1bb6c9d9d125", size = 260543, upload-time = "2026-12-07T10:42:02.287Z" },
+    { url = "https://files.pythonhosted.org/packages/71/0c/8580db8780e24a90b784d4f87c46c6e5851bde4f43d91261919a7360b219/postfx-1.3.0-py3-none-any.whl", hash = "sha256:41fb1518d80d571e48136a1d160833e882b82f8fb48e24afc2dd0d09ec20229f", size = 267119, upload-time = "2026-12-27T05:15:39.584Z" },
 ]
 
 [[package]]

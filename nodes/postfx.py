@@ -56,7 +56,9 @@ class PostFxApply:
                 "seed": ("INT", {"default": 0, "min": 0, "max": 0xffffffff,
                                  "tooltip": "Grain seed (deterministic)."}),
                 "batch_seed": (["fixed", "increment"], {"default": "fixed",
-                               "tooltip": "increment = a different grain per frame across the batch."}),
+                               "tooltip": "increment = a different grain per frame across the batch. A sensor "
+                                          "grain (sensor/ themes) then drifts slowly from frame to frame, as in "
+                                          "a phone video, instead of a fresh draw per frame."}),
             },
             "optional": {
                 "look": (POSTFX_LOOK, {"tooltip": "A look from a PostFx Theme / Custom Look / LUT node. "
@@ -134,7 +136,7 @@ class PostFxCustomLook:
                 "saturation": ("FLOAT", {"default": 1.0, "min": 0.0, "max": 2.0, "step": 0.01,
                                          "tooltip": "Uniform saturation (1 = unchanged)."}),
                 "grain": ("FLOAT", {"default": 0.0, "min": 0.0, "max": 0.1, "step": 0.002,
-                                    "tooltip": "Luma grain amount."}),
+                                    "tooltip": "Luma film grain amount (replaces a sensor grain of the look)."}),
                 "grain_size": ("FLOAT", {"default": 1.5, "min": 0.5, "max": 4.0, "step": 0.1,
                                          "tooltip": "Grain size (px @ 1024 edge)."}),
                 "vignette": ("FLOAT", {"default": 0.0, "min": 0.0, "max": 1.0, "step": 0.01,
