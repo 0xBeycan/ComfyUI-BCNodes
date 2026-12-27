@@ -265,3 +265,38 @@ def test_a_sheet_category_or_condition_not_in_its_list_lists_nothing(fx, planted
                                                          "is not in its list (neutral, ")):
         fx.signature_sheet(image, "signature", str(planted / "creds.yaml"), 1.0, 5)
     assert built == []
+
+
+# --- postfx's sensor grain: a batch runs as a clip -------------------------------------------------------------------
+
+def sensor_residuals(fx, batch_seed, frames=6):
+    """The grain apply_look adds to a flat mid-grey batch with postfx's phone_video theme (its grain only), luma."""
+    image = torch.full((frames, 96, 128, 3), 0.46)
+    out = fx.apply_look(image, "sensor/04_phone_video", "neutral", 1.0, 11, batch_seed, None, None)[0]
+    return [((out[i] - image[i]).numpy() @ postfx.ops.LUMA).ravel() for i in range(frames)]
+
+
+def test_the_sensor_themes_are_listed(fx):
+    assert {"sensor/01_phone_clean", "sensor/02_phone_indoor", "sensor/03_phone_low_light",
+            "sensor/04_phone_video"} <= set(fx.theme_names())
+
+
+def test_a_sensor_grain_drifts_across_an_increment_batch(fx):
+    res = sensor_residuals(fx, "increment")
+    rho = fx.builtin_theme("sensor/04_phone_video", "test")["grain"]["rho"]
+    stds = np.array([r.std() for r in res])
+    assert stds.min() > 0 and np.allclose(stds, stds[0], rtol=0.1)       # the level stays
+    corr = [np.corrcoef(a, b)[0, 1] for a, b in zip(res, res[1:])]
+    assert np.mean(corr) == pytest.approx(rho, abs=0.03)                 # neither boiling (0) nor stuck (1)
+
+
+def test_a_sensor_grain_stays_frozen_on_a_fixed_batch(fx):
+    res = sensor_residuals(fx, "fixed", frames=3)
+    assert all(np.array_equal(res[0], r) for r in res[1:])
+
+
+def test_custom_look_grain_replaces_a_sensor_grain_with_film(fx):
+    look = fx.builtin_theme("sensor/01_phone_clean", "test")
+    grain = fx.custom_look(0, 0, 0, 0, 0, 1, 0.02, 1.5, 0, 0, 0, look)[0]["grain"]
+    assert grain["kind"] == "film" and grain["luma"] == 0.02
+    assert fx.custom_look(0, 0, 0, 0, 0, 1, 0.0, 1.5, 0, 0, 0, look)[0]["grain"]["kind"] == "sensor"
