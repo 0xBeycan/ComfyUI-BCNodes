@@ -9,13 +9,33 @@ import _harness
 collect_ignore = ["test_import_time.py"]
 
 def _main_checkout(path):
-    """The main checkout `path` belongs to: the nearest folder up from it whose .git is a folder. A git worktree
-    (.git a file) under <main>/.claude/worktrees/ shares its main checkout's testmon data, so a change there runs only
-    the tests it can affect."""
+    """The main checkout `path` belongs to: the nearest folder up from it whose .git is a folder (a git worktree under
+    <main>/.claude/worktrees/ has a .git file)."""
     for folder in (path, *(str(p) for p in Path(path).parents)):
         if os.path.isdir(os.path.join(folder, ".git")):
             return folder
     return path
+
+
+def _testmon_datafile(results, path):
+    """testmon's data file for the checkout at `path`. A worktree gets its own file, made on its first run as a copy of
+    its main checkout's, so its first run already selects only the tests its change can affect, and worktrees running
+    at the same time never write one file: their code differs, and writes to a shared file collided (FOREIGN KEY
+    errors, nothing saved, every run selecting the whole suite)."""
+    shared = os.path.join(results, "testmondata")
+    if os.path.realpath(_main_checkout(path)) == os.path.realpath(path):
+        return shared
+    own = os.path.join(results, f"testmondata-{os.path.basename(path)}")
+    if not os.path.exists(own) and os.path.exists(shared):
+        import sqlite3  # the backup API copies a consistent snapshot, the main checkout's WAL pages included
+
+        source, target = sqlite3.connect(shared), sqlite3.connect(own)
+        try:
+            source.backup(target)
+        finally:
+            source.close()
+            target.close()
+    return own
 
 
 # The tests' outputs, pytest-testmon's data file among them, go to $TEST_RESULTS_DIR/<the checkout's folder> when it is
@@ -25,7 +45,7 @@ def _main_checkout(path):
 RESULTS = (os.path.join(os.environ["TEST_RESULTS_DIR"], os.path.basename(_main_checkout(_harness.PKG_DIR)))
            if os.environ.get("TEST_RESULTS_DIR") else os.path.join(_harness.PKG_DIR, "tests", "results"))
 os.makedirs(RESULTS, exist_ok=True)
-os.environ.setdefault("TESTMON_DATAFILE", os.path.join(RESULTS, "testmondata"))
+os.environ.setdefault("TESTMON_DATAFILE", _testmon_datafile(RESULTS, _harness.PKG_DIR))
 
 
 def pytest_addoption(parser, pluginmanager):
