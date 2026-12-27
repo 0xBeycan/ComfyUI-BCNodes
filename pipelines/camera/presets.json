@@ -1,0 +1,127 @@
+{
+  "_about": "Camera Look presets (docs/guide/camera.md). Each preset is merged over _base. A list of exactly three numbers is one value per light, [day, indoor, night], interpolated in scene EV100 between the anchors in presets.py and held outside them. The video block holds keys merged over the photo values for a clip. Every value is an estimate unless its evidence entry gives a source: no maker or reviewer publishes tone curves, sharpening radii, noise-reduction strengths or output noise levels, so those are estimates read from the qualitative findings cited, to be calibrated on real device samples.",
+  "_base": {
+    "category": "",
+    "label": "",
+    "evidence": {},
+    "device": {"output_mp": 12, "video_mp": 8.3},
+    "awb": {"neutralise": [0.9, 0.7, 0.6], "temp": 0, "tint": 0},
+    "exposure": {"night_darken": 0},
+    "tone": {"ltm_shadow": 0, "ltm_highlight": 0, "ltm_radius": 0.03, "contrast": 0, "black_point": 0,
+             "saturation": 1, "vibrance": 0},
+    "nr": {"luma": 0, "luma_px": 2, "chroma": 0, "chroma_px": 12},
+    "sharpen": {"amount": 0, "sigma_px": 1.0, "halo": 0},
+    "noise": {"luma_dn": 0, "chroma_ratio": 0.15, "grain_px": 0.8, "blotch_dn": 0, "blotch_px": 12, "rho": 0.85},
+    "video": {},
+    "encode": {"format": "none", "quality": 95, "subsampling": "4:2:0"}
+  },
+  "iphone18pro_main": {
+    "category": "phone",
+    "label": "iPhone 18 Pro, main (Fusion) camera",
+    "evidence": {
+      "device": "Apple spec: 48MP Fusion Main, 24 mm, variable f/1.48-f/4, 4K Dolby Vision video (https://www.apple.com/iphone-18-pro/specs/); 24MP default output (https://www.dpreview.com/articles/iphone-pro-camera-upgrade-guide/); video_mp = 4K UHD",
+      "awb": "warm white balance, most visible indoors, well managed in low light (https://www.dxomark.com/apple-iphone-18-pro-camera-test/); amounts estimate",
+      "exposure": "Night mode renders scenes lighter than they were (https://www.engadget.com/2259790/apple-iphone-18-pro-review-cameras-performance-variable-aperture-siri-ai/): little darkening, estimate",
+      "tone": "wide dynamic range, natural contrast, vivid colour (DXOMARK, above); amounts estimate",
+      "nr": "aggressive noise reduction, plastic texture (https://www.lux.camera/iphone-18-pro-review/; https://www.notebookcheck.net/Apple-iPhone-18-Pro-review-Compact-powerhouse-with-an-unresolved-weakness.1420103.0.html); amounts estimate",
+      "sharpen": "natural, avoids excessive sharpening (DXOMARK, above): the lowest of the four, estimate",
+      "noise": "photo noise 119, some local chroma noise (DXOMARK, above); levels estimate",
+      "video": "video noise 132, very clean (DXOMARK, above); levels estimate",
+      "encode": "HEIF is the default (https://support.apple.com/en-us/116944); Pillow writes no HEIF, so no file round trip"
+    },
+    "device": {"output_mp": 24, "video_mp": 8.3},
+    "awb": {"neutralise": [0.85, 0.65, 0.65], "temp": [0.04, 0.1, 0.05]},
+    "exposure": {"night_darken": [0, 0, 0.3]},
+    "tone": {"ltm_shadow": [0.6, 0.6, 0.9], "ltm_highlight": [0.4, 0.3, 0.4], "contrast": [0.1, 0.08, 0.05],
+             "black_point": [0.05, 0.05, 0.1], "saturation": [1.06, 1.04, 1.04], "vibrance": 0.05},
+    "nr": {"luma": [0.25, 0.45, 0.7], "luma_px": [2, 3, 5], "chroma": [0.7, 0.85, 1.0]},
+    "sharpen": {"amount": [0.35, 0.3, 0.2], "sigma_px": 1.2, "halo": [0.05, 0.04, 0.02]},
+    "noise": {"luma_dn": [0.8, 1.6, 3.0], "grain_px": 1.0, "blotch_dn": [0, 0.3, 1.0]},
+    "video": {
+      "tone": {"ltm_shadow": [0.4, 0.4, 0.6]},
+      "sharpen": {"amount": [0.3, 0.25, 0.15]},
+      "noise": {"luma_dn": [0.5, 1.0, 2.0], "grain_px": 2.0, "rho": 0.85}
+    },
+    "encode": {"format": "none"}
+  },
+  "iphone18pro_front": {
+    "category": "phone",
+    "label": "iPhone 18 Pro, front (Center Stage) camera",
+    "evidence": {
+      "device": "Apple spec: 18MP Center Stage, f/1.9, autofocus, 4K Dolby Vision video (https://www.apple.com/iphone-18-pro/specs/); square sensor cropped to 18MP (https://www.digitalcameraworld.com/tech/iphones/the-iphone-17-series-has-a-new-larger-front-camera-and-its-square)",
+      "awb": "warm casts on skin in sunny scenes, natural white balance in low light (iPhone 17 Pro selfie test, same front camera: https://www.dxomark.com/apple-iphone-17-pro-selfie-test/); amounts estimate",
+      "tone": "accurate exposure, wide dynamic range (DXOMARK selfie, above); amounts estimate",
+      "nr": "no default skin smoothing found; Soft Skin is an opt-in Style (https://www.engadget.com/2259790/apple-iphone-18-pro-review-cameras-performance-variable-aperture-siri-ai/); a smaller sensor than the main camera: more NR, estimate",
+      "noise": "selfie photo noise 68 on DXOMARK's selfie scale (above); levels estimate, above the main camera's",
+      "encode": "HEIF default, as the main camera"
+    },
+    "device": {"output_mp": 18, "video_mp": 8.3},
+    "awb": {"neutralise": [0.85, 0.7, 0.7], "temp": [0.06, 0.06, 0.02]},
+    "exposure": {"night_darken": [0, 0, 0.3]},
+    "tone": {"ltm_shadow": [0.7, 0.7, 0.9], "ltm_highlight": [0.35, 0.3, 0.35], "contrast": [0.08, 0.06, 0.05],
+             "black_point": [0.05, 0.05, 0.1], "saturation": [1.04, 1.03, 1.02], "vibrance": 0.03},
+    "nr": {"luma": [0.3, 0.5, 0.75], "luma_px": [2, 3, 5], "chroma": [0.8, 0.9, 1.0]},
+    "sharpen": {"amount": [0.3, 0.25, 0.15], "sigma_px": 1.2, "halo": [0.04, 0.03, 0.02]},
+    "noise": {"luma_dn": [1.2, 2.2, 4.0], "grain_px": 1.0, "blotch_dn": [0, 0.5, 1.5]},
+    "video": {
+      "noise": {"luma_dn": [0.8, 1.6, 3.0], "grain_px": 2.0, "rho": 0.85}
+    },
+    "encode": {"format": "none"}
+  },
+  "pixel11pro_main": {
+    "category": "phone",
+    "label": "Pixel 11 Pro, main camera",
+    "evidence": {
+      "device": "Google spec: 50 MP, 1/1.3\", f/1.68, OIS + EIS, 4K video (https://store.google.com/product/pixel_11_pro_specs); 12.5 MP binned default output: estimate (Magic Capture outputs 12 MP, https://blog.google/products-and-platforms/devices/pixel/pixel-11-features/)",
+      "awb": "learned AWB (FFCC) in Night Sight (Liba et al. 2019, https://arxiv.org/html/1910.11336v1); natural white balance, vivid colour (https://www.dxomark.com/google-pixel-11-pro-xl-camera-test/); no bias stated: neutral",
+      "exposure": "Night Sight keeps shadows near black and the scene recognisably night (Liba et al., above; https://www.digitaltrends.com/phones/the-pixel-11-pro-revives-night-sights-old-magic-with-an-upgrade-you-barely-notice/)",
+      "tone": "HDR+ local tone mapping (https://research.google/blog/live-hdr-and-dual-exposure-controls-on-pixel-4-and-4a/); contrast slightly high in bright scenes, strong at night (DXOMARK, above); Night Sight saturation boost up to 20 % (Liba et al.); amounts estimate",
+      "nr": "keeps texture where others go watercolour (https://www.androidcentral.com/phones/google-pixel/google-pixel-11-pro-camera-review): the lightest NR of the four, estimate",
+      "sharpen": "contours slightly over-sharpened (https://www.notebookcheck.net/The-Tensor-is-still-the-stumbling-block-Google-Pixel-11-Pro-review.1473960.0.html); amounts estimate",
+      "noise": "photo noise 122, well controlled (DXOMARK, above); levels estimate",
+      "video": "on-device video noise 110, residual low-light noise visible (DXOMARK, above): the noisiest video of the four, estimate",
+      "encode": "Ultra HDR JPEG by default under Android's performance class (https://androidauthority.com/android-15-performance-class-ultra-hdr-3480620, search summary); quality estimate"
+    },
+    "device": {"output_mp": 12.5, "video_mp": 8.3},
+    "awb": {"neutralise": [0.95, 0.85, 0.8]},
+    "exposure": {"night_darken": [0, 0, 0.7]},
+    "tone": {"ltm_shadow": [0.8, 0.7, 0.7], "ltm_highlight": [0.5, 0.4, 0.3], "contrast": [0.2, 0.18, 0.25],
+             "black_point": [0.1, 0.1, 0.15], "saturation": [1.05, 1.05, 1.15]},
+    "nr": {"luma": [0.12, 0.25, 0.45], "luma_px": [1.5, 2, 4], "chroma": [0.6, 0.8, 0.95]},
+    "sharpen": {"amount": [0.5, 0.45, 0.35], "sigma_px": 1.0, "halo": [0.12, 0.1, 0.06]},
+    "noise": {"luma_dn": [1.0, 1.8, 3.0], "grain_px": 0.9, "blotch_dn": [0, 0.2, 0.8]},
+    "video": {
+      "tone": {"contrast": [0.22, 0.2, 0.25]},
+      "noise": {"luma_dn": [0.8, 1.8, 3.5], "grain_px": 1.8, "rho": 0.8}
+    },
+    "encode": {"format": "jpeg", "quality": 95, "subsampling": "4:2:0"}
+  },
+  "galaxys26ultra_main": {
+    "category": "phone",
+    "label": "Galaxy S26 Ultra, main camera",
+    "evidence": {
+      "device": "Samsung spec: 200 MP, f/1.4, OIS, 8K30 / 4K120 video (https://www.samsung.com/uk/smartphones/galaxy-s26-ultra/specs/); 12 MP default output (https://www.digitalcameraworld.com/tech/android-phones/samsung-galaxy-s26-ultra-review)",
+      "awb": "white balance a standout strength (https://www.dxomark.com/samsung-galaxy-s26-ultra-camera-test/); low light too cool (https://www.notebookcheck.net/Blocks-prying-eyes-Samsung-Galaxy-S26-Ultra-review.1278349.0.html); sources disagree, a small cool night bias, estimate",
+      "exposure": "night still brightens scenes aggressively (Digital Camera World, above): little darkening, estimate",
+      "tone": "bright rendering, flattened highlights (DXOMARK, above); strong shadow lift, boosted colour, skin pushed toward red (Digital Camera World, above); amounts estimate",
+      "nr": "noise-reduction mottling (Digital Camera World, above); below 10 lux more noise kept for detail (DXOMARK, above); amounts estimate",
+      "sharpen": "aggressive sharpening, over-sharpened contours, halos at times (Digital Camera World, Notebookcheck, DXOMARK, above): the strongest of the four, estimate",
+      "noise": "photo noise 117 (DXOMARK, above); levels estimate",
+      "video": "video noise 119; aggressive low-light denoising smears moving texture (DXOMARK, above): coarse, slow video noise, estimate",
+      "encode": "default file format not verified: JPEG assumed, estimate"
+    },
+    "device": {"output_mp": 12, "video_mp": 8.3},
+    "awb": {"neutralise": [0.95, 0.85, 0.7], "temp": [0, 0, -0.04]},
+    "exposure": {"night_darken": [0, 0, 0.2]},
+    "tone": {"ltm_shadow": [0.9, 0.9, 1.1], "ltm_highlight": [0.6, 0.5, 0.5], "contrast": [0.12, 0.1, 0.08],
+             "black_point": [0.05, 0.05, 0.05], "saturation": [1.12, 1.1, 1.08], "vibrance": 0.1},
+    "nr": {"luma": [0.2, 0.4, 0.55], "luma_px": [2, 3, 4], "chroma": [0.75, 0.9, 1.0]},
+    "sharpen": {"amount": [0.8, 0.7, 0.5], "sigma_px": 1.0, "halo": [0.2, 0.15, 0.1]},
+    "noise": {"luma_dn": [1.0, 2.0, 3.5], "grain_px": 1.0, "blotch_dn": [0, 0.6, 1.2]},
+    "video": {
+      "sharpen": {"amount": [0.6, 0.5, 0.35]},
+      "noise": {"luma_dn": [0.6, 1.2, 2.2], "grain_px": 2.5, "rho": 0.9}
+    },
+    "encode": {"format": "jpeg", "quality": 95, "subsampling": "4:2:0"}
+  }
+}
