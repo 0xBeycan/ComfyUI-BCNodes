@@ -39,7 +39,7 @@ def postfx_package():
     try:
         import postfx
     except ImportError as exc:
-        raise ImportError("the PostFx nodes need the `postfx` package: uv pip install 'postfx>=1.2.0'") from exc
+        raise ImportError("the PostFx nodes need the `postfx` package: uv pip install 'postfx>=1.3.0'") from exc
     return postfx
 
 
