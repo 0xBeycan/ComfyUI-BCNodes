@@ -1,4 +1,4 @@
-"""Krea Dual Resolution Selector, Krea Two-Stage Sampler, Krea Three-Stage Sampler (nodes/krea2_stages.py), node side:
+"""Krea 2 Dual Resolution Selector, Krea 2 Two-Stage Sampler, Krea 2 Three-Stage Sampler (nodes/krea2_stages.py), node side:
 the original's input names, order and defaults (Auryg/Krea-2-Two-Stage-Sampler), the three-stage node's
 stage3_handoff_percent right after handoff_percent, the category; the selector's two sizes and seed; the samplers hand
 their stages and settings to pipelines/krea2_stages.py (the optional stage 2 conditionings as None when not linked);
@@ -105,7 +105,7 @@ def test_an_image_linked_without_vae_stops(mod, bcnodes, monkeypatch, stamp, slo
     monkeypatch.setattr(flow, "three_stage", lambda *a, **kw: pytest.fail("sampled"))
     args = ("m1", "m2", "pos", "neg", "lat", 3, 20.0, 80.0, 52, 4.0, "euler", "simple", 12, 1.0, "euler", "beta", 0, 0,
             "area")
-    with pytest.raises(ValueError, match=f"Krea Three-Stage Sampler: {names} linked but vae is not: connect the VAE"):
+    with pytest.raises(ValueError, match=f"Krea 2 Three-Stage Sampler: {names} linked but vae is not: connect the VAE"):
         mod.KreaThreeStageSampler().sample(*args, prompt_graph=prompt(stamp, slots), unique_id="7")
 
 

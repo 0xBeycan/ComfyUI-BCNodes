@@ -76,13 +76,16 @@ def test_disable_metadata_wins(bcnodes, output, monkeypatch, caplog):
 
 
 PERFORMANCE = {"elapsed_s": 12.5, "ram_peak_bytes": 3 << 30, "ram_limit_bytes": 16 << 30, "vram_device_peak_bytes": None,
-               "vram_allocated_peak_bytes": 1 << 30, "source": "BCNodes Process Monitor"}
+               "vram_allocated_peak_bytes": 1 << 30, "source": "BCNodes Process Monitor",
+               "nodes": [{"id": "3", "node": "3", "class_type": "KSampler", "title": "KSampler", "state": "executed",
+                          "seconds": 4.2}]}
 
 
 @pytest.mark.parametrize("ext", [".png", ".webp", ".jpg"])
 def test_the_running_prompts_performance_is_written_beside_the_prompt(bcnodes, output, comfy_runtime, monkeypatch, ext):
     """bc_performance_metadata on ComfyUI's server (the Process Monitor's contract) gives the dict: a PNG text chunk, the
-    EXIF DocumentName for the other formats; None (the monitor off) or save_metadata off: nothing."""
+    EXIF DocumentName for the other formats, and <image>.performance.json beside each image of the batch; None (the
+    monitor off) or save_metadata off: nothing."""
     import json
 
     shown = [PERFORMANCE]
@@ -94,12 +97,16 @@ def test_the_running_prompts_performance_is_written_beside_the_prompt(bcnodes, o
         with Image.open(output / name) as im:
             return im.getexif().get(0x010D)
 
-    save(bcnodes, torch.rand(1, 8, 8, 3), output_ext=ext)
+    save(bcnodes, torch.rand(2, 8, 8, 3), output_ext=ext)
     want = json.dumps(PERFORMANCE)
     assert written(f"shot-euler-0001{ext}") == (want if ext == ".png" else "bc_performance: " + want)
+    for n in ("0001", "0002"):
+        assert json.loads((output / f"shot-euler-{n}.performance.json").read_text()) == PERFORMANCE
     shown[0] = None
     save(bcnodes, torch.rand(1, 8, 8, 3), output_ext=ext)
-    assert written(f"shot-euler-0002{ext}") is None
+    assert written(f"shot-euler-0003{ext}") is None
     shown[0] = PERFORMANCE
     save(bcnodes, torch.rand(1, 8, 8, 3), output_ext=ext, save_metadata=False)
-    assert written(f"shot-euler-0003{ext}") is None
+    assert written(f"shot-euler-0004{ext}") is None
+    assert sorted(f.name for f in output.glob("*.json")) == ["shot-euler-0001.performance.json",
+                                                            "shot-euler-0002.performance.json"]

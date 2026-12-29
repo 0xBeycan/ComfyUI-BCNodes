@@ -236,8 +236,14 @@ def pinning(pinned):
     return int(now), int(limit)
 
 
-def fit(result, ram_limit, ram_now, pinned=(None, None)):
-    """Per target GPU: VRAM need against it, and RAM need against the RAM limit.
+def targets(device):
+    """The GPUs the fit check sets the estimate against: the one ComfyUI runs on (`device`: (name, total VRAM), None
+    on no CUDA device) first, then GPUS."""
+    return GPUS if device is None else ((f"this GPU: {device[0]}", device[1]), *GPUS)
+
+
+def fit(result, ram_limit, ram_now, pinned=(None, None), gpus=GPUS):
+    """Per target GPU (`gpus`: (name, VRAM) pairs): VRAM need against it, and RAM need against the RAM limit.
 
     With pinning (`pinning`), RAM need is the same for every GPU: the RAM in use now without the weights ComfyUI holds
     pinned now (the models loaded now: this workflow's, loaded again, or another's, which ComfyUI drops when RAM runs
@@ -246,7 +252,7 @@ def fit(result, ram_limit, ram_now, pinned=(None, None)):
     weights that do not fit in VRAM."""
     held = pinning(pinned)
     out = []
-    for name, vram in GPUS:
+    for name, vram in gpus:
         if held is not None:
             now, limit = held
             ram_need = max(0, (ram_now or 0) - now) + min(result["weights_ram"], limit) + result["ram_peak"]
@@ -308,9 +314,9 @@ def reseeded(class_type, name, value, env, cache):
     return kind == "INT" and (bool(control) if control is not None else name in ("seed", "noise_seed"))
 
 
-def emulate(prompt, workflow, env, ram_limit, ram_now, measured=None, node_cost_s=None):
+def emulate(prompt, workflow, env, ram_limit, ram_now, measured=None, node_cost_s=None, device=None):
     """The Emulate tab: the workflow as it is, the scenario table for a video workflow, the fit
-    check and what per-node measurement would add to the run. A measurement of another workflow (workflow_changes)
+    check (against `targets(device)`) and what per-node measurement would add to the run. A measurement of another workflow (workflow_changes)
     is not used: every row is estimated and the label says why."""
     headline = LABEL
     changes = workflow_changes(prompt, measured, env) if measured else ""
@@ -318,6 +324,7 @@ def emulate(prompt, workflow, env, ram_limit, ram_now, measured=None, node_cost_
         headline, measured = f"rough estimate: {changes}; arm a run again to measure it", None
     weight_cache = {}
     pinned = env.pinned()
+    gpus = targets(device)
     current = estimate(prompt, env, None, measured, weight_cache)
     table = None
     if any(node["class_type"] in VIDEO_LOADERS for node in prompt.values()):
@@ -330,11 +337,11 @@ def emulate(prompt, workflow, env, ram_limit, ram_now, measured=None, node_cost_
             cells = []
             for n in frames:
                 r = estimate(prompt, env, {"frames": n, "w": w, "h": h}, measured, weight_cache)
-                cells.append({"ram_peak": r["ram_peak"], "vram_peak": r["vram_peak"], "fit": fit(r, ram_limit, ram_now, pinned)})
+                cells.append({"ram_peak": r["ram_peak"], "vram_peak": r["vram_peak"], "fit": fit(r, ram_limit, ram_now, pinned, gpus)})
             table["rows"].append({"label": label, "w": w, "h": h, "cells": cells})
     nodes = len(prompt)
     return {
-        "label": headline, "current": current, "ram_now": ram_now, "fit": fit(current, ram_limit, ram_now, pinned),
+        "label": headline, "current": current, "ram_now": ram_now, "fit": fit(current, ram_limit, ram_now, pinned, gpus),
         # how the fit counts weights in RAM: pinned (ComfyUI keeps them all) with its counters, else the VRAM spill
         "weights_in_ram": None if (held := pinning(pinned)) is None else {"pinned_now": held[0], "pin_limit": held[1]},
         "table": table,

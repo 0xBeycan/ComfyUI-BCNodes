@@ -563,6 +563,16 @@ def open_nvml(device):
         return None, f"could not start ({type(e).__name__}: {e})"
 
 
+def cuda_device():
+    """(name, total memory in bytes) of the CUDA device ComfyUI runs on, or None: no CUDA, or not initialised yet (a
+    read would create a context of its own). From the device's properties, which torch reads once: nothing a CUDA
+    graph capture on another thread would trip on."""
+    if not (torch.cuda.is_available() and torch.cuda.is_initialized()):
+        return None
+    props = torch.cuda.get_device_properties(torch.cuda.current_device())
+    return props.name, props.total_memory
+
+
 def gpu_source():
     """CudaMemory, MpsMemory or None. CUDA is read only once something initialised it (ComfyUI does
     at startup): a read before that would create a CUDA context of its own."""

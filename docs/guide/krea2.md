@@ -12,7 +12,7 @@ The control nodes (Krea 2 Control LoRA Loader, Krea 2 Control Image Encode, Krea
 
 [Krea 2 Sampler](#bc_krea2sampler--krea-2-sampler) is the pack's own: the whole generation in one node, through the layers of the nodes above.
 
-## `BC_KreaDualResolutionSelector` — Krea Dual Resolution Selector
+## `BC_KreaDualResolutionSelector` — Krea 2 Dual Resolution Selector
 
 `aspect_ratio` + `base_megapixels` + `final_megapixels` + `multiple` + `random_seed` → `base_width`, `base_height`, `final_width`, `final_height` (`INT`), `seed` (`INT`): two sizes of one aspect ratio, for a stage sampler's empty latent (the base size) and its `final_width` / `final_height`.
 
@@ -26,7 +26,7 @@ The control nodes (Krea 2 Control LoRA Loader, Krea 2 Control Image Encode, Krea
 
 A size of n megapixels has n × 1024 × 1024 pixels at the ratio; each side is rounded to a multiple of `multiple` (at least `multiple`). 16:9 at 1.0 and 2.0 gives 1360 × 768 and 1936 × 1088. A Random mode picks one ratio with `random_seed`: any of the eleven, the vertical ones (4:5, 2:3, 3:4, 9:16), the horizontal ones, or Constrained (1:1, 4:5, 5:4, 2:3, 3:2, 3:4, 4:3). The same seed picks the same ratio for both sizes. `seed` passes `random_seed` on.
 
-## `BC_KreaTwoStageSampler` — Krea Two-Stage Sampler
+## `BC_KreaTwoStageSampler` — Krea 2 Two-Stage Sampler
 
 `stage1_model`, `stage2_model` (`MODEL`) + `positive`, `negative` (`CONDITIONING`) + `latent_image` (`LATENT`) + the widgets below + optional `stage2_positive_optional`, `stage2_negative_optional` (`CONDITIONING`), `vae` (`VAE`) → `latent` (`LATENT`), `stage1_image`, `final_image` (`IMAGE`): two models on one denoising run, for example Krea 2 Raw at cfg 4 for the composition and Turbo at cfg 1 for the rest.
 
@@ -61,7 +61,7 @@ Otherwise the latent is resized to `final_width` × `final_height` pixels betwee
 
 Krea 2 Shift sets each run's shift when the run starts: its `auto` mode gives a run at cfg 4 Raw's shift for its latent and a run at cfg 1 Turbo's. A schedule planned before the run is the scheduler's plain grid. The sampler plans each stage's schedule at the shift its own run will take (its cfg, its latent size), finds the handoffs on those sigmas, and hands each run the grid its shift turns back into them. So stage 2 starts at the sigma stage 1 stopped at, even when the two runs take different shifts. A model without Krea 2 Shift runs its schedule as it is.
 
-The console prints each run's shift (Krea 2 Shift, once per prompt for each distinct shift) and one line per sampler: the stage indexes, the handoff sigma and the noise mode, for example `[BCNodes] Krea Two-Stage Sampler: stage1_end=9, stage2_start=2, boundary_sigma=0.82692307, noise_mode=carry_leftover`.
+The console prints each run's shift (Krea 2 Shift, once per prompt for each distinct shift) and one line per sampler: the stage indexes, the handoff sigma and the noise mode, for example `[BCNodes] Krea 2 Two-Stage Sampler: stage1_end=9, stage2_start=2, boundary_sigma=0.82692307, noise_mode=carry_leftover`.
 
 ### The images
 
@@ -74,7 +74,7 @@ Each image is decoded after the sampling and only when something is connected to
 
 ### Stage 1 reuse
 
-ComfyUI re-runs the whole node when any widget changes, so the sampler keeps its last stage 1 run, stage 1's denoised estimate (the extra model call of `stage1_image` with `carry_leftover`) and the decode of `stage1_image`, and reuses each while the inputs that decide it are unchanged, with a log line (`Krea Two-Stage Sampler: stage 1 reused (inputs unchanged)`, and one for the estimate and the decode). Stage 2, stage 3 and `final_image` run on every run. The outputs are a fresh run's.
+ComfyUI re-runs the whole node when any widget changes, so the sampler keeps its last stage 1 run, stage 1's denoised estimate (the extra model call of `stage1_image` with `carry_leftover`) and the decode of `stage1_image`, and reuses each while the inputs that decide it are unchanged, with a log line (`Krea 2 Two-Stage Sampler: stage 1 reused (inputs unchanged)`, and one for the estimate and the decode). Stage 2, stage 3 and `final_image` run on every run. The outputs are a fresh run's.
 
 | Step | Run again when one of these changes |
 |---|---|
@@ -84,7 +84,7 @@ ComfyUI re-runs the whole node when any widget changes, so the sampler keeps its
 
 The stage 2 widgets, `stage3_handoff_percent`, `final_width` / `final_height` while the latent is still resized, `upscale_method`, `stage2_model`, `stage2_positive_optional` and `stage2_negative_optional` reuse all three. An input counts as unchanged when it is the same upstream output (ComfyUI passes an unchanged output as the same object): a new output with the same content runs stage 1 again. Like ComfyUI's own output cache, the reuse relies on no node writing into an output it was given. Each sampler keeps only the last of each, in RAM until the next run replaces it: stage 1's latent and estimate (Krea 2's latent: 16 channels at 1/8 of the size, about 1 MB each at 1024 × 1024), `stage1_image` (three floats per pixel: 12 MB at 1024 × 1024), and the conditioning and latent inputs they were made from.
 
-## `BC_KreaThreeStageSampler` — Krea Three-Stage Sampler
+## `BC_KreaThreeStageSampler` — Krea 2 Three-Stage Sampler
 
 The Two-Stage Sampler's inputs, with `stage3_handoff_percent` (default 83.33, 0 to 100, step 0.01) after `handoff_percent` → `latent` (`LATENT`), `stage1_image`, `final_image` (`IMAGE`). Stage 1 runs to `handoff_percent`, stage 2 (resized by `final_width` / `final_height`, as above) to the sigma of stage 1's schedule at `stage3_handoff_percent`, and stage 3, stage 1's model, settings and conditioning, finishes stage 1's schedule from there on stage 2's latent, adding no noise.
 

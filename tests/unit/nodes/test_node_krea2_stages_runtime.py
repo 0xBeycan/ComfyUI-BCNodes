@@ -1,4 +1,4 @@
-"""Krea 2 Shift and the Krea Two-Stage Sampler (nodes/krea2_stages.py) through ComfyUI's validate_prompt +
+"""Krea 2 Shift and the Krea 2 Two-Stage Sampler (nodes/krea2_stages.py) through ComfyUI's validate_prompt +
 PromptExecutor, in this process (the comfy_runtime fixture), a tiny Wan 2.1 (a Wan 2.1 latent, as Krea 2's) standing in
 for Krea 2. One model with Krea 2 Shift auto in both stages: stage 1 at cfg 4 (Raw's mu for the 512x384 latent), stage
 2 at cfg 1 (Turbo's 1.15), simple, 8 steps each, handoff 25%. Each run's schedule is the official one for its mu (the
@@ -172,7 +172,7 @@ def test_krea2_shift_puts_model_sampling_back_at_mu_0_after_the_runs(runs):
 
 def test_one_sampler_line_and_one_krea2_shift_line_per_run(runs):
     lines = runs["carry"].lines
-    assert sum("Krea Two-Stage Sampler: stage1_end=2" in line and "carry_leftover" in line for line in lines) == 1 \
+    assert sum("Krea 2 Two-Stage Sampler: stage1_end=2" in line and "carry_leftover" in line for line in lines) == 1 \
         and sum("Krea 2 Shift: auto -> raw (cfg 4)" in line for line in lines) == 1 \
         and sum("Krea 2 Shift: auto -> turbo (cfg 1)" in line for line in lines) == 1, lines
 

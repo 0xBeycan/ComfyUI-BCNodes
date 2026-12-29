@@ -378,6 +378,23 @@ def _wan_to_video(c):
     return {c.slot("LATENT"): wan_latent(n, h, w)}, None, "conditioning outputs not counted"
 
 
+def _empty_latent(channels):
+    """Core's EmptyLatentImage (4 channels) and EmptySD3LatentImage (16): zeros of batch x channels x height/8 x
+    width/8 on the intermediate device, float32 (fp16 under --fp16-intermediates, which the estimate does not read);
+    "h" and "w" are the pixel size it decodes back to."""
+    def profile(c):
+        n, h, w = int(c.widget("batch_size", 1)), int(c.widget("height", 1024)) // 8, int(c.widget("width", 1024)) // 8
+        return ({0: {"type": "LATENT", "shape": [n, channels, h, w], "n": n, "h": h * 8, "w": w * 8,
+                     "bytes": n * channels * h * w * F32}}, 0, "zeros of the latent's size")
+    return profile
+
+
+def _text_encode(c):
+    # core's CLIPTextEncode: the conditioning's size follows the text encoder's width and the prompt's tokens, which
+    # the workflow does not give
+    return {}, None, "the conditioning (tokens x the text encoder's width) and the encoder's activations not counted"
+
+
 def _sampler(c):
     latent = c.tensor("latent_image")
     return {i: dict(latent) for i, t in enumerate(c.types) if t == "LATENT"}, None, "activations (VRAM) not counted"
@@ -971,6 +988,7 @@ PROFILES = {
     "DrawMaskOnImage": _draw_mask_cloned, "BC_DrawMaskOnImage": _draw_mask_preallocated,
     # Wan and core sampling
     "WanAnimateToVideo": _wan_to_video, "WanImageToVideo": _wan_to_video,
+    "EmptyLatentImage": _empty_latent(4), "EmptySD3LatentImage": _empty_latent(16), "CLIPTextEncode": _text_encode,
     "KSampler": _sampler, "KSamplerAdvanced": _sampler, "VAEDecode": _vae_decode, "VAEDecodeTiled": _vae_decode,
     "BCVWanAnimateLongVideoSampler": _long_video(("pose_video", "face_video", "background_video"), ("character_mask",),
                                                  ("background_video", "character_mask"), "continue_motion_max_frames"),

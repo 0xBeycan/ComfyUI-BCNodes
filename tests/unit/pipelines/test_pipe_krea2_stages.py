@@ -207,7 +207,7 @@ def test_two_stage_stage_1_alone_warns_of_a_resize_it_does_not_make(ks, runs, ca
     assert runs[0].shape == (1, 16, 128, 128)
     warned = [r for r in caplog.records if r.levelname == "WARNING"]
     assert [r.getMessage() for r in warned] == [
-        "[BCNodes] Krea Two-Stage Sampler: handoff_percent 100 runs stage 1 alone, which does not resize: the output stays "
+        "[BCNodes] Krea 2 Two-Stage Sampler: handoff_percent 100 runs stage 1 alone, which does not resize: the output stays "
         "1024 x 1024 px, final_width / final_height ask for 2048 x 2048 px. Lower handoff_percent to resize."]
     caplog.clear()
     with caplog.at_level("INFO"):
@@ -218,8 +218,8 @@ def test_two_stage_stage_1_alone_warns_of_a_resize_it_does_not_make(ks, runs, ca
     with caplog.at_level("INFO"):
         ks.three_stage(s1, s2, "pos", NEG, latent(), 11, 100.0, 100.0, 0, 512, "bislerp")
     [warned] = [r.getMessage() for r in caplog.records if r.levelname == "WARNING"]
-    assert warned.startswith("[BCNodes] Krea Three-Stage Sampler: handoff_percent 100 runs stage 1 alone")
-    assert all(r.getMessage().startswith("[BCNodes] Krea Three-Stage Sampler:") for r in caplog.records)
+    assert warned.startswith("[BCNodes] Krea 2 Three-Stage Sampler: handoff_percent 100 runs stage 1 alone")
+    assert all(r.getMessage().startswith("[BCNodes] Krea 2 Three-Stage Sampler:") for r in caplog.records)
 
 
 class Shift:

@@ -53,6 +53,8 @@ class Env:
         "BC_AnySwitch": ["*"], "BC_SelectSwitch": ["*"],
         "BC_CondPipePack": ["BC_COND_PIPE"], "BC_CondPipeUnpack": ["CONDITIONING"] * 4,
         "BC_BlockifyMask": ["MASK"], "BC_MaskFillHoles": ["MASK"], "BlockifyMask": ["MASK"],
+        "CLIPLoader": ["CLIP"], "CLIPTextEncode": ["CONDITIONING"], "EmptyLatentImage": ["LATENT"],
+        "EmptySD3LatentImage": ["LATENT"], "ModelSamplingAuraFlow": ["MODEL"], "SaveImage": [],
     }
     # BCVLoadVideo's bcv_sizes: the resolution "source" is the video's own size (None)
     SIZES = {"Wan": {"480p": [480, 832], "720p": [720, 1280], "source": None},
@@ -178,6 +180,41 @@ def test_loader_frame_and_size_widgets(em):
     p["1"]["inputs"].update(force_rate=15, frame_load_cap=100, custom_width=540, custom_height=0)
     row = em.estimate(p, Env(videos={"clip.mp4": CLIP}))["rows"][0]
     assert row["outputs"][0]["shape"] == [100, 960, 544, 3]  # 609 / 30 * 15 = 304 -> cap 100; 540 x 960 rounded to /8
+
+
+def default_workflow(latent, **size):
+    """ComfyUI's default workflow (its default_workflow.json, as it sends it): text to image through `latent`."""
+    return {
+        "62": N("CLIPLoader", clip_name="te.safetensors", type="lumina2", device="default"),
+        "63": N("VAELoader", vae_name="ae.safetensors"),
+        "66": N("UNETLoader", unet_name="unet.safetensors", weight_dtype="default"),
+        "69": N("ModelSamplingAuraFlow", model=["66", 0], shift=3),
+        "67": N("CLIPTextEncode", clip=["62", 0], text="a fox by a campfire"),
+        "71": N("CLIPTextEncode", clip=["62", 0], text="low quality"),
+        "68": N(latent, **size),
+        "70": N("KSampler", model=["69", 0], positive=["67", 0], negative=["71", 0], latent_image=["68", 0], seed=42,
+                steps=8, cfg=1, sampler_name="res_multistep", scheduler="simple", denoise=1),
+        "65": N("VAEDecode", samples=["70", 0], vae=["63", 0]),
+        "9": N("SaveImage", images=["65", 0], filename_prefix="ComfyUI"),
+    }
+
+
+@pytest.mark.parametrize("latent", ["EmptyLatentImage", "EmptySD3LatentImage"])
+def test_the_default_text_to_image_workflow_is_counted_whole(em, comfy_runtime, latent):
+    """Core's empty latents sized as core makes them (its own node run here), so KSampler, VAEDecode and SaveImage
+    follow from them: no node of ComfyUI's default workflow is listed as not counted."""
+    import nodes
+    from comfy_extras.nodes_sd3 import EmptySD3LatentImage
+
+    made = (nodes.EmptyLatentImage().generate(1016, 776, 2)[0] if latent == "EmptyLatentImage"
+            else EmptySD3LatentImage.execute(1016, 776, 2).args[0])["samples"]
+    r = em.estimate(default_workflow(latent, width=1016, height=776, batch_size=2), Env())
+    rows = {row["id"]: row for row in r["rows"]}
+    assert r["not_counted"] == []
+    assert rows["68"]["outputs"][0]["shape"] == list(made.shape) and rows["68"]["output_bytes"] == made.nbytes
+    assert rows["70"]["output_bytes"] == made.nbytes and rows["70"]["status"] == "counted"
+    assert rows["65"]["outputs"][0]["shape"] == [2, 776, 1016, 3]  # the decode of the latent's 8x cells
+    assert rows["9"]["status"] == "counted" and rows["67"]["status"] == "counted"
 
 
 def test_unknown_node_is_not_counted_and_so_is_what_depends_on_it(em):
@@ -431,6 +468,18 @@ def test_emulate_reads_comfyuis_pinned_counters(em):
     assert out["weights_in_ram"] == {"pinned_now": 5 * GIB, "pin_limit": 70 * GIB}
     assert out["fit"][0]["ram_need"] == GIB + out["current"]["ram_peak"]  # no weights named: RAM now without the pinned
     assert em.emulate(old_chain(), {}, Env(videos={"clip.mp4": CLIP}), ram_limit=None, ram_now=0)["weights_in_ram"] is None
+
+
+def test_the_fit_check_adds_the_gpu_comfyui_runs_on(em, bcnodes):
+    """The GPU ComfyUI runs on comes first, by its name and total VRAM, in the fit and in every cell of the video table;
+    without a CUDA device (these tests run on the CPU) the two fixed targets alone."""
+    env = Env(videos={"clip.mp4": CLIP})
+    out = em.emulate(old_chain(), {}, env, ram_limit=None, ram_now=0, device=("NVIDIA RTX A4000", 16 * GIB))
+    assert [(f["gpu"], f["vram"]) for f in out["fit"]] == [("this GPU: NVIDIA RTX A4000", 16 * GIB),
+                                                         ("RTX 4090", 24 * GIB), ("RTX 5090", 32 * GIB)]
+    assert all(len(cell["fit"]) == 3 for row in out["table"]["rows"] for cell in row["cells"])
+    assert [f["gpu"] for f in em.emulate(old_chain(), {}, env, ram_limit=None, ram_now=0)["fit"]] == ["RTX 4090", "RTX 5090"]
+    assert bcnodes["libs.memory_sources"].cuda_device() is None
 
 
 def measured_chain():

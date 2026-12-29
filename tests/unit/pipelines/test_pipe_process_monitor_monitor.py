@@ -598,6 +598,29 @@ def test_node_times_of_cached_failed_pending_and_expanded_nodes(mon, hk, tmp_pat
     assert [p for p, _, nodes in told(m) if not nodes] == ["p1", "p2", "p3"]  # each run told at its first node start
 
 
+def test_performance_lists_the_nodes_that_ended_before_it(mon, hk, tmp_path, monkeypatch):
+    """performance()'s nodes (bc_performance): every node of the running prompt that ended before the call, in the
+    order they ended, as told to the browsers, with its class and title (the UI's, _meta; its class without one); a
+    node served from the cache with no time. A new prompt starts the list again."""
+    m = make_monitor(mon, tmp_path)
+    m.update_settings({"black_box": False})
+    monkeypatch.setattr(mon.Monitor, "enabled", property(lambda self: True))
+    dynprompt = DynamicPrompt({"1": {**PROMPT["1"], "_meta": {"title": "Source"}}, "2": PROMPT["2"]})
+    caches, executed, el = types.SimpleNamespace(outputs=Cache()), set(), types.SimpleNamespace(execution_cache={})
+    extra = {"extra_pnginfo": {"workflow": {"id": "wf-1"}}}
+    m.probe.prompt = "p1"
+    for uid, seconds in (("1", 0.001), ("2", 1.5)):
+        if uid == "2":
+            executed.add(uid)  # node 1 was not: served from the cache
+        call = hk.Call(dynprompt, caches, uid, extra, executed, "p1", el)
+        m.node_end(m.node_start(call), call, (Result.SUCCESS, None, None), seconds)
+    assert m.performance()["nodes"] == [
+        {"id": "1", "node": "1", "class_type": "Load", "title": "Source", "state": "cached", "seconds": None},
+        {"id": "2", "node": "2", "class_type": "Grow", "title": "Grow", "state": "executed", "seconds": 1.5}]
+    m.probe.prompt = "p2"
+    assert m.performance()["nodes"] == []
+
+
 def test_no_node_time_is_told_while_the_monitor_is_off(mon, tmp_path, monkeypatch):
     module = fake_execution(produce)
     monkeypatch.setattr(mon, "find", lambda: (module, None))
@@ -1452,7 +1475,8 @@ def test_performance_is_the_running_prompts_peaks_so_far(mon, tmp_path, monkeypa
     gpu.alloc(50)
     out = m.performance()
     assert out == {"elapsed_s": out["elapsed_s"], "ram_peak_bytes": 600, "ram_limit_bytes": 1000,
-                   "vram_device_peak_bytes": None, "vram_allocated_peak_bytes": 700, "source": "BCNodes Process Monitor"}
+                   "vram_device_peak_bytes": None, "vram_allocated_peak_bytes": 700, "source": "BCNodes Process Monitor",
+                   "nodes": []}  # no node ended: the sampler started the run
     assert 0 <= out["elapsed_s"] < 60
 
 

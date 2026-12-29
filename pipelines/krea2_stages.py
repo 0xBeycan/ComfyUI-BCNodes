@@ -1,4 +1,4 @@
-"""The Krea stage samplers (Krea Two-Stage Sampler, Krea Three-Stage Sampler) and Krea Dual Resolution Selector's
+"""The Krea stage samplers (Krea 2 Two-Stage Sampler, Krea 2 Three-Stage Sampler) and Krea 2 Dual Resolution Selector's
 sizes. Derived from Auryg/Krea-2-Two-Stage-Sampler, Copyright (c) 2026 Auryg, MIT License (the license text is in
 THIRD_PARTY_NOTICES).
 
@@ -66,7 +66,7 @@ RANDOM_ASPECT_RATIOS = {
 }
 ASPECT_RATIOS = (*RANDOM_ASPECT_RATIOS, *FIXED_ASPECT_RATIOS)
 UPSCALE_METHODS = ("nearest-exact", "bilinear", "area", "bicubic", "bislerp", "sesquilsr_wan21")
-TWO_NAME, THREE_NAME = "Krea Two-Stage Sampler", "Krea Three-Stage Sampler"
+TWO_NAME, THREE_NAME = "Krea 2 Two-Stage Sampler", "Krea 2 Three-Stage Sampler"
 TWO = f"[BCNodes] {TWO_NAME}:"
 THREE = f"[BCNodes] {THREE_NAME}:"
 
@@ -333,7 +333,7 @@ def _negative_2(stage_2, negative):
 
 def two_stage(stage_1, stage_2, positive, negative, latent, seed, handoff_percent, final_width, final_height, method,
               positive_2=None, negative_2=None, images=None, reuse=None):
-    """Krea Two-Stage Sampler's flow -> (the final LATENT, stage 1's image, the final image); the images None without
+    """Krea 2 Two-Stage Sampler's flow -> (the final LATENT, stage 1's image, the final image); the images None without
     `images`. `reuse`: the node's Reuse, its steps kept and reused while what decides them is unchanged."""
     reuse = reuse or Reuse()
     out, first = _two_stage(stage_1, stage_2, positive, negative, latent, seed, handoff_percent, final_width,
@@ -380,7 +380,7 @@ def _two_stage(stage_1, stage_2, positive, negative, latent, seed, handoff_perce
 
 def three_stage(stage_1, stage_2, positive, negative, latent, seed, handoff_percent, stage3_handoff_percent,
                 final_width, final_height, method, positive_2=None, negative_2=None, images=None, reuse=None):
-    """Krea Three-Stage Sampler's flow -> (the final LATENT, stage 1's image at the first handoff, the final image);
+    """Krea 2 Three-Stage Sampler's flow -> (the final LATENT, stage 1's image at the first handoff, the final image);
     the images None without `images`. Stage 3 is stage 1's model and settings. `reuse`: as two_stage's."""
     reuse = reuse or Reuse()
     if stage3_handoff_percent < handoff_percent:

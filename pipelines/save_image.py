@@ -275,23 +275,28 @@ def save_job(save_job_data, prompt, filename_prefix, positive_text_opt, negative
     path, temp = job_file(folder, filename)
     existing = job_entries(path, timestamp)
     existing[timestamp.strftime("%c")] = entry
+    write_json(path, temp, existing)
+
+
+def job_file(folder, filename, what="Save Image: the job file"):
+    """(the JSON file `filename` in `folder`, the temp file it is written through: beside it and moved over it in one
+    step, so an interrupted write leaves the old file). A ValueError naming it (`what`), before either is read or
+    written, when one is a link that leads out of the folder (save_batch: inside the output directory)."""
+    path = os.path.join(folder, filename)
+    temp = f"{path}.tmp"
+    check_in_folder((path, temp), folder, what)
+    return path, temp
+
+
+def write_json(path, temp, data):
+    """`data` into `path` through `temp` (job_file), in one step."""
     try:
         with open(temp, "w", encoding="utf-8") as fh:
-            json.dump(existing, fh, indent=4)
+            json.dump(data, fh, indent=4)
         os.replace(temp, path)
     finally:
         if os.path.exists(temp):
             os.remove(temp)
-
-
-def job_file(folder, filename):
-    """(the job file `filename` in `folder`, the temp file it is written through: beside it and moved over it in one
-    step, so an interrupted write leaves the old file). A ValueError, before either is read or written, when one is a
-    link that leads out of the folder (save_batch: inside the output directory)."""
-    path = os.path.join(folder, filename)
-    temp = f"{path}.tmp"
-    check_in_folder((path, temp), folder, "Save Image: the job file")
-    return path, temp
 
 
 _NOT_JSON = object()
@@ -327,7 +332,8 @@ def save_batch(frames, output_dir, resolution, timestamp, filename_prefix, filen
     """Writes `frames` (PIL images) under output_dir/<folder name>/, the counter continued from
     the files already there (a name that exists is passed over; counter_digits 0 writes the one
     fixed name), plus the job JSON when asked; returns the gallery entries ({filename, subfolder,
-    type}) in frame order. `performance`: written with the prompt (libs/image_write)."""
+    type}) in frame order. `performance`: written with the prompt (libs/image_write), and beside each image as
+    <image name>.performance.json."""
     folder_name = custom_name([k.strip() for k in foldername_keys.split(",")], foldername_prefix, delimiter, prompt,
                               resolution, timestamp, named_keys)
     file_name = custom_name([k.strip() for k in filename_keys.split(",")], filename_prefix, delimiter, prompt,
@@ -365,6 +371,9 @@ def save_batch(frames, output_dir, resolution, timestamp, filename_prefix, filen
                              f"({output_dir}); a node writes only inside it. Change filename_prefix, or remove the "
                              "link of that name.")
         write_image(image_path, img, prompt, save_metadata, extra_pnginfo, quality, performance)
+        if performance is not None:
+            write_json(*job_file(folder, f"{image_name.removesuffix(output_ext)}.performance.json",
+                                 "Save Image: the performance file"), performance)
         if save_job_data != "disabled" and job_data_per_image:
             save_job(save_job_data, prompt, filename_prefix, positive_text_opt, negative_text_opt, job_custom_text,
                      resolution, folder, f"{image_name.removesuffix(output_ext)}.json", timestamp)
