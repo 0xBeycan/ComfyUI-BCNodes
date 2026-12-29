@@ -16,7 +16,7 @@ import { clearNodeTimes, nodeTimesGraphLoaded, startNodeTimes } from "./node_tim
 // when the server is back; in ComfyUI Desktop the app's own restart call), and a button that opens the modal. The
 // buttons are always there: the full clear, the restart, Emulate and the crash report work with the monitor off; the
 // full clear and the restart are disabled while a prompt runs or waits in the queue (ComfyUI's status event). The modal button turns red when the last
-// run was killed, or when the GPU runs below its power (powerFlags). Modal tabs: Live, Emulate, Last run (a row click selects and centres the node),
+// run was killed, amber when the GPU runs below its power (powerFlags). Modal tabs: Live, Emulate, Last run (a row click selects and centres the node),
 // Crash, Settings. While it is on, each node's time in the last run is drawn in its title bar (node_times.js); turned
 // off, the times disappear.
 //
@@ -278,7 +278,7 @@ function gpuInfo(): unknown {
 
 // What holds the GPU below its power, each a sentence: the host's limit below the card's own default, the card's own
 // default below NVIDIA's figure for the model (a lowered VBIOS); without NVML's default, the limit against NVIDIA's
-// figure. Any of them turns PM red, whatever the Show settings, so a limited GPU is seen without looking for it.
+// figure. Any of them turns PM amber (a killed run's red wins), whatever the Show settings, so a limited GPU is seen without looking for it.
 function powerFlags(s: unknown): string[] {
 	const info = gpuInfo();
 	const limit = num(s, "power_limit_w");

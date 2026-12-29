@@ -274,6 +274,11 @@ def _fold_peaks(run, sample):
                 setattr(run, field, max(getattr(run, field) or 0, sample[name]))
 
 
+def named(node):
+    """A prompt node's class and title (the UI's, `_meta`; its class where it has none: a node another expanded into)."""
+    return {"class_type": node.get("class_type"), "title": (node.get("_meta") or {}).get("title") or node.get("class_type")}
+
+
 class Run:
     def __init__(self, prompt_id, extra_data, armed, log, hook_s):
         self.prompt_id = prompt_id
@@ -302,6 +307,7 @@ class Run:
         self.cached_listed = False
         self.times_told = False  # the browsers were told the run started (_tell_start)
         self.pending = {}  # node id -> seconds of its PENDING execute calls
+        self.node_times = {}  # node id -> its time as told to the browsers (_tell_times), in the order told: performance()
         self.prompt = None  # an armed run's workflow ({node id: {"class_type", "inputs"}}), copied at its first node
         self.measured = []  # an armed run's node and node_end records, as logged: its measurement, never read back
 
@@ -637,7 +643,7 @@ class Monitor:
             return {"elapsed_s": round(time.time() - run.t0, 3), "ram_peak_bytes": int(run.ram_peak),
                     "ram_limit_bytes": self._ram_source().limit, "vram_device_peak_bytes": run.vram_device_peak,
                     "vram_allocated_peak_bytes": torch_peak if torch_peak is not None else run.vram_sampled_peak,
-                    "source": PERFORMANCE_SOURCE}
+                    "source": PERFORMANCE_SOURCE, "nodes": [dict(n) for n in run.node_times.values()]}
 
     def _fold_vram_peak(self, run):
         """Folds torch's peak since its last reset into the run's; False when the device keeps none (MPS)."""
@@ -689,8 +695,10 @@ class Monitor:
         """Node times, for the browsers to draw on the nodes (web/js/node_times.js): the run's prompt and workflow
         ids, and [{"id": the node's id in the prompt, "node": its id as the frontend knows it (its display id: a node
         that another node expanded into shows on that node), "state": "executed" | "cached" | "failed", "seconds":
-        the time it ran, None when served from the cache}]. A new prompt id tells the browsers to drop the last run's times.
+        the time it ran, None when served from the cache, "class_type", "title" (named)}]. A new prompt id tells the
+        browsers to drop the last run's times. The run keeps each node's last (node_times, for performance()).
         On the execution thread, between two nodes: one small message, handed to the server's loop."""
+        run.node_times.update((n["id"], n) for n in nodes)
         self.probe.push_times({"prompt_id": run.prompt_id, "workflow": run.workflow_id, "nodes": nodes})
 
     def _tell_start(self, run, call):
@@ -698,8 +706,9 @@ class Monitor:
         never calls execute for most of them: only an output node is served through it)."""
         run.times_told = True
         outputs = call.caches.outputs
-        self._tell_times(run, [{"id": nid, "node": nid, "state": "cached", "seconds": None}
-                               for nid in call.dynprompt.get_original_prompt() if outputs.get_local(nid) is not None])
+        prompt = call.dynprompt.get_original_prompt()
+        self._tell_times(run, [{"id": nid, "node": nid, **named(node), "state": "cached", "seconds": None}
+                               for nid, node in prompt.items() if outputs.get_local(nid) is not None])
 
     def node_start(self, call) -> Optional[NodeToken]:
         run = self._ensure_run(call.prompt_id, call.extra_data)
@@ -758,7 +767,7 @@ class Monitor:
         seconds += run.pending.pop(uid, 0.0)
         executed = uid in call.executed
         cached = state == "SUCCESS" and not executed
-        self._tell_times(run, [{"id": uid, "node": call.dynprompt.get_display_node_id(uid),
+        self._tell_times(run, [{"id": uid, "node": call.dynprompt.get_display_node_id(uid), **named(call.dynprompt.get_node(uid)),
                                 "state": "cached" if cached else "executed" if state == "SUCCESS" else "failed",
                                 "seconds": None if cached else round(seconds, 4)}])
         if token is None:
@@ -848,7 +857,7 @@ class Monitor:
 
         ram = self.ram or memory_sources.ram_source()
         return emulate_mod.emulate(prompt, workflow, env, ram.limit, ram.read()["ram"], self.measurement(workflow.get("id")),
-                                   self.node_cost_s())
+                                   self.node_cost_s(), memory_sources.cuda_device())
 
     def status(self):
         ram, run = self.ram, self.run  # read once: the sampler ends runs meanwhile

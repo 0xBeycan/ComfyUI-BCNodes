@@ -43,7 +43,9 @@ FULL_CLEAR_HOOKS = "bc_full_clear_hooks"  # the attribute on PromptServer.instan
 # The attribute on PromptServer.instance (locked: ComfyUI-BCVideoNodes reads it). A no-argument callable, set by this
 # pack whenever it runs under ComfyUI's server, returning for the prompt now running the JSON-serialisable dict
 # {"elapsed_s": float (seconds since the prompt started), "ram_peak_bytes": int, "ram_limit_bytes": int | None,
-#  "vram_device_peak_bytes": int | None, "vram_allocated_peak_bytes": int | None, "source": "BCNodes Process Monitor"},
+#  "vram_device_peak_bytes": int | None, "vram_allocated_peak_bytes": int | None, "source": "BCNodes Process Monitor",
+#  "nodes": [{"id", "node", "class_type", "title", "state", "seconds": float | None}] (the nodes that ended before the
+#  call, in that order: Monitor._tell_times)},
 # or None when the Process Monitor is off or no prompt runs. Called from a node's function (the execution thread);
 # it never raises. A field is only ever added, never renamed or retyped.
 PERFORMANCE_METADATA = "bc_performance_metadata"
