@@ -254,11 +254,6 @@ function removeRow(node, w) {
         widgets.splice(i, 1);
     relayout(node);
 }
-// The node's row a slot reports, if it reports one.
-function slotRow(node, slot) {
-    const widget = "widget" in slot ? slot.widget : undefined;
-    return rows(node).find((row) => row === widget);
-}
 app.registerExtension({
     name: "BCNodes.PowerLoraLoader",
     beforeRegisterNodeDef(nodeType, nodeData) {
@@ -298,11 +293,14 @@ app.registerExtension({
         };
         // Right-click on a row: its own menu. The canvas asks getSlotInPosition
         // first and, on a slot, shows the slot menu titled with the slot's type:
-        // a row is reported as a pseudo slot (its type the row's LoRA, its name
-        // locked, at no index, so the canvas offers neither Rename Slot nor
-        // Disconnect Links) whose entries getExtraSlotMenuOptions adds.
+        // a row is reported as a pseudo slot (its type the row's LoRA, at no
+        // index), and the node answers getSlotMenuOptions with the row's entries,
+        // which the canvas shows in place of its own (from frontend 1.62 its own
+        // look the slot up by its index and fail on a row). The answer is set for
+        // that press alone: where the node has one, a real slot would get it too.
         const getSlotInPosition = proto.getSlotInPosition;
         proto.getSlotInPosition = function (canvasX, canvasY) {
+            delete this.getSlotMenuOptions;
             const slot = getSlotInPosition?.apply(this, [canvasX, canvasY]) ?? null;
             if (slot)
                 return slot;
@@ -318,13 +316,8 @@ app.registerExtension({
                 boundingRect: [0, 0, 0, 0],
             };
             const found = { widget: row, output, slot: -1, link_pos: [canvasX, canvasY] };
+            this.getSlotMenuOptions = () => rowMenu(this, row);
             return found;
-        };
-        const getExtraSlotMenuOptions = proto.getExtraSlotMenuOptions;
-        proto.getExtraSlotMenuOptions = function (slot) {
-            const options = getExtraSlotMenuOptions?.apply(this, [slot]) ?? [];
-            const row = slotRow(this, slot);
-            return row ? [...options, ...rowMenu(this, row)] : options;
         };
         // The same row menus on the node's own menu: the Vue renderer never asks
         // getSlotInPosition, so this is where its rows are moved and removed.

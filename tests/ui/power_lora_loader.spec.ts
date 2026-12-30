@@ -152,7 +152,11 @@ test("Power Lora Loader", async ({ comfy, renderer, page }) => {
 		await test.step("a right click on a real slot keeps the canvas's own slot menu", async () => {
 			await comfy.click(await comfy.slotPoint(id, 0, true), "right");
 			await comfy.waitForMenuEntry("Rename Slot");
-			expect((await comfy.menus()).map((menu) => menu.map((e) => e.text))).toEqual([["MODEL", "Rename Slot"]]);
+			// the canvas's own entries (frontend 1.62 adds some), none of a row's
+			const [menu = [], ...others] = (await comfy.menus()).map((entries) => entries.map((e) => e.text));
+			expect(others).toEqual([]);
+			expect(menu).toEqual(expect.arrayContaining(["MODEL", "Rename Slot"]));
+			expect(menu.filter((text) => /Toggle|Move|Remove/.test(text ?? ""))).toEqual([]);
 			await comfy.closeMenus();
 			expect(errors).toEqual([]);
 		});

@@ -381,6 +381,16 @@ def test_cudnn_attention_failure_retries_once_without_it(backend, backend_params
     assert not [r for r in caplog.records if "cuDNN" in r.getMessage()] and "generate failed" not in kinds(core)[-2:]
 
 
+def test_the_per_device_priority_lists_lose_cudnn_too(sdpa, cb, monkeypatch):
+    # ComfyUI 0.50 on Windows: a list per device, read instead of SDPA_BACKEND_PRIORITY
+    overrides = {"cuda:0": [sdpa.cudnn, *[b for b in sdpa.priority if b != sdpa.cudnn]]}
+    monkeypatch.setattr(sdpa.ops, "SDPA_PRIORITY_OVERRIDES", overrides, raising=False)
+    without = [b for b in sdpa.priority if b != sdpa.cudnn]
+    with cb.without_cudnn_attention(sdpa.ops, sdpa.cudnn):
+        assert sdpa.ops.SDPA_PRIORITY_OVERRIDES == {"cuda:0": without}
+    assert sdpa.ops.SDPA_PRIORITY_OVERRIDES is overrides and overrides["cuda:0"][0] == sdpa.cudnn
+
+
 def test_the_original_priority_list_is_back_after_a_failure(backend, backend_params, core, sdpa, cb, monkeypatch):
     monkeypatch.setattr(cb, "_cudnn_attention_off", True)
     oom = RuntimeError("CUDA out of memory")
@@ -517,14 +527,15 @@ def test_tokenize_splits_as_the_official_tokenizer_json(cb):
     assert _ids(cb, hf, HINDI) == [8, 9]
     # core's instance is never changed; the copy is built once per tokenizer
     assert str(hf.backend_tokenizer.pre_tokenizer) == before and hf(HINDI)["input_ids"] == [1, 2, 3, 4, 5, 6, 7]
-    encoder = cb.official_encoder(hf)
-    assert encoder is not hf.backend_tokenizer and cb.official_encoder(hf) is encoder
+    inner = types.SimpleNamespace(tokenizer=hf)
+    encoder = cb.official_encoder(inner)
+    assert encoder is not hf.backend_tokenizer and cb.official_encoder(inner) is encoder
     assert _ids(cb, hf, HINDI) == [8, 9]
 
 
 def test_tokenize_without_pretokenize_regex_uses_cores_tokenizer(cb):
     hf = _FastHF({})  # core's Qwen3-VL tokenizer: Qwen2's split is its official one
-    assert cb.official_encoder(hf) is None and _ids(cb, hf, HINDI) == [1, 2, 3, 4, 5, 6, 7]
+    assert cb.official_encoder(types.SimpleNamespace(tokenizer=hf)) is None and _ids(cb, hf, HINDI) == [1, 2, 3, 4, 5, 6, 7]
 
 
 def test_an_official_pretokenizer_that_cannot_be_built_warns_once(cb, caplog):
