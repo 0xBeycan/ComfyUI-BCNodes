@@ -1,6 +1,6 @@
 import type { LGraphCanvas } from "@comfyorg/comfyui-frontend-types";
 import { app } from "../../../scripts/app.js";
-import { liteGraph } from "./litegraph.js";
+import { liteGraph } from "./frontend.js";
 
 // Align — alignment and distribution buttons for the selection toolbox.
 // Works on whatever the canvas can select: nodes, groups, reroutes and

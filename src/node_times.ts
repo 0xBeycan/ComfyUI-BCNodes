@@ -1,12 +1,11 @@
 import type { LGraph, LGraphCanvas, LGraphNode } from "@comfyorg/comfyui-frontend-types";
 import { api } from "../../../scripts/api.js";
 import { app } from "../../../scripts/app.js";
-import { liteGraph } from "./litegraph.js";
+import { drawOnNodes, liteGraph, titleButtonsLeft, vueNodes } from "./frontend.js";
 import { list, num, str } from "./narrow.js";
-import { drawOnNodes } from "./node_draw.js";
 
 // Node times: the Process Monitor's time for each node of the last run, drawn in the node's title bar at its right
-// end, in both renderers (node_draw.js), left of the title bar's buttons (a subgraph node's). The server's monitor
+// end, in both renderers (frontend.js), left of the title bar's buttons (a subgraph node's). The server's monitor
 // tells each node's time as the node ends (`bcnodes.monitor.times`, Monitor._tell_times in
 // pipelines/process_monitor/monitor.py), for every node of every run while the monitor is on, core's and any pack's
 // alike: the seconds it ran (a node that runs again later, as one with lazy inputs does, adds its calls up), `cached`
@@ -119,22 +118,11 @@ function take(detail: unknown): void {
 	if (started) resolve();
 }
 
-// The chip's right end: left of the title bar's visible buttons on the node canvas (a subgraph node's "enter
-// subgraph"; LGraphCanvas.drawNode draws them from the right end, each moved by its xOffset), left of the pin icon on
-// a pinned Vue node. A collapsed node shows no button.
+// The chip's right end: left of the title bar's visible buttons on the node canvas, left of the pin icon on a pinned
+// Vue node.
 function chipRight(node: LGraphNode, ctx: CanvasRenderingContext2D): number {
-	const width = node.renderingSize[0];
-	if (liteGraph().vueNodesMode) return width - GAP - (node.pinned ? VUE_PIN : 0);
-	let right = width - GAP;
-	if (node.collapsed) return right;
-	let x = width;
-	for (const button of node.title_buttons) {
-		if (!button.visible) continue;
-		x -= button.getWidth(ctx);
-		right = Math.min(right, x + button.xOffset - GAP);
-		x -= 2;
-	}
-	return right;
+	if (vueNodes()) return node.renderingSize[0] - GAP - (node.pinned ? VUE_PIN : 0);
+	return titleButtonsLeft(node, ctx) - GAP;
 }
 
 function drawTime(node: LGraphNode, ctx: CanvasRenderingContext2D, canvas: LGraphCanvas): void {

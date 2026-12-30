@@ -1,6 +1,6 @@
 import { api } from "../../../scripts/api.js";
 import { app } from "../../../scripts/app.js";
-import { liteGraph } from "./litegraph.js";
+import { repaintVueWidget, vueNodes } from "./frontend.js";
 import { isRecord } from "./narrow.js";
 // Image Comparer — drawn straight onto the node canvas, so it moves with the
 // node and never lags behind it.
@@ -277,15 +277,11 @@ class ComparerWidget {
                 loadMedia(e, this);
         this.redraw();
     }
-    // The node canvas repaints on setDirtyCanvas. The Vue renderer sizes its
-    // canvas from the arranged height and paints it only on triggerDraw. An
-    // open viewer of this widget draws the change too.
+    // Repaints the widget in either renderer. An open viewer of this widget
+    // draws the change too.
     redraw() {
         this.node.setDirtyCanvas(true, false);
-        if (liteGraph().vueNodesMode && this.node.graph) {
-            this.node.arrange();
-            this.triggerDraw?.();
-        }
+        repaintVueWidget(this.node, () => this);
         if (viewer?.widget === this)
             viewer.request();
     }
@@ -329,7 +325,7 @@ class ComparerWidget {
     // bottom. In the Vue renderer its height is its own: the top row plus the
     // media at the widget's width (4:3 until an image has loaded).
     computeSize(width) {
-        if (!liteGraph().vueNodesMode)
+        if (!vueNodes())
             return [width, 20];
         const w = this.vueCanvas?.clientWidth || this.node.size[0];
         const src = this.source(this.b) ?? this.source(this.a);
@@ -1100,7 +1096,7 @@ function install(nodeType) {
     const onExecuted = proto.onExecuted;
     proto.onExecuted = function (output) {
         const r = onExecuted?.apply(this, [output]);
-        if (liteGraph().vueNodesMode)
+        if (vueNodes())
             guard(() => comparers.get(this)?.sync());
         return r;
     };
