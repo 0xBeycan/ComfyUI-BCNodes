@@ -85,7 +85,7 @@ Cost: [Lora Loader (Unmerged)](#bc_unmergedloraloader--lora-loader-unmerged)'s (
 
 ## `BC_VAELoader` — VAE Loader
 
-`model` + `vae_name` (a file in `models/vae`) → `VAE`. The file is loaded through ComfyUI's own VAE class, as *Load VAE* loads it, and `model` decides what the model's special VAEs get on top. The output goes to ComfyUI's own *VAE Decode*, *VAE Decode (Tiled)* and *VAE Encode*.
+`model` + `vae_name` (a safetensors file in `models/vae`; the list shows those only, and any other file is refused unopened) → `VAE`. The file is loaded through ComfyUI's own VAE class, as *Load VAE* loads it, and `model` decides what the model's special VAEs get on top. The output goes to ComfyUI's own *VAE Decode*, *VAE Decode (Tiled)* and *VAE Encode*.
 
 | `model` | Files | What it adds |
 | --- | --- | --- |

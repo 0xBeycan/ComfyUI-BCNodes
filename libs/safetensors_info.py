@@ -10,8 +10,26 @@ import math
 import os
 import struct
 
+# A safetensors file's extensions; the loaders that read only safetensors (Kandinsky ImageSR, VAE Loader) list and accept these.
+EXTENSIONS = (".safetensors", ".sft")
 # Header lengths above this are not a safetensors header (the format caps it at 100 MB).
 _MAX_HEADER = 100 * 1024 * 1024
+
+
+def is_safetensors(name):
+    """Whether the file name `name` is a safetensors file's (EXTENSIONS)."""
+    return name.lower().endswith(EXTENSIONS)
+
+
+def safetensors_only(names):
+    """The safetensors files of `names`, in their order: what a loader that reads only safetensors lists."""
+    return [name for name in names if is_safetensors(name)]
+
+
+def check_safetensors(path, what):
+    """Raises ValueError naming `what` and the file when `path` is not a safetensors file, before anything opens it."""
+    if not is_safetensors(path):
+        raise ValueError(f"{what}: {path} is not a safetensors file; only .safetensors files are read.")
 
 
 def weights_info(path):
@@ -19,7 +37,7 @@ def weights_info(path):
     "file size" otherwise. Raises OSError when the file cannot be read and ValueError, naming the
     file, on anything else that is not a safetensors header (a cut file, a header that is not a
     JSON object, a tensor entry without dtype, shape and data_offsets)."""
-    if not path.lower().endswith((".safetensors", ".sft")):
+    if not is_safetensors(path):
         return {"bytes": os.path.getsize(path), "params": None, "dtypes": {}, "source": "file size"}
     with open(path, "rb") as f:
         head = f.read(8)
