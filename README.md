@@ -5,7 +5,7 @@
 [![Comfy Registry](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fapi.comfy.org%2Fnodes%2Fcomfyui-bcnodes&query=%24.downloads&label=Comfy%20Registry&suffix=%20installs&color=blue)](https://registry.comfy.org/publishers/beycanai/nodes/comfyui-bcnodes)
 [![License](https://img.shields.io/github/license/0xBeycan/ComfyUI-BCNodes)](https://github.com/0xBeycan/ComfyUI-BCNodes/blob/main/LICENSE)
 [![Python](https://img.shields.io/badge/dynamic/toml?url=https%3A%2F%2Fraw.githubusercontent.com%2F0xBeycan%2FComfyUI-BCNodes%2Fmain%2Fpyproject.toml&query=%24.project%5B%27requires-python%27%5D&label=python&color=3776AB)](https://github.com/0xBeycan/ComfyUI-BCNodes/blob/main/pyproject.toml)
-[![ComfyUI](https://img.shields.io/badge/ComfyUI-tested%200.48.2-green)](https://github.com/comfyanonymous/ComfyUI)
+[![ComfyUI](https://img.shields.io/badge/ComfyUI-tested%200.50.0-green)](https://github.com/comfyanonymous/ComfyUI)
 
 [![Discord](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fdiscord.com%2Fapi%2Finvites%2F9NN4MPxacZ%3Fwith_counts%3Dtrue&query=%24.approximate_member_count&logo=discord&logoColor=white&label=Discord&suffix=%20members&color=5865F2)](https://discord.com/invite/9NN4MPxacZ)
 [![Civitai](https://img.shields.io/badge/Civitai-beycanai-1971C2)](https://civitai.com/user/beycanai)
@@ -96,6 +96,32 @@ MIT ([`LICENSE`](LICENSE)). These folders hold code from other projects and keep
 - `libs/dype/`, `models/z_image/dype/` and `models/qwen_image/dype/` — DyPE's rotary tables and the Z-Image and Qwen-Image embedders, derived from [ComfyUI-DyPE](https://github.com/wildminder/ComfyUI-DyPE) (wildminder); Apache-2.0, the license text and the list of changes in each folder's `LICENSE` and `NOTICE`.
 
 Everything else in this pack is BCNodes' own code.
+
+### Model weights
+
+The weights are not part of the pack: the nodes download them on first use from the Hugging Face repositories below,
+unchanged copies of their sources (or conversions, as each repository says), and each keeps its own license.
+
+| Model | Node | Downloaded from | License |
+|---|---|---|---|
+| BiRefNet (10 checkpoints), Lucida | BiRefNet Remove Background | [beycanai/BiRefNet](https://huggingface.co/beycanai/BiRefNet) | MIT |
+| Depth Anything V2 Small, Depth Anything 3 Small / Base / Mono-Large / Metric-Large | Depth Anything | [beycanai/Depth-Anything](https://huggingface.co/beycanai/Depth-Anything) | Apache-2.0 |
+| Kandinsky ImageSR 2.0 and its VAE (the FLUX.1-schnell VAE) | Kandinsky Image Upscale | [beycanai/image-models](https://huggingface.co/beycanai/image-models) | MIT; the VAE Apache-2.0 |
+| Krea 2 depth control LoRA, style reference LoRA | Krea 2 Control, Krea 2 Sampler | beycanai/image-models | Krea 2 Community License |
+| Krea 2 pose control LoRA | Krea 2 Control, Krea 2 Sampler | beycanai/image-models | Apache-2.0 (its model card), trained on Krea 2 Turbo |
+| YOLOv10x | Pose Detection (without `bboxes`) | [beycanai/utility-models](https://huggingface.co/beycanai/utility-models) | AGPL-3.0 |
+| ViTPose-H wholebody | Pose Detection | beycanai/utility-models | Apache-2.0 |
+| Sapiens2 pose (0.4b, 0.8b, 1b, 5b) | Pose Detection | [beycanai/sapiens2-convrot](https://huggingface.co/beycanai/sapiens2-convrot) | Sapiens2 License (Meta) |
+| SAM 3.1 Multiplex | SAM 3 Detect, Face Detailer | beycanai/utility-models | SAM License (Meta) |
+| Qwen3.5 4B / 9B, Qwen3-VL 8B, Qwen3.8 27B (and the abliterated 9B / 8B) | Qwen LM, LM Loader | [beycanai/Qwen-LM](https://huggingface.co/beycanai/Qwen-LM) | Apache-2.0 |
+
+The Krea 2 Community License allows commercial use below USD 1,000,000 annual company revenue and requires content
+filtering ([krea.ai/krea-2-licensing](https://krea.ai/krea-2-licensing)). YOLOv10x's AGPL-3.0 leaves running it
+locally unaffected; offering a service over a network that runs it brings the license's network clause into play.
+Krea 2 Edit Model Patch loads an edit LoRA the user picks: `krea2_identity_edit_v1_2` is under the Krea 2 Community
+License, the V2 files (`krea2_identity_edit_v2`, `krea2_general_edit_v2`) are free for non-commercial use only.
+The Krea stage samplers' `sesquilsr_wan21` method uses the weights the
+[SesquiLSR](https://github.com/LoganBooker/SesquiLSR) custom node ships (MIT).
 
 ## Community
 

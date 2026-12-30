@@ -1,6 +1,6 @@
 import { app } from "../../../scripts/app.js";
 import { after } from "./edited_fields.js";
-import { liteGraph } from "./litegraph.js";
+import { groupColor, liteGraph } from "./frontend.js";
 // Fast Groups Bypasser — one row per group, drawn as a canvas widget:
 //   Enable <group title> ............ yes ●
 // Click the row to toggle: on = the group's nodes are active, off =
@@ -111,9 +111,7 @@ function normalizeColor(value) {
     let color = (value ?? "").trim().toLowerCase();
     if (!color)
         return "";
-    const named = LiteGraph.LGraphCanvas.node_colors?.[color];
-    if (named)
-        color = named.groupcolor;
+    color = groupColor(color) ?? color;
     color = color.replace("#", "").toLowerCase();
     if (color.length === 3)
         color = color.replace(/(.)(.)(.)/, "$1$1$2$2$3$3");

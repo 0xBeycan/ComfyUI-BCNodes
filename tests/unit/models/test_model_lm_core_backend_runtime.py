@@ -310,7 +310,10 @@ def test_cores_sdpa_wrapper_reads_the_backend_priority_at_call_time_and_the_clea
     import comfy.model_prefetch
     import comfy.ops
 
-    assert "with sdpa_kernel(SDPA_BACKEND_PRIORITY, set_priority=True)" in inspect.getsource(comfy.ops) \
+    source = inspect.getsource(comfy.ops)
+    assert ("with sdpa_kernel(SDPA_BACKEND_PRIORITY, set_priority=True)" in source  # to ComfyUI 0.49
+            or ("priority = SDPA_BACKEND_PRIORITY\n" in source and "SDPA_PRIORITY_OVERRIDES.get(q.device, priority)" in source
+                and "with sdpa_kernel(priority, set_priority=True)" in source)) \
         and callable(getattr(comfy.model_prefetch, "cleanup_prefetch_queues", None)) \
         and callable(getattr(comfy.model_management, "reset_cast_buffers", None)) \
         and isinstance(getattr(comfy.memory_management, "aimdo_enabled", None), bool)

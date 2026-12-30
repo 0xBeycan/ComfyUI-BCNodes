@@ -1,6 +1,6 @@
 import { app } from "../../../scripts/app.js";
 import { after } from "./edited_fields.js";
-import { liteGraph } from "./litegraph.js";
+import { liteGraph, repaintVueWidget } from "./frontend.js";
 import { applyType, followedType } from "./wildcard_type.js";
 // Select Switch — one input per named option; `selected` (a combo listing the
 // option names) picks the input that comes out. The options are the node's
@@ -83,12 +83,7 @@ function refresh(node) {
     const computed = node.computeSize();
     node.setSize([Math.max(width, computed[0]), computed[1]]);
     node.setDirtyCanvas?.(true, true);
-    // The Vue renderer paints the rows in a canvas of their own, sized from the
-    // widget's arranged height and painted only on triggerDraw.
-    if (LiteGraph.vueNodesMode && node.graph) {
-        node.arrange();
-        node.widgets?.find((w) => w.type === ROWS_TYPE)?.triggerDraw?.();
-    }
+    repaintVueWidget(node, () => node.widgets?.find((w) => w.type === ROWS_TYPE));
 }
 // The canvas's prompt opens where the pointer event it is given happened. The Vue renderer calls a button's
 // callback without one (WidgetButton), so there the frontend's own prompt dialog asks.

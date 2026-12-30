@@ -1,5 +1,5 @@
 import { app } from "../../../scripts/app.js";
-import { liteGraph } from "./litegraph.js";
+import { liteGraph } from "./frontend.js";
 // Auto Bypass — a frontend-only (virtual) node. It never reaches the backend;
 // it only rewrites `mode` on the nodes wired into its target_* slots based on
 // whether the node wired into `watch` is "empty".

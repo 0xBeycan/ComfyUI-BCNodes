@@ -1,7 +1,7 @@
 import { app } from "../../../scripts/app.js";
 import { callJson } from "./bcnodes_api.js";
 import { after, afterChange, installEditedFields, see, setEdited, showValues, widget } from "./edited_fields.js";
-import { liteGraph } from "./litegraph.js";
+import { liteGraph } from "./frontend.js";
 import { isRecord, prop } from "./narrow.js";
 // LM nodes (Qwen LM, and any later family node), LM Loader and LM Config — the frontend half of nodes/lm.py.
 // The data comes from GET /bcnodes/lm/catalog, read once (again after a node-definition refresh).

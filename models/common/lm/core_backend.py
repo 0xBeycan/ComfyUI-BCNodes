@@ -12,8 +12,9 @@ tokenizers), except where core departs from the official tokenizer: core builds 
 whose pre-tokenizer splits words with Qwen2's regex (`\\p{L}+`), ignoring the `pretokenize_regex` its own
 Qwen3.5 tokenizer_config.json gives. The official Qwen3.5-9B / Qwen3.8-27B tokenizer.json splits with that
 regex (`[\\p{L}\\p{M}]+`), so a word with combining marks (Devanagari, Bengali, Tamil, Thai, Arabic with
-harakat, ...) gets other ids from core. When the HF tokenizer's init_kwargs carry `pretokenize_regex`, the
-prompt is encoded with a copy of its backend tokenizer (one per tokenizer, cached) whose pre-tokenizer is the
+harakat, ...) gets other ids from core. ComfyUI 0.50 builds the same tokenizer itself, without transformers, and
+ignores the regex too. Where that tokenizer_config.json gives `pretokenize_regex` (pretokenize_regex), the
+prompt is encoded with a copy of the backend tokenizer (one per tokenizer, cached) whose pre-tokenizer is the
 official one; core's instance is never changed. Qwen3-VL's tokenizer carries no such key and is used as it
 is. A copy that cannot be built (a slow tokenizer under transformers 4.x, say) is one warning naming the
 cause and the versions, and core's ids.
@@ -24,7 +25,8 @@ at every call. With an attention mask flash is out, so cuDNN runs, and on some G
 no plan ("cuDNN Frontend error: ... No valid execution plans built.", seen with Qwen3-VL on an RTX 3090).
 The first such error in an LM generate turns cuDNN attention off for LM generation in this process (one
 warning) and the generate runs again: with comfy.ops.SDPA_BACKEND_PRIORITY swapped for the same list without
-cuDNN only for the duration of each LM generate, the original list object put back after it, so core's
+cuDNN only for the duration of each LM generate (and SDPA_PRIORITY_OVERRIDES, ComfyUI 0.50's lists per device on
+Windows, likewise), the original objects put back after it, so core's
 other models keep their attention. Core's files are not changed.
 
 The base CLIP of one file at a time is held by the model center (models/shared/center.py, this pack's kind
@@ -36,6 +38,7 @@ would skip core's unload and leave the clone on a dropped base). ComfyUI is impo
 """
 
 import contextlib
+import json
 import logging
 import os
 import re
@@ -83,22 +86,45 @@ def token_structure(key, ids, pad_id, frames):
                    for t in ids]]}
 
 
-def official_encoder(hf):
-    """For core's HF tokenizer `hf`: a copy of its backend tokenizer (tokenizers.Tokenizer) whose pre-tokenizer
-    is the official one, Split(`pretokenize_regex` of its init_kwargs, isolated) then ByteLevel without a prefix
-    space, as the official Qwen3.5 / Qwen3.8 tokenizer.json has it; None when `hf` carries no such regex (encode
-    with `hf`), or when the copy cannot be built (one warning). Cached per `hf`; `hf` is never changed."""
+def pretokenize_regex(inner):
+    """The `pretokenize_regex` of the tokenizer_config.json core built the tokenizer of `inner` (its SDTokenizer)
+    from, None when it gives none. transformers' tokenizer carries the config (init_kwargs). ComfyUI 0.50's own
+    keeps none of it, so the file is read from core's folder; a tokenizer a model file embeds comes with its own
+    pre-tokenizer and is used as it is."""
+    hf = inner.tokenizer
+    config = getattr(hf, "init_kwargs", None)
+    if config is None:
+        import comfy.text_encoders.qwen35 as qwen35
+
+        if not isinstance(inner, qwen35.Qwen35Tokenizer) or type(hf) is not qwen35.Qwen2Tokenizer:
+            return None
+        path = os.path.join(os.path.dirname(os.path.realpath(qwen35.__file__)), "qwen35_tokenizer", "tokenizer_config.json")
+        with open(path, encoding="utf-8") as f:
+            config = json.load(f)
+    return config.get("pretokenize_regex")
+
+
+def official_encoder(inner):
+    """For the HF tokenizer of `inner`, core's SDTokenizer: a copy of its backend tokenizer (tokenizers.Tokenizer)
+    whose pre-tokenizer is the official one, Split(pretokenize_regex, isolated) then ByteLevel without a prefix
+    space, as the official Qwen3.5 / Qwen3.8 tokenizer.json has it; None when there is no such regex (encode
+    with the HF tokenizer), or when the copy cannot be built (one warning). Cached per HF tokenizer, which is
+    never changed."""
+    hf = inner.tokenizer
     if hf in _OFFICIAL:
         return _OFFICIAL[hf]
-    regex = hf.init_kwargs.get("pretokenize_regex")
+    regex = pretokenize_regex(inner)
     encoder = None
     if regex:
         try:
             import copy
 
-            from tokenizers import Regex, pre_tokenizers
+            from tokenizers import Regex, Tokenizer, pre_tokenizers
 
-            encoder = copy.deepcopy(hf.backend_tokenizer)
+            if hasattr(Tokenizer, "compile"):  # tokenizers 1.0: byte-level is the model's, not a pre-tokenizer
+                raise RuntimeError("tokenizers 1.0 is not supported yet")
+            # transformers' backend_tokenizer; the tokenizer ComfyUI 0.50's own FastTokenizer holds
+            encoder = copy.deepcopy(hf.tokenizer if hasattr(hf, "tokenizer") else hf.backend_tokenizer)
             encoder.pre_tokenizer = pre_tokenizers.Sequence([
                 pre_tokenizers.Split(Regex(regex), "isolated"),
                 pre_tokenizers.ByteLevel(add_prefix_space=False, use_regex=False)])
@@ -129,7 +155,7 @@ def tokenize(clip, prompt, images):
     outer = clip.tokenizer  # core's SD1Tokenizer: tokenize_with_weights returns {outer.clip_name: rows}
     inner = getattr(outer, outer.clip)  # its SDTokenizer, holding the HF tokenizer
     end = -1 if inner.tokenizer_adds_end_token else None
-    encoder = official_encoder(inner.tokenizer)
+    encoder = official_encoder(inner)
     ids = (inner.tokenizer(prompt)["input_ids"] if encoder is None else encoder.encode(prompt).ids)[inner.tokens_start:end]
     if inner.start_token is not None:
         ids.insert(0, inner.start_token)
@@ -151,14 +177,19 @@ def weight_shapes(module):
 
 @contextlib.contextmanager
 def without_cudnn_attention(ops, cudnn):
-    """comfy.ops.SDPA_BACKEND_PRIORITY (`ops` is comfy.ops) as the same list without `cudnn` for the block; the
-    original list object is always put back."""
-    original = ops.SDPA_BACKEND_PRIORITY
+    """comfy.ops.SDPA_BACKEND_PRIORITY (`ops` is comfy.ops), and every list of SDPA_PRIORITY_OVERRIDES where core has
+    it, as the same list without `cudnn` for the block; the original objects are always put back."""
+    original, overrides = ops.SDPA_BACKEND_PRIORITY, getattr(ops, "SDPA_PRIORITY_OVERRIDES", None)
     ops.SDPA_BACKEND_PRIORITY = [backend for backend in original if backend != cudnn]
+    if overrides:
+        ops.SDPA_PRIORITY_OVERRIDES = {device: [backend for backend in priority if backend != cudnn]
+                                       for device, priority in overrides.items()}
     try:
         yield
     finally:
         ops.SDPA_BACKEND_PRIORITY = original
+        if overrides:
+            ops.SDPA_PRIORITY_OVERRIDES = overrides
 
 
 def drop_generate_state():

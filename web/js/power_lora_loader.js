@@ -1,7 +1,7 @@
 import { api } from "../../../scripts/api.js";
 import { app } from "../../../scripts/app.js";
 import { after } from "./edited_fields.js";
-import { liteGraph } from "./litegraph.js";
+import { liteGraph, openList, widgetMenus } from "./frontend.js";
 import { isRecord } from "./narrow.js";
 // Power Lora Loader and Power Lora Loader (Unmerged) — one row per LoRA, drawn as a single canvas widget:
 //   [●] lora file name ............ [◀ 1.00 ▶]
@@ -164,18 +164,9 @@ class LoraRow {
         }
         else if (within(this.zones.name)) {
             void getLoraList().then((list) => {
-                const LiteGraph = liteGraph();
-                // "dark" is what the frontend's Comfy.ContextMenuFilter keys on:
-                // menus with that class and more than four entries get a filter box.
-                new LiteGraph.ContextMenu([NONE, ...list], {
-                    event,
-                    title: "Choose a LoRA",
-                    className: "dark",
-                    scale: Math.max(1, app.canvas.ds?.scale ?? 1),
-                    callback: (v) => {
-                        this.value.lora = v;
-                        redraw(this.node, this);
-                    },
+                openList("Choose a LoRA", [NONE, ...list], event, (v) => {
+                    this.value.lora = v;
+                    redraw(this.node, this);
                 });
             });
         }
@@ -254,11 +245,6 @@ function removeRow(node, w) {
         widgets.splice(i, 1);
     relayout(node);
 }
-// The node's row a slot reports, if it reports one.
-function slotRow(node, slot) {
-    const widget = "widget" in slot ? slot.widget : undefined;
-    return rows(node).find((row) => row === widget);
-}
 app.registerExtension({
     name: "BCNodes.PowerLoraLoader",
     beforeRegisterNodeDef(nodeType, nodeData) {
@@ -296,38 +282,13 @@ app.registerExtension({
                     addRow(this, v);
             return configure?.apply(this, [info]);
         };
-        // Right-click on a row: its own menu. The canvas asks getSlotInPosition
-        // first and, on a slot, shows the slot menu titled with the slot's type:
-        // a row is reported as a pseudo slot (its type the row's LoRA, its name
-        // locked, at no index, so the canvas offers neither Rename Slot nor
-        // Disconnect Links) whose entries getExtraSlotMenuOptions adds.
-        const getSlotInPosition = proto.getSlotInPosition;
-        proto.getSlotInPosition = function (canvasX, canvasY) {
-            const slot = getSlotInPosition?.apply(this, [canvasX, canvasY]) ?? null;
-            if (slot)
-                return slot;
-            const y = canvasY - this.pos[1];
-            const height = liteGraph().NODE_WIDGET_HEIGHT;
-            const row = rows(this).find((w) => w.last_y != null && y >= w.last_y && y < w.last_y + height);
-            if (!row)
-                return slot;
-            const output = {
-                name: row.name,
-                type: loraLabel(row.value),
-                nameLocked: true,
-                boundingRect: [0, 0, 0, 0],
-            };
-            const found = { widget: row, output, slot: -1, link_pos: [canvasX, canvasY] };
-            return found;
-        };
-        const getExtraSlotMenuOptions = proto.getExtraSlotMenuOptions;
-        proto.getExtraSlotMenuOptions = function (slot) {
-            const options = getExtraSlotMenuOptions?.apply(this, [slot]) ?? [];
-            const row = slotRow(this, slot);
-            return row ? [...options, ...rowMenu(this, row)] : options;
-        };
-        // The same row menus on the node's own menu: the Vue renderer never asks
-        // getSlotInPosition, so this is where its rows are moved and removed.
+        // Right-click on a row of the node canvas: its own menu.
+        widgetMenus(proto, rows, (node, row) => ({
+            title: loraLabel(row.value),
+            entries: () => rowMenu(node, row),
+        }));
+        // The same row menus on the node's own menu: the Vue renderer opens
+        // that one alone, so this is where its rows are moved and removed.
         after(nodeType.prototype, "getExtraMenuOptions", function (_canvas, options) {
             const list = rows(this);
             if (list.length)

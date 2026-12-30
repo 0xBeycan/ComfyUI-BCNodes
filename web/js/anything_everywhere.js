@@ -1,7 +1,6 @@
 import { app } from "../../../scripts/app.js";
 import { after } from "./edited_fields.js";
-import { liteGraph } from "./litegraph.js";
-import { drawOnNodes } from "./node_draw.js";
+import { drawAfterLinks, drawOnNodes, linkColor, liteGraph } from "./frontend.js";
 // Anything Everywhere — whatever is wired into the node is handed to every
 // unconnected input of the same type when the prompt is built. One node takes
 // any number of sources: each connected slot takes the type (and colour) of
@@ -277,7 +276,7 @@ function ring(ctx, x, y, radius, style) {
     ctx.stroke();
     ctx.restore();
 }
-// The context is at the node's origin, in either renderer (node_draw.js).
+// The context is at the node's origin, in either renderer (frontend.js).
 function highlightNode(node, ctx) {
     if (!setting(SETTING_HIGHLIGHT, true))
         return;
@@ -302,7 +301,7 @@ function highlightNode(node, ctx) {
             continue;
         fed.add(c.slot);
         const [x, y] = slotPos(node, c.slot);
-        const color = LiteGraph.LGraphCanvas.link_type_colors[String(c.source.type)] ?? "white";
+        const color = linkColor(c.source.type) ?? "white";
         ring(ctx, x - node.pos[0], y - node.pos[1], 6, {
             lineWidth: 1,
             strokeStyle: color,
@@ -369,7 +368,7 @@ function drawPhantomLinks(canvas, ctx) {
                 : dx < 0
                     ? LiteGraph.LEFT
                     : LiteGraph.RIGHT;
-            const color = LiteGraph.LGraphCanvas.link_type_colors[String(source.type)] ?? canvas.default_link_color;
+            const color = linkColor(source.type) ?? canvas.default_link_color;
             ctx.shadowColor = color;
             ctx.shadowBlur = 6;
             canvas.renderLink(ctx, a, b, null, true, 0, translucent(color), startDir, LiteGraph.LEFT);
@@ -423,18 +422,7 @@ app.registerExtension({
             return result;
         };
         drawOnNodes("Anything Everywhere", highlightNode);
-        const proto = LiteGraph.LGraphCanvas.prototype;
-        const drawConnections = proto.drawConnections;
-        proto.drawConnections = function (ctx, ...rest) {
-            const r = drawConnections.call(this, ctx, ...rest);
-            try {
-                drawPhantomLinks(this, ctx);
-            }
-            catch (e) {
-                console.error("[BCNodes] Anything Everywhere:", e);
-            }
-            return r;
-        };
+        drawAfterLinks("Anything Everywhere", drawPhantomLinks);
     },
     afterConfigureGraph() {
         invalidate();
