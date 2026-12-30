@@ -18,10 +18,14 @@ import torch.nn.functional as F
 
 
 def load(path):
+    """(VAE, note) of the safetensors file at `path`; ValueError, before it is opened, for any other file."""
     import comfy.sd
     import comfy.utils
 
-    sd, metadata = comfy.utils.load_torch_file(path, return_metadata=True)
+    from ...libs.safetensors_info import check_safetensors
+
+    check_safetensors(path, "VAE Loader")
+    sd, metadata = comfy.utils.load_torch_file(path, safe_load=True, return_metadata=True)
     vae = comfy.sd.VAE(sd=sd, metadata=metadata)
     vae.throw_exception_if_invalid()
     # as core's Load VAE: the reload factory a multi-GPU deep clone builds its per-device patcher from

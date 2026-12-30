@@ -5,7 +5,7 @@ A plain Wan 2.1 VAE (decoder gives the image's 3 channels) comes back untouched.
 channel c x r^2 + i x r + j going to pixel (h x r + i, w x r + j) of channel c: torch's pixel_shuffle
 order, the one Wan2.1-VAE-upscale2x's model card unpacks with. The 3D tiled decode hands core's tiler
 the decoder's own channel count, and a clone keeps the unpacking. Any other VAE, or a channel count
-that is not 3 x a square, is refused naming the file.
+that is not 3 x a square, is refused naming the file; so is a file that is not safetensors, unopened.
 """
 
 import pytest
@@ -53,6 +53,14 @@ def test_registered_as_wan_2_1(bcnodes):
     registry = bcnodes["models.common.registry"]
     assert registry.names(registry.VAE) == ["Wan 2.1"]
     assert registry.get(registry.VAE, "Wan 2.1") is wan_vae(bcnodes).load
+
+
+def test_a_pickle_is_refused_unopened(bcnodes, monkeypatch):
+    import comfy.utils
+
+    monkeypatch.setattr(comfy.utils, "load_torch_file", lambda *a, **k: pytest.fail("the file was opened"))
+    with pytest.raises(ValueError, match="VAE Loader: /m/vae/wan_2.1_vae.pth is not a safetensors file"):
+        wan_vae(bcnodes).load("/m/vae/wan_2.1_vae.pth")
 
 
 def test_plain_wan_vae_untouched(bcnodes):

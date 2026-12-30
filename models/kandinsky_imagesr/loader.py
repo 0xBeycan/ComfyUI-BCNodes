@@ -58,7 +58,7 @@ def dit(path):
         if _drop([TRANSFORMER_KIND]):  # the center builds only a file it does not hold: one it held is another file
             mm.soft_empty_cache()
         name = os.path.basename(file)
-        sd, metadata = comfy.utils.load_torch_file(file, return_metadata=True)
+        sd, metadata = comfy.utils.load_torch_file(file, safe_load=True, return_metadata=True)
         config = transformer_config(metadata, name)
         device = mm.get_torch_device()
         offload = mm.unet_offload_device()
@@ -96,7 +96,7 @@ def vae(path):
 
         if _drop([VAE_KIND]):  # the center builds only a file it does not hold: one it held is another file
             mm.soft_empty_cache()
-        sd, metadata = comfy.utils.load_torch_file(file, return_metadata=True)
+        sd, metadata = comfy.utils.load_torch_file(file, safe_load=True, return_metadata=True)
         loaded = comfy.sd.VAE(sd=sd, metadata=metadata)
         loaded.throw_exception_if_invalid()
         if loaded.latent_channels != 16 or loaded.downscale_ratio != VAE_FACTOR or loaded.latent_dim != 2:

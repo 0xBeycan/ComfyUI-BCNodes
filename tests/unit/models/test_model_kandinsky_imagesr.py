@@ -235,6 +235,18 @@ def test_default_files_are_offered_and_downloaded(bcnodes, monkeypatch, comfy_fo
     assert len(fetched) == 2
 
 
+def test_only_safetensors_files_are_offered_or_read(bcnodes, monkeypatch):
+    import folder_paths as fp
+
+    weights = bcnodes["models.kandinsky_imagesr.weights"]
+    monkeypatch.setattr(fp, "get_filename_list", lambda key: ["k.ckpt", "k_bf16.safetensors", "ae.pth", "ae.sft"])
+    assert weights.choices("diffusion_models", weights.DEFAULT_MODEL) == [weights.DEFAULT_MODEL, "k_bf16.safetensors",
+                                                                         "ae.sft"]
+    monkeypatch.setattr(fp, "get_full_path_or_raise", lambda key, name: pytest.fail("a pickle was looked up"))
+    with pytest.raises(ValueError, match=r"Kandinsky ImageSR 2\.0: ae\.pth is not a safetensors file"):
+        weights.path("vae", "ae.pth")
+
+
 class _CoreVAE:
     """Core's comfy.sd.VAE as the loader reads it."""
     made = []
@@ -255,7 +267,7 @@ def core_vae(monkeypatch):
     import comfy.utils
 
     monkeypatch.setattr(comfy.sd, "VAE", _CoreVAE)
-    monkeypatch.setattr(comfy.utils, "load_torch_file", lambda path, return_metadata=False: ({"path": path}, None))
+    monkeypatch.setattr(comfy.utils, "load_torch_file", lambda path, safe_load=False, return_metadata=False: ({"path": path}, None))
     _CoreVAE.made = []
     return comfy.sd
 

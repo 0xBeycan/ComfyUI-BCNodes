@@ -13,6 +13,7 @@ class VAELoader:
     def INPUT_TYPES(cls):
         import folder_paths
 
+        from ..libs.safetensors_info import safetensors_only
         from ..models.common import registry
         from ..models.common.registry import VAE
 
@@ -22,7 +23,8 @@ class VAELoader:
                                                 "tooltip": "The model whose VAE the file is. Wan 2.1: the latents of Wan 2.1, "
                                                            "Wan 2.2 A14B and Qwen-Image; a decoder that packs a larger image "
                                                            "into its channels (Wan 2.1 upscale 2x) decodes at that size."}),
-                "vae_name": (folder_paths.get_filename_list("vae"), {"tooltip": "VAE file under models/vae."}),
+                "vae_name": (safetensors_only(folder_paths.get_filename_list("vae")),
+                             {"tooltip": "VAE file under models/vae (safetensors files only)."}),
             },
         }
 
