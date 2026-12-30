@@ -2,6 +2,7 @@ import { app } from "../../../scripts/app.js";
 import { api } from "../../../scripts/api.js";
 import { callJson } from "./bcnodes_api.js";
 import { after, widget } from "./edited_fields.js";
+import { openedByUser } from "./frontend.js";
 import { errorText, isRecord, isString, list, num, prop, str, text } from "./narrow.js";
 import { SAVED, tokenField } from "./token_field.js";
 // Auto Model Downloader — the frontend half of nodes/downloader.py.
@@ -882,13 +883,12 @@ app.registerExtension({
     },
     // Graphs loaded in quick succession (the startup restore, then a workflow opened at once) are asked once; the dialog
     // of the graph before goes at once, so its Download is never pressed for this one. What the page loads by itself as it
-    // opens (ComfyUI's default workflow links models too) is asked only for its downloader nodes. tabsRestored is not in
-    // the published types: false until that load has ended, missing on an older frontend, which asks for both.
+    // opens (ComfyUI's default workflow links models too) is asked only for its downloader nodes.
     afterConfigureGraph() {
         clearTimeout(askTimer);
         if (!asking?.pressed)
             asking?.close();
-        const opened = prop(app.extensionManager.workflow, "tabsRestored") !== false;
+        const opened = openedByUser();
         askTimer = setTimeout(() => ask(false, opened), 300);
     },
 });

@@ -1,5 +1,5 @@
 import { app } from "../../../scripts/app.js";
-import { liteGraph } from "./litegraph.js";
+import { liteGraph, vueNodes } from "./frontend.js";
 // Math Expression — shows the last result and narrows the a / b / c sockets
 // to the types the expression can use. The node canvas draws the result in
 // the node's corner (onDrawForeground); the Vue renderer never calls that, so
@@ -26,11 +26,11 @@ class ResultRow {
     // -4: the node canvas adds 4 per widget, so the row takes no space there.
     computeSize(width) {
         const LiteGraph = liteGraph();
-        return [width, LiteGraph.vueNodesMode ? LiteGraph.NODE_WIDGET_HEIGHT : -4];
+        return [width, vueNodes() ? LiteGraph.NODE_WIDGET_HEIGHT : -4];
     }
     draw(ctx, node, width, y, height) {
         const LiteGraph = liteGraph();
-        if (!LiteGraph.vueNodesMode)
+        if (!vueNodes())
             return;
         const value = lastResult(node);
         ctx.save();

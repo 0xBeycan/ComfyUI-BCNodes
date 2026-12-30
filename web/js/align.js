@@ -1,5 +1,5 @@
 import { app } from "../../../scripts/app.js";
-import { liteGraph } from "./litegraph.js";
+import { liteGraph } from "./frontend.js";
 // Align — alignment and distribution buttons for the selection toolbox.
 // Works on whatever the canvas can select: nodes, groups, reroutes and
 // subgraph nodes. Moving a group moves its contents; a node that sits inside a

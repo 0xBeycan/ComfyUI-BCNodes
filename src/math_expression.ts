@@ -1,6 +1,6 @@
 import type { IBaseWidget, IWidgetOptions, LGraphCanvas, LGraphNode, Size } from "@comfyorg/comfyui-frontend-types";
 import { app } from "../../../scripts/app.js";
-import { liteGraph } from "./litegraph.js";
+import { liteGraph, vueNodes } from "./frontend.js";
 
 // Math Expression — shows the last result and narrows the a / b / c sockets
 // to the types the expression can use. The node canvas draws the result in
@@ -35,12 +35,12 @@ class ResultRow implements IBaseWidget {
 	// -4: the node canvas adds 4 per widget, so the row takes no space there.
 	computeSize(width: number): Size {
 		const LiteGraph = liteGraph();
-		return [width, LiteGraph.vueNodesMode ? LiteGraph.NODE_WIDGET_HEIGHT : -4];
+		return [width, vueNodes() ? LiteGraph.NODE_WIDGET_HEIGHT : -4];
 	}
 
 	draw(ctx: CanvasRenderingContext2D, node: LGraphNode, width: number, y: number, height: number): void {
 		const LiteGraph = liteGraph();
-		if (!LiteGraph.vueNodesMode) return;
+		if (!vueNodes()) return;
 		const value = lastResult(node);
 		ctx.save();
 		ctx.font = "bold 12px sans-serif";
