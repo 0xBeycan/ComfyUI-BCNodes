@@ -1,5 +1,16 @@
 # ComfyUI-BCNodes
 
+[![Release](https://img.shields.io/github/v/release/0xBeycan/ComfyUI-BCNodes?sort=semver)](https://github.com/0xBeycan/ComfyUI-BCNodes/releases)
+[![Tests](https://github.com/0xBeycan/ComfyUI-BCNodes/actions/workflows/tests.yml/badge.svg)](https://github.com/0xBeycan/ComfyUI-BCNodes/actions/workflows/tests.yml)
+[![Comfy Registry](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fapi.comfy.org%2Fnodes%2Fcomfyui-bcnodes&query=%24.downloads&label=Comfy%20Registry&suffix=%20installs&color=blue)](https://registry.comfy.org/publishers/beycanai/nodes/comfyui-bcnodes)
+[![License](https://img.shields.io/github/license/0xBeycan/ComfyUI-BCNodes)](LICENSE)
+[![Python](https://img.shields.io/badge/dynamic/toml?url=https%3A%2F%2Fraw.githubusercontent.com%2F0xBeycan%2FComfyUI-BCNodes%2Fmain%2Fpyproject.toml&query=%24.project%5B%27requires-python%27%5D&label=python&color=3776AB)](pyproject.toml)
+[![ComfyUI](https://img.shields.io/badge/ComfyUI-tested%200.48.2-green)](https://github.com/comfyanonymous/ComfyUI)
+
+[![Discord](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fdiscord.com%2Fapi%2Finvites%2F9NN4MPxacZ%3Fwith_counts%3Dtrue&query=%24.approximate_member_count&logo=discord&logoColor=white&label=Discord&suffix=%20members&color=5865F2)](https://discord.com/invite/9NN4MPxacZ)
+[![Civitai](https://img.shields.io/badge/Civitai-beycanai-1971C2)](https://civitai.com/user/beycanai)
+[![Hugging Face](https://img.shields.io/badge/Hugging%20Face-beycanai-FFD21E?logo=huggingface&logoColor=black)](https://huggingface.co/beycanai)
+
 Utility nodes for ComfyUI, mostly for image work: nodes that prepare, generate, refine, check and save images, and nodes that keep a workflow simple. Every node is built to be fast and light on RAM and VRAM. The nodes sit under `BCNodes/` in the node menu, and every registration key starts with `BC_`, so the pack installs next to other node packs without a clash.
 
 For video work, see the sibling pack [ComfyUI-BCVideoNodes](https://github.com/0xBeycan/ComfyUI-BCVideoNodes).
@@ -85,3 +96,10 @@ MIT ([`LICENSE`](LICENSE)). These folders hold code from other projects and keep
 - `libs/dype/`, `models/z_image/dype/` and `models/qwen_image/dype/` — DyPE's rotary tables and the Z-Image and Qwen-Image embedders, derived from [ComfyUI-DyPE](https://github.com/wildminder/ComfyUI-DyPE) (wildminder); Apache-2.0, the license text and the list of changes in each folder's `LICENSE` and `NOTICE`.
 
 Everything else in this pack is BCNodes' own code.
+
+## Community
+
+- [Discord](https://discord.com/invite/9NN4MPxacZ): questions, workflows and news.
+- [Civitai](https://civitai.com/user/beycanai): workflows and models.
+- [Hugging Face](https://huggingface.co/beycanai): the models the packs download.
+- [Whop](https://whop.com/beycanai/)
