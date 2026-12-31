@@ -16,8 +16,8 @@ def unload():
     when none was held."""
     from ..shared import center
 
-    names = {file: name for name, file in FILES.items()}
-    return {names.get(os.path.basename(real), os.path.basename(real)): module_bytes(patcher.model)
+    names = {file.replace("_fp16", ""): name for name, file in FILES.items()}
+    return {names.get(os.path.basename(real).replace("_fp16", ""), os.path.basename(real)): module_bytes(patcher.model)
             for _, real, patcher in center.drop([KIND])}
 
 

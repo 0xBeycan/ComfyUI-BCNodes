@@ -55,6 +55,11 @@ both packs name is defined outside it.
    into its ComfyUI model folder, and the node's model widget lists its default file before the
    first download. A model the user loads with core's loader nodes is never downloaded: its
    topic page names where to get it.
+   The file holds each tensor in the dtype the code computes it in on CUDA (float32 only where it
+   really computes in float32) and no tensor the code never reads: whatever the size, a larger file
+   is download, disk, RAM and load time for nothing. A file without a part of its model says what it
+   holds in its name (`encoder`, `17_layers`), and the whole model stays in the repository beside it.
+   A file made smaller must give the old one's output, bit for bit, on the same inputs.
 2. A registry family only when there is a real choice between models: its key in
    `models/common/registry.py`, each member registered in its package with
    `register(FAMILY, name, entry)`, and one import line in `models/__init__.py`.

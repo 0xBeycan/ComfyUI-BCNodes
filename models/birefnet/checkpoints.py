@@ -14,9 +14,9 @@ class BiRefNetCheckpoint:
 
 # `res` is the square side the image is fed at; `backbone` is the Swin variant
 # each checkpoint was trained with (the lite checkpoints use swin_v1_t). The
-# file is beycanai/BiRefNet's <name>.safetensors (an unchanged copy of the
-# authors' checkpoint; the sources are in that repository's README), saved as
-# models/background_removal/<name>.safetensors — ComfyUI's own folder for its
+# file is beycanai/BiRefNet's <name>.safetensors, or <name>_fp16.safetensors for one
+# the authors release in float32 (weights.py; the sources are in that
+# repository's README), saved in models/background_removal/ — ComfyUI's own folder for its
 # core BiRefNet nodes, so the same weights serve both.
 CHECKPOINTS = (
     BiRefNetCheckpoint(name="BiRefNet-general",      backbone="swin_v1_l", res=1024),
