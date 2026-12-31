@@ -11,7 +11,7 @@ def test_every_checkpoint_is_fetched_from_the_pack_repo(bcnodes, monkeypatch, co
     names = registry.names(registry.MATTING)
     for name in names:
         bcnodes["models.birefnet.weights"].weights_path(name)
-    cast = lambda name: "_fp16" if name in bcnodes["models.birefnet.weights"].CAST else ""  # noqa: E731
+    cast = lambda name: "_fp16" if name in bcnodes["models.birefnet.weights"].CAST else ""
     folder = comfy_folders / "models" / "background_removal"
     assert len(names) == 11
     assert fetched == [(f"https://huggingface.co/beycanai/BiRefNet/resolve/main/{n}{cast(n)}.safetensors",
