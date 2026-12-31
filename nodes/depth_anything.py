@@ -32,8 +32,8 @@ class DepthAnythingV2:
                 "model": (registry.names(DEPTH), {"default": "v2-small",
                                                   "tooltip": "v2-small: Depth Anything V2 Small, this pack's own code. "
                                                              "v3-*: Depth Anything 3 through ComfyUI core, weights in "
-                                                             "models/geometry_estimation (small 137 MB, base 542 MB, "
-                                                             "mono-large and metric-large 1.3 GB). All Apache-2.0."}),
+                                                             "models/geometry_estimation (small 69 MB, base 271 MB, "
+                                                             "mono-large and metric-large 669 MB). All Apache-2.0."}),
                 "width": ("INT", {"forceInput": True, "min": 1, "max": 16384,
                                   "tooltip": "With height: the depth map comes out at exactly width x height (covering it "
                                              "with its aspect kept, centre-cropped), e.g. the latent's pixel size."}),

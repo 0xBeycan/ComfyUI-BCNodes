@@ -17,6 +17,16 @@ def fetch_with_progress(url, path, label):
     return path
 
 
+def file_held(folder_key, names):
+    """The file of `names` (one model's: the one downloaded, then its earlier, larger copies) to load from ComfyUI's
+    `folder_key` folders: the first one there, so a copy already downloaded is not downloaded again; names[0] when
+    none is."""
+    import folder_paths
+
+    folder_paths.add_model_folder_path(folder_key, os.path.join(folder_paths.models_dir, folder_key))
+    return next((name for name in names if folder_paths.get_full_path(folder_key, name) is not None), names[0])
+
+
 def model_file(folder_key, filename, url):
     """The file `filename` in ComfyUI's `folder_key` folders (any of them: models/unet's too for diffusion_models);
     when none holds it, downloaded from `url` into the first of them (ComfyUI's default, or the one an

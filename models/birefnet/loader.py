@@ -24,7 +24,7 @@ def unload():
     when none was held."""
     from ..shared import center
 
-    return {os.path.basename(real).removesuffix(".safetensors"): module_bytes(patcher.model)
+    return {os.path.basename(real).removesuffix(".safetensors").removesuffix("_fp16"): module_bytes(patcher.model)
             for _, real, patcher in center.drop([KIND])}
 
 
