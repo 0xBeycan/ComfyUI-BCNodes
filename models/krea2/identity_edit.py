@@ -38,6 +38,7 @@ import torch
 import torch.nn.functional as F
 
 from .edit import WRAPPER_KEY as OSTRIS_KV_CACHE_KEY
+from .patched_calls import PatchingWrapper
 
 WRAPPER_KEY = "bcnodes_krea2_identity_edit"
 REF_METHOD = "index"  # core's: references on frames 1, 2, ..., modulated by the call's timestep
@@ -213,7 +214,7 @@ def to_frames(latent):
     return latent
 
 
-class Edit:
+class Edit(PatchingWrapper):
     """The DIFFUSION_MODEL wrapper: (executor, x, timesteps, context, attention_mask, ref_latents, transformer_options,
     **kwargs), as SingleStreamDiT.forward. Each call: the references for the call's latent size, fitted to the target's
     padded size (unless native), padded to the patch size (replicate), handed to core with the method "index"; the
@@ -226,6 +227,9 @@ class Edit:
     def __init__(self, settings):
         self.settings = settings
         self.warned = False
+
+    def adds_patches(self, ref_latents, transformer_options):
+        return True
 
     def __call__(self, executor, x, timesteps, context, attention_mask=None, ref_latents=None, transformer_options={},
                  **kwargs):

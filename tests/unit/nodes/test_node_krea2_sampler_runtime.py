@@ -22,6 +22,8 @@ merge's rounding would be measured):
     pose map) -> ConditioningZeroOut -> KSampler -> decode -> DeGrid; its model, positive and negative sampled again
     equal the plain chain (Krea 2 Shift -> CLIPTextEncode -> ConditioningZeroOut) (pose with style, the kv_cache for
     the pose map only: tests/unit/models/test_model_krea2_edit.py);
+  - core's memory compiler (0.49.0+) is off for the calls a control patches (depth and pose, the node's and the
+    chain's) and on for the others, a control window's steps outside it included;
   - one encode of the positive for sampling: with pose on to the last step and positive unlinked the positive text is
     encoded once, linked twice (the pack's link stamp, as the server runs it on a queued prompt, reaches the
     CONDITIONING output)."""
@@ -259,7 +261,7 @@ def runs(bcnodes, comfy_runtime, tmp_path_factory):
         # rounding becomes a few half steps; the decode and DeGrid are the same code, bit-identical in the cases above
         return torch.allclose(kept["node_latent"], kept["chain_latent"], atol=tolerance)
 
-    results, gaps, counts = {}, {}, {}
+    results, gaps, counts, graphs = {}, {}, {}, {}
     stamp = bcnodes["nodes.common"].LinkStamp(nodes.NODE_CLASS_MAPPINGS, comfy_runtime.server)
     device = comfy.model_management.get_torch_device()
     with pytest.MonkeyPatch.context() as mp:
@@ -273,10 +275,13 @@ def runs(bcnodes, comfy_runtime, tmp_path_factory):
         mp.setattr(bcnodes["pipelines.pose"], "_to_device", lambda *models: None)
         mp.setattr(bcnodes["models.pose.loader"], "load_pose_models",
                    lambda detector=True: (FakeDetector() if detector else None, FakePose()))
+        compiled = _tiny_krea2.record_calls(mp)
         for label, prompt, tolerance in (("plain", plain, None), ("depth", depth, 1e-4), ("pose", pose, None),
                                          ("pose_window", pose_window, 1e-4), ("style_window", style_window, 1e-4)):
             kept.clear()
+            compiled.clear()
             executor, valid = comfy_runtime.run(prompt, extra_data={"client_id": "test"})
+            graphs[label] = set(compiled)
             results[label] = (valid[0] and executor.success and same_run(tolerance), dict(kept))
             if "node_latent" in kept and "chain_latent" in kept:
                 # (the largest difference, the largest value) of the latents
@@ -288,12 +293,18 @@ def runs(bcnodes, comfy_runtime, tmp_path_factory):
             stamped = stamp({"prompt": copy.deepcopy(prompt), "client_id": "test"})["prompt"]
             executor, valid = comfy_runtime.run(stamped, extra_data={"client_id": "test"})
             counts[label] = (valid[0] and executor.success, sum(text.endswith("a dancer on a roof") for text in encodes))
-    return {"results": results, "gaps": gaps, "counts": counts}
+    return {"results": results, "gaps": gaps, "counts": counts, "graphs": graphs}
 
 
 def test_control_none_style_off_is_bit_identical_to_the_core_chain(runs):
     ok, kept = runs["results"]["plain"]
     assert ok, sorted(kept)
+
+
+def test_core_compiles_the_calls_without_a_control_and_not_those_with_one(runs):
+    plain, depth, pose = (True, ()), (False, ("post_input",)), (False, ("attn1_patch",))
+    assert runs["graphs"] == {"plain": {plain}, "depth": {depth, plain}, "pose": {pose, plain},
+                              "pose_window": {pose, plain}, "style_window": {plain}}
 
 
 def test_depth_and_style_in_one_run_within_1e_4_of_the_split_chain(runs):

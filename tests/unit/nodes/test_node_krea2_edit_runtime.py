@@ -6,7 +6,8 @@ steps):
     without the patch;
   - kv_cache on: one reference pass per run, the cache empty after it, and the latent equal to core's joint pass with
     the reference tokens attending only to each other (an attn1 mask), the attention a kv_cache LoRA learns; it differs
-    from the joint pass without the mask."""
+    from the joint pass without the mask;
+  - core's memory compiler (0.49.0+) is off for the kv_cache calls, which carry a patch, and on without kv_cache."""
 
 import os
 
@@ -125,19 +126,22 @@ def runs(bcnodes, comfy_runtime):
     patch_off = ("BC_Krea2OstrisEditModelPatch", {"kv_cache": False})
     patch_on = ("BC_Krea2OstrisEditModelPatch", {"kv_cache": True})
     isolate = ("BCTest_KreaIsolate", {})
-    outs = {}
+    outs, graphs = {}, {}
     with pytest.MonkeyPatch.context() as mp:
         for key, cls in {"BCTest_KreaCond": Cond, "BCTest_KreaRefLatent": RefLatent, "BCTest_KreaIsolate": Isolate,
                          "BCTest_KreaKeep": Keep}.items():
             mp.setitem(nodes.NODE_CLASS_MAPPINGS, key, cls)
         mp.setattr(edit, "precompute", counted)
+        compiled = _tiny_krea2.record_calls(mp)
         for key, chain, kw in (("none", [], {"refs": False}), ("ignored", [], {}), ("core", [], {"method": True}),
                                ("patch", [patch_off], {}), ("joint_isolated", [isolate, patch_off], {}),
                                ("kv_cache", [patch_on], {})):
             passes.clear()
+            compiled.clear()
             executor, valid = comfy_runtime.run(prompt(key, chain, **kw))
             outs[key] = valid[0] and executor.success, len(passes)
-    return {"outs": outs, "kept": kept, "models": models, "edit": edit}
+            graphs[key] = list(compiled)
+    return {"outs": outs, "kept": kept, "models": models, "edit": edit, "graphs": graphs}
 
 
 def diff(kept, a, b):
@@ -146,6 +150,18 @@ def diff(kept, a, b):
 
 def test_every_prompt_runs_on_the_tiny_krea2(runs):
     assert all(ok for ok, _ in runs["outs"].values()) and len(runs["kept"]) == 6, sorted(runs["kept"])
+
+
+def test_core_compiles_the_calls_without_kv_cache_and_not_those_with_it(runs):
+    assert runs["graphs"]["kv_cache"] == [(False, ("attn1_patch",))] * 4
+    assert runs["graphs"]["patch"] == runs["graphs"]["none"] == [(True, ())] * 4
+
+
+def test_kv_cache_without_a_reference_leaves_the_call_to_cores_compiler(runs):
+    """A call without a cached reference gets no patch."""
+    refkv = runs["edit"].RefKV(runs["edit"].Cache())
+    assert not refkv.adds_patches(None, {}) and not refkv.adds_patches([], {}) and refkv.adds_patches(["ref"], {})
+    assert not runs["edit"].RefKV(runs["edit"].Cache(), keep=1).adds_patches(["style"], {})
 
 
 def test_core_drops_a_reference_latent_without_a_method(runs):

@@ -98,6 +98,7 @@ def patch(model, source_latent, source_latent_b, ref_boost, ref_boost_a, ref_boo
     from comfy.patcher_extension import WrappersMP
 
     from ..models.krea2.identity_edit import REF_POSITIONS, WRAPPER_KEY, Edit, Prepare, Reference, Settings
+    from ..models.krea2.patched_calls import put_on
 
     def fail(message):
         raise ValueError(f"Krea 2 Edit Model Patch: {message}")
@@ -157,9 +158,9 @@ def patch(model, source_latent, source_latent_b, ref_boost, ref_boost_a, ref_boo
     settings = Settings(sources, sources.sizes, pixel and fit_mode == "fit", ref_position, ref_position_a, ref_boost,
                         ref_boost_a, ref_boost_mask)
     patched, edit = model.clone(), Edit(settings)
-    for kind, wrapper in ((WrappersMP.DIFFUSION_MODEL, edit), (WrappersMP.PREPARE_SAMPLING, Prepare(edit))):
-        patched.remove_wrappers_with_key(kind, WRAPPER_KEY)
-        patched.add_wrapper_with_key(kind, WRAPPER_KEY, wrapper)
+    put_on(patched, WRAPPER_KEY, edit)
+    patched.remove_wrappers_with_key(WrappersMP.PREPARE_SAMPLING, WRAPPER_KEY)
+    patched.add_wrapper_with_key(WrappersMP.PREPARE_SAMPLING, WRAPPER_KEY, Prepare(edit))
     return patched
 
 
