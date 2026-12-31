@@ -7,6 +7,7 @@ blocks, a trained 2 x 64-wide first) and a tiny Wan 2.1 VAE:
     concatenated on the channels;
   - the loader's model sampled again in the same prompt, after it, without Loader and Apply: bit-identical to a fresh
     model (nothing of the control is left on it);
+  - core's memory compiler (0.49.0+) is off for the controlled calls, which carry a patch, and on for the plain ones;
   - Image Encode: each image of a batch encoded on its own, bit-identical to core's VAE Encode of that image (rgb,
     none); grayscale + per-image min-max + invert equal to core's encode of the image prepared by hand; an image of
     another size comes out at the latent's size.
@@ -149,10 +150,12 @@ def runs(comfy_runtime):
         for key, cls in {"BCTest_KreaCond": Cond, "BCTest_KreaImages": Images, "BCTest_KreaRecord": Record,
                          "BCTest_KreaKeep": Keep}.items():
             mp.setitem(nodes.NODE_CLASS_MAPPINGS, key, cls)
+        compiled = _tiny_krea2.record_calls(mp)
         for label, prompt in (("control", control), ("plain", plain), ("encode", encode)):
             executor, valid = comfy_runtime.run(prompt)
             ran[label] = valid[0] and executor.success
-    return {"ran": ran, "kept": kept, "calls": calls, "control_sd": control_sd, "paths": paths, "images": images}
+    return {"ran": ran, "kept": kept, "calls": calls, "control_sd": control_sd, "paths": paths, "images": images,
+            "compiled": compiled}
 
 
 def test_loader_apply_ksampler_runs_one_recorded_model_call_per_step(runs):
@@ -160,6 +163,11 @@ def test_loader_apply_ksampler_runs_one_recorded_model_call_per_step(runs):
 
     assert runs["ran"]["control"] and len(runs["calls"]) == 3 \
         and torch.isfinite(runs["kept"].get("control", torch.tensor(float("nan")))).all(), len(runs["calls"])
+
+
+def test_core_compiles_the_plain_calls_and_not_the_controlled_ones(runs):
+    """Three controlled steps, then three on the plain model in the same prompt, three in the next one."""
+    assert runs["compiled"] == [(False, ("post_input",))] * 3 + [(True, ())] * 6
 
 
 def test_every_model_call_equals_the_control_lora_built_by_hand(runs):

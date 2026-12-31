@@ -33,6 +33,9 @@ from dataclasses import dataclass
 
 import torch
 
+from .patched_calls import PatchingWrapper
+from .patched_calls import put_on as put_wrapper_on
+
 WRAPPER_KEY = "bcnodes_krea2_control"
 CONTROL_KEY = "bcnodes_krea2_control"  # the transformer_options entry set_control sets
 TARGETS = ("attn.wq", "attn.wk", "attn.wv", "attn.wo", "attn.gate", "mlp.up", "mlp.gate", "mlp.down")
@@ -126,7 +129,6 @@ def attach(patcher, path, name, strength, node, window=None):
     differences as one scheduled bypass row. A model that already has a control LoRA stops with an error prefixed with
     the `node` name."""
     import comfy.utils
-    from comfy.patcher_extension import WrappersMP
 
     present = on_model(patcher)
     if present is not None:
@@ -147,7 +149,7 @@ def attach(patcher, path, name, strength, node, window=None):
         blocks = lora.blocks if strength != 0 else {}
         add_bypass(patcher, {**blocks, **first}, Row(node, name, 1.0, window.strength(1.0)),
                    {(key[0] if isinstance(key, tuple) else key): strength for key in blocks})
-    patcher.add_wrapper_with_key(WrappersMP.DIFFUSION_MODEL, WRAPPER_KEY, Project(lora.control_weight, name, window))
+    put_wrapper_on(patcher, WRAPPER_KEY, Project(lora.control_weight, name, window))
 
 
 def _own(patcher, key):
@@ -198,7 +200,7 @@ def control_tokens(dit, x, latent):
     return dit.process_img(control)[0]
 
 
-class Project:
+class Project(PatchingWrapper):
     """The DIFFUSION_MODEL wrapper: (executor, x, timesteps, context, attention_mask, ref_latents, transformer_options,
     **kwargs), as SingleStreamDiT.forward. Adds strength x control half . control tokens to first's output for the
     noisy tokens through a post_input patch, the first of the call's own; a call without a control latent stops. With
@@ -209,13 +211,17 @@ class Project:
         self.name = name
         self.window = window
 
+    def adds_patches(self, ref_latents, transformer_options):
+        if self.window is None:
+            return True
+        from ...libs.step_window import call_sigmas
+
+        return self.window.on(*call_sigmas(transformer_options))
+
     def __call__(self, executor, x, timesteps, context, attention_mask=None, ref_latents=None, transformer_options={},
                  **kwargs):
-        if self.window is not None:
-            from ...libs.step_window import call_sigmas
-
-            if not self.window.on(*call_sigmas(transformer_options)):
-                return executor(x, timesteps, context, attention_mask, ref_latents, transformer_options, **kwargs)
+        if not self.adds_patches(ref_latents, transformer_options):
+            return executor(x, timesteps, context, attention_mask, ref_latents, transformer_options, **kwargs)
         control = transformer_options.get(CONTROL_KEY)
         if control is None:
             raise ValueError(f"Krea 2 Control LoRA {self.name}: no control latent. Add Krea 2 Control Apply after the "

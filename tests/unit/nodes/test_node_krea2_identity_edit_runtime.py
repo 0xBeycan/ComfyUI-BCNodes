@@ -27,6 +27,8 @@ refs | target], so the sums run in another order:
   - Krea 2 Edit Grounded Encode through core's Krea 2 tokenizer: the original's token ids, its images within 1e-6 (one
     image resized to grounding_px, two images, a custom system prompt, grounding_px 0, no image); a system prompt with
     braces, where the original fails, tokenized as text.
+  - core's memory compiler (0.49.0+) is off for every call of the patched model (references alone, with a boost, the VAE
+    encode inside the call) and on for the model without it.
 A reference latent in the conditioning beside the patch is an error a client sees: tests/execution/test_krea2.py."""
 
 import json
@@ -180,6 +182,31 @@ def test_cores_forward_with_the_patch_equals_the_originals_forward(krea2edit_ori
     ok, detail = close(call(krea2edit_original, edit.patch(edit.base, **inputs)[0], *args), call(krea2edit_original, edit.base, *args, src, **kw),
                        edit.base)
     assert ok, detail
+
+
+@pytest.mark.parametrize("label, patches", [
+    ("references", ("post_input",)), ("ref_boost", ("attn1_patch", "post_input")),
+    ("ref_boost_a", ("attn1_patch", "post_input")), ("vae_in_the_call", ("post_input",)), ("no_patch", ())])
+def test_core_compiles_the_plain_calls_and_not_the_patched_ones(edit, monkeypatch, label, patches):
+    """Through the model's apply_model, as a sampler calls it."""
+    import comfy.model_management as mm
+    import torch
+
+    e = edit
+    scene, person = {"samples": e.scene}, {"samples": e.person}
+    inputs = {"references": dict(e.crop, source_latent=scene),
+              "ref_boost": dict(e.crop, source_latent=scene, ref_boost=2.0),
+              "ref_boost_a": dict(e.crop, source_latent=scene, source_latent_b=person, ref_boost_a=0.5),
+              "vae_in_the_call": dict(vae=e.vae, source_image=e.images[0]), "no_patch": None}[label]
+    patcher = e.base if inputs is None else e.patch(e.base, **inputs)[0]
+    mm.load_models_gpu([patcher])
+    device, encodes = patcher.load_device, e.vae.encodes
+    calls = _tiny_krea2.record_calls(monkeypatch)
+    with torch.no_grad():
+        patcher.model.apply_model(e.noisy.to(device), e.t.to(device), c_crossattn=e.context.to(device),
+                                  transformer_options=options(patcher))
+    assert calls == [(label == "no_patch", patches)]
+    assert (e.vae.encodes > encodes) == (label == "vae_in_the_call")
 
 
 def test_the_reference_counts(krea2edit_original, edit):

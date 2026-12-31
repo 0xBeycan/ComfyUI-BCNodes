@@ -108,3 +108,33 @@ def control_reference(model_path, control_sd, lora_strength, strength):
         first.bias.copy_(control_sd["first.bias"])
     reference.first = first
     return reference.float().eval()
+
+
+def record_calls(monkeypatch):
+    """Core's Krea 2 forward recorded while `monkeypatch` holds: the list gets, for each call, (it ran inside the
+    allocation graph of core's memory compiler, the names of the patches it ran with). The graph itself needs CUDA: its
+    scope is replaced by one that only marks the call."""
+    import contextlib
+
+    import comfy.model_prefetch
+    from comfy.ldm.krea2.model import SingleStreamDiT
+
+    calls, graph = [], []
+    forward = SingleStreamDiT._forward
+
+    @contextlib.contextmanager
+    def scope(device):
+        graph.append(device)
+        try:
+            yield
+        finally:
+            graph.pop()
+
+    def recorded(self, x, timesteps, context, attention_mask=None, ref_latents=None, transformer_options={}, **kwargs):
+        patches = transformer_options.get("patches", {})
+        calls.append((bool(graph), tuple(sorted(name for name, held in patches.items() if held))))
+        return forward(self, x, timesteps, context, attention_mask, ref_latents, transformer_options, **kwargs)
+
+    monkeypatch.setattr(comfy.model_prefetch, "malloc_graph_scope", scope)
+    monkeypatch.setattr(SingleStreamDiT, "_forward", recorded)
+    return calls

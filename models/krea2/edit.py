@@ -23,6 +23,9 @@ style image beside the pose map); the rest are cached, RoPE index keep + 1, ...
 
 import torch
 
+from .patched_calls import PatchingWrapper, remove
+from .patched_calls import put_on as put_wrapper_on
+
 REF_METHOD = "index_timestep_zero"
 WRAPPER_KEY = "bcnodes_krea2_ref_kv_cache"
 
@@ -114,7 +117,7 @@ class Cache:
         self.kv = {}
 
 
-class RefKV:
+class RefKV(PatchingWrapper):
     """The DIFFUSION_MODEL wrapper: (executor, x, timesteps, context, attention_mask, ref_latents, transformer_options,
     **kwargs), as SingleStreamDiT.forward. A call with reference latents runs without the cached ones (all but the
     first `keep`; a negative `keep`: the last -keep), their keys and values appended in every block; the others go to
@@ -123,25 +126,33 @@ class RefKV:
     def __init__(self, cache, keep=0, window=None):
         self.cache, self.keep, self.window = cache, keep, window
 
-    def __call__(self, executor, x, timesteps, context, attention_mask=None, ref_latents=None, transformer_options={},
-                 **kwargs):
+    def split(self, ref_latents, transformer_options):
+        """A call's references as (core's own pass's, the cached ones), the latter empty when there are none or the call
+        is outside the window."""
         refs = list(ref_latents or ())
         keep = self.keep if self.keep >= 0 else max(0, len(refs) + self.keep)
-        cached = refs[keep:]
-        if cached and self.window is not None:
+        if refs[keep:] and self.window is not None:
             from ...libs.step_window import call_sigmas
 
-            cached = cached if self.window.on(*call_sigmas(transformer_options)) else []
+            if not self.window.on(*call_sigmas(transformer_options)):
+                return refs, []
+        return refs[:keep], refs[keep:]
+
+    def adds_patches(self, ref_latents, transformer_options):
+        return bool(self.split(ref_latents, transformer_options)[1])
+
+    def __call__(self, executor, x, timesteps, context, attention_mask=None, ref_latents=None, transformer_options={},
+                 **kwargs):
+        joint, cached = self.split(ref_latents, transformer_options)
         if not cached:
             return executor(x, timesteps, context, attention_mask, ref_latents, transformer_options, **kwargs)
         key = (x.device, *fingerprint(cached, x.shape[0] * (x.shape[2] if x.ndim == 5 else 1)))
         kv = self.cache.kv.get(key)
         if kv is None:
             kv = self.cache.kv[key] = precompute(executor.class_obj, x, timesteps, cached, transformer_options,
-                                                 keep + 1)
-        joint = refs[:keep] or None
-        return executor(x, timesteps, context, attention_mask, joint, _with_patch(transformer_options, Append(kv)),
-                        **kwargs)
+                                                 len(joint) + 1)
+        return executor(x, timesteps, context, attention_mask, joint or None,
+                        _with_patch(transformer_options, Append(kv)), **kwargs)
 
 
 def put_on(patcher, kv_cache, keep=0, window=None):
@@ -151,11 +162,11 @@ def put_on(patcher, kv_cache, keep=0, window=None):
     from comfy.patcher_extension import WrappersMP
 
     patcher.add_object_patch("diffusion_model.default_ref_method", REF_METHOD)
-    patcher.remove_wrappers_with_key(WrappersMP.DIFFUSION_MODEL, WRAPPER_KEY)
+    remove(patcher, WRAPPER_KEY)
     patcher.remove_wrappers_with_key(WrappersMP.OUTER_SAMPLE, WRAPPER_KEY)
     if kv_cache:
         cache = Cache()
-        patcher.add_wrapper_with_key(WrappersMP.DIFFUSION_MODEL, WRAPPER_KEY, RefKV(cache, keep, window))
+        put_wrapper_on(patcher, WRAPPER_KEY, RefKV(cache, keep, window))
         patcher.add_wrapper_with_key(WrappersMP.OUTER_SAMPLE, WRAPPER_KEY, Reset(cache))
 
 

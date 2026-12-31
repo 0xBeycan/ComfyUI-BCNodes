@@ -1,9 +1,9 @@
 """Text Encode Krea 2 Ostris Edit and Krea 2 Ostris Edit Model Patch (nodes/krea2_edit.py): the original's input names,
 types and defaults; the text encode node hands the three image slots to the pipeline in order. The model patch: a
 clone whose diffusion model's default reference method is index_timestep_zero (an object patch, as core's own Flux KV
-Cache node sets it), with kv_cache one DIFFUSION_MODEL and one OUTER_SAMPLE wrapper sharing one cache, a second patch
-replacing the first one's wrappers (kv_cache off removes them); the input model unchanged; a model that is not Krea 2
-stops with an error naming it.
+Cache node sets it), with kv_cache one DIFFUSION_MODEL, one APPLY_MODEL and one OUTER_SAMPLE wrapper sharing one
+cache, a second patch replacing the first one's wrappers (kv_cache off removes them); the input model unchanged; a
+model that is not Krea 2 stops with an error naming it.
 
 The model is core's ModelPatcher (model_patcher) around a model of core's class (comfy.model_base.Krea2, Flux) with no
 network: an empty torch module of that class, its own __init__ (which builds the network) not run; the class is what
@@ -15,7 +15,7 @@ import torch
 from comfy.model_base import Flux, Krea2
 
 KEY = "bcnodes_krea2_ref_kv_cache"
-DIFFUSION, OUTER = "diffusion_model", "outer_sample"
+DIFFUSION, APPLY, OUTER = "diffusion_model", "apply_model", "outer_sample"
 
 
 @pytest.fixture
@@ -75,10 +75,11 @@ def test_kv_cache_adds_two_wrappers_on_one_cache(mod, bcnodes, patcher):
     assert out.wrappers[DIFFUSION]["other"] == ["kept"] and KEY not in model.wrappers[DIFFUSION]
 
     (again,) = node.patch(out, True)
-    assert len(again.wrappers[DIFFUSION][KEY]) == 1 and len(again.wrappers[OUTER][KEY]) == 1
+    assert out.wrappers[APPLY][KEY] == [refkv.apply_model]
+    assert len(again.wrappers[APPLY][KEY]) == len(again.wrappers[DIFFUSION][KEY]) == 1 and len(again.wrappers[OUTER][KEY]) == 1
     assert again.wrappers[DIFFUSION][KEY][0].cache is not refkv.cache
     (off,) = node.patch(out, False)
-    assert KEY not in off.wrappers[DIFFUSION] and KEY not in off.wrappers[OUTER]
+    assert KEY not in off.wrappers[DIFFUSION] and KEY not in off.wrappers[APPLY] and KEY not in off.wrappers[OUTER]
     assert off.wrappers[DIFFUSION]["other"] == ["kept"]
 
 

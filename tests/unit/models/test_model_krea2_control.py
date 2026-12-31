@@ -177,7 +177,7 @@ def test_project_without_a_control_latent_stops(control):
 
 class ClonePatcher:
     """A clone core's ModelPatcher made: the shared BaseModel and the shared backup (key -> (weight, inplace_update)),
-    add_wrapper_with_key, get_wrappers."""
+    add_wrapper_with_key, remove_wrappers_with_key, get_wrappers."""
 
     def __init__(self, model, backup):
         self.model, self.backup, self.wrappers = model, backup, []
@@ -187,6 +187,9 @@ class ClonePatcher:
 
     def add_wrapper_with_key(self, kind, key, wrapper):
         self.wrappers.append(wrapper)
+
+    def remove_wrappers_with_key(self, kind, key):
+        self.wrappers.clear()
 
 
 def test_attach_in_a_window_takes_firsts_differences_from_the_models_own_weights(control, bcnodes, monkeypatch):
