@@ -25,7 +25,7 @@ import torch
 import torch.nn.functional as F
 
 PKG = "models.depth_anything_3"
-SMALL_URL = "https://huggingface.co/beycanai/Depth-Anything/resolve/main/depth_anything_3_small.safetensors"
+SMALL_URL = "https://huggingface.co/beycanai/Depth-Anything/resolve/main/depth_anything_3_small_fp16.safetensors"
 
 
 @pytest.fixture
@@ -128,19 +128,19 @@ def test_weights_download_and_one_held(models_dir, core, loader, bcnodes, monkey
     monkeypatch.setattr(bcnodes["models.common.download"], "fetch_with_progress",
                         lambda url, path, label: fetched.append((url, path, label)) or path, raising=True)
     small = loader.load("v3-small")
-    assert fetched == [(SMALL_URL, str(models_dir / "depth_anything_3_small.safetensors"), "depth_anything_3_small.safetensors")]
+    assert fetched == [(SMALL_URL, str(models_dir / "depth_anything_3_small_fp16.safetensors"), "depth_anything_3_small_fp16.safetensors")]
     metric = loader.load("v3-metric-large")
     assert metric is not small and list(center_held().values()) == [metric]
-    assert [f[2] for f in fetched] == ["depth_anything_3_small.safetensors", "depth_anything_3_metric_large.safetensors"]
+    assert [f[2] for f in fetched] == ["depth_anything_3_small_fp16.safetensors", "depth_anything_3_metric_large_fp16.safetensors"]
     assert loader.load("v3-metric-large") is metric and len(core.loads) == 2
 
 
 def test_weights_table(weights):
     assert weights.FILES == {
-        "v3-small": "depth_anything_3_small.safetensors",
-        "v3-base": "depth_anything_3_base.safetensors",
-        "v3-mono-large": "depth_anything_3_mono_large.safetensors",
-        "v3-metric-large": "depth_anything_3_metric_large.safetensors",
+        "v3-small": "depth_anything_3_small_fp16.safetensors",
+        "v3-base": "depth_anything_3_base_fp16.safetensors",
+        "v3-mono-large": "depth_anything_3_mono_large_fp16.safetensors",
+        "v3-metric-large": "depth_anything_3_metric_large_fp16.safetensors",
     }
 
 
